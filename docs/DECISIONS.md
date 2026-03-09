@@ -7,6 +7,29 @@ Entries are in reverse chronological order (newest first).
 
 ---
 
+## [2026-03] Testing and Development Tooling
+
+### python -m pip over bare pip on Windows
+**Decision:** Always invoke pip as `python -m pip` — never bare `pip`.
+**Rationale:** On Windows, the system Python's `pip.exe` can appear on PATH before the
+venv's pip even when the venv is activated, causing packages to install into the wrong
+location. Using `python -m pip` guarantees the pip associated with whichever `python`
+is active is used. Since `python` correctly resolves to the venv on this machine,
+`python -m pip` always installs into the venv.
+**Rejected:** Bare `pip` — unreliable on Windows due to PATH ordering; discovered through
+direct experience during initial project setup.
+
+### Shared test fixtures in conftest.py
+**Decision:** Shared pytest fixtures live in `tests/conftest.py`. The first fixture added
+is `basic_model_config` — a minimal valid `ModelConfig` reusable across all test files.
+**Rationale:** pytest automatically discovers `conftest.py` and makes its fixtures available
+to all tests without any import statement. Centralizing fixtures prevents duplicated setup
+code across test files and ensures tests use a consistent baseline config.
+**Rejected:** Defining fixtures inside individual test files — causes duplication and drift
+as the number of test files grows.
+
+---
+
 ## [2026-03] Project Structure and Tooling Setup
 
 ### src/ layout adopted (not flat layout)
