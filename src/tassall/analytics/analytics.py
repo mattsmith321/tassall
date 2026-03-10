@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, BacktestResult, MetricsResult
+from tassall.contracts import Model, BacktestResult, MetricsResult
 
 
 class AnalyticsLayer:
@@ -7,5 +7,5 @@ class AnalyticsLayer:
     Outputs: MetricsResult
     """
 
-    def compute(self, result: BacktestResult, config: ModelConfig) -> MetricsResult:
+    def compute(self, result: BacktestResult, model: Model) -> MetricsResult:
         raise NotImplementedError

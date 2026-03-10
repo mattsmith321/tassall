@@ -1,12 +1,12 @@
 import pytest
 from datetime import date
-from tassall.contracts import ModelConfig, TickerConfig
+from tassall.contracts import Model, TickerConfig
 
 
 @pytest.fixture
 def basic_model_config():
-    """Minimal valid ModelConfig for use in tests."""
-    return ModelConfig(
+    """Minimal valid Model for use in tests."""
+    return Model(
         name="TEST",
         description="Test model",
         strategy="XDM",

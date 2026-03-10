@@ -40,7 +40,7 @@ Example: `strategy: XDM` in an INI file maps to `ExtendedDualMomentum` in the re
 A **model** is a parameterized instance of a strategy: specific tickers, lookback periods,
 thresholds, and simulation parameters. It is configuration. It is variable. It is user-defined.
 
-A model is defined in an INI file (one file per model) and hydrated into a `ModelConfig`
+A model is defined in an INI file (one file per model) and hydrated into a `Model`
 dataclass by the Model Store layer.
 
 **Analogy:** Strategy is the class. Model is the constructor arguments.
@@ -175,8 +175,8 @@ tassall/                          ← repo root
 │  Output: PriceData (with availability mask)         │
 ├─────────────────────────────────────────────────────┤
 │  MODEL STORE LAYER                                  │
-│  Load/save model configs and results                │
-│  Output: ModelConfig (with valid_from/valid_to)     │
+│  Load/save model configurations                     │
+│  Output: Model (with valid_from/valid_to)           │
 ├─────────────────────────────────────────────────────┤
 │  INDICATOR LAYER                                    │
 │  LBP, RSI, SMA, asset-level drawdown, etc.          │
@@ -233,7 +233,7 @@ class PriceData:
 ```
 Notes:
 - `availability` is derived from non-NaN prices by default
-- Overridden by `valid_from`/`valid_to` in ModelConfig
+- Overridden by `valid_from`/`valid_to` in Model
 - Backfill chains are resolved here — downstream sees one clean spliced series
 - Warmup window is included (not truncated here)
 
@@ -251,10 +251,10 @@ class TickerConfig:
 
 ---
 
-### ModelConfig
+### Model
 ```python
 @dataclass
-class ModelConfig:
+class Model:
     # Identity
     name:               str
     description:        str
@@ -293,7 +293,7 @@ class ModelConfig:
 Notes:
 - Hydrated from INI config by Model Store layer
 - DEFAULT section in INI provides base values; model section overrides
-- Presentation layer never receives ModelConfig — it receives MetricsResult which
+- Presentation layer never receives Model — it receives MetricsResult which
   carries a parameter snapshot
 - `strategy` field is a registry key, not a class name
 
@@ -406,8 +406,8 @@ Notes:
 @dataclass
 class MetricsResult:
     model_name:        str
-    parameters:        dict          # snapshot of ModelConfig — presentation
-                                     # never touches ModelConfig directly
+    parameters:        dict          # snapshot of Model — presentation
+                                     # never touches Model directly
     cagr:              float
     sharpe:            float
     sortino:           float
@@ -446,7 +446,7 @@ class MetricsResult:
 ### Presentation Layer
 - Zero computation
 - Receives BacktestResult and MetricsResult only
-- Never receives ModelConfig
+- Never receives Model
 - If something must be calculated to render it, it belongs in Analytics layer
 
 ### num_assets
@@ -473,7 +473,7 @@ for model_name in models:
         strategy_class = STRATEGY_REGISTRY.get(config.strategy)
         if strategy_class is None:
             raise ValueError(f"Unknown strategy: '{config.strategy}'")
-        config     = model_store.load(config_path, model_name)
+        config     = model_store.load(model_name)
         prices     = market_data.fetch(config)        # one ticker at a time, CSV cache
         indicators = indicator_layer.compute(prices, config)
         signals    = signal_layer.compute(indicators, config)
@@ -481,7 +481,6 @@ for model_name in models:
         allocation = allocation_layer.compute(decisions, config)
         result     = simulation_layer.run(allocation, prices, config)
         metrics    = analytics_layer.compute(result, config)
-        model_store.save_result(model_name, metrics)
         presenter.render(result, metrics)
     except Exception as e:
         log_error(model_name, e)

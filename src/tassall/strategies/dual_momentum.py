@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, IndicatorData, SignalData, DecisionData
+from tassall.contracts import Model, IndicatorData, SignalData, DecisionData
 from tassall.strategies.base_strategy import BaseStrategy
 from tassall.strategies import STRATEGY_REGISTRY
 
@@ -11,12 +11,12 @@ class ExtendedDualMomentum(BaseStrategy):
     """
 
     def compute_signals(
-        self, indicators: IndicatorData, config: ModelConfig
+        self, indicators: IndicatorData, config: Model
     ) -> SignalData:
         raise NotImplementedError
 
     def compute_decisions(
-        self, signals: SignalData, config: ModelConfig
+        self, signals: SignalData, config: Model
     ) -> DecisionData:
         raise NotImplementedError
 

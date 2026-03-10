@@ -5,7 +5,7 @@ class CliPresenter:
     """Renders backtest results to the console. Zero computation.
 
     Receives: BacktestResult, MetricsResult
-    Never receives: ModelConfig
+    Never receives: Model
     """
 
     def render(self, result: BacktestResult, metrics: MetricsResult) -> None:

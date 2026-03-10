@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, SignalData, DecisionData
+from tassall.contracts import Model, SignalData, DecisionData
 
 
 class DecisionLayer:
@@ -7,5 +7,5 @@ class DecisionLayer:
     Outputs: DecisionData
     """
 
-    def compute(self, signals: SignalData, config: ModelConfig) -> DecisionData:
+    def compute(self, signals: SignalData, model: Model) -> DecisionData:
         raise NotImplementedError

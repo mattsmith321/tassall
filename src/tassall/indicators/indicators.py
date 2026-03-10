@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, PriceData, IndicatorData
+from tassall.contracts import Model, PriceData, IndicatorData
 
 
 class IndicatorLayer:
@@ -7,5 +7,5 @@ class IndicatorLayer:
     Outputs: IndicatorData
     """
 
-    def compute(self, prices: PriceData, config: ModelConfig) -> IndicatorData:
+    def compute(self, prices: PriceData, model: Model) -> IndicatorData:
         raise NotImplementedError

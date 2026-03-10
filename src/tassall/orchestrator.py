@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig
+from tassall.contracts import Model
 from tassall.market_data import MarketDataLayer
 from tassall.model_store import ModelStoreLayer
 from tassall.indicators import IndicatorLayer

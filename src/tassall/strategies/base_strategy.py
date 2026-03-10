@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 
 from tassall.contracts import (
-    ModelConfig,
+    Model,
     IndicatorData,
     SignalData,
     DecisionData,
@@ -20,12 +20,12 @@ class BaseStrategy(ABC):
 
     @abstractmethod
     def compute_signals(
-        self, indicators: IndicatorData, config: ModelConfig
+        self, indicators: IndicatorData, config: Model
     ) -> SignalData:
         raise NotImplementedError
 
     @abstractmethod
     def compute_decisions(
-        self, signals: SignalData, config: ModelConfig
+        self, signals: SignalData, config: Model
     ) -> DecisionData:
         raise NotImplementedError

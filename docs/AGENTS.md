@@ -26,7 +26,7 @@ documentation causes real confusion.
 
 **Strategy is the class. Model is the constructor arguments.**
 
-The `ModelConfig.strategy` field holds a registry key (e.g. `"XDM"`), not a class name.
+The `Model.strategy` field holds a registry key (e.g. `"XDM"`), not a class name.
 The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 
 ---
@@ -68,7 +68,7 @@ These are non-negotiable. Do not introduce exceptions.
 - All Python files and folders: `snake_case`
 - The entry point file for each layer package is named after its folder:
   `indicators/indicators.py`, `signals/signals.py`, `decisions/decisions.py`, etc.
-- Dataclasses: `PascalCase` (e.g. `PriceData`, `ModelConfig`)
+- Dataclasses: `PascalCase` (e.g. `PriceData`, `Model`)
 - Variables, functions, method names: `snake_case`
 - Constants and registry keys: `UPPER_CASE` (e.g. `STRATEGY_REGISTRY`, `"XDM"`)
 - Do NOT use `camelCase` anywhere — this is Python, not C# or JavaScript

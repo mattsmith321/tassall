@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, PriceData
+from tassall.contracts import Model, PriceData
 
 
 class MarketDataLayer:
@@ -7,5 +7,5 @@ class MarketDataLayer:
     Outputs: PriceData
     """
 
-    def fetch(self, config: ModelConfig) -> PriceData:
+    def fetch(self, model: Model) -> PriceData:
         raise NotImplementedError

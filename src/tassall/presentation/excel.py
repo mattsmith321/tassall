@@ -5,7 +5,7 @@ class ExcelPresenter:
     """Renders backtest results to Excel. Zero computation.
 
     Receives: BacktestResult, MetricsResult
-    Never receives: ModelConfig
+    Never receives: Model
     """
 
     def render(self, result: BacktestResult, metrics: MetricsResult) -> None:

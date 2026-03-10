@@ -5,7 +5,7 @@ class WebPresenter:
     """Renders backtest results to web UI. Zero computation. Placeholder.
 
     Receives: BacktestResult, MetricsResult
-    Never receives: ModelConfig
+    Never receives: Model
     """
 
     def render(self, result: BacktestResult, metrics: MetricsResult) -> None:

@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, AllocationSeries, PriceData, BacktestResult
+from tassall.contracts import Model, AllocationSeries, PriceData, BacktestResult
 
 
 class SimulationLayer:
@@ -7,5 +7,5 @@ class SimulationLayer:
     Outputs: BacktestResult
     """
 
-    def run(self, allocation: AllocationSeries, prices: PriceData, config: ModelConfig) -> BacktestResult:
+    def run(self, allocation: AllocationSeries, prices: PriceData, config: Model) -> BacktestResult:
         raise NotImplementedError

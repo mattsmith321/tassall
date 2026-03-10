@@ -1,6 +1,6 @@
 from datetime import date
 from tassall.contracts import (
-    ModelConfig,
+    Model,
     TickerConfig,
     DecisionReason,
 )
@@ -14,16 +14,16 @@ def test_ticker_config_defaults():
     assert tc.backfill is None
 
 
-def test_model_config_defaults():
-    config = ModelConfig(
+def test_model_defaults():
+    model = Model(
         name="TEST",
         description="Test model",
         strategy="XDM",
     )
-    assert config.num_assets == 1
-    assert config.trading_frequency == "ME"
-    assert config.data_source == "yfinance"
-    assert config.lbp_weighting == "PERF"
+    assert model.num_assets == 1
+    assert model.trading_frequency == "ME"
+    assert model.data_source == "yfinance"
+    assert model.lbp_weighting == "PERF"
 
 
 def test_model_config_with_fixture(basic_model_config):

@@ -1,4 +1,4 @@
-from tassall.contracts import ModelConfig, DecisionData, AllocationSeries
+from tassall.contracts import Model, DecisionData, AllocationSeries
 
 
 class AllocationLayer:
@@ -7,5 +7,5 @@ class AllocationLayer:
     Outputs: AllocationSeries
     """
 
-    def compute(self, decisions: DecisionData, config: ModelConfig) -> AllocationSeries:
+    def compute(self, decisions: DecisionData, model: Model) -> AllocationSeries:
         raise NotImplementedError

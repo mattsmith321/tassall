@@ -49,7 +49,7 @@ class PriceData:
 # ---------------------------------------------------------------------------
 
 @dataclass
-class ModelConfig:
+class Model:
     # Identity
     name:               str
     description:        str

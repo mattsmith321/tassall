@@ -9,17 +9,37 @@ Entries are in reverse chronological order (newest first).
 
 ## [2026-03] Naming and Terminology Corrections
 
-### strategy_store → model_store
-**Decision:** The layer previously named `strategy_store` is renamed to `model_store`.
-This affects the folder (`src/tassall/model_store/`), the entry point file
-(`model_store.py`), and the class (`ModelStoreLayer`).
-**Rationale:** The project enforces a strict Strategy vs. Model terminology distinction
-(strategy = algorithm/code, model = parameterized config). Naming the config-loading
-layer `strategy_store` directly contradicted that distinction and caused confusion when
-reasoning about where model configuration belongs. The layer's sole concern is loading
-and saving `ModelConfig` objects — it has no relationship to strategy code.
-**Rejected:** Keeping `strategy_store` — the name actively undermines the documented
-terminology contract and creates confusion for both developers and agents.
+### strategy_store → model_store → model_config → model_store (final)
+**Decision:** This layer went through three renames. Final state: folder
+`src/tassall/model_store/`, entry point `model_store.py`, class `ModelStore`,
+dataclass `Model` (renamed from `ModelConfig` — see below).
+**Rationale (strategy_store → model_store):** `strategy_store` contradicted the
+Strategy vs. Model terminology distinction — the layer loads model configs, not
+strategy code.
+**Rationale (model_store → model_config):** `_store` suffix expressed mechanism
+rather than concern. Every other layer is named after its concern, not its mechanism.
+**Rationale (model_config → model_store, final):** Once the dataclass was renamed
+from `ModelConfig` to `Model`, the tension that drove the `model_config` name
+disappeared. `ModelStore` now unambiguously means "the store for Model objects,"
+which is correct and clear. The `_store` suffix is appropriate here because this
+layer is explicitly an abstraction over a persistence mechanism (INI files today,
+database tomorrow).
+**Rejected:** `ModelConfigLayer`, `ModelLoader` — suffix expresses mechanism or
+scaffolding, not concern.
+**Rejected:** `model_config` as final name — only made sense when the dataclass
+was called `ModelConfig`; redundant once the dataclass was renamed to `Model`.
+
+### ModelConfig dataclass → Model
+**Decision:** The `ModelConfig` dataclass is renamed to `Model`.
+**Rationale:** A model is a model. `ModelConfig` was inherited from the pattern of
+storing parameters in a "config" object, influenced by the PortfolioVisualizer UI
+calling the parameter page "Model Configuration." In the TASSALL architecture,
+`Model` means exactly one thing: a parameterized instance of a strategy. The
+`Config` suffix added no information and created naming tension with the layer
+responsible for loading it. Removing it makes the terminology match the documented
+definition precisely.
+**Rejected:** Keeping `ModelConfig` — the `Config` suffix implies the object is
+merely configuration plumbing rather than a first-class domain concept.
 
 
 
@@ -35,7 +55,7 @@ direct experience during initial project setup.
 
 ### Shared test fixtures in conftest.py
 **Decision:** Shared pytest fixtures live in `tests/conftest.py`. The first fixture added
-is `basic_model_config` — a minimal valid `ModelConfig` reusable across all test files.
+is `basic_model` — a minimal valid `Model` reusable across all test files.
 **Rationale:** pytest automatically discovers `conftest.py` and makes its fixtures available
 to all tests without any import statement. Centralizing fixtures prevents duplicated setup
 code across test files and ensures tests use a consistent baseline config.
@@ -74,7 +94,7 @@ filenames across all packages, causing confusion in editor tabs and agent contex
 ## [2026-03] Core Architecture Decisions
 
 ### contracts.py — single flat file at package root
-**Decision:** All typed dataclasses (`PriceData`, `ModelConfig`, `IndicatorData`, etc.)
+**Decision:** All typed dataclasses (`PriceData`, `Model`, `IndicatorData`, etc.)
 live in `src/tassall/contracts.py`. Every layer imports from `tassall.contracts`.
 **Rationale:** These are shared layer contracts, not layer-private implementation details.
 Centralizing them makes the contract boundaries explicit and prevents layers from

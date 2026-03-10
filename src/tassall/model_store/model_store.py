@@ -4,16 +4,16 @@ import configparser
 from datetime import date
 from pathlib import Path
 
-from tassall.contracts import ModelConfig, TickerConfig, Universe
+from tassall.contracts import Model, TickerConfig, Universe
 
 
-class ModelStoreError(Exception):
+class ModelError (Exception):
     """Raised when a model config cannot be loaded or parsed."""
 
 
-class ModelStoreLayer:
+class ModelStore:
     """
-    Loads ModelConfig objects from INI files.
+    Loads Model objects from INI files.
 
     File layout:
         configs/defaults.ini          — shared [DEFAULT] section
@@ -21,7 +21,7 @@ class ModelStoreLayer:
         configs/private/<name>.ini    — proprietary models (gitignored)
 
     Usage:
-        store = ModelStoreLayer()
+        store = ModelStore()
         config = store.load("TDM")
         config = store.load("TDM", config_dir=Path("configs/private"))
     """
@@ -32,15 +32,15 @@ class ModelStoreLayer:
         self,
         model_name: str,
         config_dir: Path | None = None,
-    ) -> ModelConfig:
+    ) -> Model:
         """
-        Load and return a fully hydrated ModelConfig for the given model name.
+        Load and return a fully hydrated Model for the given model name.
 
         Searches config_dir for <model_name>.ini (case-insensitive filename).
         If config_dir is not specified, searches configs/reference/ then
         configs/private/ in that order.
 
-        Raises ModelStoreError on missing file, missing required field,
+        Raises ModelError on missing file, missing required field,
         unknown strategy key, or any parse failure.
         """
         ini_path = self._find_ini(model_name, config_dir)
@@ -57,7 +57,7 @@ class ModelStoreLayer:
         if config_dir is not None:
             path = config_dir / filename
             if not path.exists():
-                raise ModelStoreError(
+                raise ModelError (
                     f"Model '{model_name}': file not found at '{path}'"
                 )
             return path
@@ -68,7 +68,7 @@ class ModelStoreLayer:
             if path.exists():
                 return path
 
-        raise ModelStoreError(
+        raise ModelError (
             f"Model '{model_name}': '{filename}' not found in "
             f"configs/reference/ or configs/private/"
         )
@@ -78,7 +78,7 @@ class ModelStoreLayer:
         config.read([self.DEFAULTS_PATH, ini_path])
 
         if model_name not in config:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': section '[{model_name}]' not found in '{ini_path}'"
             )
 
@@ -88,9 +88,9 @@ class ModelStoreLayer:
     # Hydration
     # ------------------------------------------------------------------
 
-    def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> ModelConfig:
+    def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> Model:
         try:
-            # Required fields — no defaults in ModelConfig
+            # Required fields — no defaults in Model
             description = self._require(raw, "description", model_name)
             strategy    = self._require(raw, "strategy", model_name)
 
@@ -136,7 +136,7 @@ class ModelStoreLayer:
             # Derive warmup_periods from max lbp_length — not read from config
             warmup_periods = max(lbp_lengths) if lbp_lengths else 0
 
-            return ModelConfig(
+            return Model(
                 # Identity
                 name=model_name,
                 description=description,
@@ -192,10 +192,10 @@ class ModelStoreLayer:
                 data_source=raw.get("data_source", "yfinance").strip(),
             )
 
-        except ModelStoreError:
+        except ModelError :
             raise
         except Exception as exc:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': unexpected error during hydration — {exc}"
             ) from exc
 
@@ -211,7 +211,7 @@ class ModelStoreLayer:
     ) -> str:
         value = raw.get(key, "").strip()
         if not value:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': required field '{key}' is missing or empty"
             )
         return value
@@ -224,13 +224,13 @@ class ModelStoreLayer:
     ) -> date:
         raw_value = raw.get(key, "").strip()
         if not raw_value:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': required field '{key}' is missing or empty"
             )
         try:
             return date.fromisoformat(raw_value)
         except ValueError:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': '{key}' value '{raw_value}' "
                 f"is not a valid date — expected YYYY-MM-DD"
             )
@@ -267,7 +267,7 @@ class ModelStoreLayer:
         try:
             return [int(x) for x in value.split()]
         except ValueError:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': '{key}' contains non-integer value in '{value}'"
             )
 
@@ -283,7 +283,7 @@ class ModelStoreLayer:
         try:
             return [int(x) for x in value.split()]
         except ValueError:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': '{key}' contains non-integer value in '{value}'"
             )
 
@@ -317,7 +317,7 @@ class ModelStoreLayer:
             try:
                 valid_from = date.fromisoformat(parts[1].strip())
             except ValueError:
-                raise ModelStoreError(
+                raise ModelError (
                     f"Ticker '{token}': valid_from '{parts[1].strip()}' "
                     f"is not a valid date — expected YYYY-MM-DD"
                 )
@@ -326,7 +326,7 @@ class ModelStoreLayer:
             try:
                 valid_to = date.fromisoformat(parts[2].strip())
             except ValueError:
-                raise ModelStoreError(
+                raise ModelError (
                     f"Ticker '{token}': valid_to '{parts[2].strip()}' "
                     f"is not a valid date — expected YYYY-MM-DD"
                 )
@@ -349,7 +349,7 @@ class ModelStoreLayer:
             return  # nothing to validate
 
         if not (len(lengths) == len(units) == len(weights)):
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': {context} lbp_lengths, lbp_units, and "
                 f"lbp_weights must have the same number of entries "
                 f"(got {len(lengths)}, {len(units)}, {len(weights)})"
@@ -357,7 +357,7 @@ class ModelStoreLayer:
 
         weight_sum = sum(weights)
         if weight_sum != 100:
-            raise ModelStoreError(
+            raise ModelError (
                 f"Model '{model_name}': {context} lbp_weights must sum to 100 "
                 f"(got {weight_sum})"
             )
