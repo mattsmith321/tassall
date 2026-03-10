@@ -41,7 +41,7 @@ A **model** is a parameterized instance of a strategy: specific tickers, lookbac
 thresholds, and simulation parameters. It is configuration. It is variable. It is user-defined.
 
 A model is defined in an INI file (one file per model) and hydrated into a `ModelConfig`
-dataclass by the Strategy Store layer.
+dataclass by the Model Store layer.
 
 **Analogy:** Strategy is the class. Model is the constructor arguments.
 
@@ -97,9 +97,9 @@ tassall/                          ← repo root
 │       │   ├── fetcher.py
 │       │   └── cache.py
 │       │
-│       ├── strategy_store/
+│       ├── model_store/
 │       │   ├── __init__.py
-│       │   └── strategy_store.py
+│       │   └── model_store.py
 │       │
 │       ├── indicators/
 │       │   ├── __init__.py
@@ -174,8 +174,8 @@ tassall/                          ← repo root
 │  Fetch, cache, validate                             │
 │  Output: PriceData (with availability mask)         │
 ├─────────────────────────────────────────────────────┤
-│  STRATEGY STORE LAYER                               │
-│  Load/save configs and results                      │
+│  MODEL STORE LAYER                                  │
+│  Load/save model configs and results                │
 │  Output: ModelConfig (with valid_from/valid_to)     │
 ├─────────────────────────────────────────────────────┤
 │  INDICATOR LAYER                                    │
@@ -291,7 +291,7 @@ class ModelConfig:
     data_source:        str
 ```
 Notes:
-- Hydrated from INI config by Strategy Store layer
+- Hydrated from INI config by Model Store layer
 - DEFAULT section in INI provides base values; model section overrides
 - Presentation layer never receives ModelConfig — it receives MetricsResult which
   carries a parameter snapshot
@@ -473,7 +473,7 @@ for model_name in models:
         strategy_class = STRATEGY_REGISTRY.get(config.strategy)
         if strategy_class is None:
             raise ValueError(f"Unknown strategy: '{config.strategy}'")
-        config     = strategy_store.load(config_path, model_name)
+        config     = model_store.load(config_path, model_name)
         prices     = market_data.fetch(config)        # one ticker at a time, CSV cache
         indicators = indicator_layer.compute(prices, config)
         signals    = signal_layer.compute(indicators, config)
@@ -481,7 +481,7 @@ for model_name in models:
         allocation = allocation_layer.compute(decisions, config)
         result     = simulation_layer.run(allocation, prices, config)
         metrics    = analytics_layer.compute(result, config)
-        strategy_store.save_result(model_name, metrics)
+        model_store.save_result(model_name, metrics)
         presenter.render(result, metrics)
     except Exception as e:
         log_error(model_name, e)

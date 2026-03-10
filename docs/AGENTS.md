@@ -41,7 +41,7 @@ tassall/
 │   ├── orchestrator.py
 │   ├── strategies/     ← strategy registry + concrete strategy classes
 │   ├── market_data/
-│   ├── strategy_store/
+│   ├── model_store/
 │   ├── indicators/
 │   ├── signals/
 │   ├── decisions/

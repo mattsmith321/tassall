@@ -1,6 +1,6 @@
 from tassall.contracts import ModelConfig
 from tassall.market_data import MarketDataLayer
-from tassall.strategy_store import StrategyStoreLayer
+from tassall.model_store import ModelStoreLayer
 from tassall.indicators import IndicatorLayer
 from tassall.signals import SignalLayer
 from tassall.decisions import DecisionLayer
@@ -18,7 +18,7 @@ class Orchestrator:
     """
 
     def __init__(self) -> None:
-        self.strategy_store = StrategyStoreLayer()
+        self.model_store = ModelStoreLayer()
         self.market_data    = MarketDataLayer()
         self.indicators     = IndicatorLayer()
         self.signals        = SignalLayer()
@@ -31,7 +31,7 @@ class Orchestrator:
     def run(self, config_path: str, model_names: list[str]) -> None:
         for model_name in model_names:
             try:
-                config = self.strategy_store.load(config_path, model_name)
+                config = self.model_store.load(config_path, model_name)
 
                 strategy_class = STRATEGY_REGISTRY.get(config.strategy)
                 if strategy_class is None:
@@ -48,7 +48,7 @@ class Orchestrator:
                 result     = self.simulation.run(allocation, prices, config)
                 metrics    = self.analytics.compute(result, config)
 
-                self.strategy_store.save_result(model_name, metrics)
+                self.model_store.save_result(model_name, metrics)
                 self.presenter.render(result, metrics)
 
             except Exception as e:

@@ -7,7 +7,21 @@ Entries are in reverse chronological order (newest first).
 
 ---
 
-## [2026-03] Testing and Development Tooling
+## [2026-03] Naming and Terminology Corrections
+
+### strategy_store → model_store
+**Decision:** The layer previously named `strategy_store` is renamed to `model_store`.
+This affects the folder (`src/tassall/model_store/`), the entry point file
+(`model_store.py`), and the class (`ModelStoreLayer`).
+**Rationale:** The project enforces a strict Strategy vs. Model terminology distinction
+(strategy = algorithm/code, model = parameterized config). Naming the config-loading
+layer `strategy_store` directly contradicted that distinction and caused confusion when
+reasoning about where model configuration belongs. The layer's sole concern is loading
+and saving `ModelConfig` objects — it has no relationship to strategy code.
+**Rejected:** Keeping `strategy_store` — the name actively undermines the documented
+terminology contract and creates confusion for both developers and agents.
+
+
 
 ### python -m pip over bare pip on Windows
 **Decision:** Always invoke pip as `python -m pip` — never bare `pip`.

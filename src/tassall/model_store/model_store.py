@@ -1,7 +1,7 @@
 from tassall.contracts import ModelConfig, MetricsResult
 
 
-class StrategyStoreLayer:
+class ModelStoreLayer:
     """Loads model configs from INI files and saves backtest results.
 
     Outputs: ModelConfig
