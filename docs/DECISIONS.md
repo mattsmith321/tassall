@@ -177,3 +177,10 @@ recomputed from cached prices.
 complexity (cache invalidation when parameters change, cache format versioning).
 **Rejected:** Caching indicator results — the complexity cost outweighs the performance
 benefit given current computation speeds.
+
+---
+
+## [2026-03] Market Data
+**`touch` → `ni` on Windows** — you already noted this was worth adding alongside the pip entry. The general rule: any Unix file-creation command in docs or agent instructions should be read as `ni` on Windows.
+**`pytest.approx` scope limitation** — works for scalar and tuple comparisons; does not compose correctly with pandas Series element-wise equality. Use `np.allclose()` for Series/array floating-point comparison in tests.
+**Test NaN injection must target label, not position** — `iloc[:N]` in a test that involves date windowing is fragile because the rows may not survive the window. Always inject by label (`df.loc["2016-06-01", "adj_close"] = nan`) and assert the date is present in the result before checking the value.
