@@ -22,9 +22,9 @@ import logging
 import os
 from pathlib import Path
 
-from tassall.market_data.data_sources.base_data_source import BaseDataSource
-from tassall.market_data.data_sources.yfinance_data_source import YFinanceDataSource
-from tassall.market_data.data_sources.fred_data_source import FREDDataSource
+from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.yfinance_data_source import YFinanceDataSource
+from tassall.market_data.sources.fred_data_source import FREDDataSource
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 
@@ -65,7 +65,7 @@ def build_registry() -> dict[str, BaseDataSource]:
 
     # Private sources (gitignored, optional)
     try:
-        from tassall.market_data.data_sources.private import register_private_sources
+        from tassall.market_data.sources.private import register_private_sources
         register_private_sources(registry)
         logger.info("Private data sources registered.")
     except ImportError:

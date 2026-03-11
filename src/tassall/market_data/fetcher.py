@@ -30,7 +30,7 @@ import pandas as pd
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
 from tassall.market_data.splice import splice
-from tassall.market_data.data_sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_data_source import BaseDataSource
 
 logger = logging.getLogger(__name__)
 

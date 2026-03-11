@@ -13,8 +13,8 @@ To add a private source:
 
 from __future__ import annotations
 
-from tassall.market_data.data_sources.base_data_source import BaseDataSource
-from tassall.market_data.data_sources.private.portfoliovisualizer_data_source import (
+from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.private.portfoliovisualizer_data_source import (
     PortfolioVisualizerDataSource,
 )
 

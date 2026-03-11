@@ -12,7 +12,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from tassall.market_data.data_sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_data_source import BaseDataSource
 
 
 # ---------------------------------------------------------------------------
@@ -75,11 +75,11 @@ class TestSourceName:
         assert StubDataSource.source_name == "Stub"
 
     def test_yfinance_source_name(self):
-        from tassall.market_data.data_sources.yfinance_data_source import YFinanceDataSource
+        from tassall.market_data.sources.yfinance_data_source import YFinanceDataSource
         assert YFinanceDataSource.source_name == "YFinance"
 
     def test_fred_source_name(self):
-        from tassall.market_data.data_sources.fred_data_source import FREDDataSource
+        from tassall.market_data.sources.fred_data_source import FREDDataSource
         assert FREDDataSource.source_name == "FRED"
 
     def test_source_name_is_class_variable(self):

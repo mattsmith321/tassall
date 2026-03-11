@@ -12,7 +12,7 @@ import logging
 
 import pandas as pd
 
-from tassall.market_data.data_sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_data_source import BaseDataSource
 
 logger = logging.getLogger(__name__)
 

@@ -19,7 +19,7 @@ import pytest
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
 from tassall.market_data.fetcher import Fetcher
-from tassall.market_data.data_sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_data_source import BaseDataSource
 from tests.conftest import make_daily_prices
 
 
