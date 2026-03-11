@@ -1,6 +1,5 @@
 from tassall.contracts import Model, IndicatorData, SignalData, DecisionData
 from tassall.strategies.base_strategy import BaseStrategy
-from tassall.strategies import STRATEGY_REGISTRY
 
 
 class ExtendedDualMomentum(BaseStrategy):
@@ -19,6 +18,3 @@ class ExtendedDualMomentum(BaseStrategy):
         self, signals: SignalData, config: Model
     ) -> DecisionData:
         raise NotImplementedError
-
-
-STRATEGY_REGISTRY["XDM"] = ExtendedDualMomentum
