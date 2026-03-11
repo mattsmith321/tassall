@@ -1,9 +1,8 @@
+from __future__ import annotations
+
 from pathlib import Path
 
-from tassall.contracts import Model
-from tassall.market_data.market_data import MarketData
-from tassall.market_data.fetcher import Fetcher
-from tassall.market_data.data_sources.yfinance_data_source import YFinanceDataSource
+from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
 
@@ -16,12 +15,10 @@ class Orchestrator:
     ) -> None:
         self.model_store = ModelStore()
 
-        registry = {
-            "YFinance": YFinanceDataSource(),
-        }
-        fetcher = Fetcher(
+        # build_registry() picks up YF, FRED (if key set), and private sources (PV, etc.)
+        registry = build_registry()
+        fetcher = build_fetcher(
             registry=registry,
-            default_source="YFinance",
             cache_dir=cache_dir,
             force_refresh=force_refresh,
         )

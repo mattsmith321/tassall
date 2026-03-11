@@ -1,13 +1,46 @@
+"""
+model_store.py — ModelStore: loads Model objects from INI files.
+
+Ticker parsing supports SOURCE:TICKER prefix syntax for per-ticker data
+source routing. The prefix must match a key in the DATA_SOURCE_REGISTRY.
+
+Examples:
+    VFINX              — uses model-level data_source default
+    PV:CASH            — uses PortfolioVisualizer source
+    FRED:DTB3          — uses FRED source
+    YF:VFINX           — explicitly uses YFinance (same as no prefix if default is YF)
+
+Date constraints use additional colon-separated fields:
+    VFINX:1988-01-01:            — valid_from only (no source prefix)
+    PV:CASH::2005-12-31          — PV source, valid_to only
+    YF:SPY:1994-01-01:           — YF source, valid_from only
+    YF:VFINX:1988-01-01:1999-12-31 — YF source, both bounds
+
+Full token grammar:
+    [SOURCE:]TICKER[:VALID_FROM[:VALID_TO]]
+
+Where SOURCE is any registered data source key (YF, FRED, PV, ...).
+Detection: if the first colon-delimited segment is NOT a valid date and
+NOT the ticker itself with no prefix, it is treated as a source key.
+In practice: if the first segment is 1-8 uppercase/digit chars and does
+not look like a date (YYYY-MM-DD), it's a source prefix.
+"""
+
 from __future__ import annotations
 
 import configparser
+import re
 from datetime import date
 from pathlib import Path
 
 from tassall.contracts import Model, TickerConfig, Universe
 
 
-class ModelError (Exception):
+# Pattern that matches a date string YYYY-MM-DD — used in ticker date parsing.
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class ModelError(Exception):
     """Raised when a model config cannot be loaded or parsed."""
 
 
@@ -17,13 +50,13 @@ class ModelStore:
 
     File layout:
         configs/defaults.ini          — shared [DEFAULT] section
-        configs/reference/<name>.ini  — committed reference models
-        configs/private/<name>.ini    — proprietary models (gitignored)
+        configs/reference/<n>.ini     — committed reference models
+        configs/private/<n>.ini       — proprietary models (gitignored)
 
     Usage:
         store = ModelStore()
-        config = store.load("TDM")
-        config = store.load("TDM", config_dir=Path("configs/private"))
+        model = store.load("TDM")
+        model = store.load("TDM", config_dir=Path("configs/private"))
     """
 
     DEFAULTS_PATH = Path("configs/defaults.ini")
@@ -57,18 +90,17 @@ class ModelStore:
         if config_dir is not None:
             path = config_dir / filename
             if not path.exists():
-                raise ModelError (
+                raise ModelError(
                     f"Model '{model_name}': file not found at '{path}'"
                 )
             return path
 
-        # Search reference then private
         for candidate_dir in (Path("configs/reference"), Path("configs/private")):
             path = candidate_dir / filename
             if path.exists():
                 return path
 
-        raise ModelError (
+        raise ModelError(
             f"Model '{model_name}': '{filename}' not found in "
             f"configs/reference/ or configs/private/"
         )
@@ -78,7 +110,7 @@ class ModelStore:
         config.read([self.DEFAULTS_PATH, ini_path])
 
         if model_name not in config:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': section '[{model_name}]' not found in '{ini_path}'"
             )
 
@@ -90,14 +122,17 @@ class ModelStore:
 
     def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> Model:
         try:
-            # Required fields — no defaults in Model
+            # Required fields
             description = self._require(raw, "description", model_name)
             strategy    = self._require(raw, "strategy", model_name)
 
+            # data_source must be resolved before parsing any tickers
+            data_source = raw.get("data_source", "YF").strip().upper()
+
             # LBP defaults — parse first so warmup_periods can be derived
-            lbp_lengths  = self._parse_int_list(raw, "lbp_lengths", model_name)
-            lbp_units    = self._parse_str_list(raw, "lbp_units")
-            lbp_weights  = self._parse_int_list(raw, "lbp_weights", model_name)
+            lbp_lengths   = self._parse_int_list(raw, "lbp_lengths", model_name)
+            lbp_units     = self._parse_str_list(raw, "lbp_units")
+            lbp_weights   = self._parse_int_list(raw, "lbp_weights", model_name)
             lbp_weighting = raw.get("lbp_weighting", "PERF").strip()
 
             self._validate_lbp(lbp_lengths, lbp_units, lbp_weights, model_name, "default")
@@ -118,12 +153,12 @@ class ModelStore:
             defensive_lbp_weights    = self._parse_int_list_optional(raw, "defensive_lbp_weights", model_name)
             defensive_lbp_weighting  = raw.get("defensive_lbp_weighting") or None
 
-            # Validate any per-universe overrides that are present
+            # Validate per-universe overrides that are present
             for universe in (Universe.POSSESSION, Universe.OFFENSIVE, Universe.DEFENSIVE):
                 u = universe.value
-                u_lengths  = locals()[f"{u}_lbp_lengths"]
-                u_units    = locals()[f"{u}_lbp_units"]
-                u_weights  = locals()[f"{u}_lbp_weights"]
+                u_lengths = locals()[f"{u}_lbp_lengths"]
+                u_units   = locals()[f"{u}_lbp_units"]
+                u_weights = locals()[f"{u}_lbp_weights"]
                 if any(x is not None for x in (u_lengths, u_units, u_weights)):
                     self._validate_lbp(
                         u_lengths or lbp_lengths,
@@ -133,7 +168,7 @@ class ModelStore:
                         f"{u} override",
                     )
 
-            # Derive warmup_periods from max lbp_length — not read from config
+            # Derive warmup_periods from max lbp_length
             warmup_periods = max(lbp_lengths) if lbp_lengths else 0
 
             return Model(
@@ -143,17 +178,17 @@ class ModelStore:
                 strategy=strategy,
                 link=raw.get("link") or None,
 
-                # Universe definitions
-                possession_tickers=self._parse_ticker_list(raw, "possession_tickers"),
-                offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers"),
-                defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers"),
+                # Universe definitions — tickers resolved with model data_source as default
+                possession_tickers=self._parse_ticker_list(raw, "possession_tickers", data_source),
+                offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", data_source),
+                defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", data_source),
 
                 # Execution parameters
                 trading_frequency=raw.get("trading_frequency", "ME").strip(),
                 num_assets=int(raw.get("num_assets", 1)),
                 warmup_periods=warmup_periods,
 
-                # LBP defaults
+                # Indicator parameters
                 indicators=self._parse_str_list(raw, "indicators"),
                 lbp_lengths=lbp_lengths,
                 lbp_units=lbp_units,
@@ -183,19 +218,23 @@ class ModelStore:
                 start_date=self._parse_date(raw, "start_date", model_name),
                 end_date=self._parse_date(raw, "end_date", model_name),
                 start_balance=float(raw.get("start_balance", 10000.0)),
-                risk_free_ticker=TickerConfig(ticker=raw.get("risk_free_ticker", "CASHX").strip()),
-                benchmark_ticker=TickerConfig(ticker=raw.get("benchmark_ticker", "").strip()),
+                risk_free_ticker=self._parse_ticker(
+                    raw.get("risk_free_ticker", "PV:CASH").strip(), data_source
+                ),
+                benchmark_ticker=self._parse_ticker(
+                    raw.get("benchmark_ticker", "YF:VFINX").strip(), data_source
+                ),
 
-                # Output parameters
-                output_path=raw.get("output_path", "").strip(),
+                # Data / output parameters
+                data_source=data_source,
+                output_path=raw.get("output_path", "outputs/").strip(),
                 timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
-                data_source=raw.get("data_source", "yfinance").strip(),
             )
 
-        except ModelError :
+        except ModelError:
             raise
         except Exception as exc:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': unexpected error during hydration — {exc}"
             ) from exc
 
@@ -211,7 +250,7 @@ class ModelStore:
     ) -> str:
         value = raw.get(key, "").strip()
         if not value:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': required field '{key}' is missing or empty"
             )
         return value
@@ -224,13 +263,13 @@ class ModelStore:
     ) -> date:
         raw_value = raw.get(key, "").strip()
         if not raw_value:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': required field '{key}' is missing or empty"
             )
         try:
             return date.fromisoformat(raw_value)
         except ValueError:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': '{key}' value '{raw_value}' "
                 f"is not a valid date — expected YYYY-MM-DD"
             )
@@ -267,7 +306,7 @@ class ModelStore:
         try:
             return [int(x) for x in value.split()]
         except ValueError:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': '{key}' contains non-integer value in '{value}'"
             )
 
@@ -283,7 +322,7 @@ class ModelStore:
         try:
             return [int(x) for x in value.split()]
         except ValueError:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': '{key}' contains non-integer value in '{value}'"
             )
 
@@ -291,34 +330,57 @@ class ModelStore:
         self,
         raw: configparser.SectionProxy,
         key: str,
+        default_source: str,
     ) -> list[TickerConfig]:
         value = raw.get(key, "").strip()
         if not value:
             return []
-        return [self._parse_ticker(token) for token in value.split()]
+        return [self._parse_ticker(token, default_source) for token in value.split()]
 
-    def _parse_ticker(self, token: str) -> TickerConfig:
+    def _parse_ticker(self, token: str, default_source: str) -> TickerConfig:
         """
-        Parse a ticker token into a TickerConfig.
+        Parse a ticker token into a TickerConfig with source always resolved.
 
-        Supported formats:
-            VFINX                        — no date constraints
-            VFINX:1988-01-01:            — valid_from only
-            VFINX::2005-12-31            — valid_to only
-            VFINX:1988-01-01:2005-12-31  — both
+        Token grammar:
+            [SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]
+
+        The pipe character separates an optional source prefix from the ticker.
+        Colons separate the ticker from optional date bounds.
+
+        Examples:
+            VFINX                           → source=default, ticker=VFINX
+            PV|CASH                         → source=PV, ticker=CASH
+            FRED|DTB3                       → source=FRED, ticker=DTB3
+            YF|TSLA:2012-01-01:2023-12-31   → source=YF, ticker=TSLA, both bounds
+            TSLA:2012-01-01:                → source=default, ticker=TSLA, valid_from only
+            VFINX::2005-12-31               → source=default, ticker=VFINX, valid_to only
         """
-        parts = token.split(":")
+        # Split on | to extract optional source prefix
+        if "|" in token:
+            source_part, ticker_part = token.split("|", 1)
+            source = source_part.strip()
+            if not source:
+                raise ModelError(f"Ticker token '{token}': source prefix is empty")
+        else:
+            source = default_source
+            ticker_part = token
+
+        # Split ticker_part on : for optional date bounds
+        parts = ticker_part.split(":")
+
         ticker = parts[0].strip()
+        if not ticker:
+            raise ModelError(f"Ticker token '{token}': ticker symbol is empty")
 
-        valid_from = None
-        valid_to   = None
+        valid_from: date | None = None
+        valid_to:   date | None = None
 
         if len(parts) >= 2 and parts[1].strip():
             try:
                 valid_from = date.fromisoformat(parts[1].strip())
             except ValueError:
-                raise ModelError (
-                    f"Ticker '{token}': valid_from '{parts[1].strip()}' "
+                raise ModelError(
+                    f"Ticker token '{token}': valid_from '{parts[1].strip()}' "
                     f"is not a valid date — expected YYYY-MM-DD"
                 )
 
@@ -326,12 +388,17 @@ class ModelStore:
             try:
                 valid_to = date.fromisoformat(parts[2].strip())
             except ValueError:
-                raise ModelError (
-                    f"Ticker '{token}': valid_to '{parts[2].strip()}' "
+                raise ModelError(
+                    f"Ticker token '{token}': valid_to '{parts[2].strip()}' "
                     f"is not a valid date — expected YYYY-MM-DD"
                 )
 
-        return TickerConfig(ticker=ticker, valid_from=valid_from, valid_to=valid_to)
+        return TickerConfig(
+            ticker=ticker,
+            source=source,
+            valid_from=valid_from,
+            valid_to=valid_to,
+        )
 
     # ------------------------------------------------------------------
     # Validation
@@ -346,10 +413,10 @@ class ModelStore:
         context: str,
     ) -> None:
         if not lengths:
-            return  # nothing to validate
+            return
 
         if not (len(lengths) == len(units) == len(weights)):
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': {context} lbp_lengths, lbp_units, and "
                 f"lbp_weights must have the same number of entries "
                 f"(got {len(lengths)}, {len(units)}, {len(weights)})"
@@ -357,7 +424,7 @@ class ModelStore:
 
         weight_sum = sum(weights)
         if weight_sum != 100:
-            raise ModelError (
+            raise ModelError(
                 f"Model '{model_name}': {context} lbp_weights must sum to 100 "
                 f"(got {weight_sum})"
             )

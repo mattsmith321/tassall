@@ -68,11 +68,11 @@ def basic_model() -> Model:
         link=None,
         possession_tickers=[],
         offensive_tickers=[
-            TickerConfig(ticker="SPY"),
-            TickerConfig(ticker="IEF"),
+            TickerConfig(ticker="SPY", source="YF"),
+            TickerConfig(ticker="IEF", source="YF"),
         ],
         defensive_tickers=[
-            TickerConfig(ticker="BIL"),
+            TickerConfig(ticker="BIL", source="YF"),
         ],
         trading_frequency="ME",
         num_assets=1,
@@ -85,9 +85,9 @@ def basic_model() -> Model:
         start_date=date(2015, 1, 1),
         end_date=date(2023, 12, 31),
         start_balance=10_000.0,
-        risk_free_ticker=TickerConfig(ticker="TB3MS", data_source="FRED"),
-        benchmark_ticker=TickerConfig(ticker="SPY"),
-        data_source="YFinance",
+        risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
+        benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        data_source="YF",
         output_path="outputs/",
         timestamp_format="%Y%m%d_%H%M%S",
     )

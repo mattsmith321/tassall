@@ -1,27 +1,19 @@
 """
 tassall/market_data/__init__.py
 
-DATA_SOURCE_REGISTRY is the single mapping from source name strings to
-fully-constructed BaseDataSource instances. The orchestrator builds this
-registry at startup (injecting API keys from environment) and passes it
-to the Fetcher.
+DATA_SOURCE_REGISTRY maps short source key strings to fully-constructed
+BaseDataSource instances. Keys are the stable external contract used in
+INI files as SOURCE:TICKER prefixes (e.g. "YF", "FRED", "PV").
 
-Private sources (gitignored, never committed) can register themselves by
-placing a register_private_sources() function in:
-    src/tassall/market_data/sources/private/__init__.py
+Built-in sources:
+    YF    — Yahoo Finance (yfinance, no API key required)
+    FRED  — Federal Reserve Economic Data (requires FRED_API_KEY env var)
 
-That file is imported opportunistically — if it doesn't exist (e.g. on a
-machine without private sources), the import silently passes. No committed
-code references private class names directly.
+Private sources (gitignored) register via:
+    src/tassall/market_data/data_sources/private/__init__.py
 
-Pattern for private/__init__.py:
-    from tassall.market_data.data_sources.private.my_source import MyDataSource
-
-    def register_private_sources(registry):
-        registry["MySource"] = MyDataSource()
-
-Public re-exports for convenience:
-    from tassall.market_data import MarketData, build_registry
+    def register_private_sources(registry: dict) -> None:
+        registry["PV"] = PortfolioVisualizerDataSource()
 """
 
 from __future__ import annotations
@@ -43,25 +35,23 @@ def build_registry() -> dict[str, BaseDataSource]:
     """
     Construct the DATA_SOURCE_REGISTRY with fully-instantiated data sources.
 
-    API keys are read from environment variables:
-        FRED_API_KEY   — required for FREDDataSource
+    Registry keys are short uppercase identifiers used as SOURCE: prefixes
+    in INI ticker tokens (e.g. YF:VFINX, FRED:DTB3, PV:CASH).
 
-    Sources that don't require an API key (e.g. YFinance) are always included.
-    Sources whose API key is absent are omitted with a warning — they will
-    produce a clear error at fetch time if a model references them.
+    Built-in sources:
+        YF    — always included, no API key required
+        FRED  — included only if FRED_API_KEY env var is set
 
     Private sources are loaded opportunistically from:
         tassall.market_data.data_sources.private
 
     Returns:
-        dict mapping source name strings to BaseDataSource instances.
+        dict mapping source key strings to BaseDataSource instances.
     """
     registry: dict[str, BaseDataSource] = {}
 
-    # --- Built-in sources ---
-
-    # YFinance: no API key required
-    registry["YFinance"] = YFinanceDataSource()
+    # YF: no API key required
+    registry["YF"] = YFinanceDataSource()
 
     # FRED: API key required
     fred_key = os.environ.get("FRED_API_KEY")
@@ -69,11 +59,11 @@ def build_registry() -> dict[str, BaseDataSource]:
         registry["FRED"] = FREDDataSource(api_key=fred_key)
     else:
         logger.warning(
-            "FRED_API_KEY not set — FREDDataSource will not be available. "
-            "Set the environment variable to enable FRED data (TB3MS, DTB3, DFF, etc.)"
+            "FRED_API_KEY not set — FRED source unavailable. "
+            "Set the environment variable to enable FRED data (DTB3, TB3MS, DFF, etc.)"
         )
 
-    # --- Private sources (gitignored, optional) ---
+    # Private sources (gitignored, optional)
     try:
         from tassall.market_data.data_sources.private import register_private_sources
         register_private_sources(registry)
@@ -81,16 +71,12 @@ def build_registry() -> dict[str, BaseDataSource]:
     except ImportError:
         pass  # No private sources on this machine — that's fine
 
-    logger.info(
-        "DATA_SOURCE_REGISTRY built: %s",
-        sorted(registry.keys()),
-    )
+    logger.info("DATA_SOURCE_REGISTRY built: %s", sorted(registry.keys()))
     return registry
 
 
 def build_fetcher(
     registry: dict[str, BaseDataSource],
-    default_source: str,
     cache_dir: Path | str = Path("data/cache"),
     force_refresh: bool = False,
     max_cache_age_hours: int = 12,
@@ -98,11 +84,14 @@ def build_fetcher(
     """
     Convenience factory: construct a Fetcher with the given registry and settings.
 
+    Note: default_source is no longer a Fetcher constructor argument.
+    Every TickerConfig.source is resolved at model-store parse time, so
+    the Fetcher always has an explicit source per ticker.
+
     Args:
-        registry:           Output of build_registry().
-        default_source:     Model-level default source name (e.g. "YFinance").
-        cache_dir:          Root cache directory. Defaults to "data/cache".
-        force_refresh:      If True, bypass disk cache reads for this run.
+        registry:            Output of build_registry().
+        cache_dir:           Root cache directory. Defaults to "data/cache".
+        force_refresh:       If True, bypass disk cache reads for this run.
         max_cache_age_hours: Cache staleness threshold.
 
     Returns:
@@ -110,7 +99,6 @@ def build_fetcher(
     """
     return Fetcher(
         registry=registry,
-        default_source=default_source,
         cache_dir=Path(cache_dir),
         force_refresh=force_refresh,
         max_cache_age_hours=max_cache_age_hours,

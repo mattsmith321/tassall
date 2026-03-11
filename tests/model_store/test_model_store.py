@@ -72,12 +72,14 @@ class TestTDMLoad:
         assert model.end_date == date(2024, 12, 31)
         assert model.start_balance == 10000.0
         # risk_free_ticker and benchmark_ticker are now TickerConfig objects
-        assert model.risk_free_ticker.ticker == "CASHX"
+        assert model.risk_free_ticker.ticker == "CASH"
+        assert model.risk_free_ticker.source == "PV"
         assert model.benchmark_ticker.ticker == "VFINX"
+        assert model.benchmark_ticker.source == "YF"
         assert model.trading_frequency == "ME"
         assert model.num_assets == 1
         assert model.asset_drawdown_threshold == 0.0
-        assert model.data_source == "yfinance"
+        assert model.data_source == "YF"
         assert model.timestamp_format == "%Y%m%d_%H%M%S"
 
     def test_no_per_universe_overrides(self):
@@ -140,36 +142,73 @@ class TestTickerParsing:
         self.store = make_model_store()
 
     def test_bare_ticker(self):
-        tc = self.store._parse_ticker("VFINX")
+        tc = self.store._parse_ticker("VFINX", "YF")
         assert tc.ticker == "VFINX"
+        assert tc.source == "YF"
         assert tc.valid_from is None
         assert tc.valid_to is None
 
     def test_valid_from_only(self):
-        tc = self.store._parse_ticker("VFINX:1988-01-01:")
+        tc = self.store._parse_ticker("VFINX:1988-01-01:", "YF")
         assert tc.ticker == "VFINX"
         assert tc.valid_from == date(1988, 1, 1)
         assert tc.valid_to is None
 
     def test_valid_to_only(self):
-        tc = self.store._parse_ticker("VFINX::2005-12-31")
+        tc = self.store._parse_ticker("VFINX::2005-12-31", "YF")
         assert tc.ticker == "VFINX"
         assert tc.valid_from is None
         assert tc.valid_to == date(2005, 12, 31)
 
     def test_both_dates(self):
-        tc = self.store._parse_ticker("VFINX:1988-01-01:2005-12-31")
+        tc = self.store._parse_ticker("VFINX:1988-01-01:2005-12-31", "YF")
         assert tc.ticker == "VFINX"
         assert tc.valid_from == date(1988, 1, 1)
         assert tc.valid_to == date(2005, 12, 31)
 
+
+    def test_source_prefix_extracted(self):
+        tc = self.store._parse_ticker("PV|CASH", "YF")
+        assert tc.source == "PV"
+        assert tc.ticker == "CASH"
+        assert tc.valid_from is None
+        assert tc.valid_to is None
+
+    def test_source_prefix_with_valid_from(self):
+        tc = self.store._parse_ticker("YF|SPY:1994-01-01:", "PV")
+        assert tc.source == "YF"
+        assert tc.ticker == "SPY"
+        assert tc.valid_from == date(1994, 1, 1)
+        assert tc.valid_to is None
+
+    def test_source_prefix_with_both_dates(self):
+        tc = self.store._parse_ticker("YF|TSLA:2012-01-01:2023-12-31", "PV")
+        assert tc.source == "YF"
+        assert tc.ticker == "TSLA"
+        assert tc.valid_from == date(2012, 1, 1)
+        assert tc.valid_to == date(2023, 12, 31)
+
+    def test_source_prefix_overrides_default(self):
+        tc = self.store._parse_ticker("FRED|DTB3", "YF")
+        assert tc.source == "FRED"
+        assert tc.ticker == "DTB3"
+
+    def test_no_prefix_uses_default_source(self):
+        tc = self.store._parse_ticker("VFINX", "YF")
+        assert tc.source == "YF"
+
+    def test_no_prefix_uses_pv_default(self):
+        tc = self.store._parse_ticker("CASH", "PV")
+        assert tc.source == "PV"
+        assert tc.ticker == "CASH"
+
     def test_invalid_valid_from_raises(self):
         with pytest.raises(ModelError, match="valid_from"):
-            self.store._parse_ticker("VFINX:not-a-date:")
+            self.store._parse_ticker("VFINX:not-a-date:", "YF")
 
     def test_invalid_valid_to_raises(self):
         with pytest.raises(ModelError, match="valid_to"):
-            self.store._parse_ticker("VFINX::not-a-date")
+            self.store._parse_ticker("VFINX::not-a-date", "YF")
 
 
 # ---------------------------------------------------------------------------

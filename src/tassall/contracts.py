@@ -52,11 +52,12 @@ class DecisionReason(Enum):
 
 @dataclass
 class TickerConfig:
-    ticker:      str
-    data_source: str | None = None        # None = use model-level default
-    valid_from:  date | None = None       # None = use full available history
-    valid_to:    date | None = None       # None = use full available history
-    backfill:    TickerConfig | None = None   # recursive backfill chain
+    ticker:     str
+    source:     str                   # data source registry key, e.g. "YF", "PV", "FRED"
+                                      # always resolved at parse time — never None downstream
+    valid_from: date | None = None    # None = use full available history
+    valid_to:   date | None = None    # None = use full available history
+    backfill:   TickerConfig | None = None   # recursive backfill chain
 
 
 @dataclass
@@ -123,11 +124,21 @@ class Model:
     start_date:         date = field(default_factory=lambda: date(1998, 1, 1))
     end_date:           date = field(default_factory=lambda: date(2024, 12, 31))
     start_balance:      float = 10_000.0
-    risk_free_ticker:   TickerConfig = field(default_factory=lambda: TickerConfig(ticker="CASHX"))
-    benchmark_ticker:   TickerConfig = field(default_factory=lambda: TickerConfig(ticker="SPY"))
 
-    # Output / data parameters
-    data_source:        str = "yfinance"
+    # risk_free_ticker and benchmark_ticker are always TickerConfig with source resolved.
+    # Defaults point to PV:CASH and YF:VFINX — overridable in defaults.ini or model INI.
+    risk_free_ticker:   TickerConfig = field(
+        default_factory=lambda: TickerConfig(ticker="CASH", source="PV")
+    )
+    benchmark_ticker:   TickerConfig = field(
+        default_factory=lambda: TickerConfig(ticker="VFINX", source="YF")
+    )
+
+    # data_source is the model-level default registry key used for all tickers
+    # that do not carry an explicit SOURCE: prefix.
+    data_source:        str = "YF"
+
+    # Output parameters
     output_path:        str = "outputs/"
     timestamp_format:   str = "%Y%m%d_%H%M%S"
 

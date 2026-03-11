@@ -49,13 +49,12 @@ def mock_source(spy_df):
 
 @pytest.fixture
 def registry(mock_source):
-    return {"YFinance": mock_source}
+    return {"YF": mock_source}
 
 
 def make_fetcher(registry, tmp_path, force_refresh=False):
     return Fetcher(
         registry=registry,
-        default_source="YFinance",
         cache_dir=tmp_path,
         force_refresh=force_refresh,
     )
@@ -69,18 +68,18 @@ class TestCacheMiss:
 
     def test_source_called_on_cache_miss(self, registry, mock_source, tmp_path):
         fetcher = make_fetcher(registry, tmp_path)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         mock_source.fetch.assert_called_once_with("SPY")
 
     def test_cache_file_written_after_fetch(self, registry, tmp_path, spy_df):
         fetcher = make_fetcher(registry, tmp_path)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
-        cache_path = CacheUtil.cache_path(tmp_path, "YFinance", "SPY")
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         assert cache_path.exists()
 
     def test_returns_data_on_cache_miss(self, registry, tmp_path, spy_df):
         fetcher = make_fetcher(registry, tmp_path)
-        result = fetcher.fetch(TickerConfig(ticker="SPY"))
+        result = fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         assert not result.empty
         assert "adj_close" in result.columns
 
@@ -93,20 +92,20 @@ class TestCacheHit:
 
     def test_source_not_called_on_cache_hit(self, registry, mock_source, tmp_path, spy_df):
         # Pre-populate the cache
-        cache_path = CacheUtil.cache_path(tmp_path, "YFinance", "SPY")
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
 
         fetcher = make_fetcher(registry, tmp_path)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
 
         mock_source.fetch.assert_not_called()
 
     def test_returns_cached_data(self, registry, tmp_path, spy_df):
-        cache_path = CacheUtil.cache_path(tmp_path, "YFinance", "SPY")
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
 
         fetcher = make_fetcher(registry, tmp_path)
-        result = fetcher.fetch(TickerConfig(ticker="SPY"))
+        result = fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
 
         assert len(result) == len(spy_df)
 
@@ -119,19 +118,19 @@ class TestForceRefresh:
 
     def test_source_called_even_with_valid_cache(self, registry, mock_source, tmp_path, spy_df):
         # Pre-populate a fresh cache
-        cache_path = CacheUtil.cache_path(tmp_path, "YFinance", "SPY")
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
 
         fetcher = make_fetcher(registry, tmp_path, force_refresh=True)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
 
         mock_source.fetch.assert_called_once_with("SPY")
 
     def test_cache_still_written_after_force_refresh(self, registry, tmp_path, spy_df):
         fetcher = make_fetcher(registry, tmp_path, force_refresh=True)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
 
-        cache_path = CacheUtil.cache_path(tmp_path, "YFinance", "SPY")
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         assert cache_path.exists()
 
 
@@ -143,19 +142,19 @@ class TestSessionCache:
 
     def test_source_called_only_once_for_duplicate_tickers(self, registry, mock_source, tmp_path):
         fetcher = make_fetcher(registry, tmp_path)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
-        fetcher.fetch(TickerConfig(ticker="SPY"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         mock_source.fetch.assert_called_once()
 
     def test_different_tickers_each_fetch_once(self, registry, mock_source, tmp_path):
         fetcher = make_fetcher(registry, tmp_path)
-        fetcher.fetch(TickerConfig(ticker="SPY"))
-        fetcher.fetch(TickerConfig(ticker="IEF"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        fetcher.fetch(TickerConfig(ticker="IEF", source="YF"))
         assert mock_source.fetch.call_count == 2
 
 
 # ---------------------------------------------------------------------------
-# Per-ticker source override via TickerConfig.data_source
+# Per-ticker source override via TickerConfig.source
 # ---------------------------------------------------------------------------
 
 class TestPerTickerSourceOverride:
@@ -166,17 +165,16 @@ class TestPerTickerSourceOverride:
         fred_source.fetch.return_value = spy_df
 
         yfinance_source = MagicMock(spec=BaseDataSource)
-        yfinance_source.source_name = "YFinance"
+        yfinance_source.source_name = "YF"
         yfinance_source.fetch.return_value = spy_df
 
-        registry = {"YFinance": yfinance_source, "FRED": fred_source}
+        registry = {"YF": yfinance_source, "FRED": fred_source}
         fetcher = Fetcher(
             registry=registry,
-            default_source="YFinance",
             cache_dir=tmp_path,
         )
 
-        fetcher.fetch(TickerConfig(ticker="TB3MS", data_source="FRED"))
+        fetcher.fetch(TickerConfig(ticker="TB3MS", source="FRED"))
 
         fred_source.fetch.assert_called_once_with("TB3MS")
         yfinance_source.fetch.assert_not_called()
@@ -184,7 +182,7 @@ class TestPerTickerSourceOverride:
     def test_unregistered_source_raises_value_error(self, registry, tmp_path):
         fetcher = make_fetcher(registry, tmp_path)
         with pytest.raises(ValueError, match="not registered"):
-            fetcher.fetch(TickerConfig(ticker="SPY", data_source="NonExistentSource"))
+            fetcher.fetch(TickerConfig(ticker="SPY", source="NonExistentSource"))
 
 
 # ---------------------------------------------------------------------------
@@ -195,19 +193,19 @@ class TestBackfillChain:
 
     def test_backfill_chain_fetches_both_tickers(self, tmp_path, spy_df, vfinx_df):
         source = MagicMock(spec=BaseDataSource)
-        source.source_name = "YFinance"
+        source.source_name = "YF"
         source.fetch.side_effect = lambda ticker: spy_df if ticker == "SPY" else vfinx_df
 
-        registry = {"YFinance": source}
+        registry = {"YF": source}
         fetcher = Fetcher(
             registry=registry,
-            default_source="YFinance",
             cache_dir=tmp_path,
         )
 
         config = TickerConfig(
             ticker="SPY",
-            backfill=TickerConfig(ticker="VFINX"),
+            source="YF",
+            backfill=TickerConfig(ticker="VFINX", source="YF"),
         )
         fetcher.fetch(config)
 
@@ -217,17 +215,16 @@ class TestBackfillChain:
 
     def test_backfill_extends_history(self, tmp_path, spy_df, vfinx_df):
         source = MagicMock(spec=BaseDataSource)
-        source.source_name = "YFinance"
+        source.source_name = "YF"
         source.fetch.side_effect = lambda ticker: spy_df if ticker == "SPY" else vfinx_df
 
-        registry = {"YFinance": source}
+        registry = {"YF": source}
         fetcher = Fetcher(
             registry=registry,
-            default_source="YFinance",
             cache_dir=tmp_path,
         )
 
-        config = TickerConfig(ticker="SPY", backfill=TickerConfig(ticker="VFINX"))
+        config = TickerConfig(ticker="SPY", source="YF", backfill=TickerConfig(ticker="VFINX", source="YF"))
         result = fetcher.fetch(config)
 
         # Result should start earlier than spy_df alone
@@ -235,5 +232,5 @@ class TestBackfillChain:
 
     def test_no_backfill_returns_primary_only(self, registry, tmp_path, spy_df):
         fetcher = make_fetcher(registry, tmp_path)
-        result = fetcher.fetch(TickerConfig(ticker="SPY"))
+        result = fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         assert result.index.min() == spy_df.index.min()

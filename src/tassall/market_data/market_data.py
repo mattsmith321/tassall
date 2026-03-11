@@ -135,7 +135,7 @@ class MarketData:
         seen: set[tuple[str, str | None]] = set()
         unique: list[TickerConfig] = []
         for config in all_configs:
-            key = (config.ticker, config.data_source)
+            key = (config.ticker, config.source)
             if key not in seen:
                 seen.add(key)
                 unique.append(config)
