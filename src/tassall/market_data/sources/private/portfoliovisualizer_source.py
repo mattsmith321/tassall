@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # Root path for PV Excel exports. Matches ARCHITECTURE.md: data/custom/ is
 # gitignored and holds user-supplied data not owned or publishable.
-_DATA_DIR = Path("data/custom/PortfolioVisualizer")
+_DATA_DIR = Path("data/custom/PV")
 
 
 class PortfolioVisualizerSource(BaseSource):
