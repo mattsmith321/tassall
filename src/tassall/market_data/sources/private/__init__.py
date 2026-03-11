@@ -1,7 +1,7 @@
 """
-data_sources/private/__init__.py
+sources/private/__init__.py
 
-Registers private data sources into the DATA_SOURCE_REGISTRY.
+Registers private sources into the SOURCE_REGISTRY.
 
 This file is gitignored and never committed. It is imported opportunistically
 by market_data/__init__.py — if it doesn't exist, the import silently passes.
@@ -13,17 +13,17 @@ To add a private source:
 
 from __future__ import annotations
 
-from tassall.market_data.sources.base_data_source import BaseDataSource
-from tassall.market_data.sources.private.portfoliovisualizer_data_source import (
-    PortfolioVisualizerDataSource,
+from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.private.portfoliovisualizer_source import (
+    PortfolioVisualizerSource,
 )
 
 
-def register_private_sources(registry: dict[str, BaseDataSource]) -> None:
+def register_private_sources(registry: dict[str, BaseSource]) -> None:
     """
     Called by market_data.build_registry() to inject private sources.
 
     Args:
-        registry: The DATA_SOURCE_REGISTRY dict to mutate in place.
+        registry: The SOURCE_REGISTRY dict to mutate in place.
     """
-    registry["PortfolioVisualizer"] = PortfolioVisualizerDataSource()
+    registry["PV"] = PortfolioVisualizerSource()

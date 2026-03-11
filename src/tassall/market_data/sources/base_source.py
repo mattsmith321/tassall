@@ -1,12 +1,12 @@
 """
-base_data_source.py — Abstract base class for all market data sources.
+base_source.py — Abstract base class for all market data sources.
 
 Responsibilities:
   - Define the fetch() public interface
   - Provide _normalize() so subclasses only implement _fetch_raw()
   - Auto-derive source_name from the class name for logging
 
-A data source knows only how to talk to one API/file and return
+A source knows only how to talk to one API/file and return
 a normalized daily OHLCV + adj_close DataFrame.
 
 It knows nothing about:
@@ -26,7 +26,7 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
-class BaseDataSource(ABC):
+class BaseSource(ABC):
     """
     Abstract base for all market data sources.
 
@@ -39,7 +39,7 @@ class BaseDataSource(ABC):
         _fetch_raw(ticker) → pd.DataFrame
 
     source_name is derived automatically from the class name by stripping
-    the "DataSource" suffix, e.g. YFinanceDataSource → "YFinance".
+    the "Source" suffix, e.g. YFinanceSource → "YFinance".
     """
 
     api_key_required: bool = True
@@ -49,12 +49,12 @@ class BaseDataSource(ABC):
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
-        cls.source_name = cls.__name__.removesuffix("DataSource")
+        cls.source_name = cls.__name__.removesuffix("Source")
 
     def __init__(self, api_key: str | None = None) -> None:
         """
         Args:
-            api_key: API key for the data source, or None if not required.
+            api_key: API key for the source, or None if not required.
                      Subclasses that need a key should store it here and
                      initialize their client in __init__.
         """

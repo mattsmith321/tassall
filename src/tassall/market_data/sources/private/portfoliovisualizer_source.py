@@ -1,5 +1,5 @@
 """
-portfoliovisualizer_data_source.py — PortfolioVisualizer local file data source.
+portfoliovisualizer_source.py — PortfolioVisualizer local file data source.
 
 Reads monthly return data exported from PortfolioVisualizer.com as Excel files.
 Used for tickers not available through standard market data providers (e.g. CASHX,
@@ -12,8 +12,8 @@ The Excel file is a standard PortfolioVisualizer export. This source locates the
 "Monthly Returns" section by scanning for that label, then reads Year/Month/Return
 columns and synthesizes an adj_close price index via cumulative product.
 
-This is a PRIVATE data source — gitignored, never committed.
-Register it by including it in data_sources/private/__init__.py.
+This is a PRIVATE source — gitignored, never committed.
+Register it by including it in sources/private/__init__.py.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from pathlib import Path
 import pandas as pd
 from pandas.tseries.offsets import MonthEnd
 
-from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 _DATA_DIR = Path("data/custom/PortfolioVisualizer")
 
 
-class PortfolioVisualizerDataSource(BaseDataSource):
+class PortfolioVisualizerSource(BaseSource):
     """
     Data source backed by local PortfolioVisualizer Excel exports.
 

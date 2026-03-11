@@ -2,8 +2,8 @@
 fetcher.py — Fetcher: cache-aware, chain-resolving ticker data retrieval.
 
 The Fetcher is the single point of contact between the market data registry
-(data sources) and the cache. It knows about:
-  - Which data source to use (read directly from TickerConfig.source)
+(sources) and the cache. It knows about:
+  - Which source to use (read directly from TickerConfig.source)
   - Cache read/write/staleness
   - Backfill chain traversal (recursive TickerConfig.backfill)
   - Splice assembly
@@ -30,7 +30,7 @@ import pandas as pd
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
 from tassall.market_data.splice import splice
-from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class Fetcher:
     Cache-aware, backfill-chain-resolving ticker data fetcher.
 
     Args:
-        registry:            DATA_SOURCE_REGISTRY dict mapping source key → source instance.
+        registry:            SOURCE_REGISTRY dict mapping source key → source instance.
                              Keys match the SOURCE: prefix used in INI files (YF, FRED, PV, ...).
         cache_dir:           Root directory for the CSV cache (e.g. Path("data/cache")).
         force_refresh:       If True, bypass cache reads and always fetch from source.
@@ -52,7 +52,7 @@ class Fetcher:
 
     def __init__(
         self,
-        registry: dict[str, BaseDataSource],
+        registry: dict[str, BaseSource],
         cache_dir: Path,
         force_refresh: bool = False,
         max_cache_age_hours: int = DEFAULT_MAX_CACHE_AGE_HOURS,
@@ -96,7 +96,7 @@ class Fetcher:
         Order of precedence:
           1. Session cache (in-memory, this run only)
           2. Disk cache (if not stale and not force_refresh)
-          3. Live fetch from data source → written to disk cache
+          3. Live fetch from source → written to disk cache
         """
         source_key = ticker_config.source
         ticker = ticker_config.ticker
@@ -131,9 +131,9 @@ class Fetcher:
 
         return df
 
-    def _resolve_source(self, source_key: str, ticker: str) -> BaseDataSource:
+    def _resolve_source(self, source_key: str, ticker: str) -> BaseSource:
         """
-        Look up the data source instance from the registry.
+        Look up the source instance from the registry.
 
         Raises:
             ValueError: If the source key is not registered.
@@ -141,7 +141,7 @@ class Fetcher:
         source = self._registry.get(source_key)
         if source is None:
             raise ValueError(
-                f"Data source '{source_key}' is not registered. "
+                f"Source '{source_key}' is not registered. "
                 f"Requested for ticker '{ticker}'. "
                 f"Available sources: {sorted(self._registry.keys())}"
             )

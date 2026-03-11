@@ -288,7 +288,7 @@ class Model:
     # Output parameters
     output_path:        str
     timestamp_format:   str
-    data_source:        str
+    source:        str
 ```
 Notes:
 - Hydrated from INI config by Model Store layer
@@ -502,8 +502,8 @@ for model_name in models:
 
 ## Market Data Caching
 
-- One CSV file per ticker per data source
-- Folder structure: `data/cache/{data_source}/{ticker}.csv` (e.g. `data/cache/yfinance/VFINX.csv`)
+- One CSV file per ticker per source
+- Folder structure: `data/cache/{source}/{ticker}.csv` (e.g. `data/cache/yfinance/VFINX.csv`)
 - Cache validity determined by file mtime
 - `--force-refresh` flag bypasses cache only — never touches `data/custom/`
 - OHLCV + Adjusted Close stored per file

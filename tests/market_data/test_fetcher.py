@@ -3,8 +3,8 @@ tests/market_data/test_fetcher.py
 
 Unit tests for tassall.market_data.fetcher.Fetcher.
 
-The Fetcher orchestrates cache reads/writes and data source calls.
-All external I/O (data source network calls, disk cache) is replaced with
+The Fetcher orchestrates cache reads/writes and source calls.
+All external I/O (source network calls, disk cache) is replaced with
 mocks or tmp_path so tests are fast and deterministic.
 """
 
@@ -19,7 +19,7 @@ import pytest
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
 from tassall.market_data.fetcher import Fetcher
-from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_source import BaseSource
 from tests.conftest import make_daily_prices
 
 
@@ -41,7 +41,7 @@ def vfinx_df():
 @pytest.fixture
 def mock_source(spy_df):
     """A mock BaseDataSource that returns spy_df for any ticker."""
-    source = MagicMock(spec=BaseDataSource)
+    source = MagicMock(spec=BaseSource)
     source.source_name = "MockSource"
     source.fetch.return_value = spy_df
     return source
@@ -160,11 +160,11 @@ class TestSessionCache:
 class TestPerTickerSourceOverride:
 
     def test_uses_ticker_config_source_over_default(self, tmp_path, spy_df):
-        fred_source = MagicMock(spec=BaseDataSource)
+        fred_source = MagicMock(spec=BaseSource)
         fred_source.source_name = "FRED"
         fred_source.fetch.return_value = spy_df
 
-        yfinance_source = MagicMock(spec=BaseDataSource)
+        yfinance_source = MagicMock(spec=BaseSource)
         yfinance_source.source_name = "YF"
         yfinance_source.fetch.return_value = spy_df
 
@@ -192,7 +192,7 @@ class TestPerTickerSourceOverride:
 class TestBackfillChain:
 
     def test_backfill_chain_fetches_both_tickers(self, tmp_path, spy_df, vfinx_df):
-        source = MagicMock(spec=BaseDataSource)
+        source = MagicMock(spec=BaseSource)
         source.source_name = "YF"
         source.fetch.side_effect = lambda ticker: spy_df if ticker == "SPY" else vfinx_df
 
@@ -214,7 +214,7 @@ class TestBackfillChain:
         assert "VFINX" in called_tickers
 
     def test_backfill_extends_history(self, tmp_path, spy_df, vfinx_df):
-        source = MagicMock(spec=BaseDataSource)
+        source = MagicMock(spec=BaseSource)
         source.source_name = "YF"
         source.fetch.side_effect = lambda ticker: spy_df if ticker == "SPY" else vfinx_df
 

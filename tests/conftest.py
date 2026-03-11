@@ -58,7 +58,7 @@ def basic_model() -> Model:
     """
     A minimal valid Model for use across all test files.
 
-    Uses YFinance as the data source. Tickers are synthetic — tests that
+    Uses YFinance as the source. Tickers are synthetic — tests that
     need real data should use make_daily_prices() and stub the Fetcher.
     """
     return Model(
@@ -87,7 +87,7 @@ def basic_model() -> Model:
         start_balance=10_000.0,
         risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
-        data_source="YF",
+        source="YF",
         output_path="outputs/",
         timestamp_format="%Y%m%d_%H%M%S",
     )

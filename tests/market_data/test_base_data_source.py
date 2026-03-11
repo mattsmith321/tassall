@@ -1,9 +1,9 @@
 """
-tests/market_data/test_base_data_source.py
+tests/market_data/test_base_source.py
 
-Unit tests for tassall.market_data.sources.base_data_source.BaseDataSource.
+Unit tests for tassall.market_data.sources.base_source.BaseDataSource.
 
-Uses a concrete StubDataSource defined in this file rather than mocking
+Uses a concrete StubSource defined in this file rather than mocking
 the ABC — testing the real _normalize() implementation is the goal.
 """
 
@@ -12,14 +12,14 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_source import BaseSource
 
 
 # ---------------------------------------------------------------------------
 # Minimal concrete stub for testing BaseDataSource behavior
 # ---------------------------------------------------------------------------
 
-class StubDataSource(BaseDataSource):
+class StubSource(BaseSource):
     """Minimal concrete subclass. _fetch_raw is never called in these tests."""
 
     api_key_required = False
@@ -44,11 +44,11 @@ class StubDataSource(BaseDataSource):
     ]
 
     def _fetch_raw(self, ticker: str) -> pd.DataFrame:
-        raise NotImplementedError("StubDataSource._fetch_raw should not be called in unit tests")
+        raise NotImplementedError("StubSource._fetch_raw should not be called in unit tests")
 
 
 def make_raw_df(n: int = 5, tz: str | None = None) -> pd.DataFrame:
-    """Build a raw DataFrame with StubDataSource's pre-mapping column names."""
+    """Build a raw DataFrame with StubSource's pre-mapping column names."""
     idx = pd.date_range("2020-01-02", periods=n, freq="B")
     if tz:
         idx = idx.tz_localize(tz)
@@ -72,20 +72,20 @@ def make_raw_df(n: int = 5, tz: str | None = None) -> pd.DataFrame:
 class TestSourceName:
 
     def test_stub_source_name(self):
-        assert StubDataSource.source_name == "Stub"
+        assert StubSource.source_name == "Stub"
 
     def test_yfinance_source_name(self):
-        from tassall.market_data.sources.yfinance_data_source import YFinanceDataSource
-        assert YFinanceDataSource.source_name == "YFinance"
+        from tassall.market_data.sources.yfinance_source import YFinanceSource
+        assert YFinanceSource.source_name == "YFinance"
 
     def test_fred_source_name(self):
-        from tassall.market_data.sources.fred_data_source import FREDDataSource
-        assert FREDDataSource.source_name == "FRED"
+        from tassall.market_data.sources.fredapi_source import FredApiSource
+        assert FredApiSource.source_name == "FredApi"
 
     def test_source_name_is_class_variable(self):
         """source_name is on the class, not the instance."""
-        source = StubDataSource()
-        assert StubDataSource.source_name == source.source_name
+        source = StubSource()
+        assert StubSource.source_name == source.source_name
 
 
 # ---------------------------------------------------------------------------
@@ -95,14 +95,14 @@ class TestSourceName:
 class TestNormalizeColumnRename:
 
     def test_raw_columns_renamed(self):
-        source = StubDataSource()
+        source = StubSource()
         raw = make_raw_df()
         result = source._normalize("SPY", raw)
         assert "adj_close" in result.columns
         assert "RawAdjClose" not in result.columns
 
     def test_ticker_column_added(self):
-        source = StubDataSource()
+        source = StubSource()
         raw = make_raw_df()
         result = source._normalize("SPY", raw)
         assert "ticker" in result.columns
@@ -110,7 +110,7 @@ class TestNormalizeColumnRename:
 
     def test_ticker_column_not_overwritten_if_present(self):
         """If the raw data already has a 'ticker' column, it should be preserved."""
-        source = StubDataSource()
+        source = StubSource()
         raw = make_raw_df()
         raw = raw.rename(columns={"RawOpen": "open", "RawHigh": "high",
                                    "RawLow": "low", "RawClose": "close",
@@ -127,13 +127,13 @@ class TestNormalizeColumnRename:
 class TestNormalizeColumnOrder:
 
     def test_columns_in_correct_order(self):
-        source = StubDataSource()
+        source = StubSource()
         result = source._normalize("SPY", make_raw_df())
-        assert list(result.columns) == StubDataSource.COLUMN_ORDER
+        assert list(result.columns) == StubSource.COLUMN_ORDER
 
     def test_missing_required_column_raises(self):
         """If a column in COLUMN_ORDER is absent after renaming, ValueError is raised."""
-        source = StubDataSource()
+        source = StubSource()
         raw = make_raw_df().drop(columns=["RawAdjClose"])  # adj_close will be missing
         with pytest.raises(ValueError, match="missing expected columns"):
             source._normalize("SPY", raw)
@@ -146,24 +146,24 @@ class TestNormalizeColumnOrder:
 class TestNormalizeIndex:
 
     def test_index_name_is_date(self):
-        source = StubDataSource()
+        source = StubSource()
         result = source._normalize("SPY", make_raw_df())
         assert result.index.name == "date"
 
     def test_tz_aware_index_stripped(self):
         """tz-aware index (e.g. UTC from some APIs) must be stripped to tz-naive."""
-        source = StubDataSource()
+        source = StubSource()
         raw = make_raw_df(tz="UTC")
         result = source._normalize("SPY", raw)
         assert result.index.tz is None
 
     def test_index_is_datetimeindex(self):
-        source = StubDataSource()
+        source = StubSource()
         result = source._normalize("SPY", make_raw_df())
         assert isinstance(result.index, pd.DatetimeIndex)
 
     def test_result_sorted_ascending(self):
-        source = StubDataSource()
+        source = StubSource()
         raw = make_raw_df()
         # Reverse the rows to test that sort is applied
         raw = raw.iloc[::-1]
@@ -179,7 +179,7 @@ class TestApiKeyRequired:
 
     def test_default_is_true(self):
         """BaseDataSource defaults api_key_required=True; subclasses opt out."""
-        assert BaseDataSource.api_key_required is True
+        assert BaseSource.api_key_required is True
 
     def test_stub_overrides_to_false(self):
-        assert StubDataSource.api_key_required is False
+        assert StubSource.api_key_required is False

@@ -2,9 +2,9 @@
 cache.py — Cache utilities for the Market Data layer.
 
 Cache structure:
-    data/cache/{data_source}/{ticker}.csv
+    data/cache/{source}/{ticker}.csv
 
-One CSV per ticker per data source. Cache validity is determined by file mtime.
+One CSV per ticker per source. Cache validity is determined by file mtime.
 The cache always stores the full available history fetched from the provider.
 Date windowing to the model's start/end range happens in MarketData, not here.
 
@@ -33,20 +33,20 @@ class CacheUtil:
     """
 
     @staticmethod
-    def cache_path(cache_dir: Path, data_source: str, ticker: str) -> Path:
+    def cache_path(cache_dir: Path, source: str, ticker: str) -> Path:
         """
-        Return the cache file path for a given data source and ticker.
+        Return the cache file path for a given source and ticker.
 
-        Structure: {cache_dir}/{data_source}/{ticker}.csv
+        Structure: {cache_dir}/{source}/{ticker}.csv
 
         Args:
             cache_dir:   Root cache directory (e.g. Path("data/cache"))
-            data_source: Source name, e.g. "YFinance" (used as subdirectory)
+            source: Source name, e.g. "YFinance" (used as subdirectory)
             ticker:      Ticker symbol, e.g. "SPY" (used as filename stem)
         """
         # Sanitize ticker for use as a filename (e.g. "BRK-B" → "BRK-B" is fine;
         # forward slashes would not be, but those don't appear in ticker symbols)
-        return cache_dir / data_source / f"{ticker}.csv"
+        return cache_dir / source / f"{ticker}.csv"
 
     @staticmethod
     def exists(cache_path: Path) -> bool:

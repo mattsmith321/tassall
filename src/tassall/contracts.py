@@ -53,7 +53,7 @@ class DecisionReason(Enum):
 @dataclass
 class TickerConfig:
     ticker:     str
-    source:     str                   # data source registry key, e.g. "YF", "PV", "FRED"
+    source:     str                   # source registry key, e.g. "YF", "PV", "FRED"
                                       # always resolved at parse time — never None downstream
     valid_from: date | None = None    # None = use full available history
     valid_to:   date | None = None    # None = use full available history
@@ -134,9 +134,9 @@ class Model:
         default_factory=lambda: TickerConfig(ticker="VFINX", source="YF")
     )
 
-    # data_source is the model-level default registry key used for all tickers
+    # source is the model-level default registry key used for all tickers
     # that do not carry an explicit SOURCE: prefix.
-    data_source:        str = "YF"
+    source:        str = "YF"
 
     # Output parameters
     output_path:        str = "outputs/"

@@ -1,5 +1,5 @@
 """
-fred_data_source.py — FRED (Federal Reserve Economic Data) market data source.
+fredapi_source.py — FRED (Federal Reserve Economic Data) market data source.
 
 Used for risk-free rate proxies such as TB3MS (3-Month Treasury Bill,
 Secondary Market Rate) and DTB3 (3-Month Treasury Bill: Secondary Market Rate,
@@ -15,7 +15,7 @@ import logging
 
 import pandas as pd
 
-from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 _FRED_START = "1900-01-01"
 
 
-class FREDDataSource(BaseDataSource):
+class FredApiSource(BaseSource):
     """
     Data source backed by the FRED API via the fredapi library.
 
@@ -66,7 +66,7 @@ class FREDDataSource(BaseDataSource):
         super().__init__(api_key)
         if not api_key:
             raise ValueError(
-                "FREDDataSource requires an API key. "
+                "FredApi requires an API key. "
                 "Get one free at https://fred.stlouisfed.org/docs/api/api_key.html"
             )
 

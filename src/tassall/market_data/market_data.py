@@ -10,7 +10,7 @@ Responsibilities:
   - Assemble and return PriceData
 
 This is the only class other layers interact with. Layers above this one
-never touch Fetcher, CacheUtil, or individual data sources.
+never touch Fetcher, CacheUtil, or individual sources.
 
 Resampling to trading_frequency does NOT happen here.
 That is the Indicator layer's responsibility.
@@ -117,7 +117,7 @@ class MarketData:
         """
         Gather all unique TickerConfig objects from the model.
 
-        Uniqueness is by (ticker, data_source) pair. If the same ticker
+        Uniqueness is by (ticker, source) pair. If the same ticker
         appears in multiple universes with the same source, it is fetched
         once. If it appears with different sources, both are fetched
         (unusual, but not prevented).

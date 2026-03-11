@@ -79,7 +79,7 @@ class TestTDMLoad:
         assert model.trading_frequency == "ME"
         assert model.num_assets == 1
         assert model.asset_drawdown_threshold == 0.0
-        assert model.data_source == "YF"
+        assert model.source == "YF"
         assert model.timestamp_format == "%Y%m%d_%H%M%S"
 
     def test_no_per_universe_overrides(self):

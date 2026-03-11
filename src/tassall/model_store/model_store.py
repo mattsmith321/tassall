@@ -2,10 +2,10 @@
 model_store.py — ModelStore: loads Model objects from INI files.
 
 Ticker parsing supports SOURCE:TICKER prefix syntax for per-ticker data
-source routing. The prefix must match a key in the DATA_SOURCE_REGISTRY.
+source routing. The prefix must match a key in the SOURCE_REGISTRY.
 
 Examples:
-    VFINX              — uses model-level data_source default
+    VFINX              — uses model-level source default
     PV:CASH            — uses PortfolioVisualizer source
     FRED:DTB3          — uses FRED source
     YF:VFINX           — explicitly uses YFinance (same as no prefix if default is YF)
@@ -19,7 +19,7 @@ Date constraints use additional colon-separated fields:
 Full token grammar:
     [SOURCE:]TICKER[:VALID_FROM[:VALID_TO]]
 
-Where SOURCE is any registered data source key (YF, FRED, PV, ...).
+Where SOURCE is any registered source key (YF, FRED, PV, ...).
 Detection: if the first colon-delimited segment is NOT a valid date and
 NOT the ticker itself with no prefix, it is treated as a source key.
 In practice: if the first segment is 1-8 uppercase/digit chars and does
@@ -126,8 +126,8 @@ class ModelStore:
             description = self._require(raw, "description", model_name)
             strategy    = self._require(raw, "strategy", model_name)
 
-            # data_source must be resolved before parsing any tickers
-            data_source = raw.get("data_source", "YF").strip().upper()
+            # source must be resolved before parsing any tickers
+            source = raw.get("source", "YF").strip().upper()
 
             # LBP defaults — parse first so warmup_periods can be derived
             lbp_lengths   = self._parse_int_list(raw, "lbp_lengths", model_name)
@@ -178,10 +178,10 @@ class ModelStore:
                 strategy=strategy,
                 link=raw.get("link") or None,
 
-                # Universe definitions — tickers resolved with model data_source as default
-                possession_tickers=self._parse_ticker_list(raw, "possession_tickers", data_source),
-                offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", data_source),
-                defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", data_source),
+                # Universe definitions — tickers resolved with model source as default
+                possession_tickers=self._parse_ticker_list(raw, "possession_tickers", source),
+                offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
+                defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),
 
                 # Execution parameters
                 trading_frequency=raw.get("trading_frequency", "ME").strip(),
@@ -219,14 +219,14 @@ class ModelStore:
                 end_date=self._parse_date(raw, "end_date", model_name),
                 start_balance=float(raw.get("start_balance", 10000.0)),
                 risk_free_ticker=self._parse_ticker(
-                    raw.get("risk_free_ticker", "PV:CASH").strip(), data_source
+                    raw.get("risk_free_ticker", "PV:CASH").strip(), source
                 ),
                 benchmark_ticker=self._parse_ticker(
-                    raw.get("benchmark_ticker", "YF:VFINX").strip(), data_source
+                    raw.get("benchmark_ticker", "YF:VFINX").strip(), source
                 ),
 
                 # Data / output parameters
-                data_source=data_source,
+                source=source,
                 output_path=raw.get("output_path", "outputs/").strip(),
                 timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
             )

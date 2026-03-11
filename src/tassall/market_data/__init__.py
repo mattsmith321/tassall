@@ -1,7 +1,7 @@
 """
 tassall/market_data/__init__.py
 
-DATA_SOURCE_REGISTRY maps short source key strings to fully-constructed
+SOURCE_REGISTRY maps short source key strings to fully-constructed
 BaseDataSource instances. Keys are the stable external contract used in
 INI files as SOURCE:TICKER prefixes (e.g. "YF", "FRED", "PV").
 
@@ -10,10 +10,10 @@ Built-in sources:
     FRED  — Federal Reserve Economic Data (requires FRED_API_KEY env var)
 
 Private sources (gitignored) register via:
-    src/tassall/market_data/data_sources/private/__init__.py
+    src/tassall/market_data/sources/private/__init__.py
 
     def register_private_sources(registry: dict) -> None:
-        registry["PV"] = PortfolioVisualizerDataSource()
+        registry["PV"] = PortfolioVisualizerSource()
 """
 
 from __future__ import annotations
@@ -22,18 +22,18 @@ import logging
 import os
 from pathlib import Path
 
-from tassall.market_data.sources.base_data_source import BaseDataSource
-from tassall.market_data.sources.yfinance_data_source import YFinanceDataSource
-from tassall.market_data.sources.fred_data_source import FREDDataSource
+from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.yfinance_source import YFinanceSource
+from tassall.market_data.sources.fredapi_source import FredApiSource
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 
 logger = logging.getLogger(__name__)
 
 
-def build_registry() -> dict[str, BaseDataSource]:
+def build_registry() -> dict[str, BaseSource]:
     """
-    Construct the DATA_SOURCE_REGISTRY with fully-instantiated data sources.
+    Construct the SOURCE_REGISTRY with fully-instantiated sources.
 
     Registry keys are short uppercase identifiers used as SOURCE: prefixes
     in INI ticker tokens (e.g. YF:VFINX, FRED:DTB3, PV:CASH).
@@ -43,20 +43,20 @@ def build_registry() -> dict[str, BaseDataSource]:
         FRED  — included only if FRED_API_KEY env var is set
 
     Private sources are loaded opportunistically from:
-        tassall.market_data.data_sources.private
+        tassall.market_data.sources.private
 
     Returns:
         dict mapping source key strings to BaseDataSource instances.
     """
-    registry: dict[str, BaseDataSource] = {}
+    registry: dict[str, BaseSource] = {}
 
     # YF: no API key required
-    registry["YF"] = YFinanceDataSource()
+    registry["YF"] = YFinanceSource()
 
     # FRED: API key required
     fred_key = os.environ.get("FRED_API_KEY")
     if fred_key:
-        registry["FRED"] = FREDDataSource(api_key=fred_key)
+        registry["FRED"] = FredApiSource(api_key=fred_key)
     else:
         logger.warning(
             "FRED_API_KEY not set — FRED source unavailable. "
@@ -67,16 +67,16 @@ def build_registry() -> dict[str, BaseDataSource]:
     try:
         from tassall.market_data.sources.private import register_private_sources
         register_private_sources(registry)
-        logger.info("Private data sources registered.")
+        logger.info("Private sources registered.")
     except ImportError:
         pass  # No private sources on this machine — that's fine
 
-    logger.info("DATA_SOURCE_REGISTRY built: %s", sorted(registry.keys()))
+    logger.info("SOURCE_REGISTRY built: %s", sorted(registry.keys()))
     return registry
 
 
 def build_fetcher(
-    registry: dict[str, BaseDataSource],
+    registry: dict[str, BaseSource],
     cache_dir: Path | str = Path("data/cache"),
     force_refresh: bool = False,
     max_cache_age_hours: int = 12,
@@ -109,5 +109,5 @@ __all__ = [
     "MarketData",
     "build_registry",
     "build_fetcher",
-    "BaseDataSource",
+    "BaseSource",
 ]

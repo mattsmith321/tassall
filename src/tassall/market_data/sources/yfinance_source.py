@@ -1,5 +1,5 @@
 """
-yfinance_data_source.py — YFinance market data source.
+yfinance_source.py — YFinance market data source.
 
 Uses yfinance.download() with multi_level_index=False to avoid the
 MultiIndex column structure introduced in yfinance >= 0.2.x.
@@ -12,12 +12,12 @@ import logging
 
 import pandas as pd
 
-from tassall.market_data.sources.base_data_source import BaseDataSource
+from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
 
-class YFinanceDataSource(BaseDataSource):
+class YFinanceSource(BaseSource):
     """
     Data source backed by the yfinance library (Yahoo Finance).
 

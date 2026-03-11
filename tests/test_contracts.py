@@ -23,7 +23,7 @@ def test_model_defaults():
     )
     assert model.num_assets == 1
     assert model.trading_frequency == "ME"
-    assert model.data_source == "YF"
+    assert model.source == "YF"
     assert model.lbp_weighting == "PERF"
     assert model.risk_free_ticker.ticker == "CASH"
     assert model.risk_free_ticker.source == "PV"

@@ -196,7 +196,7 @@ class TestAvailabilityMask:
             start_balance=10_000.0,
             risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
             benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
-            data_source="YFinance",
+            source="YFinance",
             output_path="outputs/",
             timestamp_format="%Y%m%d_%H%M%S",
         )
@@ -241,7 +241,7 @@ class TestAvailabilityMask:
             start_balance=10_000.0,
             risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
             benchmark_ticker=TickerConfig(ticker="VFINX", source="YF"),
-            data_source="YFinance",
+            source="YFinance",
             output_path="outputs/",
             timestamp_format="%Y%m%d_%H%M%S",
         )
