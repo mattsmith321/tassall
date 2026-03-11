@@ -1,6 +1,6 @@
 from tassall.contracts import Model
-from tassall.market_data import MarketDataLayer
-from tassall.model_store import ModelStoreLayer
+from tassall.market_data import MarketData
+from tassall.model_store import ModelStore
 from tassall.indicators import IndicatorLayer
 from tassall.signals import SignalLayer
 from tassall.decisions import DecisionLayer
@@ -18,8 +18,8 @@ class Orchestrator:
     """
 
     def __init__(self) -> None:
-        self.model_store = ModelStoreLayer()
-        self.market_data    = MarketDataLayer()
+        self.model_store    = ModelStore()
+        self.market_data    = MarketData()
         self.indicators     = IndicatorLayer()
         self.signals        = SignalLayer()
         self.decisions      = DecisionLayer()

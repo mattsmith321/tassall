@@ -5,6 +5,9 @@
 data/
 outputs/
 
+# Session handoffs
+docs/sessions/
+
 # Private configs (proprietary models)
 configs/private/
 

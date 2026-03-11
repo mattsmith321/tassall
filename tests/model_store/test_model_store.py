@@ -1,5 +1,5 @@
 """
-Tests for ModelLayer.
+Tests for ModelStore.
 
 Covers:
   - TDM and ADM reference models load correctly end-to-end
@@ -8,7 +8,7 @@ Covers:
   - empty possession_tickers becomes empty list
   - warmup_periods derived from max lbp_length
   - lbp_weights validation (count mismatch, sum != 100)
-  - unknown / missing required fields raise ModelError 
+  - unknown / missing required fields raise ModelError
   - ticker parsing: bare ticker, valid_from only, valid_to only, both dates
   - per-universe LBP overrides load and resolve correctly
 """
@@ -71,8 +71,9 @@ class TestTDMLoad:
         assert model.start_date == date(1998, 1, 1)
         assert model.end_date == date(2024, 12, 31)
         assert model.start_balance == 10000.0
-        assert model.risk_free_ticker == "CASHX"
-        assert model.benchmark_ticker == "VFINX"
+        # risk_free_ticker and benchmark_ticker are now TickerConfig objects
+        assert model.risk_free_ticker.ticker == "CASHX"
+        assert model.benchmark_ticker.ticker == "VFINX"
         assert model.trading_frequency == "ME"
         assert model.num_assets == 1
         assert model.asset_drawdown_threshold == 0.0
@@ -163,11 +164,11 @@ class TestTickerParsing:
         assert tc.valid_to == date(2005, 12, 31)
 
     def test_invalid_valid_from_raises(self):
-        with pytest.raises(ModelError , match="valid_from"):
+        with pytest.raises(ModelError, match="valid_from"):
             self.store._parse_ticker("VFINX:not-a-date:")
 
     def test_invalid_valid_to_raises(self):
-        with pytest.raises(ModelError , match="valid_to"):
+        with pytest.raises(ModelError, match="valid_to"):
             self.store._parse_ticker("VFINX::not-a-date")
 
 
@@ -177,11 +178,11 @@ class TestTickerParsing:
 
 class TestErrorCases:
     def test_unknown_model_raises(self):
-        with pytest.raises(ModelError , match="not found"):
+        with pytest.raises(ModelError, match="not found"):
             make_model_store().load("DOESNOTEXIST", REFERENCE_DIR)
 
     def test_missing_ini_in_explicit_dir_raises(self):
-        with pytest.raises(ModelError , match="not found"):
+        with pytest.raises(ModelError, match="not found"):
             make_model_store().load("TDM", Path("configs/private"))
 
     def test_lbp_weight_sum_not_100(self, tmp_path):
@@ -197,7 +198,7 @@ class TestErrorCases:
             "lbp_units: M M M\n"
             "lbp_weights: 33 33 33\n"   # sums to 99, not 100
         )
-        with pytest.raises(ModelError , match="sum to 100"):
+        with pytest.raises(ModelError, match="sum to 100"):
             make_model_store().load("BAD", tmp_path)
 
     def test_lbp_count_mismatch(self, tmp_path):
@@ -213,7 +214,7 @@ class TestErrorCases:
             "lbp_units: M M\n"          # only 2 units for 3 lengths
             "lbp_weights: 33 33 34\n"
         )
-        with pytest.raises(ModelError , match="same number"):
+        with pytest.raises(ModelError, match="same number"):
             make_model_store().load("BAD", tmp_path)
 
     def test_missing_strategy_raises(self, tmp_path):
@@ -222,7 +223,7 @@ class TestErrorCases:
             "[BAD]\n"
             "description: Missing strategy field\n"
         )
-        with pytest.raises(ModelError , match="strategy"):
+        with pytest.raises(ModelError, match="strategy"):
             make_model_store().load("BAD", tmp_path)
 
     def test_missing_description_raises(self, tmp_path):
@@ -231,7 +232,7 @@ class TestErrorCases:
             "[BAD]\n"
             "strategy: XDM\n"
         )
-        with pytest.raises(ModelError , match="description"):
+        with pytest.raises(ModelError, match="description"):
             make_model_store().load("BAD", tmp_path)
 
     def test_invalid_date_format_raises(self, tmp_path):
@@ -248,5 +249,5 @@ class TestErrorCases:
             "lbp_weights: 100\n"
             "start_date: 01/01/1998\n"   # wrong format
         )
-        with pytest.raises(ModelError , match="start_date"):
+        with pytest.raises(ModelError, match="start_date"):
             make_model_store().load("BAD", tmp_path)

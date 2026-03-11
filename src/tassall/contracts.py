@@ -1,3 +1,11 @@
+"""
+contracts.py — All typed dataclasses for TASSALL.
+
+This is the single source of truth for layer contracts.
+Every layer imports from tassall.contracts.
+Do not define dataclasses inside layer packages.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -8,19 +16,34 @@ import pandas as pd
 
 
 # ---------------------------------------------------------------------------
-# Universes
+# Shared enums
 # ---------------------------------------------------------------------------
 
-class Universe(str, Enum):
+class Universe(Enum):
     """
-    The three asset universes. Ordered: Possession → Offensive → Defensive.
+    The three asset universes in a Dual Momentum strategy.
 
-    str mixin means Universe.OFFENSIVE == "offensive" and values work directly
-    in getattr(), dict keys, and f-strings without calling .value.
+    Values are lowercase strings used as INI key prefixes for per-universe
+    LBP overrides (e.g. "offensive_lbp_lengths").
     """
     POSSESSION = "possession"
     OFFENSIVE  = "offensive"
     DEFENSIVE  = "defensive"
+
+
+class DecisionReason(Enum):
+    """
+    Reason codes produced by the Signal and Decision layers.
+
+    Signal layer produces a recommended reason; Decision layer confirms
+    or overrides it and records the final reason.
+    """
+    BEST_ASSET   = "best_asset"    # clean case, no fallback needed
+    SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
+    AUDIBLE      = "audible"       # stayed with possession asset
+    PUNT         = "punt"          # fell to defensive/offensive cross
+    TIMEOUT      = "timeout"       # cash
+    TURNOVER     = "turnover"      # defensive → offensive cross
 
 
 # ---------------------------------------------------------------------------
@@ -29,17 +52,19 @@ class Universe(str, Enum):
 
 @dataclass
 class TickerConfig:
-    ticker:     str
-    valid_from: date | None = None
-    valid_to:   date | None = None
-    backfill:   TickerConfig | None = None
+    ticker:      str
+    data_source: str | None = None        # None = use model-level default
+    valid_from:  date | None = None       # None = use full available history
+    valid_to:    date | None = None       # None = use full available history
+    backfill:    TickerConfig | None = None   # recursive backfill chain
 
 
 @dataclass
 class PriceData:
-    prices:       pd.DataFrame
-    returns:      pd.DataFrame
-    availability: pd.DataFrame
+    prices:       pd.DataFrame   # date × ticker, daily adj_close
+    returns:      pd.DataFrame   # date × ticker, daily period returns (pct_change of adj_close)
+    availability: pd.DataFrame   # date × ticker, bool mask
+                                 # False = ticker not eligible this period
     date_range:   tuple[date, date]
     tickers:      list[str]
 
@@ -53,7 +78,7 @@ class Model:
     # Identity
     name:               str
     description:        str
-    strategy:           str           # registry key e.g. "XDM"
+    strategy:           str           # registry key e.g. "XDM" — resolves to a strategy class
     link:               str | None = None
 
     # Universe definitions
@@ -62,61 +87,61 @@ class Model:
     defensive_tickers:  list[TickerConfig] = field(default_factory=list)
 
     # Execution parameters
-    trading_frequency:  str   = "ME"
-    num_assets:         int   = 1
-    warmup_periods:     int   = 0
+    trading_frequency:  str = "ME"    # pandas offset alias
+    num_assets:         int = 1
+    warmup_periods:     int = 0       # derived from max indicator lookback
 
-    # LBP defaults — apply to all universes unless overridden below
-    indicators:         list[str] = field(default_factory=list)
+    # Indicator parameters
+    indicators:         list[str] = field(default_factory=list)  # e.g. ["LBP", "DD"]
+
+    # LBP — model-level defaults (apply to all universes unless overridden)
     lbp_lengths:        list[int] = field(default_factory=list)
     lbp_units:          list[str] = field(default_factory=list)
     lbp_weights:        list[int] = field(default_factory=list)
-    lbp_weighting:      str       = "PERF"
+    lbp_weighting:      str = "PERF"
 
-    # Per-universe LBP overrides — None means "use model default above"
-    # Ordered: possession, offensive, defensive
+    # LBP — per-universe overrides (None = use model-level default)
     possession_lbp_lengths:   list[int] | None = None
     possession_lbp_units:     list[str] | None = None
     possession_lbp_weights:   list[int] | None = None
-    possession_lbp_weighting: str | None       = None
+    possession_lbp_weighting: str | None = None
 
     offensive_lbp_lengths:    list[int] | None = None
     offensive_lbp_units:      list[str] | None = None
     offensive_lbp_weights:    list[int] | None = None
-    offensive_lbp_weighting:  str | None       = None
+    offensive_lbp_weighting:  str | None = None
 
     defensive_lbp_lengths:    list[int] | None = None
     defensive_lbp_units:      list[str] | None = None
     defensive_lbp_weights:    list[int] | None = None
-    defensive_lbp_weighting:  str | None       = None
+    defensive_lbp_weighting:  str | None = None
 
     # Decision parameters
-    asset_drawdown_threshold: float = 0.0   # 0.0 = disabled; e.g. -0.10 = 10% DD triggers override
+    asset_drawdown_threshold: float = 0.0
 
     # Simulation parameters
-    start_date:         date  = field(default_factory=date.today)
-    end_date:           date  = field(default_factory=date.today)
-    start_balance:      float = 10000.0
-    risk_free_ticker:   str   = ""
-    benchmark_ticker:   str   = ""
+    start_date:         date = field(default_factory=lambda: date(1998, 1, 1))
+    end_date:           date = field(default_factory=lambda: date(2024, 12, 31))
+    start_balance:      float = 10_000.0
+    risk_free_ticker:   TickerConfig = field(default_factory=lambda: TickerConfig(ticker="CASHX"))
+    benchmark_ticker:   TickerConfig = field(default_factory=lambda: TickerConfig(ticker="SPY"))
 
-    # Output parameters
-    output_path:        str = ""
-    timestamp_format:   str = "%Y%m%d_%H%M%S"
+    # Output / data parameters
     data_source:        str = "yfinance"
+    output_path:        str = "outputs/"
+    timestamp_format:   str = "%Y%m%d_%H%M%S"
 
-    def lbp(self, universe: Universe | str) -> tuple[list[int], list[str], list[int], str]:
+    def lbp(self, universe: Universe) -> tuple[list[int], list[str], list[int], str]:
         """
-        Return the effective LBP config for the given universe.
+        Return the resolved LBP parameters for the given universe.
 
-        Per-universe overrides take precedence over model defaults.
+        Per-universe overrides take precedence over model-level defaults.
         Any override field that is None falls back to the model-level default.
 
-        Usage:
-            lengths, units, weights, weighting = config.lbp(Universe.OFFENSIVE)
-            lengths, units, weights, weighting = config.lbp("offensive")
+        Returns:
+            (lengths, units, weights, weighting)
         """
-        u = universe.value if isinstance(universe, Universe) else universe
+        u = universe.value  # "possession", "offensive", or "defensive"
         lengths   = getattr(self, f"{u}_lbp_lengths")   or self.lbp_lengths
         units     = getattr(self, f"{u}_lbp_units")     or self.lbp_units
         weights   = getattr(self, f"{u}_lbp_weights")   or self.lbp_weights
@@ -130,8 +155,10 @@ class Model:
 
 @dataclass
 class IndicatorData:
-    by_universe:       dict[Universe, pd.DataFrame]
-    trading_frequency: str
+    by_universe:       dict[str, pd.DataFrame]
+    # Each DataFrame: date × (ticker, indicator_name) MultiIndex columns
+    # Includes warmup window
+    trading_frequency: str    # carried forward
 
 
 # ---------------------------------------------------------------------------
@@ -140,36 +167,29 @@ class IndicatorData:
 
 @dataclass
 class SignalData:
-    by_universe:       dict[Universe, pd.DataFrame]
+    by_universe:       dict[str, pd.DataFrame]
+    # columns: next_possession | next_asset_rank_1..N, scores
     decision_log:      pd.DataFrame
-    trading_frequency: str
+    # date, universe, recommended_assets[], scores[], signal_reason
+    trading_frequency: str    # carried forward
 
 
 # ---------------------------------------------------------------------------
 # Decision Layer
 # ---------------------------------------------------------------------------
 
-class DecisionReason(Enum):
-    BEST_ASSET   = "best_asset"    # clean case, no fallback needed
-    SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
-    AUDIBLE      = "audible"       # stayed with possession asset
-    PUNT         = "punt"          # fell to defensive/offensive cross
-    TIMEOUT      = "timeout"       # cash
-    TURNOVER     = "turnover"      # defensive → offensive cross
-
-
 @dataclass
 class PeriodDecision:
-    signal_reason:  DecisionReason
-    final_reason:   DecisionReason
-    overridden:     bool
-    override_cause: str | None = None
+    signal_reason:  DecisionReason    # what Signal recommended
+    final_reason:   DecisionReason    # what Decision actually chose
+    overridden:     bool              # did Decision override Signal?
+    override_cause: str | None        # "model_dd_threshold", "asset_dd_threshold", etc.
 
 
 @dataclass
 class DecisionData:
-    decisions:         pd.DataFrame
-    final_assets:      pd.DataFrame
+    decisions:         pd.DataFrame   # date × PeriodDecision fields
+    final_assets:      pd.DataFrame   # date × slot (up to num_assets)
     trading_frequency: str
 
 
@@ -179,10 +199,10 @@ class DecisionData:
 
 @dataclass
 class AllocationSeries:
-    weights:        pd.DataFrame
-    possession:     pd.Series
-    chosen_assets:  pd.DataFrame
-    signal_period:  pd.Series
+    weights:        pd.DataFrame   # date × ticker, sums to 1.0 per row
+    possession:     pd.Series      # date → "offensive"|"defensive"|"cash"
+    chosen_assets:  pd.DataFrame   # date × slot (up to num_assets)
+    signal_period:  pd.Series      # date → date (audit trail: which signal drove this)
 
 
 # ---------------------------------------------------------------------------
@@ -191,12 +211,12 @@ class AllocationSeries:
 
 @dataclass
 class BacktestResult:
-    portfolio_value: pd.Series
-    period_returns:  pd.Series
-    allocations:     AllocationSeries
-    price_data:      PriceData
-    signal_data:     SignalData
-    decision_data:   DecisionData
+    portfolio_value:  pd.Series         # date → float, starts at start_balance
+    period_returns:   pd.Series         # date → float
+    allocations:      AllocationSeries  # carried forward
+    price_data:       PriceData         # carried forward for presentation
+    signal_data:      SignalData        # carried forward for debug/presentation
+    decision_data:    DecisionData      # carried forward for debug/presentation
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +226,10 @@ class BacktestResult:
 @dataclass
 class MetricsResult:
     model_name:        str
-    parameters:        dict
-    cagr:              float = 0.0
-    sharpe:            float = 0.0
-    sortino:           float = 0.0
-    max_drawdown:      float = 0.0
-    benchmark_metrics: MetricsResult | None = None
+    parameters:        dict            # snapshot of Model — presentation layer
+                                       # never touches Model directly
+    cagr:              float
+    sharpe:            float
+    sortino:           float
+    max_drawdown:      float
+    benchmark_metrics: MetricsResult | None = None   # parallel computation

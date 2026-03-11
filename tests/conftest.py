@@ -1,19 +1,93 @@
-import pytest
+"""
+tests/conftest.py — Shared pytest fixtures for TASSALL.
+
+Fixtures here are available to all test files without any import statement.
+"""
+
+from __future__ import annotations
+
 from datetime import date
+
+import pandas as pd
+import pytest
+
 from tassall.contracts import Model, TickerConfig
 
 
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+def make_daily_prices(
+    ticker: str,
+    start: str,
+    end: str,
+    start_price: float = 100.0,
+    step: float = 1.0,
+) -> pd.DataFrame:
+    """
+    Build a synthetic daily OHLCV+adj_close DataFrame for a single ticker.
+
+    Prices increment by `step` each day starting at `start_price`.
+    Intended for use in tests that need a realistic-looking price series
+    without network calls.
+    """
+    idx = pd.date_range(start, end, freq="B")  # business days only
+    n = len(idx)
+    adj_close = [start_price + i * step for i in range(n)]
+    return pd.DataFrame(
+        {
+            "ticker":    ticker,
+            "open":      adj_close,
+            "high":      [p + 0.5 for p in adj_close],
+            "low":       [p - 0.5 for p in adj_close],
+            "close":     adj_close,
+            "volume":    [100_000] * n,
+            "adj_close": adj_close,
+        },
+        index=pd.DatetimeIndex(idx, name="date"),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Model fixture
+# ---------------------------------------------------------------------------
+
 @pytest.fixture
-def basic_model_config():
-    """Minimal valid Model for use in tests."""
+def basic_model() -> Model:
+    """
+    A minimal valid Model for use across all test files.
+
+    Uses YFinance as the data source. Tickers are synthetic — tests that
+    need real data should use make_daily_prices() and stub the Fetcher.
+    """
     return Model(
-        name="TEST",
-        description="Test model",
+        name="test_model",
+        description="Minimal test model",
         strategy="XDM",
-        offensive_tickers=[TickerConfig(ticker="SPY")],
-        defensive_tickers=[TickerConfig(ticker="AGG")],
-        start_date=date(2020, 1, 1),
+        link=None,
+        possession_tickers=[],
+        offensive_tickers=[
+            TickerConfig(ticker="SPY"),
+            TickerConfig(ticker="IEF"),
+        ],
+        defensive_tickers=[
+            TickerConfig(ticker="BIL"),
+        ],
+        trading_frequency="ME",
+        num_assets=1,
+        warmup_periods=12,
+        indicators=["LBP"],
+        lbp_lengths=[12],
+        lbp_units=["months"],
+        lbp_weights=[1],
+        lbp_weighting="PERF",
+        start_date=date(2015, 1, 1),
         end_date=date(2023, 12, 31),
-        risk_free_ticker="BIL",
-        benchmark_ticker="SPY",
+        start_balance=10_000.0,
+        risk_free_ticker=TickerConfig(ticker="TB3MS", data_source="FRED"),
+        benchmark_ticker=TickerConfig(ticker="SPY"),
+        data_source="YFinance",
+        output_path="outputs/",
+        timestamp_format="%Y%m%d_%H%M%S",
     )

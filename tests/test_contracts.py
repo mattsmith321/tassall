@@ -15,6 +15,8 @@ def test_ticker_config_defaults():
 
 
 def test_model_defaults():
+    # Only the three required positional fields need to be supplied.
+    # All others have defaults defined in contracts.py.
     model = Model(
         name="TEST",
         description="Test model",
@@ -26,11 +28,11 @@ def test_model_defaults():
     assert model.lbp_weighting == "PERF"
 
 
-def test_model_config_with_fixture(basic_model_config):
-    assert basic_model_config.name == "TEST"
-    assert basic_model_config.strategy == "XDM"
-    assert len(basic_model_config.offensive_tickers) == 1
-    assert basic_model_config.offensive_tickers[0].ticker == "SPY"
+def test_model_config_with_fixture(basic_model):
+    assert basic_model.name == "test_model"
+    assert basic_model.strategy == "XDM"
+    assert len(basic_model.offensive_tickers) == 2
+    assert basic_model.offensive_tickers[0].ticker == "SPY"
 
 
 def test_decision_reason_values():

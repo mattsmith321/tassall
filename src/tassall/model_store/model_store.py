@@ -183,8 +183,8 @@ class ModelStore:
                 start_date=self._parse_date(raw, "start_date", model_name),
                 end_date=self._parse_date(raw, "end_date", model_name),
                 start_balance=float(raw.get("start_balance", 10000.0)),
-                risk_free_ticker=raw.get("risk_free_ticker", "").strip(),
-                benchmark_ticker=raw.get("benchmark_ticker", "").strip(),
+                risk_free_ticker=TickerConfig(ticker=raw.get("risk_free_ticker", "CASHX").strip()),
+                benchmark_ticker=TickerConfig(ticker=raw.get("benchmark_ticker", "").strip()),
 
                 # Output parameters
                 output_path=raw.get("output_path", "").strip(),
