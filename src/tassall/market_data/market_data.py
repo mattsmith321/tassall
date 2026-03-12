@@ -35,13 +35,17 @@ class MarketData:
     Market Data layer orchestrator.
 
     Args:
-        fetcher: A fully-constructed Fetcher instance (with registry,
-                 cache_dir, and force_refresh already configured).
-                 Constructed and injected by the orchestrator.
+        fetcher:  A fully-constructed Fetcher instance (with registry,
+                  cache_dir, and force_refresh already configured).
+                  Constructed and injected by the orchestrator.
+        registry: The source registry dict (source key → BaseSource instance).
+                  Required so MarketData can read native_frequency per source
+                  when populating PriceData.source_frequencies.
     """
 
-    def __init__(self, fetcher: Fetcher) -> None:
+    def __init__(self, fetcher: Fetcher, registry: dict | None = None) -> None:
         self._fetcher = fetcher
+        self._registry = registry or {}
 
     def fetch(self, model: Model) -> PriceData:
         """
@@ -101,12 +105,15 @@ class MarketData:
         actual_start = prices.index.min().date() if not prices.empty else window_start
         actual_end = prices.index.max().date() if not prices.empty else window_end
 
+        source_frequencies = self._build_source_frequencies(all_configs, tickers)
+
         return PriceData(
             prices=prices,
             returns=returns,
             availability=availability,
             date_range=(actual_start, actual_end),
             tickers=tickers,
+            source_frequencies=source_frequencies,
         )
 
     # ------------------------------------------------------------------
@@ -191,6 +198,45 @@ class MarketData:
         prices.index.name = "date"
         prices = prices.dropna(how="all")  # drop rows where every ticker is NaN
         return prices
+
+    def _build_source_frequencies(
+        self,
+        configs: list[TickerConfig],
+        tickers: list[str],
+    ) -> dict[str, str]:
+        """
+        Build a ticker → native_frequency mapping for all tickers in PriceData.
+
+        Looks up each ticker's source in the registry and reads native_frequency.
+        Falls back to "D" (daily) if the source is not in the registry — this
+        covers mock/stub sources in tests that do not register their sources.
+
+        Args:
+            configs: All TickerConfig objects collected for this model run.
+            tickers: The ticker symbols present in the assembled price matrix.
+
+        Returns:
+            dict mapping ticker symbol → "D" or "ME".
+        """
+        config_by_ticker = {c.ticker: c for c in configs}
+        result: dict[str, str] = {}
+        for ticker in tickers:
+            config = config_by_ticker.get(ticker)
+            if config is None:
+                result[ticker] = "D"
+                continue
+            source = self._registry.get(config.source)
+            if source is None:
+                logger.debug(
+                    "MarketData: source '%s' for ticker '%s' not in registry — "
+                    "defaulting source_frequencies to 'D'",
+                    config.source,
+                    ticker,
+                )
+                result[ticker] = "D"
+            else:
+                result[ticker] = source.native_frequency
+        return result
 
     def _build_availability_mask(
         self,

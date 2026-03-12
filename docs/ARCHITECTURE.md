@@ -95,7 +95,14 @@ tassall/                          ← repo root
 │       │   ├── __init__.py
 │       │   ├── market_data.py
 │       │   ├── fetcher.py
-│       │   └── cache.py
+│       │   ├── cache.py
+│       │   ├── splice.py
+│       │   └── sources/
+│       │       ├── __init__.py
+│       │       ├── base_source.py     ← native_frequency class variable lives here
+│       │       ├── yfinance_source.py
+│       │       ├── fredapi_source.py
+│       │       └── private/           ← gitignored; e.g. portfoliovisualizer_source.py
 │       │
 │       ├── model_store/
 │       │   ├── __init__.py
@@ -137,6 +144,7 @@ tassall/                          ← repo root
 ├── tests/                        ← mirrors src/tassall/ structure
 │   ├── conftest.py
 │   ├── test_contracts.py
+│   ├── test_orchestrator.py
 │   ├── market_data/
 │   ├── indicators/
 │   └── ...
@@ -150,7 +158,9 @@ tassall/                          ← repo root
 │
 ├── data/
 │   ├── cache/                    ← fetched market data CSVs (gitignored)
-│   │   └── yfinance/
+│   │   ├── YF/
+│   │   ├── FRED/
+│   │   └── PV/
 │   └── custom/                   ← user-supplied data not owned/publishable (gitignored)
 │
 └── outputs/                      ← backtest results, Excel exports (gitignored)
@@ -172,7 +182,8 @@ tassall/                          ← repo root
 ┌─────────────────────────────────────────────────────┐
 │  MARKET DATA LAYER                                  │
 │  Fetch, cache, validate                             │
-│  Output: PriceData (with availability mask)         │
+│  Output: PriceData (with availability mask          │
+│          and source_frequencies)                    │
 ├─────────────────────────────────────────────────────┤
 │  MODEL STORE LAYER                                  │
 │  Load/save model configurations                     │
@@ -224,18 +235,22 @@ Every layer imports from `tassall.contracts`. Do not define dataclasses inside l
 ```python
 @dataclass
 class PriceData:
-    prices:       pd.DataFrame   # date × ticker
-    returns:      pd.DataFrame   # date × ticker, period returns
-    availability: pd.DataFrame   # date × ticker, bool mask
-                                 # False = ticker not eligible this period
-    date_range:   tuple[date, date]
-    tickers:      list[str]
+    prices:             pd.DataFrame        # date × ticker, daily adj_close
+    returns:            pd.DataFrame        # date × ticker, daily period returns
+    availability:       pd.DataFrame        # date × ticker, bool mask
+                                            # False = ticker not eligible this period
+    date_range:         tuple[date, date]
+    tickers:            list[str]
+    source_frequencies: dict[str, str]      # ticker → "D" (daily) or "ME" (monthly)
+                                            # populated by MarketData from source registry
 ```
 Notes:
 - `availability` is derived from non-NaN prices by default
 - Overridden by `valid_from`/`valid_to` in Model
 - Backfill chains are resolved here — downstream sees one clean spliced series
 - Warmup window is included (not truncated here)
+- `source_frequencies` reflects the native frequency of the source adapter for each ticker,
+  not the trading frequency of the model. Used by the Orchestrator for compatibility checks.
 
 ---
 
@@ -244,9 +259,11 @@ Notes:
 @dataclass
 class TickerConfig:
     ticker:     str
-    valid_from: date | None       # None = use full history
-    valid_to:   date | None       # None = use full history
-    backfill:   TickerConfig | None  # recursive backfill chain
+    source:     str                   # source registry key, e.g. "YF", "PV", "FRED"
+                                      # always resolved at parse time — never None downstream
+    valid_from: date | None = None    # None = use full available history
+    valid_to:   date | None = None    # None = use full available history
+    backfill:   TickerConfig | None = None   # recursive backfill chain
 ```
 
 ---
@@ -278,17 +295,23 @@ class Model:
     lbp_weights:        list[int]
     lbp_weighting:      str           # e.g. "PERF"
 
+    # LBP per-universe overrides (None = use model-level default)
+    possession_lbp_lengths/units/weights/weighting
+    offensive_lbp_lengths/units/weights/weighting
+    defensive_lbp_lengths/units/weights/weighting
+
+    # Decision parameters
+    asset_drawdown_threshold: float
+
     # Simulation parameters
     start_date:         date
     end_date:           date
     start_balance:      float
-    risk_free_ticker:   str
-    benchmark_ticker:   str
+    risk_free_ticker:   TickerConfig
+    benchmark_ticker:   TickerConfig
 
-    # Output parameters
-    output_path:        str
-    timestamp_format:   str
-    source:        str
+    # source is the model-level default registry key for tickers without an explicit prefix
+    source:             str
 ```
 Notes:
 - Hydrated from INI config by Model Store layer
@@ -296,6 +319,9 @@ Notes:
 - Presentation layer never receives Model — it receives MetricsResult which
   carries a parameter snapshot
 - `strategy` field is a registry key, not a class name
+- `risk_free_ticker` and `benchmark_ticker` are `TickerConfig` objects with source resolved
+- `Model.lbp(universe)` returns resolved `(lengths, units, weights, weighting)` for a given
+  universe, applying per-universe overrides over model-level defaults
 
 ---
 
@@ -305,7 +331,7 @@ Notes:
 class IndicatorData:
     by_universe:       dict[str, pd.DataFrame]
     # Each DataFrame: date × (ticker, indicator_name) MultiIndex columns
-    # Includes warmup window
+    # Includes warmup window — NOT truncated here
     trading_frequency: str    # carried forward
 ```
 Notes:
@@ -443,6 +469,20 @@ class MetricsResult:
 - Indicator layer respects it: no indicators computed for unavailable tickers
 - Signal layer respects it: only available tickers are eligible for ranking
 
+### Source Frequencies and Compatibility
+- `BaseSource.native_frequency` is a class variable: `"D"` (daily, default) or `"ME"` (monthly)
+- Monthly-native sources normalize their date index to true calendar month-end in
+  `_normalize()` — not last business day, not whatever day the source used
+- `PriceData.source_frequencies` carries the per-ticker frequency as populated by
+  `MarketData` from the source registry
+- The Orchestrator calls `validate_frequency_compatibility(prices, model)` immediately
+  after `MarketData.fetch()` and before any downstream layer
+- Rule: if any ticker is monthly-native (`"ME"`), the model must use `trading_frequency="ME"`
+  and all LBP units must be `"M"` — sub-monthly trading or lookback units are incompatible
+  with monthly source data and are rejected with `FrequencyCompatibilityError`
+- A `FrequencyCompatibilityError` is caught per-model in the batch loop — one model's
+  incompatibility does not abort the run
+
 ### Presentation Layer
 - Zero computation
 - Receives BacktestResult and MetricsResult only
@@ -470,11 +510,12 @@ CLI and Web UI are thin wrappers around it.
 ```python
 for model_name in models:
     try:
+        config = model_store.load(model_name)
         strategy_class = STRATEGY_REGISTRY.get(config.strategy)
         if strategy_class is None:
             raise ValueError(f"Unknown strategy: '{config.strategy}'")
-        config     = model_store.load(model_name)
-        prices     = market_data.fetch(config)        # one ticker at a time, CSV cache
+        prices     = market_data.fetch(config)
+        Orchestrator.validate_frequency_compatibility(prices, config)  # fail fast
         indicators = indicator_layer.compute(prices, config)
         signals    = signal_layer.compute(indicators, config)
         decisions  = decision_layer.compute(signals, config)
@@ -497,17 +538,48 @@ for model_name in models:
 - `--models "TDM ADM"` — run named models sequentially
 - `--generate-excel` — produce Excel debug output
 - `--force-refresh` — bypass market data cache, force new fetch
+- `--debug` - log debug statements
 
 ---
 
-## Market Data Caching
+## Market Data Layer
 
+### Source Adapters
+Each source adapter extends `BaseSource` and declares:
+- `source_name` — auto-derived from class name (e.g. `YFinanceSource` → `"YFinance"`)
+- `native_frequency` — `"D"` (daily, default) or `"ME"` (monthly); override in monthly adapters
+- `api_key_required` — bool, default `True`
+- `COLUMN_MAPPINGS` — raw column name → TASSALL standard name
+- `COLUMN_ORDER` — columns in canonical order
+
+Monthly-native adapters (`native_frequency = "ME"`) have their date index snapped to
+true calendar month-end by `BaseSource._normalize()` automatically. No adapter needs
+to implement this logic itself.
+
+### Caching
 - One CSV file per ticker per source
-- Folder structure: `data/cache/{source}/{ticker}.csv` (e.g. `data/cache/yfinance/VFINX.csv`)
+- Folder structure: `data/cache/{source_key}/{ticker}.csv`
+  (e.g. `data/cache/YF/VFINX.csv`, `data/cache/FRED/DTB3.csv`, `data/cache/PV/CASH.csv`)
 - Cache validity determined by file mtime
 - `--force-refresh` flag bypasses cache only — never touches `data/custom/`
 - OHLCV + Adjusted Close stored per file
 - Indicator data is NOT cached (recalculation is fast enough; caching adds complexity)
+
+### Ticker Token Syntax (INI files)
+```
+[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]
+```
+Examples:
+```ini
+VFINX                         # source = model default
+PV|CASH                       # PortfolioVisualizer source
+FRED|DTB3                     # FRED source
+YF|TSLA:2012-01-01:2023-12-31 # YF source, both date bounds
+TSLA:2012-01-01:              # model default source, valid_from only
+VFINX::2005-12-31             # model default source, valid_to only
+```
+`TickerConfig.source` is always resolved at parse time by `ModelStore`. No fallback
+logic exists downstream — the Fetcher routes directly via `registry[config.source]`.
 
 ---
 

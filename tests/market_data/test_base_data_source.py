@@ -16,7 +16,7 @@ from tassall.market_data.sources.base_source import BaseSource
 
 
 # ---------------------------------------------------------------------------
-# Minimal concrete stub for testing BaseDataSource behavior
+# Minimal concrete stubs for testing BaseDataSource behavior
 # ---------------------------------------------------------------------------
 
 class StubSource(BaseSource):
@@ -47,6 +47,23 @@ class StubSource(BaseSource):
         raise NotImplementedError("StubSource._fetch_raw should not be called in unit tests")
 
 
+class MonthlyStubSource(BaseSource):
+    """Concrete stub that declares itself as monthly-native."""
+
+    api_key_required = False
+    native_frequency = "ME"
+
+    COLUMN_MAPPINGS = {}
+    COLUMN_ORDER = ["ticker", "adj_close"]
+
+    def _fetch_raw(self, ticker: str) -> pd.DataFrame:
+        raise NotImplementedError
+
+
+# ---------------------------------------------------------------------------
+# Shared raw DataFrame factories
+# ---------------------------------------------------------------------------
+
 def make_raw_df(n: int = 5, tz: str | None = None) -> pd.DataFrame:
     """Build a raw DataFrame with StubSource's pre-mapping column names."""
     idx = pd.date_range("2020-01-02", periods=n, freq="B")
@@ -61,6 +78,15 @@ def make_raw_df(n: int = 5, tz: str | None = None) -> pd.DataFrame:
             "RawAdjClose": [100.5 + i for i in range(n)],
             "RawVolume":   [1_000_000] * n,
         },
+        index=idx,
+    )
+
+
+def make_monthly_raw_df(dates: list[str]) -> pd.DataFrame:
+    """Build a minimal monthly raw DataFrame with arbitrary (possibly non-month-end) dates."""
+    idx = pd.to_datetime(dates)
+    return pd.DataFrame(
+        {"adj_close": [100.0 + i for i in range(len(dates))]},
         index=idx,
     )
 
@@ -183,3 +209,95 @@ class TestApiKeyRequired:
 
     def test_stub_overrides_to_false(self):
         assert StubSource.api_key_required is False
+
+
+# ---------------------------------------------------------------------------
+# native_frequency — class variable default and overrides
+# ---------------------------------------------------------------------------
+
+class TestNativeFrequency:
+
+    def test_default_native_frequency_is_daily(self):
+        """BaseSource default is daily. Daily sources need not override."""
+        assert StubSource.native_frequency == "D"
+
+    def test_yfinance_native_frequency_is_daily(self):
+        from tassall.market_data.sources.yfinance_source import YFinanceSource
+        assert YFinanceSource.native_frequency == "D"
+
+    def test_fred_native_frequency_is_daily(self):
+        from tassall.market_data.sources.fredapi_source import FredApiSource
+        assert FredApiSource.native_frequency == "D"
+
+    def test_native_frequency_is_class_variable(self):
+        """Accessible on both class and instance."""
+        source = StubSource()
+        assert source.native_frequency == "D"
+
+
+# ---------------------------------------------------------------------------
+# Monthly source normalization — month-end date snapping
+# ---------------------------------------------------------------------------
+
+class TestMonthlySourceNormalization:
+    """
+    Monthly-native sources must normalize their date index to true
+    calendar month-end (not last business day, not whatever day the
+    source happened to use).
+
+    We test this via MonthlyStubSource (native_frequency="ME") and verify
+    that _normalize() snaps arbitrary dates to true month-end.
+    """
+
+    def test_monthly_stub_native_frequency(self):
+        assert MonthlyStubSource.native_frequency == "ME"
+
+    def test_arbitrary_day_normalized_to_month_end(self):
+        """
+        Arbitrary mid-month dates must snap to the last calendar day of their month.
+        2020-01-15 → 2020-01-31, 2020-02-10 → 2020-02-29, 2020-03-20 → 2020-03-31.
+        """
+        source = MonthlyStubSource()
+        raw = make_monthly_raw_df(["2020-01-15", "2020-02-10", "2020-03-20"])
+        result = source._normalize("CASH", raw)
+        expected = pd.DatetimeIndex(
+            pd.to_datetime(["2020-01-31", "2020-02-29", "2020-03-31"]),
+            name="date",
+        )
+        pd.testing.assert_index_equal(result.index, expected)
+
+    def test_already_month_end_unchanged(self):
+        """
+        Dates that are already true calendar month-end must not be shifted.
+        MonthEnd(0) applied to a month-end date is a no-op.
+        """
+        source = MonthlyStubSource()
+        raw = make_monthly_raw_df(["2020-01-31", "2020-02-29", "2020-03-31"])
+        result = source._normalize("CASH", raw)
+        expected = pd.DatetimeIndex(
+            pd.to_datetime(["2020-01-31", "2020-02-29", "2020-03-31"]),
+            name="date",
+        )
+        pd.testing.assert_index_equal(result.index, expected)
+
+    def test_last_business_day_normalized_to_true_month_end(self):
+        """
+        2020-01-30 is a Thursday — the last business day of January 2020.
+        It must be normalized to 2020-01-31, not left as 2020-01-30.
+        This is the critical distinction between 'last business day' and
+        'true calendar month-end'.
+        """
+        source = MonthlyStubSource()
+        raw = make_monthly_raw_df(["2020-01-30"])
+        result = source._normalize("CASH", raw)
+        assert result.index[0] == pd.Timestamp("2020-01-31")
+
+    def test_daily_source_dates_not_altered(self):
+        """
+        Daily sources must NOT have their dates shifted to month-end.
+        Mid-month business-day dates must pass through unchanged.
+        """
+        source = StubSource()
+        raw = make_raw_df(n=3)  # 2020-01-02, 2020-01-03, 2020-01-06 (business days)
+        result = source._normalize("SPY", raw)
+        assert result.index[0] == pd.Timestamp("2020-01-02")

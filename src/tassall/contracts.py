@@ -62,12 +62,15 @@ class TickerConfig:
 
 @dataclass
 class PriceData:
-    prices:       pd.DataFrame   # date × ticker, daily adj_close
-    returns:      pd.DataFrame   # date × ticker, daily period returns (pct_change of adj_close)
-    availability: pd.DataFrame   # date × ticker, bool mask
-                                 # False = ticker not eligible this period
-    date_range:   tuple[date, date]
-    tickers:      list[str]
+    prices:            pd.DataFrame        # date × ticker, daily adj_close
+    returns:           pd.DataFrame        # date × ticker, daily period returns (pct_change of adj_close)
+    availability:      pd.DataFrame        # date × ticker, bool mask
+                                           # False = ticker not eligible this period
+    date_range:        tuple[date, date]
+    tickers:           list[str]
+    source_frequencies: dict[str, str]     # ticker → native frequency of its source
+                                           # "D" = daily, "ME" = monthly
+                                           # populated by MarketData from source registry
 
 
 # ---------------------------------------------------------------------------

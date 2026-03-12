@@ -7,6 +7,88 @@ Entries are in reverse chronological order (newest first).
 
 ---
 
+## [2026-03] Frequency-Aware Market Data Sources
+
+### native_frequency on BaseSource — "D" default, "ME" for monthly adapters
+**Decision:** `BaseSource` declares a `native_frequency: str = "D"` class variable.
+Monthly-native adapters (e.g. `PortfolioVisualizerSource`) override it to `"ME"`.
+**Rationale:** The system has multiple custom data sources that are natively monthly
+(PortfolioVisualizer exports, and anticipated future custom sources). These must be
+distinguished from daily sources so downstream layers can detect mismatches. Putting
+the declaration on the adapter is the right home — the adapter is the authority on
+what its data looks like.
+**Rejected:** A flag in the INI config per ticker — redundant with what the adapter
+already knows, and creates a second source of truth that can diverge.
+**Rejected:** Inferring frequency from the data at runtime — fragile, and moves
+responsibility out of the adapter that owns it.
+
+### Month-end normalization in BaseSource._normalize()
+**Decision:** When `native_frequency == "ME"`, `_normalize()` snaps all dates to
+true calendar month-end via `pd.offsets.MonthEnd(0)` before returning. This applies
+to all monthly-native adapters automatically.
+**Rationale:** Monthly sources use inconsistent anchor dates — some use last business
+day, some use mid-month export dates, some use month-start. Normalizing to true
+calendar month-end in one place (the base class) removes the inconsistency entirely.
+The rule is: last calendar day of the month, not last business day. `MonthEnd(0)` maps
+any date in a month to its last calendar day, including dates that are already month-end
+(no-op).
+**Rejected:** Normalizing in each adapter's `_fetch_raw()` — already present in
+`PortfolioVisualizerSource`, but relying on each adapter to remember is fragile.
+Centralizing in `_normalize()` makes it automatic for all future monthly adapters.
+
+### source_frequencies field on PriceData
+**Decision:** `PriceData` gains a `source_frequencies: dict[str, str]` field mapping
+each ticker to its source's `native_frequency`. Populated by `MarketData.fetch()` by
+reading `registry[config.source].native_frequency` for each ticker.
+**Rationale:** The Orchestrator needs this information to validate compatibility. It
+belongs on `PriceData` because that is the contract object that crosses the boundary
+between the Market Data layer and the Orchestrator. Passing the registry to the
+Orchestrator or re-deriving frequency information after the fact would violate layer
+boundaries.
+**Rejected:** Passing the registry directly to the Orchestrator's validation logic —
+the registry is a Market Data layer concern. The Orchestrator should receive a
+self-contained answer, not have to re-query another layer's internals.
+
+### MarketData accepts registry parameter
+**Decision:** `MarketData.__init__` gains an optional `registry: dict | None = None`
+parameter (defaults to `{}`). The Orchestrator passes its registry so `MarketData`
+can look up `native_frequency` per source when building `source_frequencies`.
+**Rationale:** The registry is already available at the Orchestrator level. Passing it
+into `MarketData` is the minimal, backward-compatible change that gives `MarketData`
+the information it needs without restructuring the layer.
+**Rejected:** Storing `native_frequency` in `TickerConfig` — would duplicate information
+that the adapter already owns, and would require every INI file to declare the frequency
+of its sources.
+
+### validate_frequency_compatibility — Orchestrator, post-fetch
+**Decision:** `Orchestrator.validate_frequency_compatibility(prices, model)` is a
+`@staticmethod` called immediately after `market_data.fetch()` in the run loop, before
+any indicator computation. It raises `FrequencyCompatibilityError` (a `ValueError`
+subclass) if monthly-native source data is combined with sub-monthly trading frequency
+or sub-monthly LBP units.
+**Rationale:** The full picture — source frequencies (from `PriceData`) and model
+configuration (trading frequency, LBP units) — is only available after fetch. The
+Orchestrator is the only place that holds both simultaneously. Placing the check here
+means it runs once, early, with a clear error, rather than producing silently wrong
+indicator results. The `@staticmethod` design makes the check testable without
+constructing a full `Orchestrator` instance.
+**Rejected:** Validation in the Model layer — the Model layer does not have access to
+source frequency information at load time.
+**Rejected:** Validation in the Indicator layer — too late (computation has already
+started) and the wrong layer's concern.
+**Rejected:** Scattering checks across multiple layers — a single validation point
+is auditable and produces a single, clear error message.
+
+### FrequencyCompatibilityError caught per-model in batch loop
+**Decision:** `FrequencyCompatibilityError` is caught by the existing per-model
+`except Exception` in `Orchestrator.run()`. One model's frequency incompatibility
+does not abort the batch run.
+**Rationale:** Consistent with the existing failure-isolation pattern for all model
+errors. A mis-configured model should be reported and skipped, not halt a multi-model
+run that includes other valid models.
+
+---
+
 ## [2026-03] Naming and Terminology Corrections
 
 ### strategy_store → model_store → model_config → model_store (final)
@@ -40,8 +122,6 @@ responsible for loading it. Removing it makes the terminology match the document
 definition precisely.
 **Rejected:** Keeping `ModelConfig` — the `Config` suffix implies the object is
 merely configuration plumbing rather than a first-class domain concept.
-
-
 
 ### python -m pip over bare pip on Windows
 **Decision:** Always invoke pip as `python -m pip` — never bare `pip`.
@@ -181,6 +261,37 @@ benefit given current computation speeds.
 ---
 
 ## [2026-03] Market Data
-**`touch` → `ni` on Windows** — you already noted this was worth adding alongside the pip entry. The general rule: any Unix file-creation command in docs or agent instructions should be read as `ni` on Windows.
-**`pytest.approx` scope limitation** — works for scalar and tuple comparisons; does not compose correctly with pandas Series element-wise equality. Use `np.allclose()` for Series/array floating-point comparison in tests.
-**Test NaN injection must target label, not position** — `iloc[:N]` in a test that involves date windowing is fragile because the rows may not survive the window. Always inject by label (`df.loc["2016-06-01", "adj_close"] = nan`) and assert the date is present in the result before checking the value.
+
+### SOURCE|TICKER syntax for INI ticker tokens
+**Decision:** `|` is used as the source/ticker separator in INI ticker tokens.
+Format: `[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]`
+**Rationale:** `:` is already used for date bound segments. `|` is unambiguous.
+**Rejected:** `:` as source separator — ambiguous with date bounds.
+**Rejected:** Separate INI key per ticker — too verbose.
+
+### TickerConfig.source always resolved at parse time
+**Decision:** `TickerConfig.source` is always a populated string — never `None`.
+Resolution from model-level default happens in `ModelStore._parse_ticker()`.
+No fallback logic exists downstream.
+**Rationale:** Eliminates a class of bugs where a ticker reaches the Fetcher without
+a resolved source. The Fetcher just does `registry[config.source]`.
+
+### Short registry keys — YF, FRED, PV
+**Decision:** Registry keys are `YF`, `FRED`, `PV`. These are stable external contracts.
+Cache directory structure uses the short key: `data/cache/YF/`, `data/cache/FRED/`, etc.
+**Rationale:** Short keys reduce noise in INI files and cache paths. They are the external
+contract — do not rename without a migration plan for all INI files and existing cache dirs.
+
+### `touch` → `ni` on Windows
+The general rule: any Unix file-creation command in docs or agent instructions should
+be read as `ni` on Windows.
+
+### `pytest.approx` scope limitation
+Works for scalar and tuple comparisons; does not compose correctly with pandas Series
+element-wise equality. Use `np.allclose()` for Series/array floating-point comparison
+in tests.
+
+### Test NaN injection must target label, not position
+`iloc[:N]` in a test that involves date windowing is fragile because the rows may not
+survive the window. Always inject by label (`df.loc["2016-06-01", "adj_close"] = nan`)
+and assert the date is present in the result before checking the value.

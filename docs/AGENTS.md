@@ -41,6 +41,15 @@ tassall/
 │   ├── orchestrator.py
 │   ├── strategies/     ← strategy registry + concrete strategy classes
 │   ├── market_data/
+│   │   ├── market_data.py
+│   │   ├── fetcher.py
+│   │   ├── cache.py
+│   │   ├── splice.py
+│   │   └── sources/
+│   │       ├── base_source.py     ← native_frequency lives here
+│   │       ├── yfinance_source.py
+│   │       ├── fredapi_source.py
+│   │       └── private/           ← gitignored
 │   ├── model_store/
 │   ├── indicators/
 │   ├── signals/
@@ -50,6 +59,10 @@ tassall/
 │   ├── analytics/
 │   └── presentation/
 ├── tests/              ← mirrors src/tassall/ structure
+│   ├── conftest.py
+│   ├── test_contracts.py
+│   ├── test_orchestrator.py
+│   └── market_data/
 ├── configs/
 │   ├── reference/      ← committed; canonical published model INI files
 │   └── private/        ← gitignored; never read, never write, never reference
@@ -90,6 +103,18 @@ These are non-negotiable. Do not introduce exceptions.
 - shift(1) is applied in the Allocation layer and only there
 - Warmup truncation happens in the Simulation layer and only there
 
+### Frequency Compatibility
+- `BaseSource.native_frequency` must be declared on every source adapter: `"D"` (daily)
+  or `"ME"` (monthly). The base class default is `"D"` — only override when the source
+  is natively monthly.
+- Monthly-native sources must NOT manually normalize dates to month-end in `_fetch_raw()` —
+  `BaseSource._normalize()` does this automatically when `native_frequency == "ME"`.
+- `MarketData.__init__` requires `registry` to be passed so it can populate
+  `PriceData.source_frequencies`. The Orchestrator always passes `self._registry`.
+- `Orchestrator.validate_frequency_compatibility(prices, model)` must be called
+  immediately after `market_data.fetch()` in the run loop, before any other layer.
+  Do not move it or remove it.
+
 ### configs/private/
 - This folder is gitignored and contains proprietary model configurations
 - Never read files from this folder in code that gets committed
@@ -117,6 +142,9 @@ Summary of decisions an agent must respect:
 - One INI file per model — do not consolidate into a single file
 - Registry dict for strategy resolution — not an enum, not a string switch
 - `contracts.py` is a single flat file — do not split or scatter
+- `native_frequency` on `BaseSource` — `"D"` default, `"ME"` for monthly sources
+- `PriceData.source_frequencies` — populated by `MarketData`, consumed by Orchestrator
+- `validate_frequency_compatibility` — Orchestrator static method, called post-fetch
 
 ---
 
