@@ -31,6 +31,22 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 
 ---
 
+## Build Status
+
+| Layer | Status | Files |
+|-------|--------|-------|
+| Market Data | ✅ Complete | `market_data/`, `sources/` |
+| Model Store | ✅ Complete | `model_store/model_store.py` |
+| Indicator | ✅ Complete | `indicators/indicators.py`, `indicators/lbp.py` |
+| Signal | 🔲 Stub only | `signals/signals.py` |
+| Decision | 🔲 Stub only | `decisions/decisions.py` |
+| Allocation | 🔲 Stub only | `allocation/allocation.py` |
+| Simulation | 🔲 Stub only | `simulation/simulation.py` |
+| Analytics | 🔲 Stub only | `analytics/analytics.py` |
+| Presentation | 🔲 Stub only | `presentation/` |
+
+---
+
 ## Project Structure
 
 ```
@@ -52,6 +68,8 @@ tassall/
 │   │       └── private/           ← gitignored
 │   ├── model_store/
 │   ├── indicators/
+│   │   ├── indicators.py          ← IndicatorLayer entry point
+│   │   └── lbp.py                 ← LBP implementation
 │   ├── signals/
 │   ├── decisions/
 │   ├── allocation/
@@ -62,7 +80,10 @@ tassall/
 │   ├── conftest.py
 │   ├── test_contracts.py
 │   ├── test_orchestrator.py
-│   └── market_data/
+│   ├── market_data/
+│   └── indicators/
+│       ├── test_lbp.py
+│       └── test_indicators.py
 ├── configs/
 │   ├── reference/      ← committed; canonical published model INI files
 │   └── private/        ← gitignored; never read, never write, never reference
@@ -115,6 +136,29 @@ These are non-negotiable. Do not introduce exceptions.
   immediately after `market_data.fetch()` in the run loop, before any other layer.
   Do not move it or remove it.
 
+### Indicator Layer
+- `IndicatorData.by_universe` DataFrames are always indexed at `trading_frequency` dates.
+  The Indicator layer is solely responsible for this alignment — downstream layers never resample.
+- `_compute_period_perf()` always returns a DataFrame with the same index as input prices.
+  Never resample inside this function. The final resample happens once in `compute_lbp()`.
+- LBP units: `"M"` (monthly) and `"D"` (daily) only. `"W"` (weekly) is not a supported unit.
+- `lbp_weights` in INI files are integers that sum to 100 (percent). They are divided by 100
+  inside `compute_lbp()` before use as fractions.
+- `basic_model` in `conftest.py` uses `lbp_units=["M"]` and `lbp_weights=[100]` — not
+  `"months"` or `1`. If you see legacy values, update them.
+
+### Signal Layer (next to build)
+- Consumes: `IndicatorData`, `Model`
+- Produces: `SignalData`
+- For PERF weighting: use `idxmax` to pick best asset (highest score = best)
+- For RANK weighting: use `idxmin` to pick best asset (lowest score = best)
+- POSSESSION signal: compare asset lbp_scores against risk_free lbp_score from POSSESSION universe;
+  if any asset score beats risk_free → go offensive, else → go defensive
+- OFFENSIVE signal: pick top-N assets from OFFENSIVE universe by lbp_score
+- DEFENSIVE signal: pick top asset from DEFENSIVE universe by lbp_score
+- No shifting in this layer — all output represents end-of-period recommendations for NEXT period
+- NaN scores mean the ticker was unavailable — exclude from ranking
+
 ### configs/private/
 - This folder is gitignored and contains proprietary model configurations
 - Never read files from this folder in code that gets committed
@@ -145,6 +189,12 @@ Summary of decisions an agent must respect:
 - `native_frequency` on `BaseSource` — `"D"` default, `"ME"` for monthly sources
 - `PriceData.source_frequencies` — populated by `MarketData`, consumed by Orchestrator
 - `validate_frequency_compatibility` — Orchestrator static method, called post-fetch
+- `IndicatorData` MultiIndex columns: `(ticker, indicator_name)` — do not flatten
+- `_compute_period_perf` always returns original-indexed DataFrame — do not resample inside it
+- PERF vs RANK: single `lbp_score` column — Signal layer checks `model.lbp_weighting` to sort direction
+- Tie-breaking in Indicator layer (RANK mode) — do not move to Signal layer
+- DD-as-indicator deferred — `drawdown.py` reserved, do not implement without explicit instruction
+- Per-universe LBP params deferred — `Model.lbp(universe)` is wired but all universes use model defaults
 
 ---
 

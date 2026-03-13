@@ -7,26 +7,19 @@ from tassall.contracts import Model, PriceData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
+from tassall.indicators.indicators import IndicatorLayer
 
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Sub-monthly trading frequency aliases.
-# If any source is monthly-native ("ME") and the model uses one of these
-# trading frequencies, it is incompatible — there is no sub-monthly signal
-# to act on from a monthly data series.
-# Add aliases here as new pandas offset strings are encountered.
 # ---------------------------------------------------------------------------
 _SUB_MONTHLY_FREQUENCIES: frozenset[str] = frozenset({
-    "D",     # calendar daily
-    "B",     # business daily
-    "W",     # weekly (generic)
-    "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI",  # weekly anchored
-    "QS",    # quarter-start (sub-monthly relative to a monthly source)
-    "Q",     # quarter-end
+    "D", "B",
+    "W", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI",
+    "QS", "Q",
 })
 
-# LBP unit strings that are sub-monthly.
 _SUB_MONTHLY_LBP_UNITS: frozenset[str] = frozenset({"D", "B", "W"})
 
 
@@ -48,16 +41,14 @@ class Orchestrator:
     ) -> None:
         self.model_store = ModelStore()
 
-        # build_registry() picks up YF, FRED (if key set), and private sources (PV, etc.)
         self._registry = build_registry()
         fetcher = build_fetcher(
             registry=self._registry,
             cache_dir=cache_dir,
             force_refresh=force_refresh,
         )
-        # Pass registry so MarketData can read native_frequency per source
-        # and populate PriceData.source_frequencies.
         self.market_data = MarketData(fetcher=fetcher, registry=self._registry)
+        self.indicator_layer = IndicatorLayer()
 
     def run(
         self,
@@ -77,17 +68,21 @@ class Orchestrator:
 
                 prices = self.market_data.fetch(config)
 
-                # Cross-layer compatibility check: runs immediately after fetch,
-                # before any indicator computation, so mismatches fail fast
-                # with a clear error rather than producing silently wrong results.
                 Orchestrator.validate_frequency_compatibility(prices, config)
 
+                indicators = self.indicator_layer.compute(prices, config)
+
                 # Downstream layers not yet wired — print confirmation for now
-                print(f"[{model_name}] PriceData: {len(prices.tickers)} tickers, "
+                print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} → {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
+                for universe, df in indicators.by_universe.items():
+                    n_valid = df.dropna().shape[0] if not df.empty else 0
+                    print(f"[{model_name}] Indicators [{universe}]: "
+                          f"{df.shape[1]} columns, {n_valid} non-warmup rows")
 
             except Exception as e:
+                logger.exception(f"[{model_name}] failed")
                 print(f"ERROR [{model_name}]: {e}")
                 continue
 
@@ -97,26 +92,7 @@ class Orchestrator:
         Assert that source data frequencies are compatible with the model's
         trading frequency and indicator lookback units.
 
-        Rule: if any ticker's source is monthly-native ("ME"), the model may
-        only use monthly trading frequency ("ME") and monthly LBP units ("M").
-        Sub-monthly trading or sub-monthly lookback units cannot be satisfied
-        by a monthly data series and will produce silently incorrect results
-        if not caught here.
-
-        This check is intentionally conservative: a single monthly-native
-        ticker in the model restricts the entire model. This is correct —
-        the monthly ticker participates in ranking and possession logic, so
-        its data frequency constrains the whole pipeline.
-
-        Args:
-            prices: PriceData returned by MarketData.fetch(), with
-                    source_frequencies populated.
-            model:  The fully hydrated Model for this run.
-
-        Raises:
-            FrequencyCompatibilityError: If any incompatibility is detected.
-                The error message names the offending tickers and the
-                incompatible setting so the user can fix the model config.
+        Raises FrequencyCompatibilityError if any incompatibility is detected.
         """
         monthly_tickers = [
             ticker
@@ -125,9 +101,8 @@ class Orchestrator:
         ]
 
         if not monthly_tickers:
-            return  # all-daily data: no restrictions
+            return
 
-        # Check trading frequency
         if model.trading_frequency in _SUB_MONTHLY_FREQUENCIES:
             raise FrequencyCompatibilityError(
                 f"Model '{model.name}' uses trading_frequency='{model.trading_frequency}' "
@@ -136,7 +111,6 @@ class Orchestrator:
                 f"Set trading_frequency to 'ME' or switch to a daily data source."
             )
 
-        # Check LBP units across all universes — collect all units in use
         from tassall.contracts import Universe
         all_lbp_units: set[str] = set()
         for universe in Universe:

@@ -7,6 +7,138 @@ Entries are in reverse chronological order (newest first).
 
 ---
 
+## [2026-03] Indicator Layer
+
+### Indicator layer output always aligned to trading_frequency
+**Decision:** `IndicatorData.by_universe` DataFrames are always indexed at
+`trading_frequency` dates. The Indicator layer is solely responsible for this
+alignment — downstream layers (Signal, Decision, Allocation) never resample.
+**Rationale:** Downstream layers should receive data that is ready to use at
+rebalance dates. Pushing resampling down forces every downstream layer to reason
+about frequency alignment, multiplying the surface area for bugs.
+**Rejected:** Resampling in the Signal layer — wrong layer's concern, increases
+coupling between Signal and frequency logic.
+
+### _compute_period_perf always returns original-indexed DataFrame
+**Decision:** `_compute_period_perf()` in `lbp.py` always returns a DataFrame
+with the same index as the input prices — never a resampled index. For `D/M/ME`,
+prices are internally resampled to ME for the `pct_change` computation, then the
+result is reindexed back to the daily index via forward-fill. The final resample
+to `trading_frequency` is done once in `compute_lbp()` after all periods accumulate.
+**Rationale:** Mixed-unit LBPs (e.g. `30D + 12M`) require accumulating results
+from periods of different natural frequencies into a single weighted sum. If any
+period's result has a different index length, pandas aligns on index and the
+accumulation produces mostly-NaN results. Preserving the original index in all
+cases makes the accumulation safe regardless of unit mix.
+**Rejected:** Resampling inside `_compute_period_perf()` for `M` units — causes
+index misalignment when adding D-unit and M-unit results in the same LBP.
+
+### D/M/W uses ×21 trading-day approximation — correct and intended
+**Decision:** For `D/M/W` (daily prices, monthly-unit lookback, weekly trading),
+`pct_change(length × 21)` on daily prices is used. This is not an approximation of
+last resort — it is the correct and intended behavior for sub-monthly rebalance on
+monthly-unit lookbacks.
+**Rationale:** Confirmed with Tuomo Lampinen (PortfolioVisualizer author, 2019):
+"Monthly periods are treated as calendar months, we are just forced to convert them
+to days in the intra-month signal display." The ×21 approach is the standard method
+used by PV and produces fresh signals at every weekly rebalance date.
+**Rejected:** Resample to ME first, then carry forward to weekly dates — this gives
+stale signals that don't update within a month, defeating the purpose of weekly rebalance.
+
+### LBP ticker scope — wide compute, narrow output
+**Decision:** For POSSESSION and OFFENSIVE universes, `compute_lbp()` computes
+scores for `risk_free + possession + offensive` tickers but returns only the
+output subset: POSSESSION returns `risk_free + (possession or offensive)`,
+OFFENSIVE returns offensive only. DEFENSIVE computes and returns defensive only.
+**Rationale:** Risk_free must be included in POSSESSION output so the Signal layer
+can compare asset scores against it for the absolute momentum check. It must be
+included in the OFFENSIVE compute set for proper relative ranking context. It is
+excluded from OFFENSIVE and DEFENSIVE output because it is not ranked in those
+universes. This mirrors the validated logic from `xdm_strategy.py`.
+**Rejected:** Including risk_free in all universe outputs — unnecessary columns
+in OFFENSIVE and DEFENSIVE; Signal layer should not have to filter them.
+
+### PERF vs RANK — single lbp_score column, direction in Model
+**Decision:** The Indicator layer produces one `lbp_score` column per ticker.
+The column's meaning (higher=better for PERF, lower=better for RANK) depends on
+`model.lbp_weighting`, which is carried forward in `Model`. The Signal layer reads
+`lbp_score` and applies `idxmax` (PERF) or `idxmin` (RANK) based on `lbp_weighting`.
+**Rationale:** The Indicator layer should not expose two columns (`weighted_perf` and
+`weighted_rank`) and force the Signal layer to choose. The intermediate computations
+are implementation details; the contract is a single score per ticker.
+**Rejected:** Two named columns in IndicatorData — exposes implementation detail
+and complicates the Signal layer interface.
+
+### Tie-breaking in Indicator layer (RANK mode)
+**Decision:** `_break_ranking_ties()` lives in `lbp.py` (Indicator layer). It is
+called inside `compute_lbp()` after all periods are accumulated, before returning
+the final scores. Tie-breaking replaces tied weighted rank values with the raw rank
+from the first lookback period (× its weight).
+**Rationale:** Tie-breaking is part of producing the correct `lbp_score` value —
+it modifies the score before it is finalised, not after. It is not a selection
+decision. Putting it in the Signal layer would mean Signal receives an ambiguous
+score that it must then fix before using.
+**Rejected:** Tie-breaking in Signal layer — the Signal layer should receive
+unambiguous scores and simply select from them.
+
+### MultiIndex columns: (ticker, indicator_name)
+**Decision:** Each `IndicatorData.by_universe` DataFrame has a `pd.MultiIndex` on
+the columns axis with levels `["ticker", "indicator"]`. Example column:
+`("SPY", "lbp_score")`. Access patterns: `df.xs("lbp_score", axis=1, level="indicator")`
+for all tickers; `df["SPY"]` for all indicators for one ticker.
+**Rationale:** A single-level column index breaks when multiple indicators are added
+(e.g. `lbp_score` and `dd_score` for the same ticker). MultiIndex cleanly separates
+ticker identity from indicator type and scales to any number of indicators without
+structural changes.
+**Rejected:** Flat columns with compound names (e.g. `"SPY_lbp_score"`) — string
+parsing is fragile and makes column selection verbose.
+
+### DD as indicator — deferred
+**Decision:** Asset-level drawdown as a ranking/threshold indicator is deferred.
+Basic Dual Momentum functionality is the priority. The `drawdown.py` file is reserved.
+**Rationale:** DD-as-indicator adds meaningful complexity to both the Indicator and
+Decision layers. Deferring keeps the current scope manageable.
+**Future:** When implemented, DD scores will appear as `("SPY", "dd_score")` columns
+alongside `("SPY", "lbp_score")` in `IndicatorData` — no structural changes needed.
+
+### Per-universe LBP parameters — deferred
+**Decision:** Per-universe LBP overrides are deferred. All universes currently use the
+same model-level LBP config. `Model.lbp(universe)` already resolves per-universe
+overrides — when activated, no changes to contracts or Indicator layer are needed.
+**Rationale:** No current reference model requires per-universe LBP params. Deferring
+avoids complexity that would go untested.
+
+### Debug logging via Python logging module
+**Decision:** All intermediate DataFrames in `indicators.py` are logged at `DEBUG`
+level using `logging.getLogger("tassall.indicators")`. Nothing prints in normal
+or test runs. Enabled via `--debug` flag or explicit `basicConfig(level=DEBUG)`.
+**Rationale:** `print()` statements are permanent noise in tests and production runs.
+Python's logging module allows selective enabling per logger name and integrates
+cleanly with the `--debug` CLI flag.
+**Rejected:** `print()` statements — cannot be selectively silenced without code changes.
+
+---
+
+## [2026-03] Indicator Layer — Frequency Matrix
+
+The complete agreed frequency matrix for LBP indicator computation:
+
+| native | indicator | trading | approach | notes |
+|--------|-----------|---------|----------|-------|
+| ME | M | ME | resample ME → pct_change(N months) | trivial all-monthly case |
+| ME | M | W  | ❌ BLOCKED | monthly source cannot support weekly rebalance |
+| ME | D | ME | ❌ BLOCKED | monthly source cannot support daily indicator |
+| ME | D | W  | ❌ BLOCKED | monthly source cannot support daily indicator |
+| D  | M | ME | resample ME → pct_change(N months) → reindex daily → resample ME | daily source, monthly everything else |
+| D  | M | W  | pct_change(N × 21 days) → resample W-FRI | ×21 is correct and intended |
+| D  | D | ME | pct_change(N days) → resample ME | day-count lookback, monthly rebalance |
+| D  | D | W  | pct_change(N days) → resample W-FRI | day-count lookback, weekly rebalance |
+
+BLOCKED combinations are rejected by `Orchestrator.validate_frequency_compatibility()`
+before the Indicator layer is called.
+
+---
+
 ## [2026-03] Frequency-Aware Market Data Sources
 
 ### native_frequency on BaseSource — "D" default, "ME" for monthly adapters
@@ -295,3 +427,10 @@ in tests.
 `iloc[:N]` in a test that involves date windowing is fragile because the rows may not
 survive the window. Always inject by label (`df.loc["2016-06-01", "adj_close"] = nan`)
 and assert the date is present in the result before checking the value.
+
+### Test assertion on ffill round-trips must use anchor dates, not resample
+When testing a forward-filled daily series against expected monthly values, use
+`monthly_prices.index.intersection(result.index)` to find the anchor dates actually
+present in the daily index. Do NOT use `result.resample("ME").last()` — this picks up
+the ffilled value from the prior month on months where the last business day precedes
+the last calendar day, producing stale values that fail the assertion.

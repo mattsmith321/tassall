@@ -1,0 +1,325 @@
+"""
+tests/indicators/test_indicators.py
+
+Unit tests for tassall.indicators.indicators.IndicatorLayer.
+
+These tests cover the orchestration logic in IndicatorLayer.compute():
+  - Correct IndicatorData structure returned
+  - MultiIndex column format (ticker, indicator_name)
+  - All three universes populated
+  - Availability mask applied correctly
+  - native_frequency resolved correctly from source_frequencies
+  - trading_frequency carried through to IndicatorData
+
+Tests that verify the LBP scores themselves live in test_lbp.py.
+These tests treat lbp scores as opaque and focus on structure.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tassall.contracts import IndicatorData, Model, PriceData, TickerConfig, Universe
+from tassall.indicators.indicators import IndicatorLayer
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def make_monthly_price_data(
+    tickers: list[str],
+    n_months: int = 36,
+    start: str = "2015-01-31",
+    source_frequencies: dict[str, str] | None = None,
+) -> PriceData:
+    idx = pd.date_range(start, periods=n_months, freq="ME")
+    prices = pd.DataFrame(
+        {t: [100.0 + i + j * 10 for i in range(n_months)]
+         for j, t in enumerate(tickers)},
+        index=idx,
+    )
+    availability = pd.DataFrame(True, index=idx, columns=tickers)
+    sf = source_frequencies or {t: "ME" for t in tickers}
+    return PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=availability,
+        date_range=(date(2015, 1, 31), date(2015, 1, 31) + pd.DateOffset(months=n_months)),
+        tickers=tickers,
+        source_frequencies=sf,
+    )
+
+
+def make_daily_price_data(
+    tickers: list[str],
+    n_days: int = 600,
+    start: str = "2015-01-02",
+    source_frequencies: dict[str, str] | None = None,
+) -> PriceData:
+    idx = pd.date_range(start, periods=n_days, freq="B")
+    prices = pd.DataFrame(
+        {t: [100.0 + i * 0.5 + j * 50 for i in range(n_days)]
+         for j, t in enumerate(tickers)},
+        index=idx,
+    )
+    availability = pd.DataFrame(True, index=idx, columns=tickers)
+    sf = source_frequencies or {t: "D" for t in tickers}
+    return PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=availability,
+        date_range=(date(2015, 1, 2), date(2015, 1, 2) + pd.DateOffset(days=n_days)),
+        tickers=tickers,
+        source_frequencies=sf,
+    )
+
+
+def make_model(
+    offensive: list[str] | None = None,
+    defensive: list[str] | None = None,
+    possession: list[str] | None = None,
+    risk_free: str = "CASH",
+    lbp_lengths: list[int] | None = None,
+    lbp_units: list[str] | None = None,
+    lbp_weights: list[int] | None = None,
+    lbp_weighting: str = "PERF",
+    trading_frequency: str = "ME",
+) -> Model:
+    def tcs(tickers):
+        return [TickerConfig(ticker=t, source="YF") for t in tickers]
+    return Model(
+        name="test",
+        description="",
+        strategy="XDM",
+        offensive_tickers=tcs(offensive or ["SPY", "EFA"]),
+        defensive_tickers=tcs(defensive or ["IEF"]),
+        possession_tickers=tcs(possession or []),
+        risk_free_ticker=TickerConfig(ticker=risk_free, source="YF"),
+        benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        trading_frequency=trading_frequency,
+        indicators=["LBP"],
+        lbp_lengths=lbp_lengths or [12],
+        lbp_units=lbp_units or ["M"],
+        lbp_weights=lbp_weights or [100],
+        lbp_weighting=lbp_weighting,
+    )
+
+
+# ---------------------------------------------------------------------------
+# TestIndicatorDataStructure
+# ---------------------------------------------------------------------------
+
+class TestIndicatorDataStructure:
+
+    def test_returns_indicator_data_instance(self):
+        """compute() must return an IndicatorData."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        assert isinstance(result, IndicatorData)
+
+    def test_by_universe_has_all_three_keys(self):
+        """by_universe must contain all three Universe enum value strings."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        assert set(result.by_universe.keys()) == {
+            Universe.POSSESSION.value,
+            Universe.OFFENSIVE.value,
+            Universe.DEFENSIVE.value,
+        }
+
+    def test_trading_frequency_carried_through(self):
+        """IndicatorData.trading_frequency must match model.trading_frequency."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(trading_frequency="ME")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        assert result.trading_frequency == "ME"
+
+
+# ---------------------------------------------------------------------------
+# TestMultiIndexColumns
+# ---------------------------------------------------------------------------
+
+class TestMultiIndexColumns:
+
+    def test_columns_are_multiindex(self):
+        """Each by_universe DataFrame must have a MultiIndex on columns."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        for key, df in result.by_universe.items():
+            if df.empty:
+                continue
+            assert isinstance(df.columns, pd.MultiIndex), (
+                f"by_universe['{key}'] columns are not a MultiIndex"
+            )
+
+    def test_multiindex_levels_are_ticker_then_indicator(self):
+        """Column MultiIndex level names must be ['ticker', 'indicator']."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        off_df = result.by_universe[Universe.OFFENSIVE.value]
+        assert list(off_df.columns.names) == ["ticker", "indicator"]
+
+    def test_offensive_has_lbp_score_columns_for_each_ticker(self):
+        """Offensive universe df: each ticker has an lbp_score column."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        off_df = result.by_universe[Universe.OFFENSIVE.value]
+        lbp_scores = off_df.xs("lbp_score", axis=1, level="indicator")
+        assert set(lbp_scores.columns) == {"SPY", "EFA"}
+
+    def test_possession_has_risk_free_lbp_score(self):
+        """Possession universe df: risk_free ticker has an lbp_score column."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        poss_df = result.by_universe[Universe.POSSESSION.value]
+        lbp_scores = poss_df.xs("lbp_score", axis=1, level="indicator")
+        assert "CASH" in lbp_scores.columns
+
+    def test_defensive_has_only_defensive_tickers(self):
+        """Defensive universe df: only defensive tickers present."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        def_df = result.by_universe[Universe.DEFENSIVE.value]
+        lbp_scores = def_df.xs("lbp_score", axis=1, level="indicator")
+        assert set(lbp_scores.columns) == {"IEF"}
+
+
+# ---------------------------------------------------------------------------
+# TestAvailabilityMask
+# ---------------------------------------------------------------------------
+
+class TestAvailabilityMask:
+
+    def test_unavailable_ticker_dates_are_nan(self):
+        """
+        If a ticker is unavailable on certain dates (availability=False),
+        the lbp_score for that ticker on those dates must be NaN.
+        """
+        tickers = ["SPY", "EFA", "CASH"]
+        n_months = 36
+        idx = pd.date_range("2015-01-31", periods=n_months, freq="ME")
+        prices_df = pd.DataFrame(
+            {"SPY":  [100 + i * 2 for i in range(n_months)],
+             "EFA":  [100 + i * 1 for i in range(n_months)],
+             "CASH": [100 + i * 0.1 for i in range(n_months)]},
+            index=idx,
+        )
+        # Mark EFA as unavailable for the first 15 months
+        availability = pd.DataFrame(True, index=idx, columns=tickers)
+        availability.loc[idx[:15], "EFA"] = False
+
+        price_data = PriceData(
+            prices=prices_df,
+            returns=prices_df.pct_change(),
+            availability=availability,
+            date_range=(date(2015, 1, 31), date(2017, 12, 31)),
+            tickers=tickers,
+            source_frequencies={t: "ME" for t in tickers},
+        )
+        model = make_model(
+            offensive=["SPY", "EFA"],
+            risk_free="CASH",
+            lbp_lengths=[12],
+            lbp_units=["M"],
+            lbp_weights=[100],
+        )
+        layer = IndicatorLayer()
+        result = layer.compute(price_data, model)
+        off_df = result.by_universe[Universe.OFFENSIVE.value]
+        efa_scores = off_df[("EFA", "lbp_score")]
+
+        # After warmup (first 12), the unavailability window extends to row 14
+        # All of rows 12–14 should be NaN for EFA due to availability mask
+        unavailable_rows = efa_scores.loc[idx[12:15]]
+        assert unavailable_rows.isna().all(), (
+            f"Expected NaN for unavailable EFA dates, got:\n{unavailable_rows}"
+        )
+
+    def test_available_ticker_dates_are_not_nan(self):
+        """Tickers with no availability restriction have non-NaN scores after warmup."""
+        tickers = ["SPY", "EFA", "CASH"]
+        prices = make_monthly_price_data(tickers, n_months=36)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        # IEF is in model but not in prices — defensive won't find it;
+        # use a model that only uses tickers present in prices
+        model2 = make_model(
+            offensive=["SPY", "EFA"],
+            defensive=["SPY"],  # reuse SPY so defensive has a valid ticker
+            risk_free="CASH",
+        )
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model2)
+        off_df = result.by_universe[Universe.OFFENSIVE.value]
+        spy_scores = off_df[("SPY", "lbp_score")]
+        valid = spy_scores.iloc[12:]  # skip warmup
+        assert valid.notna().all()
+
+
+# ---------------------------------------------------------------------------
+# TestNativeFrequencyResolution
+# ---------------------------------------------------------------------------
+
+class TestNativeFrequencyResolution:
+
+    def test_all_ME_sources_resolves_to_ME(self):
+        """All source_frequencies = ME → _resolve_native_frequency returns 'ME'."""
+        from tassall.indicators.indicators import IndicatorLayer
+        tickers = ["SPY", "CASH"]
+        prices = make_monthly_price_data(
+            tickers, source_frequencies={"SPY": "ME", "CASH": "ME"}
+        )
+        result = IndicatorLayer._resolve_native_frequency(prices)
+        assert result == "ME"
+
+    def test_any_D_source_resolves_to_D(self):
+        """Any source_frequency = D → _resolve_native_frequency returns 'D'."""
+        tickers = ["SPY", "CASH"]
+        prices = make_monthly_price_data(
+            tickers, source_frequencies={"SPY": "D", "CASH": "ME"}
+        )
+        result = IndicatorLayer._resolve_native_frequency(prices)
+        assert result == "D"
+
+    def test_all_D_sources_resolves_to_D(self):
+        """All source_frequencies = D → _resolve_native_frequency returns 'D'."""
+        tickers = ["SPY", "CASH"]
+        prices = make_daily_price_data(
+            tickers, source_frequencies={"SPY": "D", "CASH": "D"}
+        )
+        result = IndicatorLayer._resolve_native_frequency(prices)
+        assert result == "D"
+
+    def test_empty_source_frequencies_resolves_to_D(self):
+        """Empty source_frequencies → defaults to 'D' (safe fallback)."""
+        tickers = ["SPY"]
+        prices = make_daily_price_data(tickers, source_frequencies={})
+        result = IndicatorLayer._resolve_native_frequency(prices)
+        assert result == "D"
