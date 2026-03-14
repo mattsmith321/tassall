@@ -195,10 +195,10 @@ tassall/                          ← repo root
 │  Output: IndicatorData                              │
 │  Future: asset-level drawdown (deferred)            │
 ├─────────────────────────────────────────────────────┤
-│  SIGNAL LAYER              "Playbook"               │
-│  Rank assets, determine possession                  │
+│  SIGNAL LAYER              "Playbook"      BUILT ✓  │
+│  Rank assets, determine possession (Gate 1)         │
 │  Apply strategy rules mechanically                  │
-│  Output: SignalData (recommended play + reason)     │
+│  Output: SignalData (selections only, no scores)    │
 ├─────────────────────────────────────────────────────┤
 │  DECISION LAYER            "Sideline"               │
 │  Check field conditions vs recommended play         │
@@ -357,16 +357,25 @@ Notes:
 @dataclass
 class SignalData:
     by_universe:       dict[str, pd.DataFrame]
-    # columns: next_possession | next_asset_rank_1..N, scores
-    decision_log:      pd.DataFrame
-    # date, universe, recommended_assets[], scores[], signal_reason
+    # "possession" → DataFrame with column "next_possession"
+    #                values: "offensive" | "defensive" | NaN (warmup / all-NaN row)
+    # "offensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
+    #                values: ticker string | NaN (slot unfilled)
+    # "defensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
+    #                values: ticker string | NaN (slot unfilled)
+    # Scores are NOT carried here — they remain in IndicatorData (on BacktestResult)
+    # and are joined at presentation time.
+    # DecisionReason is entirely a Decision layer concern — not produced here.
     trading_frequency: str    # carried forward
 ```
 Notes:
 - All values represent END-of-period recommendations for the NEXT period
-- No shifting happens in this layer
-- Possession state is the central output — determines offensive/defensive/cash stance
+- No shifting happens in this layer — shift(1) is the Allocation layer's responsibility
+- Possession state (Gate 1) is the central output — determines offensive/defensive stance
+- Gate 2 (individual offensive asset vs. rf check) is the Decision layer's responsibility
 - Signal layer is the "playbook": rules applied mechanically to indicators
+- NaN scores from IndicatorData propagate naturally — no special warmup logic needed
+- All-NaN rows produce NaN selections with a warning logged; full index always preserved
 
 ---
 

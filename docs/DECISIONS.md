@@ -5,6 +5,109 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-03] Signal Layer
+
+### Gate 1 / Gate 2 separation — Signal owns Gate 1 only
+**Decision:** The Signal layer performs Gate 1 (possession check: are we offensive or
+defensive?) but does NOT perform Gate 2 (individual offensive asset vs. rf check before
+selection). Gate 2 is the Decision layer's responsibility.
+**Rationale:** Gate 1 is pure mechanical playbook logic — apply the absolute momentum
+rule and emit a stance. Gate 2 is a nuanced override: "even though we're on offense, is
+this specific asset worth picking?" That belongs with the other override logic in the
+Decision layer, not scattered into Signal. The separation was also motivated by the fact
+that Gate 2 behavior was new and untested in the prior implementation (PV obscured its
+effect), so deferring it keeps Signal clean and testable while Gate 2 is evaluated.
+**Rejected:** Implementing Gate 2 in Signal — mixes mechanical ranking with override
+logic, making Signal harder to test and reason about.
+
+### Possession derived from offensive tickers when possession_tickers is empty
+**Decision:** When `model.possession_tickers` is empty, the Signal layer falls back to
+`model.offensive_tickers` as the Gate 1 comparison set. The possession universe
+`IndicatorData` already contains these tickers (the Indicator layer's LBP ticker scope
+rule ensures this). The semantics are: "stay offensive as long as any offensive asset
+beats the risk-free rate."
+**Rationale:** This mirrors the PV "single absolute momentum" behavior generalized to
+multiple assets. The two cases (explicit possession tickers vs. derived) are mechanically
+identical — both do `any(asset_scores > rf_score)` — the only difference is which tickers
+are in the comparison set.
+**Rejected:** Treating the empty-list case as an error — valid models exist where no
+separate possession asset is configured.
+
+### Possession comparison: strict inequality, equal score goes defensive
+**Decision:** Gate 1 uses strict greater-than (PERF) or strict less-than (RANK).
+An asset score exactly equal to the risk-free score does NOT trigger offensive.
+**Rationale:** Ties at the risk-free threshold represent no edge — the asset is not
+outperforming the risk-free rate. Conservative behavior (stay defensive) is correct.
+Validated against `xdm_strategy.py`: `assets > threshold` (not `>=`).
+
+### NaN handling — full index preserved, per-row exclusion, warning on all-NaN
+**Decision:** NaN scores (from the availability mask) exclude that ticker from ranking
+for that period but do not drop the row. Fewer than N non-NaN tickers → fill available
+slots and leave the rest NaN. All-NaN row (no tickers have data) → all slots NaN,
+WARNING logged. Full index always preserved — no rows dropped.
+**Rationale:** Unlike PV which constrains the simulation to the shortest available
+asset history, TASSALL allows assets to join mid-simulation. Signal must handle partial
+availability gracefully. Dropping rows would corrupt the date index alignment relied on
+by downstream layers. Warnings on all-NaN rows surface data issues without failing hard.
+**Rejected:** `dropna(axis=0, how="all")` row-dropping (old `xdm_strategy.py` approach)
+— silently produces a shorter index, misaligning downstream DataFrames.
+**Rejected:** Failing hard on all-NaN rows — too strict for a backtesting engine that
+may legitimately have sparse early data.
+
+### SignalData carries selections only — no scores, no decision_log
+**Decision:** `SignalData.by_universe` carries only the selected asset names
+(`next_possession`, `next_asset_1`..`next_asset_N`) and `trading_frequency`. No scores,
+no `decision_log`, no `DecisionReason`.
+**Rationale:** Scores are already in `IndicatorData`, which is carried forward on
+`BacktestResult` to the Presentation layer. Duplicating them in `SignalData` would create
+a second source of truth. The Presentation layer joins both when rendering per-universe
+tabs. Removing `decision_log` and `DecisionReason` from Signal keeps the layer boundary
+clean — Signal is a pure mechanical playbook, not a decision-making layer.
+**Rejected:** Carrying scores in `SignalData` — duplication of `IndicatorData`, complicates
+the contract, and the old blended Excel output (scores + signals + returns on one tab) was
+acknowledged as making the data harder to read, not easier.
+**Rejected:** `decision_log` in `SignalData` (original kickoff spec) — the Signal layer
+always produces `BEST_ASSET` for every row; emitting `DecisionReason` from Signal just to
+satisfy an earlier spec decision adds no information. Decision layer pre-populates
+`BEST_ASSET` and overrides where warranted.
+
+### DecisionReason is entirely the Decision layer's concern
+**Decision:** The Signal layer produces no `DecisionReason` values. The Decision layer
+pre-populates all periods as `BEST_ASSET` at the start of its run and overrides where
+conditions warrant (Gate 2 failure, DD threshold, etc.).
+**Rationale:** The Signal layer always makes the clean, unambiguous mechanical pick. There
+is no situation where Signal produces anything other than `BEST_ASSET` — the concept of
+"this needed a fallback" doesn't exist at the Signal layer's level of abstraction. Putting
+`DecisionReason` in Signal was a residue of an earlier design that blurred the Signal/Decision
+boundary. Pre-populating in Decision is simpler, easier to audit, and keeps Signal stateless.
+**Rejected:** Signal emitting `BEST_ASSET` for all rows and passing it forward — correct
+in behavior but adds a field to `SignalData` that carries no information Signal actually
+computes.
+
+### num_assets top-N: rank-ordered, empty slots for insufficient assets
+**Decision:** For both offensive and defensive universes, `num_assets` slots are filled
+in rank order (best to worst). If fewer than `num_assets` non-NaN tickers exist, fill
+what's available and leave remaining slots as NaN. Possession signal is unaffected by
+`num_assets` — it always emits a single `"offensive"/"defensive"` string.
+**Rationale:** Rank-ordered top-N is the natural extension of the single-asset case.
+Empty slots communicate "not enough qualifying assets" without obscuring the fact —
+better than repeating the best asset or silently reducing N. Possession is a binary
+stance determination and has no concept of N.
+**Rejected:** Filling empty slots with the best available asset — misleads downstream
+layers into thinking N assets were found when fewer were available.
+**Rejected:** Reducing `num_assets` dynamically — hides configuration mismatches.
+
+### NumPy 2.x dtype promotion — use object-dtype Series construction
+**Decision:** `_possession_comparison()` builds the result as a `pd.Series(dtype=object)`
+using `np.where(any_beats, "offensive", "defensive")` first, then overwrites all-NaN rows
+with `np.nan` as a second assignment.
+**Rationale:** NumPy 2.x tightened dtype promotion rules and raises `DTypePromotionError`
+when `np.where` is asked to reconcile `float` (NaN) and `str` in a single call. The
+two-step construction avoids the mixed-type `np.where` entirely. Object dtype holds both
+strings and NaN cleanly.
+**Rejected:** Nested `np.where(all_nan_mask, np.nan, np.where(...))` — works in NumPy 1.x
+but raises `DTypePromotionError` in NumPy 2.x.
+
 ---
 
 ## [2026-03] Indicator Layer

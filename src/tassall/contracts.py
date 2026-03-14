@@ -182,9 +182,15 @@ class IndicatorData:
 @dataclass
 class SignalData:
     by_universe:       dict[str, pd.DataFrame]
-    # columns: next_possession | next_asset_rank_1..N, scores
-    decision_log:      pd.DataFrame
-    # date, universe, recommended_assets[], scores[], signal_reason
+    # "possession" → DataFrame with column "next_possession"
+    #                values: "offensive" | "defensive" | NaN (warmup / all-NaN row)
+    # "offensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
+    #                values: ticker string | NaN (slot unfilled)
+    # "defensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
+    #                values: ticker string | NaN (slot unfilled)
+    # Scores are NOT carried here — they remain in IndicatorData (on BacktestResult)
+    # and are joined at presentation time.
+    # DecisionReason is entirely a Decision layer concern — not produced here.
     trading_frequency: str    # carried forward
 
 

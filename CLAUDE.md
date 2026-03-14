@@ -44,7 +44,7 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 | Market Data | ✅ Complete |
 | Model Store | ✅ Complete |
 | Indicator | ✅ Complete |
-| Signal | 🔲 Stub only |
+| Signal | ✅ Complete  |
 | Decision | 🔲 Stub only |
 | Allocation | 🔲 Stub only |
 | Simulation | 🔲 Stub only |
@@ -223,17 +223,21 @@ RANK mode: lower `lbp_score` = better → Signal uses `idxmin`.
 
 ---
 
-## Signal Layer — Next to Build
+## Signal Layer — Complete
 
-When implementing the Signal layer, these rules apply:
 - Consumes: `IndicatorData`, `Model` → Produces: `SignalData`
-- For PERF: `idxmax` to select best asset (highest score = best)
-- For RANK: `idxmin` to select best asset (lowest score = best)
-- POSSESSION: compare asset scores against risk_free score from POSSESSION universe; any asset beating risk_free → offensive, else → defensive
-- OFFENSIVE: pick top-N assets from OFFENSIVE universe
-- DEFENSIVE: pick top asset from DEFENSIVE universe
-- **No shifting in this layer** — output represents end-of-period recommendations for NEXT period
-- NaN scores = unavailable ticker = exclude from ranking
+- Entry point: `SignalLayer.compute(indicators, model)` in `signals/signals.py`
+- **Gate 1 (Possession):** `possession_tickers` if non-empty, else `offensive_tickers` (derived).
+  PERF: any `asset_score > rf_score` → `"offensive"`. RANK: any `asset_score < rf_score` → `"offensive"`.
+  Strict inequality — equal score goes defensive. All-NaN row → NaN + WARNING.
+- **Gate 2 is the Decision layer's responsibility.** Signal picks top-N offensive assets purely
+  by score with no rf comparison. Decision later checks whether each asset individually beats rf.
+- OFFENSIVE/DEFENSIVE: rank-ordered top-N. PERF: highest score wins. RANK: lowest score wins.
+- Unfilled slots (fewer non-NaN assets than `num_assets`) are NaN — not an error.
+- **No shifting** — all output is end-of-period recommendations for the NEXT period.
+- `SignalData` carries selections only: `next_possession`, `next_asset_1..N`. No scores, no audit log.
+- `DecisionReason` is entirely the Decision layer's concern — Signal produces none.
+- 248 tests passing (`tests/signals/test_signals.py`).
 
 ---
 

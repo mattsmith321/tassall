@@ -8,6 +8,7 @@ from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.indicators.indicators import IndicatorLayer
+from tassall.signals.signals import SignalLayer
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ class Orchestrator:
         )
         self.market_data = MarketData(fetcher=fetcher, registry=self._registry)
         self.indicator_layer = IndicatorLayer()
+        self.signal_layer = SignalLayer()
 
     def run(
         self,
@@ -72,6 +74,8 @@ class Orchestrator:
 
                 indicators = self.indicator_layer.compute(prices, config)
 
+                signals = self.signal_layer.compute(indicators, config)
+
                 # Downstream layers not yet wired — print confirmation for now
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} → {prices.date_range[1]}, "
@@ -80,6 +84,16 @@ class Orchestrator:
                     n_valid = df.dropna().shape[0] if not df.empty else 0
                     print(f"[{model_name}] Indicators [{universe}]: "
                           f"{df.shape[1]} columns, {n_valid} non-warmup rows")
+                poss_df = signals.by_universe["possession"]
+                off_df  = signals.by_universe["offensive"]
+                def_df  = signals.by_universe["defensive"]
+                print(f"[{model_name}] Signals [possession]: "
+                      f"offensive={( poss_df['next_possession'] == 'offensive').sum()}, "
+                      f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
+                print(f"[{model_name}] Signals [offensive]:  "
+                      f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+                print(f"[{model_name}] Signals [defensive]:  "
+                      f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
 
             except Exception as e:
                 logger.exception(f"[{model_name}] failed")

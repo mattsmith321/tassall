@@ -1,11 +1,295 @@
-from tassall.contracts import Model, IndicatorData, SignalData
+"""
+Signal Layer — TASSALL
+"The Playbook": consumes IndicatorData and Model, applies Dual Momentum rules
+mechanically to produce SignalData.
+
+Answers three questions per rebalance period:
+  1. POSSESSION  — offensive or defensive stance? (Gate 1 absolute momentum check)
+  2. OFFENSIVE   — if offensive, which top-N asset(s)?
+  3. DEFENSIVE   — if defensive, which top-N asset(s)?
+
+All output represents end-of-period recommendations for the NEXT period.
+No shift(1) here — that is the Allocation layer's responsibility.
+No Gate 2 rf-vs-asset check for offensive selection — that is the Decision layer's
+responsibility.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+
+from tassall.contracts import IndicatorData, Model, SignalData
+
+if TYPE_CHECKING:
+    pass
+
+logger = logging.getLogger("tassall.signals")
+
+# ---------------------------------------------------------------------------
+# Universe string constants — matches contracts / ARCHITECTURE terminology
+# ---------------------------------------------------------------------------
+_UNIVERSE_POSSESSION = "possession"
+_UNIVERSE_OFFENSIVE = "offensive"
+_UNIVERSE_DEFENSIVE = "defensive"
+
+_POSSESSION_OFFENSIVE = "offensive"
+_POSSESSION_DEFENSIVE = "defensive"
+
+_LBP_WEIGHT_PERF = "PERF"
+_LBP_WEIGHT_RANK = "RANK"
+
+
+# ===========================================================================
+# Public entry point
+# ===========================================================================
 
 
 class SignalLayer:
-    """Ranks assets and determines possession from indicators.
+    """Applies Dual Momentum signal rules to IndicatorData, producing SignalData."""
 
-    Outputs: SignalData
+    def compute(self, indicators: IndicatorData, model: Model) -> SignalData:
+        """
+        Main entry point.  Called by the Orchestrator after IndicatorLayer.compute().
+
+        Parameters
+        ----------
+        indicators : IndicatorData
+            Output of the Indicator layer — by_universe DataFrames indexed at
+            trading_frequency dates, MultiIndex columns (ticker, indicator_name).
+        model : Model
+            Hydrated model config.
+
+        Returns
+        -------
+        SignalData
+        """
+        logger.debug("SignalLayer.compute() starting")
+
+        possession_df = _compute_possession_signal(indicators, model)
+        logger.debug("Possession signal:\n%s", possession_df.head())
+        logger.debug("Possession signal tail:\n%s", possession_df.tail())
+
+        offensive_df = _compute_asset_signal(
+            indicators, model, _UNIVERSE_OFFENSIVE
+        )
+        logger.debug("Offensive signal:\n%s", offensive_df.head())
+        logger.debug("Offensive signal tail:\n%s", offensive_df.tail())
+
+        defensive_df = _compute_asset_signal(
+            indicators, model, _UNIVERSE_DEFENSIVE
+        )
+        logger.debug("Defensive signal:\n%s", defensive_df.head())
+        logger.debug("Defensive signal tail:\n%s", defensive_df.tail())
+
+        by_universe = {
+            _UNIVERSE_POSSESSION: possession_df,
+            _UNIVERSE_OFFENSIVE: offensive_df,
+            _UNIVERSE_DEFENSIVE: defensive_df,
+        }
+
+        result = SignalData(
+            by_universe=by_universe,
+            trading_frequency=indicators.trading_frequency,
+        )
+
+        logger.debug("SignalLayer.compute() complete")
+        return result
+
+
+# ===========================================================================
+# Internal helpers — module-level functions for testability
+# ===========================================================================
+
+
+def _extract_scores(universe_df: pd.DataFrame) -> pd.DataFrame:
     """
+    Extract the flat (date × ticker) scores DataFrame from an IndicatorData
+    universe DataFrame that has MultiIndex columns (ticker, indicator_name).
 
-    def compute(self, indicators: IndicatorData, config: Model) -> SignalData:
-        raise NotImplementedError
+    Returns a DataFrame with simple ticker column names and the same index.
+    """
+    return universe_df.xs("lbp_score", axis=1, level="indicator")
+
+
+def _compute_possession_signal(
+    indicators: IndicatorData, model: Model
+) -> pd.DataFrame:
+    """
+    Gate 1: determine offensive vs. defensive stance for each rebalance period.
+
+    Logic:
+      - Compare each possession asset's lbp_score against the risk-free lbp_score.
+      - PERF mode: any asset_score > rf_score  → "offensive"
+      - RANK mode: any asset_score < rf_score  → "offensive"  (lower rank = better)
+      - All assets fail the check             → "defensive"
+      - All-NaN row (no data at all)          → NaN, warning logged
+
+    The possession assets are model.possession_tickers if non-empty,
+    otherwise model.offensive_tickers (derived-possession case).
+
+    Note: Gate 2 (individual offensive asset vs. rf check) is the Decision
+    layer's responsibility and is NOT performed here.
+    """
+    possession_universe_df = indicators.by_universe[_UNIVERSE_POSSESSION]
+    scores = _extract_scores(possession_universe_df)
+
+    rf_ticker = model.risk_free_ticker.ticker
+
+    # Resolve the possession asset tickers — may be explicit or derived
+    if model.possession_tickers:
+        asset_tickers = [tc.ticker for tc in model.possession_tickers]
+    else:
+        asset_tickers = [tc.ticker for tc in model.offensive_tickers]
+
+    # Validate that expected columns are present
+    missing = [t for t in asset_tickers + [rf_ticker] if t not in scores.columns]
+    if missing:
+        raise ValueError(
+            f"Possession signal: expected tickers missing from IndicatorData: {missing}"
+        )
+
+    asset_scores = scores[asset_tickers]  # date × possession assets
+    rf_scores = scores[[rf_ticker]]       # date × 1 (broadcast-ready)
+
+    weighting = model.lbp_weighting
+
+    result_series = _possession_comparison(
+        asset_scores, rf_scores, weighting, scores.index
+    )
+
+    out = pd.DataFrame(
+        {"next_possession": result_series}, index=scores.index
+    )
+    return out
+
+
+def _possession_comparison(
+    asset_scores: pd.DataFrame,
+    rf_scores: pd.DataFrame,
+    weighting: str,
+    index: pd.Index,
+) -> pd.Series:
+    """
+    Core vectorised possession comparison.  Returns a Series of
+    "offensive" / "defensive" / NaN indexed like `index`.
+
+    Separated from _compute_possession_signal for testability.
+    """
+    if weighting == _LBP_WEIGHT_PERF:
+        beats_rf = asset_scores.gt(rf_scores.values)   # True where asset > rf
+    elif weighting == _LBP_WEIGHT_RANK:
+        beats_rf = asset_scores.lt(rf_scores.values)   # True where asset < rf (lower=better)
+    else:
+        raise ValueError(f"Unknown lbp_weighting: {weighting!r}")
+
+    # any() treats NaN as False — unavailable tickers don't count as beating rf
+    any_beats = beats_rf.any(axis=1)
+
+    # Detect all-NaN rows: every asset AND rf is NaN on this date
+    all_nan_mask = asset_scores.isna().all(axis=1) & rf_scores.isna().all(axis=1)
+
+    # Build result with pandas/object dtype — avoids NumPy 2.x DTypePromotionError
+    # that occurs when np.where tries to reconcile float (NaN) and str in one call.
+    result = pd.Series(
+        np.where(any_beats, _POSSESSION_OFFENSIVE, _POSSESSION_DEFENSIVE),
+        index=index,
+        name="next_possession",
+        dtype=object,
+    )
+
+    # Overwrite all-NaN rows with NaN after construction — object dtype holds both.
+    nan_dates = index[all_nan_mask]
+    if len(nan_dates) > 0:
+        result.loc[nan_dates] = np.nan
+        logger.warning(
+            "Possession signal: %d row(s) had no data (all NaN scores). "
+            "Dates: %s",
+            len(nan_dates),
+            nan_dates.tolist(),
+        )
+
+    return result
+
+
+def _compute_asset_signal(
+    indicators: IndicatorData,
+    model: Model,
+    universe: str,
+) -> pd.DataFrame:
+    """
+    Rank-based asset selection for offensive or defensive universe.
+
+    Produces a DataFrame with columns next_asset_1 .. next_asset_N where N =
+    model.num_assets.  Slots are NaN when fewer than N non-NaN tickers exist
+    for that date.
+
+    PERF mode: highest score wins (idxmax direction).
+    RANK mode: lowest score wins (idxmin direction).
+
+    All-NaN rows: all slots NaN, warning logged.
+    """
+    universe_df = indicators.by_universe[universe]
+    scores = _extract_scores(universe_df)
+
+    weighting = model.lbp_weighting
+    n = model.num_assets
+
+    # Build column names: next_asset_1, next_asset_2, ...
+    slot_cols = [f"next_asset_{i + 1}" for i in range(n)]
+
+    selected = _select_top_n(scores, weighting, n, universe)
+
+    out = pd.DataFrame(selected, columns=slot_cols, index=scores.index)
+    return out
+
+
+def _select_top_n(
+    scores: pd.DataFrame,
+    weighting: str,
+    n: int,
+    universe_label: str,
+) -> list[list]:
+    """
+    For each row in `scores`, return the top-N ticker names sorted by score.
+    NaN tickers are excluded before ranking.  Unfilled slots are None.
+
+    Returns a list of lists (one inner list per date, length n).
+
+    Parameters
+    ----------
+    scores      : date × ticker DataFrame of lbp_scores (may contain NaN)
+    weighting   : "PERF" or "RANK"
+    n           : number of slots to fill
+    universe_label : used only for warning messages
+    """
+    if weighting not in (_LBP_WEIGHT_PERF, _LBP_WEIGHT_RANK):
+        raise ValueError(f"Unknown lbp_weighting: {weighting!r}")
+
+    ascending = (weighting == _LBP_WEIGHT_RANK)  # RANK: lower = better → sort ascending
+    rows = []
+
+    for date, row in scores.iterrows():
+        available = row.dropna()
+
+        if available.empty:
+            logger.warning(
+                "%s signal: all tickers NaN on %s — no signal produced for this period.",
+                universe_label,
+                date,
+            )
+            rows.append([None] * n)
+            continue
+
+        # Sort available tickers by score in the correct direction
+        sorted_tickers = available.sort_values(ascending=ascending).index.tolist()
+
+        # Fill top-N slots; leave remainder as None
+        filled = sorted_tickers[:n]
+        filled += [None] * (n - len(filled))
+        rows.append(filled)
+
+    return rows

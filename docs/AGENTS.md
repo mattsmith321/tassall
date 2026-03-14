@@ -38,7 +38,7 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 | Market Data | ✅ Complete | `market_data/`, `sources/` |
 | Model Store | ✅ Complete | `model_store/model_store.py` |
 | Indicator | ✅ Complete | `indicators/indicators.py`, `indicators/lbp.py` |
-| Signal | 🔲 Stub only | `signals/signals.py` |
+| Signal | ✅ Complete  | `signals/signals.py`, `tests/signals/test_signals.py` |
 | Decision | 🔲 Stub only | `decisions/decisions.py` |
 | Allocation | 🔲 Stub only | `allocation/allocation.py` |
 | Simulation | 🔲 Stub only | `simulation/simulation.py` |
@@ -147,17 +147,21 @@ These are non-negotiable. Do not introduce exceptions.
 - `basic_model` in `conftest.py` uses `lbp_units=["M"]` and `lbp_weights=[100]` — not
   `"months"` or `1`. If you see legacy values, update them.
 
-### Signal Layer (next to build)
-- Consumes: `IndicatorData`, `Model`
-- Produces: `SignalData`
-- For PERF weighting: use `idxmax` to pick best asset (highest score = best)
-- For RANK weighting: use `idxmin` to pick best asset (lowest score = best)
-- POSSESSION signal: compare asset lbp_scores against risk_free lbp_score from POSSESSION universe;
-  if any asset score beats risk_free → go offensive, else → go defensive
-- OFFENSIVE signal: pick top-N assets from OFFENSIVE universe by lbp_score
-- DEFENSIVE signal: pick top asset from DEFENSIVE universe by lbp_score
-- No shifting in this layer — all output represents end-of-period recommendations for NEXT period
-- NaN scores mean the ticker was unavailable — exclude from ranking
+### Signal Layer (complete)
+- Consumes: `IndicatorData`, `Model` → Produces: `SignalData`
+- Entry point: `SignalLayer.compute(indicators, model)` in `signals/signals.py`
+- **Gate 1 (Possession):** `possession_tickers` if non-empty, else `offensive_tickers`.
+  PERF: any `asset_score > rf_score` → offensive. RANK: any `asset_score < rf_score` → offensive.
+  All fail → defensive. Strict inequality: equal score goes defensive.
+- **Gate 2 is Decision layer's responsibility** — Signal does NOT filter offensive assets by rf.
+- OFFENSIVE/DEFENSIVE: rank-ordered top-N by `lbp_score`. PERF: highest wins. RANK: lowest wins.
+- `num_assets` slots filled in order; unfilled slots are NaN (not an error).
+- NaN scores = ticker unavailable = excluded from ranking before `idxmax`/`idxmin`.
+- All-NaN rows produce NaN selections with a WARNING logged; full index always preserved.
+- No shifting in this layer — all output represents end-of-period recommendations for NEXT period.
+- `SignalData` carries selections only — no scores, no `decision_log`.
+- `DecisionReason` is entirely the Decision layer's concern — Signal produces none.
+- Debug logging via `logging.getLogger("tassall.signals")`.
 
 ### configs/private/
 - This folder is gitignored and contains proprietary model configurations

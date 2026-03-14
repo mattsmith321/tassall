@@ -1,0 +1,744 @@
+"""
+Tests for the Signal layer (tassall/signals/signals.py).
+
+Test structure mirrors tests/indicators/test_lbp.py and test_indicators.py.
+
+All tests build minimal synthetic IndicatorData — the IndicatorLayer is NOT
+called from here (unit tests, not integration tests).
+
+Conventions:
+  - np.allclose() for float comparisons, never pytest.approx on Series
+  - Label-based NaN injection (df.loc[date, ticker] = np.nan)
+  - One class per logical group
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+# ---------------------------------------------------------------------------
+# These imports assume the module is installed / on sys.path as in the project.
+# Adjust if running standalone.
+# ---------------------------------------------------------------------------
+from tassall.signals.signals import (
+    SignalLayer,
+    _compute_asset_signal,
+    _compute_possession_signal,
+    _extract_scores,
+    _possession_comparison,
+    _select_top_n,
+)
+from tassall.contracts import IndicatorData, SignalData
+
+
+# ===========================================================================
+# Shared test helpers
+# ===========================================================================
+
+_ME_DATES = pd.date_range("2020-01-31", periods=6, freq="ME")
+
+
+def _make_scores_df(data: dict, dates=None) -> pd.DataFrame:
+    """Build a flat (date × ticker) scores DataFrame."""
+    if dates is None:
+        dates = _ME_DATES
+    return pd.DataFrame(data, index=dates)
+
+
+def _make_indicator_df(scores: pd.DataFrame) -> pd.DataFrame:
+    """
+    Wrap a flat scores DataFrame in MultiIndex columns (ticker, "lbp_score")
+    to match the IndicatorData contract.
+    """
+    cols = pd.MultiIndex.from_tuples(
+        [(ticker, "lbp_score") for ticker in scores.columns],
+        names=["ticker", "indicator"],
+    )
+    return pd.DataFrame(scores.values, index=scores.index, columns=cols)
+
+
+def _make_indicator_data(
+    possession_scores: dict | None = None,
+    offensive_scores: dict | None = None,
+    defensive_scores: dict | None = None,
+    dates=None,
+    trading_frequency: str = "ME",
+) -> IndicatorData:
+    """
+    Build a minimal IndicatorData for testing.
+
+    Any universe left as None gets a single-ticker dummy to satisfy the contract.
+    """
+    if dates is None:
+        dates = _ME_DATES
+
+    def _build(data):
+        flat = _make_scores_df(data, dates)
+        return _make_indicator_df(flat)
+
+    possession_df = _build(possession_scores or {"SPY": [0.1] * len(dates), "CASHX": [0.0] * len(dates)})
+    offensive_df = _build(offensive_scores or {"SPY": [0.1] * len(dates)})
+    defensive_df = _build(defensive_scores or {"AGG": [0.05] * len(dates)})
+
+    return IndicatorData(
+        by_universe={
+            "possession": possession_df,
+            "offensive": offensive_df,
+            "defensive": defensive_df,
+        },
+        trading_frequency=trading_frequency,
+    )
+
+
+def _make_model(
+    possession_tickers=None,
+    offensive_tickers=None,
+    defensive_tickers=None,
+    rf_ticker="CASHX",
+    lbp_weighting="PERF",
+    num_assets=1,
+):
+    """
+    Build a minimal Model-like namespace for signal tests.
+    Uses SimpleNamespace to avoid needing a full Model dataclass import in tests.
+
+    possession_tickers sentinel behaviour:
+      - None (default) → resolves to ["SPY"] (explicit path, safe default)
+      - []             → derived possession; caller MUST include all offensive
+                         tickers in their possession_scores dict, because that
+                         is what the Indicator layer actually produces.
+    """
+    from types import SimpleNamespace
+
+    def _tc(ticker):
+        return SimpleNamespace(ticker=ticker)
+
+    # Explicit default keeps tests that don't care about possession off the
+    # derived path, which requires offensive tickers inside possession scores.
+    resolved_possession = possession_tickers if possession_tickers is not None else ["SPY"]
+
+    return SimpleNamespace(
+        possession_tickers=[_tc(t) for t in resolved_possession],
+        offensive_tickers=[_tc(t) for t in (offensive_tickers or ["SPY"])],
+        defensive_tickers=[_tc(t) for t in (defensive_tickers or ["AGG"])],
+        risk_free_ticker=_tc(rf_ticker),
+        lbp_weighting=lbp_weighting,
+        num_assets=num_assets,
+    )
+
+
+# ===========================================================================
+# TestExtractScores
+# ===========================================================================
+
+
+class TestExtractScores:
+
+    def test_extracts_flat_columns(self):
+        scores = _make_scores_df({"SPY": [0.1, 0.2], "AGG": [0.05, 0.08]},
+                                  dates=_ME_DATES[:2])
+        indicator_df = _make_indicator_df(scores)
+        result = _extract_scores(indicator_df)
+
+        assert list(result.columns) == ["SPY", "AGG"]
+        assert result.shape == (2, 2)
+        assert np.allclose(result["SPY"].values, [0.1, 0.2])
+
+    def test_preserves_index(self):
+        scores = _make_scores_df({"SPY": [0.1]}, dates=_ME_DATES[:1])
+        indicator_df = _make_indicator_df(scores)
+        result = _extract_scores(indicator_df)
+        assert result.index.equals(_ME_DATES[:1])
+
+    def test_nan_preserved(self):
+        scores = _make_scores_df({"SPY": [0.1, np.nan]}, dates=_ME_DATES[:2])
+        indicator_df = _make_indicator_df(scores)
+        result = _extract_scores(indicator_df)
+        assert pd.isna(result.loc[_ME_DATES[1], "SPY"])
+
+
+# ===========================================================================
+# TestPossessionSignal — PERF mode
+# ===========================================================================
+
+
+class TestPossessionSignalPerf:
+
+    def test_any_asset_beats_rf_goes_offensive(self):
+        """Any asset score > rf → offensive."""
+        dates = _ME_DATES[:3]
+        scores = _make_scores_df(
+            {"SPY": [0.10, 0.05, 0.03], "CASHX": [0.02, 0.06, 0.01]},
+            dates=dates,
+        )
+        # Row 0: SPY(0.10) > CASHX(0.02) → offensive
+        # Row 1: SPY(0.05) < CASHX(0.06) → defensive
+        # Row 2: SPY(0.03) > CASHX(0.01) → offensive
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+
+        assert result.iloc[0] == "offensive"
+        assert result.iloc[1] == "defensive"
+        assert result.iloc[2] == "offensive"
+
+    def test_all_assets_below_rf_goes_defensive(self):
+        dates = _ME_DATES[:2]
+        scores = _make_scores_df(
+            {"SPY": [0.01, 0.02], "EFA": [0.00, 0.01], "CASHX": [0.05, 0.05]},
+            dates=dates,
+        )
+        asset = scores[["SPY", "EFA"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+        assert (result == "defensive").all()
+
+    def test_multiple_possession_assets_any_wins(self):
+        """If one of two possession assets beats rf, go offensive."""
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df(
+            {"A": [0.01], "B": [0.10], "CASHX": [0.05]}, dates=dates
+        )
+        asset = scores[["A", "B"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+        assert result.iloc[0] == "offensive"
+
+    def test_nan_asset_does_not_count_as_beating_rf(self):
+        """NaN asset score should not trigger offensive."""
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"SPY": [np.nan], "CASHX": [0.02]}, dates=dates)
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+        assert result.iloc[0] == "defensive"
+
+    def test_asset_exactly_equal_to_rf_goes_defensive(self):
+        """Strict greater-than: equal score does not beat rf."""
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"SPY": [0.05], "CASHX": [0.05]}, dates=dates)
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+        assert result.iloc[0] == "defensive"
+
+
+# ===========================================================================
+# TestPossessionSignal — RANK mode
+# ===========================================================================
+
+
+class TestPossessionSignalRank:
+
+    def test_lower_rank_score_beats_rf(self):
+        """RANK mode: asset_score < rf_score → beats rf → offensive."""
+        dates = _ME_DATES[:2]
+        scores = _make_scores_df(
+            {"SPY": [1.0, 3.0], "CASHX": [2.0, 2.0]}, dates=dates
+        )
+        # Row 0: SPY(1.0) < CASHX(2.0) → offensive
+        # Row 1: SPY(3.0) > CASHX(2.0) → defensive
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "RANK", dates)
+        assert result.iloc[0] == "offensive"
+        assert result.iloc[1] == "defensive"
+
+    def test_all_assets_worse_rank_goes_defensive(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df(
+            {"SPY": [3.0], "EFA": [4.0], "CASHX": [2.0]}, dates=dates
+        )
+        asset = scores[["SPY", "EFA"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "RANK", dates)
+        assert result.iloc[0] == "defensive"
+
+    def test_rank_equal_goes_defensive(self):
+        """Strict less-than: equal rank score does not beat rf."""
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"SPY": [2.0], "CASHX": [2.0]}, dates=dates)
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "RANK", dates)
+        assert result.iloc[0] == "defensive"
+
+
+# ===========================================================================
+# TestPossessionSignal — all-NaN row handling
+# ===========================================================================
+
+
+class TestPossessionSignalNaN:
+
+    def test_all_nan_row_produces_nan(self):
+        dates = _ME_DATES[:2]
+        scores = _make_scores_df(
+            {"SPY": [0.1, np.nan], "CASHX": [0.02, np.nan]}, dates=dates
+        )
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+        assert result.iloc[0] == "offensive"
+        assert pd.isna(result.iloc[1])
+
+    def test_all_nan_row_emits_warning(self, caplog):
+        import logging
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"SPY": [np.nan], "CASHX": [np.nan]}, dates=dates)
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            _possession_comparison(asset, rf, "PERF", dates)
+        assert "all NaN" in caplog.text.lower() or "no data" in caplog.text.lower()
+
+    def test_partial_nan_asset_uses_available_asset(self):
+        """One of two assets is NaN — the available one still triggers offensive."""
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df(
+            {"SPY": [np.nan], "EFA": [0.10], "CASHX": [0.02]}, dates=dates
+        )
+        asset = scores[["SPY", "EFA"]]
+        rf = scores[["CASHX"]]
+        result = _possession_comparison(asset, rf, "PERF", dates)
+        assert result.iloc[0] == "offensive"
+
+
+# ===========================================================================
+# TestPossessionSignal — derived possession (empty possession_tickers)
+# ===========================================================================
+
+
+class TestPossessionDerived:
+
+    def test_derived_possession_uses_offensive_tickers(self):
+        """When possession_tickers is empty, offensive_tickers drive Gate 1."""
+        dates = _ME_DATES[:2]
+        # SPY beats CASHX on row 0, not row 1
+        possession_scores = {
+            "SPY": [0.10, 0.01],
+            "CASHX": [0.02, 0.05],
+        }
+        indicators = _make_indicator_data(
+            possession_scores=possession_scores,
+            offensive_scores={"SPY": [0.10, 0.01]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=[],   # empty → derived
+            offensive_tickers=["SPY"],
+            rf_ticker="CASHX",
+            lbp_weighting="PERF",
+        )
+        result = _compute_possession_signal(indicators, model)
+        assert result.loc[dates[0], "next_possession"] == "offensive"
+        assert result.loc[dates[1], "next_possession"] == "defensive"
+
+    def test_explicit_possession_tickers_override_offensive(self):
+        """When possession_tickers is set, only those tickers drive Gate 1."""
+        dates = _ME_DATES[:2]
+        # POSS beats CASHX on row 0; SPY beats CASHX on row 1 but POSS does not
+        possession_scores = {
+            "POSS": [0.10, 0.01],
+            "SPY":  [0.01, 0.10],
+            "CASHX": [0.05, 0.05],
+        }
+        indicators = _make_indicator_data(
+            possession_scores=possession_scores,
+            offensive_scores={"SPY": [0.01, 0.10]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=["POSS"],  # explicit
+            offensive_tickers=["SPY"],
+            rf_ticker="CASHX",
+            lbp_weighting="PERF",
+        )
+        result = _compute_possession_signal(indicators, model)
+        assert result.loc[dates[0], "next_possession"] == "offensive"
+        assert result.loc[dates[1], "next_possession"] == "defensive"
+
+
+# ===========================================================================
+# TestOffensiveSignal
+# ===========================================================================
+
+
+class TestOffensiveSignal:
+
+    def test_single_asset_perf(self):
+        dates = _ME_DATES[:3]
+        offensive_scores = {"SPY": [0.1, 0.05, 0.08]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY"], lbp_weighting="PERF", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert list(result.columns) == ["next_asset_1"]
+        assert (result["next_asset_1"] == "SPY").all()
+
+    def test_best_asset_perf_highest_wins(self):
+        dates = _ME_DATES[:2]
+        offensive_scores = {"SPY": [0.10, 0.03], "EFA": [0.05, 0.12]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY", "EFA"], lbp_weighting="PERF", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert result.loc[dates[0], "next_asset_1"] == "SPY"   # 0.10 > 0.05
+        assert result.loc[dates[1], "next_asset_1"] == "EFA"   # 0.12 > 0.03
+
+    def test_best_asset_rank_lowest_wins(self):
+        dates = _ME_DATES[:2]
+        offensive_scores = {"SPY": [2.0, 1.0], "EFA": [1.0, 2.0]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY", "EFA"], lbp_weighting="RANK", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert result.loc[dates[0], "next_asset_1"] == "EFA"   # 1.0 < 2.0
+        assert result.loc[dates[1], "next_asset_1"] == "SPY"   # 1.0 < 2.0
+
+    def test_top_n_perf(self):
+        dates = _ME_DATES[:1]
+        offensive_scores = {"SPY": [0.10], "EFA": [0.07], "EEM": [0.04]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(
+            offensive_tickers=["SPY", "EFA", "EEM"], lbp_weighting="PERF", num_assets=2
+        )
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert list(result.columns) == ["next_asset_1", "next_asset_2"]
+        assert result.loc[dates[0], "next_asset_1"] == "SPY"
+        assert result.loc[dates[0], "next_asset_2"] == "EFA"
+
+    def test_top_n_rank(self):
+        dates = _ME_DATES[:1]
+        offensive_scores = {"SPY": [1.0], "EFA": [2.0], "EEM": [3.0]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(
+            offensive_tickers=["SPY", "EFA", "EEM"], lbp_weighting="RANK", num_assets=2
+        )
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert result.loc[dates[0], "next_asset_1"] == "SPY"   # rank 1.0 lowest
+        assert result.loc[dates[0], "next_asset_2"] == "EFA"   # rank 2.0 next
+
+    def test_slot_empty_when_fewer_assets_than_n(self):
+        """If only 1 non-NaN asset exists and num_assets=2, slot 2 is NaN."""
+        dates = _ME_DATES[:1]
+        offensive_scores = {"SPY": [0.10], "EFA": [np.nan]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(
+            offensive_tickers=["SPY", "EFA"], lbp_weighting="PERF", num_assets=2
+        )
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert result.loc[dates[0], "next_asset_1"] == "SPY"
+        assert pd.isna(result.loc[dates[0], "next_asset_2"])
+
+
+# ===========================================================================
+# TestDefensiveSignal
+# ===========================================================================
+
+
+class TestDefensiveSignal:
+
+    def test_single_asset_defensive(self):
+        dates = _ME_DATES[:3]
+        defensive_scores = {"AGG": [0.05, 0.04, 0.06]}
+        indicators = _make_indicator_data(defensive_scores=defensive_scores, dates=dates)
+        model = _make_model(defensive_tickers=["AGG"], lbp_weighting="PERF", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "defensive")
+        assert list(result.columns) == ["next_asset_1"]
+        assert (result["next_asset_1"] == "AGG").all()
+
+    def test_best_defensive_asset_perf(self):
+        dates = _ME_DATES[:2]
+        defensive_scores = {"AGG": [0.05, 0.02], "SHY": [0.02, 0.07]}
+        indicators = _make_indicator_data(defensive_scores=defensive_scores, dates=dates)
+        model = _make_model(defensive_tickers=["AGG", "SHY"], lbp_weighting="PERF", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "defensive")
+        assert result.loc[dates[0], "next_asset_1"] == "AGG"
+        assert result.loc[dates[1], "next_asset_1"] == "SHY"
+
+    def test_best_defensive_asset_rank(self):
+        dates = _ME_DATES[:2]
+        defensive_scores = {"AGG": [1.0, 2.0], "SHY": [2.0, 1.0]}
+        indicators = _make_indicator_data(defensive_scores=defensive_scores, dates=dates)
+        model = _make_model(defensive_tickers=["AGG", "SHY"], lbp_weighting="RANK", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "defensive")
+        assert result.loc[dates[0], "next_asset_1"] == "AGG"
+        assert result.loc[dates[1], "next_asset_1"] == "SHY"
+
+    def test_defensive_top_n(self):
+        dates = _ME_DATES[:1]
+        defensive_scores = {"AGG": [0.06], "SHY": [0.04], "BIL": [0.02]}
+        indicators = _make_indicator_data(defensive_scores=defensive_scores, dates=dates)
+        model = _make_model(
+            defensive_tickers=["AGG", "SHY", "BIL"], lbp_weighting="PERF", num_assets=2
+        )
+        result = _compute_asset_signal(indicators, model, "defensive")
+        assert result.loc[dates[0], "next_asset_1"] == "AGG"
+        assert result.loc[dates[0], "next_asset_2"] == "SHY"
+
+
+# ===========================================================================
+# TestNaNHandling
+# ===========================================================================
+
+
+class TestNaNHandling:
+
+    def test_all_nan_offensive_row_produces_all_none_slots(self, caplog):
+        import logging
+        dates = _ME_DATES[:2]
+        offensive_scores = {"SPY": [0.1, np.nan], "EFA": [0.05, np.nan]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY", "EFA"], lbp_weighting="PERF", num_assets=1)
+
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            result = _compute_asset_signal(indicators, model, "offensive")
+
+        assert result.loc[dates[0], "next_asset_1"] == "SPY"
+        assert pd.isna(result.loc[dates[1], "next_asset_1"])
+        assert len(caplog.records) > 0
+
+    def test_partial_nan_row_uses_available_tickers(self):
+        """NaN ticker is excluded; remaining ticker fills the slot."""
+        dates = _ME_DATES[:1]
+        offensive_scores = {"SPY": [np.nan], "EFA": [0.08]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY", "EFA"], lbp_weighting="PERF", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert result.loc[dates[0], "next_asset_1"] == "EFA"
+
+    def test_full_index_preserved_when_rows_are_nan(self):
+        """Output DataFrame always has the same number of rows as input."""
+        dates = _ME_DATES[:4]
+        offensive_scores = {
+            "SPY": [0.1, np.nan, 0.05, np.nan],
+            "EFA": [0.05, np.nan, 0.08, np.nan],
+        }
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY", "EFA"], lbp_weighting="PERF", num_assets=1)
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert len(result) == 4
+
+    def test_nan_injection_by_label(self):
+        """Confirm label-based NaN injection works as expected in test setup."""
+        dates = _ME_DATES[:3]
+        offensive_scores = {"SPY": [0.1, 0.2, 0.3]}
+        flat = _make_scores_df(offensive_scores, dates=dates)
+        flat.loc[dates[1], "SPY"] = np.nan
+        assert pd.isna(flat.loc[dates[1], "SPY"])
+        assert not pd.isna(flat.loc[dates[0], "SPY"])
+        assert not pd.isna(flat.loc[dates[2], "SPY"])
+
+
+# ===========================================================================
+# TestSelectTopN — unit tests for the core ranking helper
+# ===========================================================================
+
+
+class TestSelectTopN:
+
+    def test_perf_single_asset(self):
+        dates = _ME_DATES[:2]
+        scores = _make_scores_df({"SPY": [0.1, 0.2]}, dates=dates)
+        result = _select_top_n(scores, "PERF", 1, "offensive")
+        assert result == [["SPY"], ["SPY"]]
+
+    def test_perf_picks_highest(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [0.3], "B": [0.1], "C": [0.2]}, dates=dates)
+        result = _select_top_n(scores, "PERF", 2, "offensive")
+        assert result[0][0] == "A"
+        assert result[0][1] == "C"
+
+    def test_rank_picks_lowest(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [3.0], "B": [1.0], "C": [2.0]}, dates=dates)
+        result = _select_top_n(scores, "RANK", 2, "offensive")
+        assert result[0][0] == "B"
+        assert result[0][1] == "C"
+
+    def test_fewer_available_than_n(self):
+        """Only 1 non-NaN ticker, num_assets=3 → 1 filled, 2 None."""
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df(
+            {"A": [0.1], "B": [np.nan], "C": [np.nan]}, dates=dates
+        )
+        result = _select_top_n(scores, "PERF", 3, "offensive")
+        assert result[0][0] == "A"
+        assert result[0][1] is None
+        assert result[0][2] is None
+
+    def test_all_nan_returns_all_none(self, caplog):
+        import logging
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [np.nan], "B": [np.nan]}, dates=dates)
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            result = _select_top_n(scores, "PERF", 2, "offensive")
+        assert result == [[None, None]]
+        assert len(caplog.records) > 0
+
+    def test_invalid_weighting_raises(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [0.1]}, dates=dates)
+        with pytest.raises(ValueError, match="Unknown lbp_weighting"):
+            _select_top_n(scores, "BOGUS", 1, "offensive")
+
+    def test_output_length_matches_input_rows(self):
+        dates = _ME_DATES[:5]
+        scores = _make_scores_df({"A": [0.1, 0.2, 0.3, 0.4, 0.5]}, dates=dates)
+        result = _select_top_n(scores, "PERF", 1, "offensive")
+        assert len(result) == 5
+
+
+# ===========================================================================
+# TestSignalData — contract shape and types
+# ===========================================================================
+
+
+class TestSignalDataContract:
+
+    def _run(self, lbp_weighting="PERF", num_assets=1):
+        dates = _ME_DATES
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.1] * 6, "CASHX": [0.02] * 6},
+            offensive_scores={"SPY": [0.1] * 6, "EFA": [0.05] * 6},
+            defensive_scores={"AGG": [0.04] * 6},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=["SPY"],   # explicit; possession_scores only has SPY + CASHX
+            offensive_tickers=["SPY", "EFA"],
+            defensive_tickers=["AGG"],
+            rf_ticker="CASHX",
+            lbp_weighting=lbp_weighting,
+            num_assets=num_assets,
+        )
+        return SignalLayer().compute(indicators, model)
+
+    def test_returns_signal_data(self):
+        result = self._run()
+        assert isinstance(result, SignalData)
+
+    def test_trading_frequency_carried_forward(self):
+        result = self._run()
+        assert result.trading_frequency == "ME"
+
+    def test_by_universe_keys(self):
+        result = self._run()
+        assert set(result.by_universe.keys()) == {"possession", "offensive", "defensive"}
+
+    def test_possession_column_name(self):
+        result = self._run()
+        assert "next_possession" in result.by_universe["possession"].columns
+
+    def test_possession_values_are_strings(self):
+        result = self._run()
+        poss = result.by_universe["possession"]["next_possession"].dropna()
+        assert poss.isin(["offensive", "defensive"]).all()
+
+    def test_offensive_column_names_single(self):
+        result = self._run(num_assets=1)
+        assert list(result.by_universe["offensive"].columns) == ["next_asset_1"]
+
+    def test_offensive_column_names_multi(self):
+        result = self._run(num_assets=2)
+        assert list(result.by_universe["offensive"].columns) == ["next_asset_1", "next_asset_2"]
+
+    def test_defensive_column_names_single(self):
+        result = self._run(num_assets=1)
+        assert list(result.by_universe["defensive"].columns) == ["next_asset_1"]
+
+    def test_index_length_consistent(self):
+        result = self._run()
+        n = len(_ME_DATES)
+        for universe, df in result.by_universe.items():
+            assert len(df) == n, f"{universe} DataFrame has wrong row count"
+
+    def test_index_dates_consistent(self):
+        result = self._run()
+        for universe, df in result.by_universe.items():
+            assert df.index.equals(_ME_DATES), f"{universe} index mismatch"
+
+    def test_no_decision_log_field(self):
+        """decision_log was removed from SignalData — confirm it is absent."""
+        result = self._run()
+        assert not hasattr(result, "decision_log")
+
+
+# ===========================================================================
+# TestEdgeCases
+# ===========================================================================
+
+
+class TestEdgeCases:
+
+    def test_single_date_single_asset(self):
+        """Minimal possible input — one date, one offensive asset."""
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.1], "CASHX": [0.02]},
+            offensive_scores={"SPY": [0.1]},
+            defensive_scores={"AGG": [0.04]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=[],
+            offensive_tickers=["SPY"],
+            defensive_tickers=["AGG"],
+            rf_ticker="CASHX",
+            lbp_weighting="PERF",
+            num_assets=1,
+        )
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "offensive"
+        assert result.by_universe["offensive"].loc[dates[0], "next_asset_1"] == "SPY"
+        assert result.by_universe["defensive"].loc[dates[0], "next_asset_1"] == "AGG"
+
+    def test_invalid_lbp_weighting_raises(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"SPY": [0.1], "CASHX": [0.02]}, dates=dates)
+        asset = scores[["SPY"]]
+        rf = scores[["CASHX"]]
+        with pytest.raises(ValueError, match="Unknown lbp_weighting"):
+            _possession_comparison(asset, rf, "INVALID", dates)
+
+    def test_missing_rf_ticker_raises(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.1], "CASHX": [0.02]},
+            dates=dates,
+        )
+        model = _make_model(rf_ticker="MISSING_RF")
+        with pytest.raises(ValueError, match="missing from IndicatorData"):
+            _compute_possession_signal(indicators, model)
+
+    def test_weekly_trading_frequency_carried_forward(self):
+        dates = pd.date_range("2020-01-03", periods=4, freq="W-FRI")
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.1] * 4, "CASHX": [0.02] * 4},
+            offensive_scores={"SPY": [0.1] * 4},
+            defensive_scores={"AGG": [0.04] * 4},
+            dates=dates,
+            trading_frequency="W-FRI",
+        )
+        model = _make_model(
+            offensive_tickers=["SPY"],
+            rf_ticker="CASHX",
+            lbp_weighting="PERF",
+            num_assets=1,
+        )
+        result = SignalLayer().compute(indicators, model)
+        assert result.trading_frequency == "W-FRI"
+        assert len(result.by_universe["possession"]) == 4
+
+    def test_num_assets_larger_than_universe_size(self):
+        """num_assets=5 but only 2 offensive tickers — slots 3-5 should be NaN."""
+        dates = _ME_DATES[:1]
+        offensive_scores = {"SPY": [0.1], "EFA": [0.05]}
+        indicators = _make_indicator_data(offensive_scores=offensive_scores, dates=dates)
+        model = _make_model(offensive_tickers=["SPY", "EFA"], lbp_weighting="PERF", num_assets=5)
+        result = _compute_asset_signal(indicators, model, "offensive")
+        assert result.loc[dates[0], "next_asset_1"] == "SPY"
+        assert result.loc[dates[0], "next_asset_2"] == "EFA"
+        for slot in ["next_asset_3", "next_asset_4", "next_asset_5"]:
+            assert pd.isna(result.loc[dates[0], slot])
