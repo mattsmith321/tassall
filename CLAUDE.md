@@ -74,7 +74,7 @@ tassall/
 │   │   ├── cache.py
 │   │   ├── splice.py
 │   │   └── sources/
-│   │       ├── base_source.py      ← native_frequency class variable
+│   │       ├── base_source.py      ← source_frequency class variable
 │   │       ├── yfinance_source.py
 │   │       ├── fredapi_source.py
 │   │       └── private/            ← gitignored, never touch
@@ -147,8 +147,8 @@ tassall/
 - `conftest.py` `basic_model` fixture uses `lbp_units=["M"]` and `lbp_weights=[100]`
 
 ### Source Adapters (market_data/sources/)
-- `BaseSource.native_frequency` must be declared on every adapter: `"D"` (daily, default) or `"ME"` (monthly)
-- Monthly-native adapters must NOT normalize dates in `_fetch_raw()` — `BaseSource._normalize()` does this automatically
+- `BaseSource.source_frequency` must be declared on every adapter: `"D"` (daily, default) or `"ME"` (monthly)
+- Monthly-source adapters must NOT normalize dates in `_fetch_raw()` — `BaseSource._normalize()` does this automatically
 - `MarketData.__init__` requires `registry` to be passed — the Orchestrator always passes `self._registry`
 
 ### Orchestrator
@@ -184,7 +184,7 @@ Signal layer respects NaN scores: NaN tickers are ineligible for ranking.
 
 **source_frequencies on PriceData**
 `PriceData.source_frequencies: dict[str, str]` maps each ticker to its source's
-`native_frequency`. Populated by `MarketData.fetch()`. Consumed by the Orchestrator
+`source_frequency`. Populated by `MarketData.fetch()`. Consumed by the Orchestrator
 for compatibility validation.
 
 ---
