@@ -62,7 +62,7 @@ tassall/
 │   │   ├── cache.py
 │   │   ├── splice.py
 │   │   └── sources/
-│   │       ├── base_source.py     ← native_frequency lives here
+│   │       ├── base_source.py     ← source_frequency lives here
 │   │       ├── yfinance_source.py
 │   │       ├── fredapi_source.py
 │   │       └── private/           ← gitignored
@@ -125,11 +125,11 @@ These are non-negotiable. Do not introduce exceptions.
 - Warmup truncation happens in the Simulation layer and only there
 
 ### Frequency Compatibility
-- `BaseSource.native_frequency` must be declared on every source adapter: `"D"` (daily)
+- `BaseSource.source_frequency` must be declared on every source adapter: `"D"` (daily)
   or `"ME"` (monthly). The base class default is `"D"` — only override when the source
   is natively monthly.
 - Monthly-native sources must NOT manually normalize dates to month-end in `_fetch_raw()` —
-  `BaseSource._normalize()` does this automatically when `native_frequency == "ME"`.
+  `BaseSource._normalize()` does this automatically when `source_frequency == "ME"`.
 - `MarketData.__init__` requires `registry` to be passed so it can populate
   `PriceData.source_frequencies`. The Orchestrator always passes `self._registry`.
 - `Orchestrator.validate_frequency_compatibility(prices, model)` must be called
@@ -186,7 +186,7 @@ Summary of decisions an agent must respect:
 - One INI file per model — do not consolidate into a single file
 - Registry dict for strategy resolution — not an enum, not a string switch
 - `contracts.py` is a single flat file — do not split or scatter
-- `native_frequency` on `BaseSource` — `"D"` default, `"ME"` for monthly sources
+- `source_frequency` on `BaseSource` — `"D"` default, `"ME"` for monthly sources
 - `PriceData.source_frequencies` — populated by `MarketData`, consumed by Orchestrator
 - `validate_frequency_compatibility` — Orchestrator static method, called post-fetch
 - `IndicatorData` MultiIndex columns: `(ticker, indicator_name)` — do not flatten

@@ -43,7 +43,7 @@ class BaseSource(ABC):
     """
 
     api_key_required: bool = True
-    native_frequency: str = "D"    # "D" = daily (default), "ME" = monthly
+    source_frequency: str = "D"    # "D" = daily (default), "ME" = monthly
                                    # Monthly-native sources override this to "ME".
                                    # Used by MarketData to populate PriceData.source_frequencies
                                    # and by the Orchestrator for frequency compatibility checks.
@@ -120,7 +120,7 @@ class BaseSource(ABC):
           2. Add 'ticker' column if absent
           3. Select and reorder per COLUMN_ORDER
           4. Normalize the index to tz-naive DatetimeIndex named "date"
-          5. If native_frequency is "ME", snap all dates to true calendar
+          5. If source_frequency is "ME", snap all dates to true calendar
              month-end (last calendar day of the month, not last business day)
           6. Sort ascending by date
         """
@@ -151,7 +151,7 @@ class BaseSource(ABC):
         #    its month: 2020-01-15 → 2020-01-31, 2020-01-31 → 2020-01-31.
         #    This guarantees consistent alignment regardless of what day the
         #    source happened to use (mid-month, last business day, etc.).
-        if self.native_frequency == "ME":
+        if self.source_frequency == "ME":
             df.index = df.index + pd.offsets.MonthEnd(0)
 
         # 6. Sort ascending

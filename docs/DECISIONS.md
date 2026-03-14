@@ -141,8 +141,8 @@ before the Indicator layer is called.
 
 ## [2026-03] Frequency-Aware Market Data Sources
 
-### native_frequency on BaseSource — "D" default, "ME" for monthly adapters
-**Decision:** `BaseSource` declares a `native_frequency: str = "D"` class variable.
+### source_frequency on BaseSource — "D" default, "ME" for monthly adapters
+**Decision:** `BaseSource` declares a `source_frequency: str = "D"` class variable.
 Monthly-native adapters (e.g. `PortfolioVisualizerSource`) override it to `"ME"`.
 **Rationale:** The system has multiple custom data sources that are natively monthly
 (PortfolioVisualizer exports, and anticipated future custom sources). These must be
@@ -155,7 +155,7 @@ already knows, and creates a second source of truth that can diverge.
 responsibility out of the adapter that owns it.
 
 ### Month-end normalization in BaseSource._normalize()
-**Decision:** When `native_frequency == "ME"`, `_normalize()` snaps all dates to
+**Decision:** When `source_frequency == "ME"`, `_normalize()` snaps all dates to
 true calendar month-end via `pd.offsets.MonthEnd(0)` before returning. This applies
 to all monthly-native adapters automatically.
 **Rationale:** Monthly sources use inconsistent anchor dates — some use last business
@@ -170,8 +170,8 @@ Centralizing in `_normalize()` makes it automatic for all future monthly adapter
 
 ### source_frequencies field on PriceData
 **Decision:** `PriceData` gains a `source_frequencies: dict[str, str]` field mapping
-each ticker to its source's `native_frequency`. Populated by `MarketData.fetch()` by
-reading `registry[config.source].native_frequency` for each ticker.
+each ticker to its source's `source_frequency`. Populated by `MarketData.fetch()` by
+reading `registry[config.source].source_frequency` for each ticker.
 **Rationale:** The Orchestrator needs this information to validate compatibility. It
 belongs on `PriceData` because that is the contract object that crosses the boundary
 between the Market Data layer and the Orchestrator. Passing the registry to the
@@ -184,11 +184,11 @@ self-contained answer, not have to re-query another layer's internals.
 ### MarketData accepts registry parameter
 **Decision:** `MarketData.__init__` gains an optional `registry: dict | None = None`
 parameter (defaults to `{}`). The Orchestrator passes its registry so `MarketData`
-can look up `native_frequency` per source when building `source_frequencies`.
+can look up `source_frequency` per source when building `source_frequencies`.
 **Rationale:** The registry is already available at the Orchestrator level. Passing it
 into `MarketData` is the minimal, backward-compatible change that gives `MarketData`
 the information it needs without restructuring the layer.
-**Rejected:** Storing `native_frequency` in `TickerConfig` — would duplicate information
+**Rejected:** Storing `source_frequency` in `TickerConfig` — would duplicate information
 that the adapter already owns, and would require every INI file to declare the frequency
 of its sources.
 

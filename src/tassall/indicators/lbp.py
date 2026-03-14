@@ -17,7 +17,7 @@ After all periods are accumulated:
 ## Frequency handling (decided 2026-03)
 
 The output of this module is always indexed at trading_frequency.
-The resample strategy depends on native_frequency and indicator unit:
+The resample strategy depends on source_frequency and indicator unit:
 
   native=ME, unit=M, trading=ME  → resample prices ME → pct_change(N) → done
   native=D,  unit=M, trading=ME  → resample prices ME → pct_change(N) → done
@@ -74,7 +74,7 @@ def compute_lbp(
     prices: pd.DataFrame,
     model: Model,
     universe: Universe,
-    native_frequency: str,
+    source_frequency: str,
 ) -> pd.DataFrame:
     """
     Compute the LBP indicator scores for a single universe.
@@ -85,7 +85,7 @@ def compute_lbp(
                           computation scope (see module docstring).
         model:            Fully hydrated Model.
         universe:         Which universe to compute for.
-        native_frequency: "D" or "ME" — the native frequency of the price data
+        source_frequency: "D" or "ME" — the native frequency of the price data
                           as reported by PriceData.source_frequencies.
                           If tickers have mixed frequencies this should be "D"
                           (monthly-only models will have all tickers at "ME").
@@ -125,7 +125,7 @@ def compute_lbp(
             prices=compute_prices,
             length=length,
             unit=unit,
-            native_frequency=native_frequency,
+            source_frequency=source_frequency,
             trading_frequency=model.trading_frequency,
         )
 
@@ -175,7 +175,7 @@ def _compute_period_perf(
     prices: pd.DataFrame,
     length: int,
     unit: str,
-    native_frequency: str,
+    source_frequency: str,
     trading_frequency: str,
 ) -> pd.DataFrame:
     """

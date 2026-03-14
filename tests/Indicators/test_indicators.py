@@ -8,7 +8,7 @@ These tests cover the orchestration logic in IndicatorLayer.compute():
   - MultiIndex column format (ticker, indicator_name)
   - All three universes populated
   - Availability mask applied correctly
-  - native_frequency resolved correctly from source_frequencies
+  - source_frequency resolved correctly from source_frequencies
   - trading_frequency carried through to IndicatorData
 
 Tests that verify the LBP scores themselves live in test_lbp.py.
@@ -290,36 +290,36 @@ class TestAvailabilityMask:
 class TestNativeFrequencyResolution:
 
     def test_all_ME_sources_resolves_to_ME(self):
-        """All source_frequencies = ME → _resolve_native_frequency returns 'ME'."""
+        """All source_frequencies = ME → _resolve_source_frequency returns 'ME'."""
         from tassall.indicators.indicators import IndicatorLayer
         tickers = ["SPY", "CASH"]
         prices = make_monthly_price_data(
             tickers, source_frequencies={"SPY": "ME", "CASH": "ME"}
         )
-        result = IndicatorLayer._resolve_native_frequency(prices)
+        result = IndicatorLayer._resolve_source_frequency(prices)
         assert result == "ME"
 
     def test_any_D_source_resolves_to_D(self):
-        """Any source_frequency = D → _resolve_native_frequency returns 'D'."""
+        """Any source_frequency = D → _resolve_source_frequency returns 'D'."""
         tickers = ["SPY", "CASH"]
         prices = make_monthly_price_data(
             tickers, source_frequencies={"SPY": "D", "CASH": "ME"}
         )
-        result = IndicatorLayer._resolve_native_frequency(prices)
+        result = IndicatorLayer._resolve_source_frequency(prices)
         assert result == "D"
 
     def test_all_D_sources_resolves_to_D(self):
-        """All source_frequencies = D → _resolve_native_frequency returns 'D'."""
+        """All source_frequencies = D → _resolve_source_frequency returns 'D'."""
         tickers = ["SPY", "CASH"]
         prices = make_daily_price_data(
             tickers, source_frequencies={"SPY": "D", "CASH": "D"}
         )
-        result = IndicatorLayer._resolve_native_frequency(prices)
+        result = IndicatorLayer._resolve_source_frequency(prices)
         assert result == "D"
 
     def test_empty_source_frequencies_resolves_to_D(self):
         """Empty source_frequencies → defaults to 'D' (safe fallback)."""
         tickers = ["SPY"]
         prices = make_daily_price_data(tickers, source_frequencies={})
-        result = IndicatorLayer._resolve_native_frequency(prices)
+        result = IndicatorLayer._resolve_source_frequency(prices)
         assert result == "D"

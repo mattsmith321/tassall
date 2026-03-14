@@ -51,7 +51,7 @@ class MonthlyStubSource(BaseSource):
     """Concrete stub that declares itself as monthly-native."""
 
     api_key_required = False
-    native_frequency = "ME"
+    source_frequency = "ME"
 
     COLUMN_MAPPINGS = {}
     COLUMN_ORDER = ["ticker", "adj_close"]
@@ -212,27 +212,27 @@ class TestApiKeyRequired:
 
 
 # ---------------------------------------------------------------------------
-# native_frequency — class variable default and overrides
+# source_frequency — class variable default and overrides
 # ---------------------------------------------------------------------------
 
 class TestNativeFrequency:
 
-    def test_default_native_frequency_is_daily(self):
+    def test_default_source_frequency_is_daily(self):
         """BaseSource default is daily. Daily sources need not override."""
-        assert StubSource.native_frequency == "D"
+        assert StubSource.source_frequency == "D"
 
-    def test_yfinance_native_frequency_is_daily(self):
+    def test_yfinance_source_frequency_is_daily(self):
         from tassall.market_data.sources.yfinance_source import YFinanceSource
-        assert YFinanceSource.native_frequency == "D"
+        assert YFinanceSource.source_frequency == "D"
 
-    def test_fred_native_frequency_is_daily(self):
+    def test_fred_source_frequency_is_daily(self):
         from tassall.market_data.sources.fredapi_source import FredApiSource
-        assert FredApiSource.native_frequency == "D"
+        assert FredApiSource.source_frequency == "D"
 
-    def test_native_frequency_is_class_variable(self):
+    def test_source_frequency_is_class_variable(self):
         """Accessible on both class and instance."""
         source = StubSource()
-        assert source.native_frequency == "D"
+        assert source.source_frequency == "D"
 
 
 # ---------------------------------------------------------------------------
@@ -245,12 +245,12 @@ class TestMonthlySourceNormalization:
     calendar month-end (not last business day, not whatever day the
     source happened to use).
 
-    We test this via MonthlyStubSource (native_frequency="ME") and verify
+    We test this via MonthlyStubSource (source_frequency="ME") and verify
     that _normalize() snaps arbitrary dates to true month-end.
     """
 
-    def test_monthly_stub_native_frequency(self):
-        assert MonthlyStubSource.native_frequency == "ME"
+    def test_monthly_stub_source_frequency(self):
+        assert MonthlyStubSource.source_frequency == "ME"
 
     def test_arbitrary_day_normalized_to_month_end(self):
         """

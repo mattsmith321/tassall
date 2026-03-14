@@ -99,7 +99,7 @@ tassall/                          ← repo root
 │       │   ├── splice.py
 │       │   └── sources/
 │       │       ├── __init__.py
-│       │       ├── base_source.py     ← native_frequency class variable lives here
+│       │       ├── base_source.py     ← source_frequency class variable lives here
 │       │       ├── yfinance_source.py
 │       │       ├── fredapi_source.py
 │       │       └── private/           ← gitignored; e.g. portfoliovisualizer_source.py
@@ -481,7 +481,7 @@ class MetricsResult:
 - Signal layer respects NaN scores: NaN tickers are ineligible for ranking
 
 ### Source Frequencies and Compatibility
-- `BaseSource.native_frequency` is a class variable: `"D"` (daily, default) or `"ME"` (monthly)
+- `BaseSource.source_frequency` is a class variable: `"D"` (daily, default) or `"ME"` (monthly)
 - Monthly-native sources normalize their date index to true calendar month-end in
   `_normalize()` — not last business day, not whatever day the source used
 - `PriceData.source_frequencies` carries the per-ticker frequency as populated by
@@ -558,12 +558,12 @@ for model_name in models:
 ### Source Adapters
 Each source adapter extends `BaseSource` and declares:
 - `source_name` — auto-derived from class name (e.g. `YFinanceSource` → `"YFinance"`)
-- `native_frequency` — `"D"` (daily, default) or `"ME"` (monthly); override in monthly adapters
+- `source_frequency` — `"D"` (daily, default) or `"ME"` (monthly); override in monthly adapters
 - `api_key_required` — bool, default `True`
 - `COLUMN_MAPPINGS` — raw column name → TASSALL standard name
 - `COLUMN_ORDER` — columns in canonical order
 
-Monthly-native adapters (`native_frequency = "ME"`) have their date index snapped to
+Monthly-native adapters (`source_frequency = "ME"`) have their date index snapped to
 true calendar month-end by `BaseSource._normalize()` automatically. No adapter needs
 to implement this logic itself.
 

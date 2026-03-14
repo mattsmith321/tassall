@@ -28,9 +28,9 @@ Indicators are computed first, then the availability mask from PriceData
 is applied: any (date, ticker) cell where availability is False is set to NaN.
 The Signal layer then respects NaN scores when ranking.
 
-## native_frequency resolution
+## source_frequency resolution
 
-The Indicator layer resolves a single effective native_frequency from
+The Indicator layer resolves a single effective source_frequency from
 PriceData.source_frequencies:
   - If all sources are "ME" → "ME"
   - If any source is "D"   → "D"
@@ -99,14 +99,14 @@ class IndicatorLayer:
             each DataFrame indexed at trading_frequency with MultiIndex columns
             (ticker, indicator_name).
         """
-        native_frequency = self._resolve_native_frequency(prices)
+        source_frequency = self._resolve_source_frequency(prices)
         by_universe: dict[str, pd.DataFrame] = {}
 
         logger.debug(
-            "[%s] IndicatorLayer.compute — native_frequency=%s, "
+            "[%s] IndicatorLayer.compute — source_frequency=%s, "
             "trading_frequency=%s, indicators=%s",
             model.name,
-            native_frequency,
+            source_frequency,
             model.trading_frequency,
             model.indicators,
         )
@@ -120,7 +120,7 @@ class IndicatorLayer:
                     prices=prices.prices,
                     model=model,
                     universe=universe,
-                    native_frequency=native_frequency,
+                    source_frequency=source_frequency,
                 )
                 _debug_df(
                     f"[{model.name}] lbp_scores [{universe.value}] (pre-mask)",
@@ -152,7 +152,7 @@ class IndicatorLayer:
     # ---------------------------------------------------------------------------
 
     @staticmethod
-    def _resolve_native_frequency(prices: PriceData) -> str:
+    def _resolve_source_frequency(prices: PriceData) -> str:
         """
         Return "ME" if all tickers are monthly-native, else "D".
 

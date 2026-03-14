@@ -69,7 +69,7 @@ class TestTDMLoad:
     def test_defaults_flow_through(self):
         model = make_model_store().load("TDM", REFERENCE_DIR)
         assert model.start_date == date(1998, 1, 1)
-        assert model.end_date == date(2024, 12, 31)
+        assert model.end_date == date(2026, 3, 31)
         assert model.start_balance == 10000.0
         # risk_free_ticker and benchmark_ticker are now TickerConfig objects
         assert model.risk_free_ticker.ticker == "CASH"

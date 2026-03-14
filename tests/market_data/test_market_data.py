@@ -301,9 +301,9 @@ class TestSourceFrequencies:
             assert freq == "D", f"Expected 'D' for {ticker}, got '{freq}'"
 
     def test_daily_source_recorded_as_D(self, basic_model):
-        """A source with native_frequency='D' must produce 'D' entries."""
+        """A source with source_frequency='D' must produce 'D' entries."""
         daily_source = MagicMock(spec=BaseSource)
-        daily_source.native_frequency = "D"
+        daily_source.source_frequency = "D"
 
         registry = {"YF": daily_source, "FRED": daily_source}
         result = make_market_data(default_price_map(), registry=registry).fetch(basic_model)
@@ -312,12 +312,12 @@ class TestSourceFrequencies:
         assert result.source_frequencies["IEF"] == "D"
 
     def test_monthly_source_recorded_as_ME(self, basic_model):
-        """A source with native_frequency='ME' must produce 'ME' entries."""
+        """A source with source_frequency='ME' must produce 'ME' entries."""
         monthly_source = MagicMock(spec=BaseSource)
-        monthly_source.native_frequency = "ME"
+        monthly_source.source_frequency = "ME"
 
         daily_source = MagicMock(spec=BaseSource)
-        daily_source.native_frequency = "D"
+        daily_source.source_frequency = "D"
 
         # basic_model: SPY/IEF/BIL on YF (daily), TB3MS on FRED (daily)
         # Override FRED to be monthly for this test
@@ -333,10 +333,10 @@ class TestSourceFrequencies:
         ticker's frequency independently.
         """
         monthly_source = MagicMock(spec=BaseSource)
-        monthly_source.native_frequency = "ME"
+        monthly_source.source_frequency = "ME"
 
         daily_source = MagicMock(spec=BaseSource)
-        daily_source.native_frequency = "D"
+        daily_source.source_frequency = "D"
 
         registry = {"PV": monthly_source, "YF": daily_source}
 

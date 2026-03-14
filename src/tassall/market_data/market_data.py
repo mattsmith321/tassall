@@ -39,7 +39,7 @@ class MarketData:
                   cache_dir, and force_refresh already configured).
                   Constructed and injected by the orchestrator.
         registry: The source registry dict (source key → BaseSource instance).
-                  Required so MarketData can read native_frequency per source
+                  Required so MarketData can read source_frequency per source
                   when populating PriceData.source_frequencies.
     """
 
@@ -205,9 +205,9 @@ class MarketData:
         tickers: list[str],
     ) -> dict[str, str]:
         """
-        Build a ticker → native_frequency mapping for all tickers in PriceData.
+        Build a ticker → source_frequency mapping for all tickers in PriceData.
 
-        Looks up each ticker's source in the registry and reads native_frequency.
+        Looks up each ticker's source in the registry and reads source_frequency.
         Falls back to "D" (daily) if the source is not in the registry — this
         covers mock/stub sources in tests that do not register their sources.
 
@@ -235,7 +235,7 @@ class MarketData:
                 )
                 result[ticker] = "D"
             else:
-                result[ticker] = source.native_frequency
+                result[ticker] = source.source_frequency
         return result
 
     def _build_availability_mask(

@@ -121,7 +121,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         # Output indexed at month-end
         assert result.index.freqstr in ("ME", "M") or all(
             d == (d + pd.offsets.MonthEnd(0)) for d in result.index
@@ -145,7 +145,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         # Output should be at month-end dates
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
@@ -163,7 +163,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="W-FRI",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         # Output should be at Friday dates
         assert all(d.weekday() == 4 for d in result.index)  # 4 = Friday
         assert set(result.columns) == {"SPY", "EFA"}
@@ -181,7 +181,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -198,7 +198,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="W-FRI",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d.weekday() == 4 for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -276,7 +276,7 @@ class TestTickerScope:
             lbp_units=["M"],
             lbp_weights=[100],
         )
-        result = compute_lbp(prices, model, Universe.POSSESSION, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.POSSESSION, source_frequency="ME")
         assert "CASH" in result.columns
 
     def test_offensive_scores_exclude_risk_free_column(self):
@@ -290,7 +290,7 @@ class TestTickerScope:
             lbp_units=["M"],
             lbp_weights=[100],
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert "CASH" not in result.columns
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -313,7 +313,7 @@ class TestWeightedPerf:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         # Expected: monthly pct_change resampled to ME (no-op since input is already ME)
         expected = prices[["SPY", "EFA"]].pct_change(12).resample("ME").last()
         valid = result.dropna()
@@ -337,7 +337,7 @@ class TestWeightedPerf:
             lbp_weights=[50, 50],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
 
         # Manually compute expected
         perf_6  = prices[["SPY", "EFA"]].pct_change(6)
@@ -366,7 +366,7 @@ class TestWeightedPerf:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         valid = result.dropna()
         assert (valid["SPY"] > valid["EFA"]).all()
 
@@ -394,7 +394,7 @@ class TestWeightedRank:
             lbp_weights=[100],
             lbp_weighting="RANK",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         valid = result.dropna()
         # SPY grows fastest → should have lowest (best) rank score
         assert (valid["SPY"] < valid["EFA"]).all()
@@ -436,7 +436,7 @@ class TestWeightedRank:
             lbp_weighting="RANK",
         )
 
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         # Only the last row has all 3 periods valid
         last = result.iloc[-1]
         # A1 should have the lowest rank (best), A2 intermediate, A3 highest (worst)
@@ -459,7 +459,7 @@ class TestWeightedRank:
             lbp_weights=[100],
             lbp_weighting="RANK",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert set(result.columns) == {"SPY", "EFA"}
         assert "CASH" not in result.columns
 
@@ -551,7 +551,7 @@ class TestMultiPeriod:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -572,7 +572,7 @@ class TestMultiPeriod:
             lbp_weighting="PERF",
             trading_frequency="W-FRI",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d.weekday() == 4 for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -593,7 +593,7 @@ class TestMultiPeriod:
             lbp_weighting="RANK",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="D")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert set(result.columns) == {"SPY", "EFA", "EEM"}
         # Valid rows should sum to something (not all NaN)
         assert result.dropna().shape[0] > 0
@@ -701,7 +701,7 @@ class TestEdgeCases:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert list(result.columns) == ["SPY"]
         assert result.dropna().shape[0] > 0
 
@@ -716,7 +716,7 @@ class TestEdgeCases:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.DEFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.DEFENSIVE, source_frequency="ME")
         assert list(result.columns) == ["IEF"]
 
     def test_warmup_rows_are_nan(self):
@@ -731,7 +731,7 @@ class TestEdgeCases:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert result.iloc[:12].isna().all().all()
         assert result.iloc[12:].notna().all().all()
 
@@ -743,5 +743,5 @@ class TestEdgeCases:
             offensive=["SPY", "EFA"],
             risk_free="CASH",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, native_frequency="ME")
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert isinstance(result.index, pd.DatetimeIndex)
