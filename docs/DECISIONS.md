@@ -5,6 +5,77 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-03] Decision Layer — Pass-Through (first build)
+
+### Decision layer is currently a confirmed pass-through
+**Decision:** The Decision layer confirms every Signal recommendation as `BEST_ASSET`
+with no overrides applied. All override logic is deferred.
+**Rationale:** The Decision layer as originally specced is a research experimentation
+harness — a place to try different "decision flags" (Gate 2 checks, drawdown thresholds,
+etc.) to see how they affect backtest outcomes. These experiments are exploratory by
+nature and are not needed to get TDM/ADM working end-to-end. Building them before the
+primary verification target (matching PV output) is complete would add risk with no
+near-term payoff. The layer exists now to establish the `DecisionData` contract and wire
+the orchestrator through — nothing downstream needs to change when real logic is added.
+**Deferred:** Gate 2 individual asset vs. rf check, asset-level DD threshold
+(SUBSTITUTION), model-level DD threshold (TIMEOUT), PUNT fallback, AUDIBLE and TURNOVER
+transition overrides, and the "decision flags" parameter design in Model.
+**Rejected:** Implementing Gate 2 or DD thresholds in the first pass — none of the
+reference models require them and the design of configurable decision flags is not yet
+settled.
+
+### Decision layer signature — SignalData + Model only (for now)
+**Decision:** `DecisionLayer.compute(signals: SignalData, model: Model) -> DecisionData`
+The DECISION_KICKOFF.md proposed also passing `IndicatorData` and `PriceData` for Gate 2
+score lookups and model-level DD computation. Since those features are deferred, those
+parameters are not added yet.
+**When deferred items are implemented:** Add `indicators: IndicatorData` and
+`prices: PriceData` parameters at that time, and update the orchestrator call
+correspondingly. Both are already in scope in the orchestrator run loop.
+**Rejected:** Adding unused parameters now — dead parameters in the signature invite
+confusion and make tests more complex for no benefit.
+
+### DecisionData contract — final_possession added
+**Decision:** `DecisionData` gains a `final_possession: pd.Series` field
+(date → "offensive"|"defensive"|NaN) alongside the existing `decisions` DataFrame
+and `final_assets` DataFrame.
+**Rationale:** The confirmed possession stance is a first-class output of this layer —
+the Allocation layer consumes it directly when building `AllocationSeries.possession`.
+Making it a derived field (reconstructed from `decisions` + `final_assets` at
+presentation time) adds fragility for no benefit. The pattern mirrors `AllocationSeries`
+which already carries `possession` as a separate Series.
+**Rejected:** Deriving possession at the Allocation or Presentation layer — the
+Decision layer is the authority on confirmed possession; that answer should be explicit
+in its output contract.
+
+### decisions DataFrame schema — string enum values, object dtype
+**Decision:** `decisions["signal_reason"]` and `decisions["final_reason"]` store the
+string `.value` of `DecisionReason` (e.g. `"best_asset"`), not the enum instance.
+The entire DataFrame uses `dtype=object` to hold mixed types cleanly (str, bool, None,
+NaN) without NumPy dtype promotion issues.
+**Rationale:** Storing enum instances in a DataFrame creates serialization friction and
+requires callers to unwrap the enum before comparison. String values are self-documenting
+in Excel debug output and in log output, and round-trip cleanly through any serialization.
+Consistent with how the Signal layer stores possession values as plain strings.
+**Rejected:** Storing enum instances — adds unwrap boilerplate at every consumer.
+
+### Decision flags design — deferred to its own session
+**Decision:** The design of configurable "decision flags" (parameters in `Model` that
+control which Decision layer checks are active and what their outcomes are) is deferred
+until the basic pipeline is verified end-to-end against PV output.
+**Rationale:** The Decision layer is exactly the right place for users to experiment with
+non-standard backtest behavior — but the right API for those flags (which flags exist,
+how they interact, what the precedence order is, how they appear in INI configs) cannot
+be designed well until at least one experiment has been run and the results evaluated.
+Designing the flag system before knowing what experiments are valuable risks over-
+engineering or locking in the wrong structure.
+**Future:** When a specific decision experiment is ready to run (e.g. "does Gate 2
+make a material difference on TDM?"), the full flags design session should be done at
+that time, covering: flag names, INI syntax, Model fields, override precedence order,
+and the `DecisionData` schema extensions needed to record flag-driven overrides.
+
+---
+
 ## [2026-03] Signal Layer
 
 ### Gate 1 / Gate 2 separation — Signal owns Gate 1 only

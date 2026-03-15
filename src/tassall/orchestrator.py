@@ -4,12 +4,13 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import IndicatorData, Model, PriceData, SignalData
+from tassall.contracts import DecisionData, IndicatorData, Model, PriceData, SignalData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.signals.signals import SignalLayer
+from tassall.decisions.decisions import DecisionLayer
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class Orchestrator:
         self.market_data = MarketData(fetcher=fetcher, registry=self._registry)
         self.indicator_layer = IndicatorLayer()
         self.signal_layer = SignalLayer()
+        self.decision_layer = DecisionLayer()
 
     def run(
         self,
@@ -79,6 +81,8 @@ class Orchestrator:
 
                 signals = self.signal_layer.compute(indicators, config)
 
+                decisions = self.decision_layer.compute(signals, config)
+
                 # Downstream layers not yet wired — print confirmation for now
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} → {prices.date_range[1]}, "
@@ -97,6 +101,10 @@ class Orchestrator:
                       f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
                 print(f"[{model_name}] Signals [defensive]:  "
                       f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+                n_overrides = decisions.decisions["overridden"].eq(True).sum()
+                print(f"[{model_name}] Decisions:    "
+                      f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
+                      f"overrides={n_overrides} periods")
 
                 if dump_excel:
                     _dump_debug_excel(
@@ -104,6 +112,7 @@ class Orchestrator:
                         prices=prices,
                         indicators=indicators,
                         signals=signals,
+                        decisions=decisions,
                         output_dir=output_dir,
                     )
 
@@ -164,6 +173,7 @@ def _dump_debug_excel(
     prices: PriceData,
     indicators: IndicatorData,
     signals: SignalData,
+    decisions: DecisionData,
     output_dir: Path,
 ) -> None:
     """
@@ -180,6 +190,9 @@ def _dump_debug_excel(
       sig_possession  — SignalData possession (next_possession column)
       sig_offensive   — SignalData offensive (next_asset_1..N columns)
       sig_defensive   — SignalData defensive (next_asset_1..N columns)
+      dec_decisions   — DecisionData.decisions audit trail (all four columns)
+      dec_assets      — DecisionData.final_assets (final_asset_1..N columns)
+      dec_possession  — DecisionData.final_possession as a single-column DataFrame
 
     IndicatorData MultiIndex columns are flattened to "ticker|indicator"
     strings so Excel renders a single readable header row.
@@ -217,6 +230,11 @@ def _dump_debug_excel(
     # Signal layer
     for universe, df in signals.by_universe.items():
         sheets[f"sig_{universe}"] = df
+
+    # Decision layer
+    sheets["dec_decisions"]  = decisions.decisions
+    sheets["dec_assets"]     = decisions.final_assets
+    sheets["dec_possession"] = decisions.final_possession.rename("final_possession").to_frame()
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():

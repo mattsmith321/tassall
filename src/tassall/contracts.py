@@ -208,8 +208,13 @@ class PeriodDecision:
 
 @dataclass
 class DecisionData:
-    decisions:         pd.DataFrame   # date × PeriodDecision fields
-    final_assets:      pd.DataFrame   # date × slot (up to num_assets)
+    decisions:         pd.DataFrame   # date × {signal_reason, final_reason,
+                                      #          overridden, override_cause}
+                                      # one row per rebalance period
+    final_assets:      pd.DataFrame   # date × slot (final_asset_1..N)
+    final_possession:  pd.Series      # date → "offensive"|"defensive"|NaN
+                                      # confirmed possession stance after any overrides
+                                      # currently mirrors SignalData (pass-through)
     trading_frequency: str
 
 

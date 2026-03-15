@@ -1,11 +1,240 @@
-from tassall.contracts import Model, SignalData, DecisionData
+"""
+decisions.py — Decision layer entry point.
+
+The Decision layer is the "Sideline": it consumes SignalData and either
+confirms or overrides the Signal layer's mechanical recommendations based
+on real-world field conditions (drawdown thresholds, Gate 2 checks, etc.).
+
+## Current implementation — confirmed pass-through
+
+All override logic is deferred. The layer confirms every Signal recommendation
+as BEST_ASSET with no modifications. This establishes the DecisionData contract
+for downstream layers (Allocation, Simulation) without blocking the primary
+verification target of getting TDM/ADM working end-to-end.
+
+## What is deferred
+
+The following are explicitly deferred pending a decision-flags design session:
+  - Gate 2 check (individual offensive asset vs. risk-free lbp_score)
+  - Asset-level drawdown threshold (SUBSTITUTION)
+  - Model-level drawdown threshold (TIMEOUT)
+  - AUDIBLE and TURNOVER transition-period overrides
+  - PUNT fallback (Gate 2 fail / all assets DD-disqualified)
+  - "Decision flags" parameter design in Model
+
+See DECISIONS.md entry [2026-03] Decision Layer — Pass-Through.
+
+## DecisionData contract
+
+DecisionData.decisions  — date × {signal_reason, final_reason, overridden,
+                           override_cause} DataFrame, one row per rebalance period.
+DecisionData.final_assets — date × slot DataFrame, mirrors SignalData offensive/
+                            defensive selections based on confirmed possession.
+DecisionData.final_possession — pd.Series, date → "offensive"|"defensive"|NaN.
+DecisionData.trading_frequency — carried forward from SignalData.
+
+## Patterns
+
+- DecisionLayer class with a single compute() method
+- Internal helpers as module-level functions for testability
+- DEBUG logging via logging.getLogger("tassall.decisions")
+- No dataclasses defined here — all imports from tassall.contracts
+"""
+
+from __future__ import annotations
+
+import logging
+
+import pandas as pd
+
+from tassall.contracts import DecisionData, DecisionReason, Model, SignalData
+
+logger = logging.getLogger("tassall.decisions")
+
+# Column names in DecisionData.decisions DataFrame
+_COL_SIGNAL_REASON  = "signal_reason"
+_COL_FINAL_REASON   = "final_reason"
+_COL_OVERRIDDEN     = "overridden"
+_COL_OVERRIDE_CAUSE = "override_cause"
+
+# Possession string values — mirror Signal layer constants
+_POSSESSION_OFFENSIVE = "offensive"
+_POSSESSION_DEFENSIVE = "defensive"
+
+
+# ===========================================================================
+# Public entry point
+# ===========================================================================
 
 
 class DecisionLayer:
-    """Confirms or overrides signal recommendations based on field conditions.
+    """
+    Confirms or overrides Signal recommendations based on field conditions.
 
-    Outputs: DecisionData
+    Consumes: SignalData, Model
+    Produces: DecisionData
+
+    Currently a confirmed pass-through: all Signal recommendations are
+    accepted as BEST_ASSET with no overrides applied.
     """
 
     def compute(self, signals: SignalData, model: Model) -> DecisionData:
-        raise NotImplementedError
+        """
+        Main entry point.  Called by the Orchestrator after SignalLayer.compute().
+
+        Parameters
+        ----------
+        signals : SignalData
+            Output of the Signal layer — by_universe DataFrames indexed at
+            trading_frequency dates.
+        model : Model
+            Hydrated model config.
+
+        Returns
+        -------
+        DecisionData
+        """
+        logger.debug(
+            "DecisionLayer.compute() starting — trading_frequency=%s, num_assets=%d",
+            signals.trading_frequency,
+            model.num_assets,
+        )
+
+        possession_series = _extract_possession(signals)
+        logger.debug("Possession series head:\n%s", possession_series.head())
+
+        decisions_df = _build_decisions_df(possession_series)
+        logger.debug("Decisions DataFrame head:\n%s", decisions_df.head())
+
+        final_assets_df = _build_final_assets(signals, possession_series, model)
+        logger.debug("Final assets head:\n%s", final_assets_df.head())
+
+        result = DecisionData(
+            decisions=decisions_df,
+            final_assets=final_assets_df,
+            final_possession=possession_series,
+            trading_frequency=signals.trading_frequency,
+        )
+
+        logger.debug("DecisionLayer.compute() complete")
+        return result
+
+
+# ===========================================================================
+# Internal helpers — module-level functions for testability
+# ===========================================================================
+
+
+def _extract_possession(signals: SignalData) -> pd.Series:
+    """
+    Extract the next_possession Series from SignalData.
+
+    Returns a Series with values "offensive" | "defensive" | NaN,
+    indexed at trading_frequency dates.
+    """
+    poss_df = signals.by_universe["possession"]
+    return poss_df["next_possession"].copy()
+
+
+def _build_decisions_df(possession_series: pd.Series) -> pd.DataFrame:
+    """
+    Build the decisions audit DataFrame.
+
+    Pass-through implementation: every non-NaN period is BEST_ASSET,
+    overridden=False, override_cause=None.  NaN periods (warmup / no data)
+    propagate as NaN across all reason columns.
+
+    Parameters
+    ----------
+    possession_series : pd.Series
+        "offensive" | "defensive" | NaN, indexed at trading_frequency dates.
+
+    Returns
+    -------
+    pd.DataFrame with columns:
+        signal_reason  — DecisionReason value (or NaN for warmup rows)
+        final_reason   — DecisionReason value (or NaN for warmup rows)
+        overridden     — bool (False for all pass-through rows)
+        override_cause — str | None (None for all pass-through rows)
+    """
+    index = possession_series.index
+    is_nan = possession_series.isna().tolist()
+
+    # Build each column as a plain Python list to avoid NumPy 2.x DTypePromotionError.
+    # np.where cannot reconcile float (NaN) with str/bool/None in a single call.
+    # Object-dtype Series constructed from Python lists hold all types cleanly.
+    best_asset = DecisionReason.BEST_ASSET.value
+
+    reason_col       = [float("nan") if nan else best_asset for nan in is_nan]
+    overridden_col   = [float("nan") if nan else False      for nan in is_nan]
+    cause_col        = [float("nan") if nan else None       for nan in is_nan]
+
+    decisions = pd.DataFrame(
+        {
+            _COL_SIGNAL_REASON:  pd.Series(reason_col,     index=index, dtype=object),
+            _COL_FINAL_REASON:   pd.Series(reason_col,     index=index, dtype=object),
+            _COL_OVERRIDDEN:     pd.Series(overridden_col, index=index, dtype=object),
+            _COL_OVERRIDE_CAUSE: pd.Series(cause_col,      index=index, dtype=object),
+        },
+    )
+
+    return decisions
+
+
+def _build_final_assets(
+    signals: SignalData,
+    possession_series: pd.Series,
+    model: Model,
+) -> pd.DataFrame:
+    """
+    Build the final_assets DataFrame by mirroring Signal selections.
+
+    For each period:
+      - If possession is "offensive" → copy next_asset_1..N from offensive signals
+      - If possession is "defensive" → copy next_asset_1..N from defensive signals
+      - If possession is NaN (warmup / no data) → all slots NaN
+
+    Column names: final_asset_1 .. final_asset_N
+
+    Parameters
+    ----------
+    signals          : SignalData
+    possession_series: pd.Series of confirmed possession values
+    model            : Model (used for num_assets)
+
+    Returns
+    -------
+    pd.DataFrame, date × final_asset_1..N
+    """
+    n = model.num_assets
+    slot_cols   = [f"next_asset_{i + 1}"  for i in range(n)]
+    output_cols = [f"final_asset_{i + 1}" for i in range(n)]
+
+    off_df = signals.by_universe["offensive"]
+    def_df = signals.by_universe["defensive"]
+
+    index = possession_series.index
+
+    # Build output row by row — branching on possession value.
+    # Row count is small (monthly rebalance over decades = hundreds of rows),
+    # so iterrows overhead is negligible and the logic is clear.
+    rows: list[list] = []
+    for date, possession in possession_series.items():
+        if pd.isna(possession):
+            rows.append([None] * n)
+        elif possession == _POSSESSION_OFFENSIVE:
+            row_data = off_df.loc[date, slot_cols].tolist() if date in off_df.index else [None] * n
+            rows.append(row_data)
+        elif possession == _POSSESSION_DEFENSIVE:
+            row_data = def_df.loc[date, slot_cols].tolist() if date in def_df.index else [None] * n
+            rows.append(row_data)
+        else:
+            # Unknown possession value — treat as NaN, log warning
+            logger.warning(
+                "Unexpected possession value %r on %s — treating as NaN.",
+                possession,
+                date,
+            )
+            rows.append([None] * n)
+
+    return pd.DataFrame(rows, columns=output_cols, index=index, dtype=object)
