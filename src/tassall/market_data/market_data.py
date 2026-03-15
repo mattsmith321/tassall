@@ -153,17 +153,40 @@ class MarketData:
         """
         Compute the earliest date needed for indicator warm-up.
 
-        model.warmup_periods is in units of trading_frequency bars.
-        We convert conservatively: assume ~23 trading days per month
-        plus a small buffer, so warmup_periods months × 23 days + 30 buffer days.
+        model.warmup_periods is in units of trading_frequency bars and equals
+        max(lbp_lengths). However, pct_change(N) requires N+1 price points to
+        produce a valid value (points at t-N through t-0). So the fetch must
+        go back (warmup_periods + 1) bars from model.start_date.
 
-        This is an over-fetch — better to have slightly too much history
-        than to truncate a warmup bar. The Simulation layer truncates
-        precisely at model.start_date.
+        The conversion from bars to a calendar date is frequency-aware:
+          ME    → relativedelta(months=N)   — exact calendar months
+          W-*   → timedelta(weeks=N)        — exact weeks
+          D / B → timedelta(days=N)         — exact days
+
+        Any unrecognised frequency falls back to timedelta(days=N*31) which
+        is intentionally generous to avoid under-fetching.
         """
-        # Conservative: warmup_periods months × ~31 calendar days + 30-day buffer
-        days_back = (model.warmup_periods * 31) + 30
-        return model.start_date - timedelta(days=days_back)
+        from dateutil.relativedelta import relativedelta
+
+        n = model.warmup_periods + 1  # +1: pct_change(N) needs N+1 price points
+        freq = model.trading_frequency
+
+        if freq == "ME":
+            delta = relativedelta(months=n)
+        elif freq.startswith("W"):
+            delta = timedelta(weeks=n)
+        elif freq in ("D", "B"):
+            delta = timedelta(days=n)
+        else:
+            # Quarterly, custom, or future frequencies — over-fetch conservatively
+            logger.warning(
+                "MarketData: unrecognised trading_frequency '%s' — "
+                "using %d × 31 days for warmup window",
+                freq, n,
+            )
+            delta = timedelta(days=n * 31)
+
+        return model.start_date - delta
 
     def _build_price_matrix(
         self,

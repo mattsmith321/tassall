@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import Model, PriceData
+from tassall.contracts import IndicatorData, Model, PriceData, SignalData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
@@ -56,6 +57,8 @@ class Orchestrator:
         self,
         model_names: list[str],
         config_dir: Path | None = None,
+        dump_excel: bool = False,
+        output_dir: Path = Path("outputs"),
     ) -> None:
         for model_name in model_names:
             try:
@@ -94,6 +97,15 @@ class Orchestrator:
                       f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
                 print(f"[{model_name}] Signals [defensive]:  "
                       f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+
+                if dump_excel:
+                    _dump_debug_excel(
+                        model_name=model_name,
+                        prices=prices,
+                        indicators=indicators,
+                        signals=signals,
+                        output_dir=output_dir,
+                    )
 
             except Exception as e:
                 logger.exception(f"[{model_name}] failed")
@@ -139,3 +151,123 @@ class Orchestrator:
                 f"tickers are from monthly-native sources: {sorted(monthly_tickers)}. "
                 f"Use only 'M' (monthly) LBP units with monthly-native sources."
             )
+
+
+# ---------------------------------------------------------------------------
+# Debug Excel dump — raw layer output, no computation, no formatting.
+# Triggered by --dump-excel / dump_excel=True. Not part of the Presentation
+# layer — zero computed columns, zero formulas, no aggregation.
+# ---------------------------------------------------------------------------
+
+def _dump_debug_excel(
+    model_name: str,
+    prices: PriceData,
+    indicators: IndicatorData,
+    signals: SignalData,
+    output_dir: Path,
+) -> None:
+    """
+    Write a single timestamped .xlsx file containing raw DataFrame output
+    from every completed layer. One sheet per DataFrame.
+
+    Sheet inventory:
+      prices          — PriceData.prices (adj_close, date × ticker)
+      returns         — PriceData.returns (daily returns, date × ticker)
+      availability    — PriceData.availability as 0/1 (date × ticker)
+      ind_possession  — IndicatorData possession universe (flattened columns)
+      ind_offensive   — IndicatorData offensive universe (flattened columns)
+      ind_defensive   — IndicatorData defensive universe (flattened columns)
+      sig_possession  — SignalData possession (next_possession column)
+      sig_offensive   — SignalData offensive (next_asset_1..N columns)
+      sig_defensive   — SignalData defensive (next_asset_1..N columns)
+
+    IndicatorData MultiIndex columns are flattened to "ticker|indicator"
+    strings so Excel renders a single readable header row.
+
+    Output path: {output_dir}/{model_name}_debug_{YYYYMMDDTHHMMSS}.xlsx
+    """
+    try:
+        import xlsxwriter  # noqa: F401 — presence check before doing any work
+    except ImportError:
+        logger.error(
+            "xlsxwriter is required for --dump-excel. "
+            "Install with: python -m pip install xlsxwriter"
+        )
+        return
+
+    import pandas as pd
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    path = output_dir / f"{model_name}_debug_{timestamp}.xlsx"
+
+    sheets: dict[str, pd.DataFrame] = {}
+
+    # Market Data layer
+    sheets["prices"]       = prices.prices
+    sheets["returns"]      = prices.returns
+    sheets["availability"] = prices.availability.astype(int)  # bool → 0/1
+
+    # Indicator layer — flatten MultiIndex columns to "ticker|indicator"
+    for universe, df in indicators.by_universe.items():
+        flat = df.copy()
+        flat.columns = [f"{t}|{i}" for t, i in flat.columns]
+        sheets[f"ind_{universe}"] = flat
+
+    # Signal layer
+    for universe, df in signals.by_universe.items():
+        sheets[f"sig_{universe}"] = df
+
+    with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
+        for sheet_name, df in sheets.items():
+            df_out = _strip_time_from_index(df)
+            df_out.to_excel(writer, sheet_name=sheet_name, index=True)
+            _autofit_columns(writer, sheet_name, df_out)
+
+    print(f"[{model_name}] Debug Excel written → {path}")
+    logger.info("Debug Excel written: %s", path)
+
+
+def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":
+    """
+    Return a copy of df with its DatetimeIndex converted to date-only
+    (YYYY-MM-DD) so Excel renders clean date values without a time component.
+    Non-DatetimeIndex objects are returned unchanged.
+    The underlying DataFrame in memory is not modified.
+    """
+    import pandas as pd
+    if isinstance(df.index, pd.DatetimeIndex):
+        out = df.copy()
+        out.index = df.index.date
+        out.index.name = df.index.name or "date"
+        return out
+    return df
+
+
+def _autofit_columns(writer: "pd.ExcelWriter", sheet_name: str, df: "pd.DataFrame") -> None:
+    """
+    Set each column width to the maximum content length in that column,
+    capped at 50 characters. Freeze the top row and index column.
+    Operates on an xlsxwriter Worksheet via the ExcelWriter's book handle.
+
+    xlsxwriter does not introspect written cell values, so widths are derived
+    directly from the DataFrame and its index before writing completes.
+    """
+    import pandas as pd
+
+    ws = writer.sheets[sheet_name]
+
+    ws.freeze_panes(1, 1)  # freeze row 1 (header) and col 0 (index)
+
+    # Index column — column 0 in the sheet
+    index_width = max(len(str(v)) for v in df.index)
+    index_width = min(max(index_width, len(str(df.index.name or "date"))) + 2, 50)
+    ws.set_column(0, 0, index_width)
+
+    # Data columns — start at sheet column 1
+    for col_idx, col_name in enumerate(df.columns, start=1):
+        header_len = len(str(col_name))
+        data_len = df[col_name].astype(str).str.len().max() if len(df) > 0 else 0
+        data_len = int(data_len) if not pd.isna(data_len) else 0
+        width = min(max(header_len, data_len) + 2, 50)
+        ws.set_column(col_idx, col_idx, width)

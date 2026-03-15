@@ -39,6 +39,9 @@ def main() -> None:
                         help="Bypass market data cache")
     parser.add_argument("--debug", action="store_true",
                         help="Enable DEBUG level logging")
+    parser.add_argument("--dump-excel", action="store_true",
+                        help="Write raw layer DataFrames to Excel for debugging "
+                             "(outputs/{model}_debug_{timestamp}.xlsx)")
     args = parser.parse_args()
 
     # --debug flag as an alternative to the environment variable
@@ -46,7 +49,7 @@ def main() -> None:
         logging.getLogger().setLevel(logging.DEBUG)
 
     orchestrator = Orchestrator(force_refresh=args.force_refresh)
-    orchestrator.run(model_names=args.models, config_dir=args.config_dir)
+    orchestrator.run(model_names=args.models, config_dir=args.config_dir, dump_excel=args.dump_excel)
 
 
 if __name__ == "__main__":
