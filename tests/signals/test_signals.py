@@ -14,6 +14,8 @@ Conventions:
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -126,6 +128,7 @@ def _make_model(
         risk_free_ticker=_tc(rf_ticker),
         lbp_weighting=lbp_weighting,
         num_assets=num_assets,
+        start_date=date(1900, 1, 1),
     )
 
 

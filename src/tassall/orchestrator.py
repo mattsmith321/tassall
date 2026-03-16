@@ -4,13 +4,14 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import DecisionData, IndicatorData, Model, PriceData, SignalData
+from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, SignalData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.signals.signals import SignalLayer
 from tassall.decisions.decisions import DecisionLayer
+from tassall.allocation.allocation import AllocationLayer
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ class Orchestrator:
         self.indicator_layer = IndicatorLayer()
         self.signal_layer = SignalLayer()
         self.decision_layer = DecisionLayer()
+        self.allocation_layer = AllocationLayer()
 
     def run(
         self,
@@ -82,6 +84,8 @@ class Orchestrator:
                 signals = self.signal_layer.compute(indicators, config)
 
                 decisions = self.decision_layer.compute(signals, config)
+ 
+                allocation = self.allocation_layer.compute(decisions, config)
 
                 # Downstream layers not yet wired — print confirmation for now
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
@@ -105,7 +109,15 @@ class Orchestrator:
                 print(f"[{model_name}] Decisions:    "
                       f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
                       f"overrides={n_overrides} periods")
-
+ 
+                live_weights = allocation.weights.dropna(how="all")
+                n_offensive  = (allocation.possession == "offensive").sum()
+                n_defensive  = (allocation.possession == "defensive").sum()
+                first_weight_date = live_weights.index[0].date() if not live_weights.empty else "n/a"
+                print(f"[{model_name}] Allocation:   "
+                      f"offensive={n_offensive}, defensive={n_defensive} periods, "
+                      f"first weight date={first_weight_date}")
+ 
                 if dump_excel:
                     _dump_debug_excel(
                         model_name=model_name,
@@ -113,6 +125,7 @@ class Orchestrator:
                         indicators=indicators,
                         signals=signals,
                         decisions=decisions,
+                        allocation=allocation,
                         output_dir=output_dir,
                     )
 
@@ -174,6 +187,7 @@ def _dump_debug_excel(
     indicators: IndicatorData,
     signals: SignalData,
     decisions: DecisionData,
+    allocation: AllocationSeries,
     output_dir: Path,
 ) -> None:
     """
@@ -235,6 +249,12 @@ def _dump_debug_excel(
     sheets["dec_decisions"]  = decisions.decisions
     sheets["dec_assets"]     = decisions.final_assets
     sheets["dec_possession"] = decisions.final_possession.rename("final_possession").to_frame()
+
+    # Allocation layer
+    sheets["alloc_weights"]       = allocation.weights
+    sheets["alloc_possession"]    = allocation.possession.rename("possession").to_frame()
+    sheets["alloc_assets"]        = allocation.chosen_assets
+    sheets["alloc_signal_period"] = allocation.signal_period.rename("signal_period").to_frame()
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():

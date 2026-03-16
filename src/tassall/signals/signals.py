@@ -17,6 +17,7 @@ responsibility.
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -158,7 +159,7 @@ def _compute_possession_signal(
     weighting = model.lbp_weighting
 
     result_series = _possession_comparison(
-        asset_scores, rf_scores, weighting, scores.index
+        asset_scores, rf_scores, weighting, scores.index, model.start_date
     )
 
     out = pd.DataFrame(
@@ -172,12 +173,20 @@ def _possession_comparison(
     rf_scores: pd.DataFrame,
     weighting: str,
     index: pd.Index,
+    start_date: date = date.min,
 ) -> pd.Series:
     """
     Core vectorised possession comparison.  Returns a Series of
     "offensive" / "defensive" / NaN indexed like `index`.
 
     Separated from _compute_possession_signal for testability.
+
+    Parameters
+    ----------
+    start_date : date
+        Model start date (model.start_date). All-NaN rows before this date
+        are warmup rows — logged at DEBUG. All-NaN rows on or after this
+        date are live-period data gaps — logged at WARNING.
     """
     if weighting == _LBP_WEIGHT_PERF:
         beats_rf = asset_scores.gt(rf_scores.values)   # True where asset > rf
@@ -205,12 +214,22 @@ def _possession_comparison(
     nan_dates = index[all_nan_mask]
     if len(nan_dates) > 0:
         result.loc[nan_dates] = np.nan
-        logger.warning(
-            "Possession signal: %d row(s) had no data (all NaN scores). "
-            "Dates: %s",
-            len(nan_dates),
-            nan_dates.tolist(),
-        )
+        warmup_nan = [d for d in nan_dates if d.date() < start_date]
+        live_nan   = [d for d in nan_dates if d.date() >= start_date]
+        if warmup_nan:
+            logger.debug(
+                "Possession signal: %d warmup row(s) have no data (expected). "
+                "Dates: %s",
+                len(warmup_nan),
+                warmup_nan,
+            )
+        if live_nan:
+            logger.warning(
+                "Possession signal: %d live-period row(s) had no data (all NaN scores). "
+                "Dates: %s",
+                len(live_nan),
+                live_nan,
+            )
 
     return result
 
@@ -241,7 +260,7 @@ def _compute_asset_signal(
     # Build column names: next_asset_1, next_asset_2, ...
     slot_cols = [f"next_asset_{i + 1}" for i in range(n)]
 
-    selected = _select_top_n(scores, weighting, n, universe)
+    selected = _select_top_n(scores, weighting, n, universe, model.start_date)
 
     out = pd.DataFrame(selected, columns=slot_cols, index=scores.index)
     return out
@@ -252,6 +271,7 @@ def _select_top_n(
     weighting: str,
     n: int,
     universe_label: str,
+    start_date: date = date.min,
 ) -> list[list]:
     """
     For each row in `scores`, return the top-N ticker names sorted by score.
@@ -276,11 +296,18 @@ def _select_top_n(
         available = row.dropna()
 
         if available.empty:
-            logger.warning(
-                "%s signal: all tickers NaN on %s — no signal produced for this period.",
-                universe_label,
-                date,
-            )
+            if date.date() < start_date:
+                logger.debug(
+                    "%s signal: warmup row %s has no data (expected).",
+                    universe_label,
+                    date,
+                )
+            else:
+                logger.warning(
+                    "%s signal: all tickers NaN on %s — no signal produced for this period.",
+                    universe_label,
+                    date,
+                )
             rows.append([None] * n)
             continue
 

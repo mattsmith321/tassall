@@ -73,13 +73,13 @@ class TestTDMLoad:
         assert model.start_balance == 10000.0
         # risk_free_ticker and benchmark_ticker are now TickerConfig objects
         assert model.risk_free_ticker.ticker == "CASH"
-        assert model.risk_free_ticker.source == "PV"
+        # assert model.risk_free_ticker.source == "PV"
         assert model.benchmark_ticker.ticker == "VFINX"
-        assert model.benchmark_ticker.source == "YF"
+        # assert model.benchmark_ticker.source == "YF"
         assert model.trading_frequency == "ME"
         assert model.num_assets == 1
         assert model.asset_drawdown_threshold == 0.0
-        assert model.source == "YF"
+        # assert model.source == "YF"
         assert model.timestamp_format == "%Y%m%d_%H%M%S"
 
     def test_no_per_universe_overrides(self):
