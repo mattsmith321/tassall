@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, SignalData
+from tassall.contracts import AllocationSeries, BacktestResult, DecisionData, IndicatorData, Model, PriceData, SignalData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
@@ -12,6 +12,7 @@ from tassall.indicators.indicators import IndicatorLayer
 from tassall.signals.signals import SignalLayer
 from tassall.decisions.decisions import DecisionLayer
 from tassall.allocation.allocation import AllocationLayer
+from tassall.simulation.simulation import SimulationLayer
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class Orchestrator:
         self.signal_layer = SignalLayer()
         self.decision_layer = DecisionLayer()
         self.allocation_layer = AllocationLayer()
+        self.simulation_layer = SimulationLayer()
 
     def run(
         self,
@@ -84,10 +86,13 @@ class Orchestrator:
                 signals = self.signal_layer.compute(indicators, config)
 
                 decisions = self.decision_layer.compute(signals, config)
- 
+
                 allocation = self.allocation_layer.compute(decisions, config)
 
-                # Downstream layers not yet wired — print confirmation for now
+                result = self.simulation_layer.run(
+                    allocation, prices, signals, decisions, config
+                )
+
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} → {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
@@ -109,7 +114,7 @@ class Orchestrator:
                 print(f"[{model_name}] Decisions:    "
                       f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
                       f"overrides={n_overrides} periods")
- 
+
                 live_weights = allocation.weights.dropna(how="all")
                 n_offensive  = (allocation.possession == "offensive").sum()
                 n_defensive  = (allocation.possession == "defensive").sum()
@@ -117,7 +122,12 @@ class Orchestrator:
                 print(f"[{model_name}] Allocation:   "
                       f"offensive={n_offensive}, defensive={n_defensive} periods, "
                       f"first weight date={first_weight_date}")
- 
+
+                print(f"[{model_name}] Simulation:   "
+                      f"periods={len(result.portfolio_value)}, "
+                      f"start={result.portfolio_value.iloc[0]:.2f}, "
+                      f"end={result.portfolio_value.iloc[-1]:.2f}")
+
                 if dump_excel:
                     _dump_debug_excel(
                         model_name=model_name,
@@ -126,6 +136,7 @@ class Orchestrator:
                         signals=signals,
                         decisions=decisions,
                         allocation=allocation,
+                        result=result,
                         output_dir=output_dir,
                     )
 
@@ -188,6 +199,7 @@ def _dump_debug_excel(
     signals: SignalData,
     decisions: DecisionData,
     allocation: AllocationSeries,
+    result: BacktestResult,
     output_dir: Path,
 ) -> None:
     """
@@ -207,6 +219,12 @@ def _dump_debug_excel(
       dec_decisions   — DecisionData.decisions audit trail (all four columns)
       dec_assets      — DecisionData.final_assets (final_asset_1..N columns)
       dec_possession  — DecisionData.final_possession as a single-column DataFrame
+      alloc_weights      — AllocationSeries.weights
+      alloc_possession   — AllocationSeries.possession
+      alloc_assets       — AllocationSeries.chosen_assets
+      alloc_signal_period — AllocationSeries.signal_period
+      sim_portfolio_value — BacktestResult.portfolio_value
+      sim_period_returns  — BacktestResult.period_returns
 
     IndicatorData MultiIndex columns are flattened to "ticker|indicator"
     strings so Excel renders a single readable header row.
@@ -255,6 +273,10 @@ def _dump_debug_excel(
     sheets["alloc_possession"]    = allocation.possession.rename("possession").to_frame()
     sheets["alloc_assets"]        = allocation.chosen_assets
     sheets["alloc_signal_period"] = allocation.signal_period.rename("signal_period").to_frame()
+
+    # Simulation layer
+    sheets["sim_portfolio_value"] = result.portfolio_value.rename("portfolio_value").to_frame()
+    sheets["sim_period_returns"]  = result.period_returns.rename("period_return").to_frame()
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():

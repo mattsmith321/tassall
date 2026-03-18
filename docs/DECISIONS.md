@@ -5,6 +5,71 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-03] Simulation Layer
+
+### Resample prices, not returns, for period return computation
+**Decision:** The Simulation layer computes period returns by resampling
+`PriceData.prices` to `trading_frequency` (last price of period) then applying
+`pct_change(1)`. It never resamples `PriceData.returns`.
+**Rationale:** `PriceData.returns` is a daily return series. Resampling it
+(e.g. summing or averaging daily returns over a month) loses the compounding
+accuracy of the daily price path. Resampling the price series and computing
+period-over-period change is the correct approach and matches how
+PortfolioVisualizer computes period returns. Verified against PV baseline.
+**Rejected:** Resampling `PriceData.returns` — incorrect, loses daily compounding.
+
+### Weights index is authoritative for period return alignment
+**Decision:** After resampling prices to `trading_frequency`, the resulting
+returns are reindexed to `AllocationSeries.weights.index` using forward-fill.
+The weights index (which originates from DecisionData → SignalData → IndicatorData)
+is the authoritative rebalance date sequence. A DEBUG message is logged for any
+date that required forward-filling, to surface PV/YF calendar divergence.
+**Rationale:** Calendar effects cause YF and PV to produce slightly different
+month-end dates (e.g. last business day vs. last calendar day). The weights index
+is already established upstream as the canonical sequence — period returns must
+conform to it, not the other way around.
+**Rejected:** Asserting exact alignment and raising on mismatch — too brittle given
+mixed PV/YF source data in real models.
+
+### NaN period returns in live window treated as 0.0
+**Decision:** If a NaN asset return appears in the live period (post-truncation),
+it is filled with 0.0 before the dot product, and a WARNING is logged per
+affected period.
+**Rationale:** NaN in the live window represents a data gap — a ticker present in
+the weights has no price data for that period. Propagating NaN would corrupt the
+entire portfolio_value series from that point forward. Treating as 0.0 (hold at
+prior value) is the least-surprising recovery behavior and surfaces the issue via
+the WARNING log. The first period's pct_change NaN is not a live-period NaN under
+normal conditions — the prior warmup price anchors it.
+**Rejected:** Propagating NaN — corrupts the entire downstream value series.
+**Rejected:** Raising an exception — too strict for a backtesting engine where
+sparse data is expected and the run should complete with a warning.
+
+### indicator_data omitted from BacktestResult (deferred)
+**Decision:** `BacktestResult` does not carry `IndicatorData`. A TODO comment
+marks the deferred addition.
+**Rationale:** The Presentation layer is not yet scoped and it is not clear how
+it will consume per-universe indicator scores. Adding the field now would expand
+the contract and the orchestrator call signature before the consumer is designed.
+Cost of adding it later: one field on the dataclass and one thread-through in the
+orchestrator. Cost of adding it prematurely: potential rework when the Presentation
+design reveals a different access pattern.
+**Rejected:** Adding `indicator_data: IndicatorData` now — premature before
+Presentation layer is scoped.
+
+### SimulationLayer assembles BacktestResult (not Orchestrator)
+**Decision:** `SimulationLayer.run()` accepts `signals` and `decisions` as
+pass-through parameters and assembles the complete `BacktestResult` itself.
+The Orchestrator does not split `BacktestResult` construction across two files.
+**Rationale:** `BacktestResult` is a single contract. Splitting its construction
+between `SimulationLayer` and `Orchestrator` creates a maintenance surface with
+no benefit at this stage. The Orchestrator remains a clean wiring layer.
+**Rejected:** Assembling `BacktestResult` in the Orchestrator — more principled in
+theory but adds coordination complexity and splits a single contract's construction
+across two files.
+
+---
+
 ## [2026-03] Decision Layer — Pass-Through (first build)
 
 ### Decision layer is currently a confirmed pass-through
