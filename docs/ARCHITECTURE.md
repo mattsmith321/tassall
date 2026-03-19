@@ -211,13 +211,17 @@ tassall/                          ← repo root
 │  Produce weights                                    │
 │  Output: AllocationSeries                           │
 ├─────────────────────────────────────────────────────┤
-│  SIMULATION LAYER                                   │
-│  Apply weights to prices                            │
-│  Transaction costs, slippage                        │
+│  SIMULATION LAYER          "Game Clock"             │
+│  Truncate warmup rows (single truncation point)     │
+│  Apply weights to period returns (dot product)      │
+│  Compound portfolio value from start_balance        │
+│  Transaction costs, slippage — deferred             │
 │  Output: BacktestResult                             │
 ├─────────────────────────────────────────────────────┤
-│  ANALYTICS LAYER                                    │
-│  CAGR, Sharpe, Sortino, drawdown, etc.              │
+│  ANALYTICS LAYER           "Scoreboard"  BUILT ✓    │
+│  45-field MetricsResult — PV-verified               │
+│  CAGR, Sharpe, Sortino, ratios, drawdown detail,    │
+│  benchmark-relative metrics                         │
 │  Output: MetricsResult                              │
 ├─────────────────────────────────────────────────────┤
 │  PRESENTATION LAYER                                 │
@@ -444,23 +448,52 @@ class BacktestResult:
 Notes:
 - Warmup rows are dropped HERE and only here
 - This is the single truncation point in the entire pipeline
-
+- indicator_data intentionally omitted — deferred until Presentation layer is scoped
+- period_returns: first value reflects actual first live period return (not zero);
+  the prior period price (last warmup month-end) anchors the pct_change computation
+  
 ---
 
 ### MetricsResult
+45-field dataclass. Full field list in src/tassall/contracts.py.
+Key groupings:
 ```python
 @dataclass
 class MetricsResult:
-    model_name:        str
-    parameters:        dict          # snapshot of Model — presentation
-                                     # never touches Model directly
-    cagr:              float
-    sharpe:            float
-    sortino:           float
-    max_drawdown:      float
-    # ... additional metrics as needed
-    benchmark_metrics: MetricsResult | None   # parallel computation
+# Identity
+model_name:              str
+parameters:              dict    # plain dict snapshot — Presentation never sees Model
+
+# Core returns: cagr, total_return, simple_return
+# Mean returns: arithmetic_mean_period, arithmetic_mean_annual
+# Risk-adjusted: sharpe, sortino, calmar_ratio, ulcer_performance_index, treynor_ratio
+# Volatility: annualised_volatility, volatility_period, downside_deviation_period
+#             max_drawdown, gain_loss_ratio
+# Drawdown detail: ulcer_index, max_drawdown_start, max_drawdown_end, max_drawdown_duration
+# Period stats: num_periods, positive_periods, negative_periods, win_rate,
+#               average_gain, average_loss, best/worst_period_return/date
+# Annual stats: best/worst_year_return, best/worst_year,
+#               geometric_mean_period, geometric_mean_annual
+# Benchmark-relative: active_return, beta, alpha, r_squared,
+#                     market_correlation, tracking_error, information_ratio
+
+benchmark_metrics:       MetricsResult | None = None
 ```
+Notes:
+- All return metrics are decimal floats (0.10 = 10%)
+- max_drawdown is a negative float (-0.35 = 35% drawdown)
+- All ratio metrics (Sharpe, Sortino, Calmar, Treynor, UPI) are annualised
+- CAGR = annualised geometric mean: (1 + gm_period)^ppy - 1. Matches PV exactly.
+Do NOT use elapsed calendar days.
+- Alpha = OLS intercept × ppy (arithmetic annualisation)
+- R² = OLS regression R² (not corr²)
+- market_correlation = Pearson corr vs model benchmark; will differ from PV's
+"Stock Market Correlation" when benchmark is not a broad market index
+- Presentation layer never receives Model — parameters dict carries the snapshot
+- benchmark_metrics is computed in parallel inside AnalyticsLayer.compute()
+(not by the Orchestrator calling compute() twice)
+- Fully PV-verified for TDM (Jan 1998–Feb 2026, n=338). Golden values in
+tests/analytics/test_analytics.py::TestPVVerification.
 
 ---
 
@@ -659,6 +692,53 @@ part of producing the correct score, not a selection decision.
 ### Debug Logging
 All intermediate DataFrames are logged at `DEBUG` level via `logging.getLogger("tassall.indicators")`.
 Enable with `--debug` flag or `logging.basicConfig(level=logging.DEBUG)`.
+
+---
+
+## Analytics Layer
+
+### Files
+- src/tassall/analytics/analytics.py — AnalyticsLayer class (entry point)
+
+### Entry Point
+AnalyticsLayer.compute(result: BacktestResult, model: Model) -> MetricsResult
+
+Consumes BacktestResult and Model. Produces MetricsResult (45 fields).
+Zero side effects. No I/O. Does not mutate upstream contracts.
+
+### Key Formula Decisions
+These are binding — do not change without an explicit DECISIONS.md entry:
+
+CAGR: (1 + geometric_mean_period)^periods_per_year - 1
+where gm_period = prod(1 + r_i)^(1/N) - 1. This matches PV exactly.
+A date-ratio formula (elapsed days / 365.25) does NOT match PV.
+
+Sharpe: mean(excess) / std(excess, ddof=1) × sqrt(ppy)
+where excess = period_returns - rf_returns.
+
+Sortino: mean(excess) / sqrt(mean(min(0, excess)²)) × sqrt(ppy)
+Denominator divides by N (all periods), not count of negative periods. Matches PV.
+
+Alpha: OLS intercept × ppy (arithmetic annualisation). Matches PV.
+
+R²: OLS regression R². Not corr².
+
+Treynor: mean_period_excess / beta × ppy
+
+### Benchmark
+MetricsResult.benchmark_metrics is computed inside AnalyticsLayer.compute()
+using the same _compute_metrics() helper with is_benchmark=True.
+The Orchestrator does NOT call compute() twice — the benchmark is an Analytics
+layer concern.
+
+### Annualisation
+Derived from model.trading_frequency via _get_periods_per_year():
+ME/MS=12, W*=52, QS/Q=4, D/B=252. Unknown frequencies raise ValueError.
+
+### Guard Conventions
+- n < 2 guard on all functions calling np.cov, std(ddof=1), np.corrcoef
+- abs(val) < 1e-14 for near-zero float checks (not == 0.0)
+- NaN in rf data raises ValueError — do not fill silently
 
 ---
 

@@ -5,6 +5,123 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-03] Analytics Layer
+
+### CAGR = annualised geometric mean of period returns
+**Decision:** CAGR is computed as `(1 + geometric_mean_period)^periods_per_year - 1`
+where `gm_period = prod(1 + r_i)^(1/N) - 1`. This is identical to
+`MetricsResult.geometric_mean_annual`.
+**Rationale:** PV computes CAGR as the annualised geometric mean of period returns,
+not via elapsed calendar days. Any date-ratio formula (`(end_val/start_val)^(1/years) - 1`
+where years = calendar days / 365.25) produces a result that does not match PV because
+there is no unambiguous start anchor — the first row of `portfolio_value` is a
+month-end date, not the model start date. The geometric mean formula is exact, anchored
+only to the return series itself, and matches PV to 10+ decimal places. Verified against
+TDM (Jan 1998 – Feb 2026).
+**Rejected:** Date-ratio formula with `model.start_date` anchor — produces ~0.03%
+error for TDM due to the 30-day gap between `model.start_date` (Jan 1) and
+`portfolio_value.index[0]` (Jan 31).
+**Rejected:** Date-ratio formula with `portfolio_value.index[0]` anchor — still
+does not match PV; confirmed by exhaustive testing.
+**Rejected:** `relativedelta` formula — same root cause, same mismatch.
+
+### Alpha = OLS intercept × periods_per_year (arithmetic annualisation)
+**Decision:** Alpha is computed via OLS regression of portfolio returns on benchmark
+returns. The monthly intercept is annualised arithmetically: `intercept × ppy`.
+**Rationale:** Geometric annualisation (`(1 + intercept)^ppy - 1`) produces a value
+that does not match PV. Arithmetic annualisation matches PV exactly for TDM.
+Verified: `intercept × 12 = 0.04732189127279748` matches PV to 10 decimal places.
+**Rejected:** Geometric annualisation — diverges from PV.
+
+### R² = OLS regression R², not corr²
+**Decision:** `r_squared` is `1 - SS_res/SS_tot` from OLS regression of portfolio
+returns on benchmark returns. It is NOT `pearson_correlation²`.
+**Rationale:** PV reports `r_squared = 0.5279824939049269` for TDM. The squared
+Pearson correlation gives `0.5430248552`, which does not match. OLS R² matches PV
+exactly to 10 decimal places.
+**Rejected:** `corr(portfolio, benchmark)²` — does not match PV.
+
+### market_correlation vs benchmark returns (known PV discrepancy)
+**Decision:** `market_correlation` is Pearson correlation of portfolio period returns
+against the model's benchmark (`YF:VFINX` for TDM). This will differ from PV's
+"Stock Market Correlation" when the model benchmark is not a broad market index.
+For TDM, Tassall produces 0.7266 vs PV's 0.7369.
+**Rationale:** PV's "Stock Market Correlation" is computed against an internal market
+proxy (likely a broad S&P 500 series) that is not one of the model's assets.
+Exhaustive testing confirmed: using VFINX, VGTSX, VBMFX, or CASH gives 0.7266,
+0.6940, 0.1362, and 0.0198 respectively — none match 0.7369. Even using PV's own
+published monthly returns table gives 0.7266. The discrepancy is structural — PV
+uses a different benchmark series for this specific metric than it uses for Beta and R².
+**Action:** Accepted as a known structural difference. `market_correlation` is
+correctly computed and fully auditable. If PV alignment on this field is required
+in the future, a `market_ticker` field should be added to `Model` that specifies
+an independent market index series separate from `benchmark_ticker`.
+
+### Sortino denominator uses all N periods (not count of negative periods)
+**Decision:** `downside_deviation = sqrt(mean(L_i²))` where `L_i = min(0, r_i - rf_i)`
+and `mean` divides by N (total period count). Matches PV exactly.
+**Rationale:** Two formulations exist: divide by N (all periods) or divide by the
+count of negative periods. PV uses the all-N formulation. Verified: our result
+`0.023006427719951913` matches PV's "Downside Deviation (monthly)" to 15 decimal places.
+**Rejected:** Divide by count of negative periods — does not match PV.
+
+### Treynor = mean_period_excess / beta × ppy
+**Decision:** Treynor ratio = `mean(period_returns - rf_returns) / beta × ppy`.
+This matches PV's "Treynor Ratio (%)" when multiplied by 100. Verified for TDM.
+**Rationale:** Three formulations were tested: CAGR-based, arithmetic-annual-based,
+and monthly-excess-based. Only the monthly excess approach matches PV.
+**Rejected:** `(cagr - rf_annual) / beta` — does not match PV.
+**Rejected:** `(arith_mean_annual - rf_annual) / beta` — does not match PV.
+
+### n < 2 guards on all dispersion and regression functions
+**Decision:** All functions calling `np.cov`, `std(ddof=1)`, or `np.corrcoef` return
+`0.0` when `n < 2`. All functions calling `np.corrcoef` also guard against zero-std
+inputs with `abs(std) < 1e-14`, returning `0.0` when either series is constant.
+**Rationale:** NumPy emits `RuntimeWarning: Degrees of freedom <= 0` when called with
+a single observation and `ddof=1`. The `n < 2` guard suppresses this warning cleanly
+rather than filtering warnings globally. The zero-std guard on `corrcoef` prevents a
+separate `RuntimeWarning: invalid value encountered in divide` that NumPy emits when
+normalising a constant series.
+**Rejected:** Global warning filter — hides legitimate warnings elsewhere.
+**Rejected:** `std == 0.0` exact check — floating-point arithmetic produces near-zero
+but non-zero std for constant series (e.g. `9e-19`), so the exact check does not fire.
+
+### NaN in rf data raises ValueError — not silently filled
+**Decision:** If the risk-free return series has any NaN values after alignment to
+the portfolio index, `_compute_rf_period_returns()` raises `ValueError` rather than
+filling with 0.0.
+**Rationale:** NaN in rf data is a data quality problem, not an expected condition.
+Silently filling would corrupt Sharpe and Sortino without any warning. Unlike NaN
+in strategy asset returns (which the Simulation layer fills with 0.0 as a graceful
+degradation), rf data gaps represent a configuration error that should fail loudly.
+**Rejected:** Filling NaN rf returns with 0.0 — silently corrupts Sharpe/Sortino.
+
+### Benchmark computed inside AnalyticsLayer.compute() — not by Orchestrator
+**Decision:** `MetricsResult.benchmark_metrics` is computed by a second call to the
+shared `_compute_metrics()` helper inside `AnalyticsLayer.compute()`, with
+`is_benchmark=True`. The Orchestrator does not call `compute()` twice.
+**Rationale:** The benchmark is an Analytics concern. The Orchestrator should not
+need to know that a benchmark exists — it wires layers together, it does not
+orchestrate sub-computations within a single layer. A single `compute()` call
+produces the complete result.
+**Rejected:** Orchestrator calls `compute()` twice — exposes benchmark logic to
+the Orchestrator, adds coordination complexity, and violates the layer boundary.
+
+### TDM golden values hardcoded in TestPVVerification
+**Decision:** 27 PV-verified metric values for TDM (Jan 1998 – Feb 2026, n=338)
+are hardcoded as Python float literals in `tests/analytics/test_analytics.py`
+alongside the three input series (period_returns, rf_returns, bm_returns).
+These are immutable — they are the verification baseline.
+**Rationale:** If the golden values were re-derived from the debug Excel at test
+time, a bug in the analytics layer could corrupt both the implementation and the
+expected values simultaneously, defeating the purpose of the test. Hardcoded
+constants ensure that the test always asserts against the independently verified
+PV values, regardless of what the current analytics layer produces.
+**Rejected:** Reading golden values from Excel at test time — circular; a bug in
+analytics corrupts both sides of the assertion.
+
+---
+
 ## [2026-03] Simulation Layer
 
 ### Resample prices, not returns, for period return computation

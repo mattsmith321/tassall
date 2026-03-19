@@ -250,11 +250,81 @@ class BacktestResult:
 
 @dataclass
 class MetricsResult:
-    model_name:        str
-    parameters:        dict            # snapshot of Model — presentation layer
-                                       # never touches Model directly
-    cagr:              float
-    sharpe:            float
-    sortino:           float
-    max_drawdown:      float
-    benchmark_metrics: MetricsResult | None = None   # parallel computation
+    """
+    Output of the Analytics layer. Produced by AnalyticsLayer.compute().
+
+    All metrics are computed over the live period only (no warmup).
+    Ratio metrics (Sharpe, Sortino, Calmar, UPI) are annualised.
+    Volatility metrics (annualised_volatility) are annualised.
+    All return metrics are decimal floats (0.10 = 10%).
+    max_drawdown is a negative float (-0.35 = 35% drawdown).
+
+    benchmark_metrics mirrors this structure. Fields that require a
+    benchmark comparison (active_return, beta) are 0.0 on benchmark_metrics
+    itself (no recursive benchmark-of-benchmark).
+    """
+
+    # Identity / provenance
+    model_name:              str
+    parameters:              dict          # plain dict snapshot — Presentation never sees Model
+
+    # Core return metrics
+    cagr:                    float
+    total_return:            float         # compound: (end_val / start_balance) - 1
+    simple_return:           float         # arithmetic: period_returns.sum()
+
+    # Mean return metrics (Tier 1)
+    arithmetic_mean_period:  float         # period_returns.mean()
+    arithmetic_mean_annual:  float         # (1 + arithmetic_mean_period)^periods_per_year - 1
+
+    # Risk-adjusted ratios
+    sharpe:                  float
+    sortino:                 float
+    calmar_ratio:            float         # CAGR (36-period window) / abs(max_drawdown)
+    ulcer_performance_index: float         # CAGR / ulcer_index
+    treynor_ratio:           float         # mean_period_excess / beta * periods_per_year; 0.0 on benchmark_metrics
+
+    # Volatility / dispersion (Tier 1)
+    annualised_volatility:   float         # std(period_returns, ddof=1) * sqrt(periods_per_year)
+    volatility_period:       float         # std(period_returns, ddof=1) -- per-period
+    downside_deviation_period: float       # sqrt(mean(min(0, r)^2)), MAR=0 -- per-period
+    max_drawdown:            float         # negative float, e.g. -0.35
+    gain_loss_ratio:         float         # average_gain / average_loss
+
+    # Drawdown detail
+    ulcer_index:             float
+    max_drawdown_start:      date
+    max_drawdown_end:        date          # trough date
+    max_drawdown_duration:   int           # periods from peak to recovery
+
+    # Period statistics
+    num_periods:             int
+    positive_periods:        int
+    negative_periods:        int
+    win_rate:                float
+    average_gain:            float
+    average_loss:            float
+    best_period_return:      float
+    worst_period_return:     float
+    best_period_date:        date
+    worst_period_date:       date
+
+    # Annual statistics
+    best_year_return:        float
+    worst_year_return:       float
+    best_year:               int
+    worst_year:              int
+    geometric_mean_period:   float         # per-period geometric mean return
+    geometric_mean_annual:   float         # annualised: (1 + gm_period)^periods_per_year - 1
+
+    # Benchmark-relative metrics (Tier 2; 0.0 on benchmark_metrics itself)
+    active_return:           float         # annualised geometric mean diff vs benchmark
+    beta:                    float         # cov(portfolio, benchmark) / var(benchmark)
+    alpha:                   float         # OLS intercept * periods_per_year (arithmetic)
+    r_squared:               float         # OLS R^2
+    market_correlation:      float         # Pearson corr(portfolio, benchmark_returns)
+    tracking_error:          float         # std(active_returns, ddof=1) * sqrt(ppy)
+    information_ratio:       float         # active_return / tracking_error
+
+    # Recursive benchmark
+    benchmark_metrics:       MetricsResult | None = None

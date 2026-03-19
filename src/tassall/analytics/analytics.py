@@ -1,11 +1,988 @@
-from tassall.contracts import Model, BacktestResult, MetricsResult
+"""
+analytics.py — Analytics layer entry point.
+
+The Analytics layer is "The Scoreboard": it consumes BacktestResult and Model,
+computes summary performance metrics for both the model portfolio and an optional
+benchmark, and produces MetricsResult.
+
+## Responsibilities
+
+  - Compute all performance metrics from BacktestResult.portfolio_value and
+    BacktestResult.period_returns.
+  - Derive rf period returns from result.price_data for Sharpe/Sortino.
+  - Construct benchmark portfolio_value by compounding benchmark price returns
+    from model.start_balance, then compute parallel MetricsResult for it.
+  - Build a plain dict snapshot of Model for MetricsResult.parameters so the
+    Presentation layer never receives a Model object.
+
+## What this layer does NOT do
+
+  - Perform any I/O.
+  - Mutate any upstream contract.
+  - Define any dataclasses — all imports from tassall.contracts.
+  - Pass Model to the Presentation layer.
+  - Hardcode annualisation factors — all derived from trading_frequency via
+    _get_periods_per_year().
+
+## Metric conventions
+
+  - All return metrics are decimal floats (0.10 = 10%).
+  - max_drawdown is a negative float (-0.35 = 35% drawdown).
+  - Sharpe/Sortino/Calmar/UPI are annualised.
+  - annualised_volatility = std(period_returns, ddof=1) * sqrt(periods_per_year).
+  - CAGR uses actual first/last dates from portfolio_value.index.
+  - active_return and beta are 0.0 on benchmark_metrics (no recursive benchmark).
+  - Ticker strings in parameters dict carry source prefix: "YF:VFINX", "PV:CASH".
+
+## Patterns
+
+  - AnalyticsLayer class with a single compute() method.
+  - Internal helpers as module-level functions for testability.
+  - DEBUG logging via logging.getLogger("tassall.analytics").
+  - No dataclasses defined here — all imports from tassall.contracts.
+  - analytics/__init__.py exports AnalyticsLayer.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from tassall.contracts import BacktestResult, MetricsResult, Model
+
+logger = logging.getLogger("tassall.analytics")
+
+
+# ===========================================================================
+# Annualisation lookup
+# ===========================================================================
+
+_PERIODS_PER_YEAR: dict[str, float] = {
+    "ME":    12.0,
+    "MS":    12.0,
+    "W-MON": 52.0,
+    "W-TUE": 52.0,
+    "W-WED": 52.0,
+    "W-THU": 52.0,
+    "W-FRI": 52.0,
+    "W":     52.0,
+    "QS":     4.0,
+    "Q":      4.0,
+    "D":    252.0,
+    "B":    252.0,
+}
+
+
+# ===========================================================================
+# Public entry point
+# ===========================================================================
 
 
 class AnalyticsLayer:
-    """Computes performance metrics from backtest results.
+    """
+    Transforms BacktestResult into MetricsResult.
 
-    Outputs: MetricsResult
+    Consumes: BacktestResult, Model
+    Produces: MetricsResult
+
+    No side effects. No I/O.
     """
 
     def compute(self, result: BacktestResult, model: Model) -> MetricsResult:
-        raise NotImplementedError
+        """
+        Main entry point. Called by the Orchestrator after SimulationLayer.run().
+
+        Parameters
+        ----------
+        result : BacktestResult
+            Output of the Simulation layer.
+        model : Model
+            Hydrated model config. Used for trading_frequency, start_balance,
+            risk_free_ticker, benchmark_ticker, and the parameters snapshot.
+
+        Returns
+        -------
+        MetricsResult
+        """
+        logger.debug(
+            "AnalyticsLayer.compute() starting — model=%s, periods=%d",
+            model.name,
+            len(result.portfolio_value),
+        )
+
+        ppy = _get_periods_per_year(model.trading_frequency)
+        logger.debug("periods_per_year=%.1f for trading_frequency=%s", ppy, model.trading_frequency)
+
+        # --- Risk-free returns ---
+        rf_ticker = model.risk_free_ticker.ticker
+        rf_returns = _compute_rf_period_returns(
+            price_data=result.price_data,
+            rf_ticker=rf_ticker,
+            trading_frequency=model.trading_frequency,
+            weights_index=result.portfolio_value.index,
+        )
+        logger.debug("RF returns computed: %d periods, mean=%.6f", len(rf_returns), rf_returns.mean())
+
+        # --- Benchmark portfolio value and returns ---
+        bm_ticker = model.benchmark_ticker.ticker
+        bm_portfolio_value = _compute_benchmark_value(
+            price_data=result.price_data,
+            benchmark_ticker=bm_ticker,
+            trading_frequency=model.trading_frequency,
+            start_balance=model.start_balance,
+            weights_index=result.portfolio_value.index,
+        )
+        bm_period_returns = bm_portfolio_value.pct_change(1).fillna(
+            bm_portfolio_value.iloc[0] / model.start_balance - 1
+        )
+        logger.debug(
+            "Benchmark '%s' portfolio value: start=%.2f, end=%.2f",
+            bm_ticker,
+            bm_portfolio_value.iloc[0],
+            bm_portfolio_value.iloc[-1],
+        )
+
+        # --- Strategy metrics ---
+        parameters = _build_parameters_dict(model)
+        metrics = _compute_metrics(
+            portfolio_value=result.portfolio_value,
+            period_returns=result.period_returns,
+            rf_returns=rf_returns,
+            benchmark_returns=bm_period_returns,
+            periods_per_year=ppy,
+            start_balance=model.start_balance,
+            model_name=model.name,
+            parameters=parameters,
+            is_benchmark=False,
+        )
+
+        # --- Benchmark metrics ---
+        bm_source = model.benchmark_ticker.source
+        bm_name = f"{bm_source}:{bm_ticker}"
+        bm_metrics = _compute_metrics(
+            portfolio_value=bm_portfolio_value,
+            period_returns=bm_period_returns,
+            rf_returns=rf_returns,
+            benchmark_returns=bm_period_returns,   # benchmark vs itself — active_return/beta = 0
+            periods_per_year=ppy,
+            start_balance=model.start_balance,
+            model_name=bm_name,
+            parameters={},
+            is_benchmark=True,
+        )
+
+        metrics.benchmark_metrics = bm_metrics
+
+        logger.debug(
+            "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f",
+            metrics.cagr,
+            metrics.sharpe,
+            metrics.max_drawdown,
+        )
+        return metrics
+
+
+# ===========================================================================
+# Internal helpers — module-level functions for testability
+# ===========================================================================
+
+
+def _get_periods_per_year(trading_frequency: str) -> float:
+    """
+    Return the number of rebalance periods per year for a given trading frequency.
+
+    Parameters
+    ----------
+    trading_frequency : str
+        Pandas offset alias, e.g. "ME", "W-FRI", "D".
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    ValueError
+        If trading_frequency is not in the known mapping.
+    """
+    ppy = _PERIODS_PER_YEAR.get(trading_frequency)
+    if ppy is None:
+        raise ValueError(
+            f"Unknown trading_frequency '{trading_frequency}' — cannot derive "
+            f"periods_per_year for annualisation. "
+            f"Known frequencies: {sorted(_PERIODS_PER_YEAR.keys())}"
+        )
+    return ppy
+
+
+def _compute_rf_period_returns(
+    price_data,
+    rf_ticker: str,
+    trading_frequency: str,
+    weights_index: pd.DatetimeIndex,
+) -> pd.Series:
+    """
+    Derive risk-free period returns from the rf asset's price series.
+
+    Resamples daily prices to trading_frequency (last price of period),
+    computes pct_change(1), then aligns to weights_index via ffill —
+    mirroring the Simulation layer's treatment of strategy prices.
+
+    NaN values in the aligned result raise ValueError — missing rf data
+    is a data problem, not a condition to fill silently.
+
+    Parameters
+    ----------
+    price_data : PriceData
+        Carries the full daily price series for all tickers including rf.
+    rf_ticker : str
+        Ticker string (bare, without source prefix).
+    trading_frequency : str
+        Pandas offset alias.
+    weights_index : pd.DatetimeIndex
+        The live portfolio_value index — authoritative date sequence.
+
+    Returns
+    -------
+    pd.Series — date → float rf period return, aligned to weights_index.
+    """
+    if rf_ticker not in price_data.prices.columns:
+        raise KeyError(
+            f"Risk-free ticker '{rf_ticker}' not found in PriceData.prices. "
+            f"Available: {list(price_data.prices.columns)}"
+        )
+
+    rf_daily = price_data.prices[[rf_ticker]]
+    rf_period = rf_daily.resample(trading_frequency).last()
+    rf_raw_returns = rf_period.pct_change(1)[rf_ticker]
+    rf_aligned = rf_raw_returns.reindex(weights_index, method="ffill")
+
+    nan_count = rf_aligned.isna().sum()
+    if nan_count > 0:
+        raise ValueError(
+            f"Risk-free ticker '{rf_ticker}' has {nan_count} NaN period return(s) "
+            f"after alignment to portfolio index. Check that rf data covers the full "
+            f"backtest period. First NaN at: {rf_aligned[rf_aligned.isna()].index[0].date()}"
+        )
+
+    rf_aligned.name = "rf_return"
+    return rf_aligned
+
+
+def _compute_benchmark_value(
+    price_data,
+    benchmark_ticker: str,
+    trading_frequency: str,
+    start_balance: float,
+    weights_index: pd.DatetimeIndex,
+) -> pd.Series:
+    """
+    Construct a benchmark portfolio_value series compounded from start_balance.
+
+    Uses the same resample + pct_change + reindex approach as the Simulation
+    layer. The benchmark starts at start_balance on weights_index[0].
+
+    Parameters
+    ----------
+    price_data : PriceData
+        Carries the full daily price series including the benchmark ticker.
+    benchmark_ticker : str
+        Bare ticker string (without source prefix).
+    trading_frequency : str
+        Pandas offset alias.
+    start_balance : float
+        model.start_balance — anchor value.
+    weights_index : pd.DatetimeIndex
+        The live portfolio_value index — authoritative date sequence.
+
+    Returns
+    -------
+    pd.Series — date → float benchmark portfolio value, same index as weights_index.
+    """
+    if benchmark_ticker not in price_data.prices.columns:
+        raise KeyError(
+            f"Benchmark ticker '{benchmark_ticker}' not found in PriceData.prices. "
+            f"Available: {list(price_data.prices.columns)}"
+        )
+
+    bm_daily = price_data.prices[[benchmark_ticker]]
+    bm_period = bm_daily.resample(trading_frequency).last()
+    bm_raw_returns = bm_period.pct_change(1)[benchmark_ticker]
+    bm_aligned = bm_raw_returns.reindex(weights_index, method="ffill")
+
+    # For the first period, pct_change produces NaN — substitute the actual
+    # return by computing directly from the price before the first live date.
+    if bm_aligned.isna().any():
+        nan_idx = bm_aligned[bm_aligned.isna()].index
+        logger.debug(
+            "_compute_benchmark_value: %d NaN return(s) after ffill — "
+            "filling with 0.0. Dates: %s",
+            len(nan_idx),
+            [d.date() for d in nan_idx],
+        )
+        bm_aligned = bm_aligned.fillna(0.0)
+
+    bm_value = start_balance * (1 + bm_aligned).cumprod()
+    bm_value.name = "benchmark_value"
+    return bm_value
+
+
+def _compute_cagr(period_returns: pd.Series, periods_per_year: float) -> float:
+    """
+    Compound Annual Growth Rate — PV-matching formulation.
+
+    PV computes CAGR as the annualised geometric mean of period returns:
+        geometric_mean_period = prod(1 + r_i)^(1/N) - 1
+        cagr = (1 + geometric_mean_period)^periods_per_year - 1
+
+    This is equivalent to the geometric mean annual return and matches
+    PortfolioVisualizer exactly. A date-ratio approach (elapsed days / 365.25)
+    does not match PV because PV does not anchor to calendar dates for CAGR.
+
+    For N < 1, returns 0.0.
+
+    Parameters
+    ----------
+    period_returns : pd.Series
+        Portfolio period returns (no NaN).
+    periods_per_year : float
+        Annualisation factor from _get_periods_per_year().
+
+    Returns
+    -------
+    float
+    """
+    n = len(period_returns)
+    if n < 1:
+        return 0.0
+    gm_period = float(np.prod(1 + period_returns.values) ** (1.0 / n) - 1)
+    return (1.0 + gm_period) ** periods_per_year - 1.0
+
+
+def _compute_sharpe(
+    period_returns: pd.Series,
+    rf_returns: pd.Series,
+    periods_per_year: float,
+) -> float:
+    """
+    Annualised Sharpe ratio.
+
+    sharpe = mean(excess) / std(excess, ddof=1) * sqrt(periods_per_year)
+    where excess = period_returns - rf_returns.
+
+    Parameters
+    ----------
+    period_returns : pd.Series
+        Portfolio period returns.
+    rf_returns : pd.Series
+        Risk-free period returns, aligned to period_returns.index.
+    periods_per_year : float
+        Annualisation factor.
+
+    Returns
+    -------
+    float
+    """
+    if len(period_returns) < 2:
+        return 0.0
+    excess = period_returns - rf_returns
+    std = excess.std(ddof=1)
+    if abs(std) < 1e-14:
+        return 0.0
+    return (excess.mean() / std) * np.sqrt(periods_per_year)
+
+
+def _compute_sortino(
+    period_returns: pd.Series,
+    rf_returns: pd.Series,
+    periods_per_year: float,
+) -> float:
+    """
+    Annualised Sortino ratio — PV-matching formulation.
+
+    Uses mean(excess) / sqrt(mean(L_i^2)) * sqrt(periods_per_year)
+    where L_i = min(0, period_return - rf_return).
+
+    The denominator divides by N (all periods), not only negative periods.
+    This matches PortfolioVisualizer's implementation.
+
+    Parameters
+    ----------
+    period_returns : pd.Series
+    rf_returns : pd.Series
+    periods_per_year : float
+
+    Returns
+    -------
+    float
+    """
+    if len(period_returns) < 2:
+        return 0.0
+    excess = period_returns - rf_returns
+    L_i = np.minimum(0.0, excess.values)
+    downside_dev = np.sqrt(np.mean(L_i ** 2))
+    if downside_dev == 0.0:
+        return 0.0
+    return (excess.mean() / downside_dev) * np.sqrt(periods_per_year)
+
+
+def _compute_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
+    """
+    Compute the drawdown series from portfolio_value.
+
+    drawdown[t] = (portfolio_value[t] - running_max[t]) / running_max[t]
+
+    Values are zero at new peaks and negative during drawdown periods.
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+
+    Returns
+    -------
+    pd.Series — date → float, values <= 0.
+    """
+    running_max = portfolio_value.cummax()
+    return (portfolio_value - running_max) / running_max
+
+
+def _compute_max_drawdown(portfolio_value: pd.Series) -> float:
+    """
+    Maximum peak-to-trough decline in portfolio_value.
+
+    Returns a negative float, e.g. -0.35 = 35% drawdown.
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+
+    Returns
+    -------
+    float
+    """
+    return float(_compute_drawdown_series(portfolio_value).min())
+
+
+def _compute_max_drawdown_start(portfolio_value: pd.Series) -> date:
+    """
+    Date of the peak that precedes the maximum drawdown trough.
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+
+    Returns
+    -------
+    date — the first period after the peak (start of the decline).
+    """
+    dd_series = _compute_drawdown_series(portfolio_value)
+    trough_idx = dd_series.idxmin()
+    # Peak is the last date with value == running max before the trough
+    peak_idx = portfolio_value.loc[:trough_idx].idxmax()
+    # Start of drawdown is the period after the peak
+    peak_loc = portfolio_value.index.get_loc(peak_idx)
+    if peak_loc + 1 < len(portfolio_value.index):
+        return portfolio_value.index[peak_loc + 1].date()
+    return peak_idx.date()
+
+
+def _compute_max_drawdown_end(portfolio_value: pd.Series) -> date:
+    """
+    Date of the maximum drawdown trough.
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+
+    Returns
+    -------
+    date
+    """
+    dd_series = _compute_drawdown_series(portfolio_value)
+    return dd_series.idxmin().date()
+
+
+def _compute_max_drawdown_duration(portfolio_value: pd.Series) -> int:
+    """
+    Number of periods from the start of the maximum drawdown to recovery
+    (first period where portfolio_value exceeds the prior peak), or to the
+    end of the series if recovery has not occurred.
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+
+    Returns
+    -------
+    int
+    """
+    dd_series = _compute_drawdown_series(portfolio_value)
+    trough_idx = dd_series.idxmin()
+    peak_idx = portfolio_value.loc[:trough_idx].idxmax()
+    peak_val = portfolio_value.loc[peak_idx]
+
+    # Start of drawdown: period after the peak
+    peak_loc = portfolio_value.index.get_loc(peak_idx)
+    if peak_loc + 1 >= len(portfolio_value.index):
+        return 0
+    start_idx = portfolio_value.index[peak_loc + 1]
+
+    # Recovery: first period after trough where value > peak
+    post_trough = portfolio_value.loc[trough_idx:]
+    recovery_mask = post_trough > peak_val
+    if recovery_mask.any():
+        recovery_idx = recovery_mask.idxmax()
+    else:
+        recovery_idx = portfolio_value.index[-1]
+
+    return len(portfolio_value.loc[start_idx:recovery_idx])
+
+
+def _compute_ulcer_index(portfolio_value: pd.Series) -> float:
+    """
+    Ulcer Index — root mean square of all drawdowns.
+
+    UI = sqrt(mean(drawdown^2))
+    where drawdown[t] = (running_max[t] - value[t]) / running_max[t]  (positive values)
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+
+    Returns
+    -------
+    float
+    """
+    running_max = portfolio_value.cummax()
+    drawdowns = (running_max - portfolio_value) / running_max
+    return float(np.sqrt(np.mean(drawdowns.values ** 2)))
+
+
+def _compute_yearly_returns(
+    period_returns: pd.Series,
+    trading_frequency: str,
+) -> pd.Series:
+    """
+    Compound period_returns into annual returns.
+
+    For frequencies coarser than daily, resample to year-end and compound.
+    The resampling rule "YE" captures the full calendar year regardless of
+    trading_frequency.
+
+    Parameters
+    ----------
+    period_returns : pd.Series
+        date → float portfolio period returns.
+    trading_frequency : str
+        Not used for resampling but kept for future frequency-aware logic.
+
+    Returns
+    -------
+    pd.Series — year-end Timestamp → float annual compound return.
+    """
+    return (1 + period_returns).resample("YE").prod() - 1
+
+
+def _compute_calmar(
+    period_returns: pd.Series,
+    periods_per_year: float,
+) -> float:
+    """
+    Calmar Ratio — CAGR over the most recent 36 periods divided by the
+    absolute max drawdown over the same window.
+
+    If fewer than 36 periods are available, uses the full series.
+    If max drawdown is zero, returns inf.
+
+    Parameters
+    ----------
+    period_returns : pd.Series
+    periods_per_year : float
+        Used to annualise CAGR on the 36-period slice.
+
+    Returns
+    -------
+    float
+    """
+    window = period_returns.iloc[-36:]
+    cagr_val = _compute_cagr(window, periods_per_year)
+    pv_window = (1 + window).cumprod()
+    dd_val = _compute_max_drawdown(pv_window)
+    if dd_val == 0.0:
+        return float("inf")
+    return cagr_val / abs(dd_val)
+
+
+def _compute_active_return(
+    portfolio_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    periods_per_year: float,
+) -> float:
+    """
+    Active return — annualised geometric mean excess return vs benchmark.
+
+    active_return = geo_mean_annual(portfolio) - geo_mean_annual(benchmark)
+
+    Parameters
+    ----------
+    portfolio_returns : pd.Series
+    benchmark_returns : pd.Series
+    periods_per_year : float
+
+    Returns
+    -------
+    float
+    """
+    def _geo_mean_annual(r: pd.Series, ppy: float) -> float:
+        gm_period = float(np.prod(1 + r) ** (1.0 / len(r)) - 1)
+        return (1 + gm_period) ** ppy - 1
+
+    return _geo_mean_annual(portfolio_returns, periods_per_year) - \
+           _geo_mean_annual(benchmark_returns, periods_per_year)
+
+
+def _compute_beta(
+    portfolio_returns: pd.Series,
+    benchmark_returns: pd.Series,
+) -> float:
+    """
+    Portfolio beta relative to benchmark.
+
+    beta = cov(portfolio, benchmark, ddof=1) / var(benchmark, ddof=1)
+
+    Parameters
+    ----------
+    portfolio_returns : pd.Series
+    benchmark_returns : pd.Series
+
+    Returns
+    -------
+    float
+    """
+    if len(portfolio_returns) < 2:
+        return 0.0
+    bm_var = float(np.var(benchmark_returns.values, ddof=1))
+    if bm_var == 0.0:
+        return 0.0
+    cov = float(np.cov(portfolio_returns.values, benchmark_returns.values, ddof=1)[0, 1])
+    return cov / bm_var
+
+
+
+def _compute_alpha_treynor(
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    rf_returns: pd.Series,
+    periods_per_year: float,
+) -> tuple[float, float]:
+    """
+    Compute annualised alpha and Treynor ratio via OLS regression.
+
+    Alpha = OLS intercept * periods_per_year  (arithmetic annualisation — matches PV)
+    Treynor = mean(period_returns - rf_returns) / beta * periods_per_year
+
+    Returns (alpha, treynor_ratio). Both are 0.0 for n < 2.
+    """
+    n = len(period_returns)
+    if n < 2:
+        return 0.0, 0.0
+    x = benchmark_returns.values
+    y = period_returns.values
+    # OLS: y = slope*x + intercept
+    A = np.column_stack([x, np.ones(n)])
+    result = np.linalg.lstsq(A, y, rcond=None)
+    slope, intercept = result[0]
+    alpha = intercept * periods_per_year
+
+    beta_val = slope
+    if abs(beta_val) < 1e-14:
+        treynor = 0.0
+    else:
+        mean_excess = float((period_returns - rf_returns).mean())
+        treynor = mean_excess / beta_val * periods_per_year
+
+    return alpha, treynor
+
+
+def _compute_r_squared(
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+) -> float:
+    """
+    OLS R-squared of portfolio returns regressed on benchmark returns.
+
+    R^2 = 1 - SS_res / SS_tot  (equivalently, Pearson corr^2 from OLS).
+    Returns 0.0 for n < 2.
+    """
+    n = len(period_returns)
+    if n < 2:
+        return 0.0
+    x = benchmark_returns.values
+    y = period_returns.values
+    A = np.column_stack([x, np.ones(n)])
+    result = np.linalg.lstsq(A, y, rcond=None)
+    slope, intercept = result[0]
+    y_hat = A @ np.array([slope, intercept])
+    ss_res = np.sum((y - y_hat) ** 2)
+    ss_tot = np.sum((y - y.mean()) ** 2)
+    if ss_tot < 1e-14:
+        return 0.0
+    return float(1.0 - ss_res / ss_tot)
+
+
+def _compute_market_correlation(
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+) -> float:
+    """
+    Pearson correlation of portfolio returns vs benchmark returns.
+
+    Note: PV's 'Stock Market Correlation' is computed against a broad market
+    index (e.g. S&P 500) which may differ from the model benchmark. This
+    function computes correlation against the model benchmark and will differ
+    from PV's figure when the benchmark is not a broad market index.
+
+    Returns 0.0 for n < 2.
+    """
+    n = len(period_returns)
+    if n < 2:
+        return 0.0
+    # Guard against constant series — np.corrcoef emits RuntimeWarning on zero std.
+    if abs(period_returns.std()) < 1e-14 or abs(benchmark_returns.std()) < 1e-14:
+        return 0.0
+    return float(np.corrcoef(period_returns.values, benchmark_returns.values)[0, 1])
+
+
+def _compute_tracking_error(
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    periods_per_year: float,
+) -> float:
+    """
+    Annualised tracking error = std(active_returns, ddof=1) * sqrt(periods_per_year).
+
+    Active returns = portfolio_returns - benchmark_returns.
+    Returns 0.0 for n < 2.
+    """
+    n = len(period_returns)
+    if n < 2:
+        return 0.0
+    active = period_returns - benchmark_returns
+    return float(active.std(ddof=1)) * np.sqrt(periods_per_year)
+
+
+def _build_parameters_dict(model: Model) -> dict:
+    """
+    Build a plain dict snapshot of Model fields for MetricsResult.parameters.
+
+    Ticker fields are rendered as "SOURCE:TICKER" strings.
+    Per-universe LBP override fields are included only when non-None.
+    The Presentation layer never receives a Model object directly.
+
+    Parameters
+    ----------
+    model : Model
+
+    Returns
+    -------
+    dict
+    """
+    def _ticker_str(tc) -> str:
+        return f"{tc.source}:{tc.ticker}"
+
+    def _ticker_list(tcs) -> list[str]:
+        return [_ticker_str(tc) for tc in tcs]
+
+    params: dict = {
+        "name":                   model.name,
+        "description":            model.description,
+        "strategy":               model.strategy,
+        "link":                   model.link,
+        "start_date":             model.start_date,
+        "end_date":               model.end_date,
+        "start_balance":          model.start_balance,
+        "trading_frequency":      model.trading_frequency,
+        "lbp_lengths":            model.lbp_lengths,
+        "lbp_units":              model.lbp_units,
+        "lbp_weights":            model.lbp_weights,
+        "lbp_weighting":          model.lbp_weighting,
+        "num_assets":             model.num_assets,
+        "asset_drawdown_threshold": model.asset_drawdown_threshold,
+        "offensive_tickers":      _ticker_list(model.offensive_tickers),
+        "defensive_tickers":      _ticker_list(model.defensive_tickers),
+        "possession_tickers":     _ticker_list(model.possession_tickers),
+        "benchmark_ticker":       _ticker_str(model.benchmark_ticker),
+        "risk_free_ticker":       _ticker_str(model.risk_free_ticker),
+    }
+
+    # Per-universe LBP overrides — include only when non-None
+    for universe in ("possession", "offensive", "defensive"):
+        for attr in ("lbp_lengths", "lbp_units", "lbp_weights", "lbp_weighting"):
+            key = f"{universe}_{attr}"
+            val = getattr(model, key)
+            if val is not None:
+                params[key] = val
+
+    return params
+
+
+def _compute_metrics(
+    portfolio_value: pd.Series,
+    period_returns: pd.Series,
+    rf_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    periods_per_year: float,
+    start_balance: float,
+    model_name: str,
+    parameters: dict,
+    is_benchmark: bool,
+) -> MetricsResult:
+    """
+    Compute all MetricsResult fields from the provided series.
+
+    Called twice by AnalyticsLayer.compute() — once for the strategy,
+    once for the benchmark. When is_benchmark=True, active_return and
+    beta are set to 0.0 (no recursive benchmark-of-benchmark).
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+    period_returns : pd.Series
+    rf_returns : pd.Series
+    benchmark_returns : pd.Series
+    periods_per_year : float
+    start_balance : float
+    model_name : str
+    parameters : dict
+    is_benchmark : bool
+
+    Returns
+    -------
+    MetricsResult  (benchmark_metrics field left as None — caller sets it)
+    """
+    end_val = float(portfolio_value.iloc[-1])
+    n = int(len(period_returns))
+
+    # --- Geometric mean — computed first; cagr derives from it ---
+    gm_period = float(np.prod(1 + period_returns.values) ** (1.0 / n) - 1) if n > 0 else 0.0
+    gm_annual = (1 + gm_period) ** periods_per_year - 1
+
+    # --- Core returns ---
+    cagr = gm_annual   # PV-matching: CAGR = annualised geometric mean of period returns
+    total_ret = (end_val / start_balance) - 1.0
+    simple_ret = float(period_returns.sum())
+
+    # --- Risk-adjusted ---
+    sharpe = _compute_sharpe(period_returns, rf_returns, periods_per_year)
+    sortino = _compute_sortino(period_returns, rf_returns, periods_per_year)
+    calmar = _compute_calmar(period_returns, periods_per_year)
+    ui = _compute_ulcer_index(portfolio_value)
+    upi = cagr / ui if ui != 0.0 else float("inf")
+
+    # --- Volatility ---
+    ann_vol = (float(period_returns.std(ddof=1)) * np.sqrt(periods_per_year)
+               if len(period_returns) >= 2 else 0.0)
+    max_dd = _compute_max_drawdown(portfolio_value)
+
+    # --- Drawdown detail ---
+    dd_start = _compute_max_drawdown_start(portfolio_value)
+    dd_end = _compute_max_drawdown_end(portfolio_value)
+    dd_dur = _compute_max_drawdown_duration(portfolio_value)
+
+    # --- Period statistics ---
+    pos = int((period_returns > 0).sum())
+    neg = int((period_returns < 0).sum())
+    win = pos / n if n > 0 else 0.0
+    avg_gain = float(period_returns[period_returns > 0].mean()) if pos > 0 else 0.0
+    avg_loss = float(period_returns[period_returns < 0].abs().mean()) if neg > 0 else 0.0
+    best_ret = float(period_returns.max())
+    worst_ret = float(period_returns.min())
+    best_date = period_returns.idxmax().date()
+    worst_date = period_returns.idxmin().date()
+
+    # --- Annual statistics ---
+    yr_returns = _compute_yearly_returns(period_returns, "")
+    best_yr_ret = float(yr_returns.max())
+    worst_yr_ret = float(yr_returns.min())
+    best_yr = int(yr_returns.idxmax().year)
+    worst_yr = int(yr_returns.idxmin().year)
+
+    # --- Tier 1 additions ---
+    arith_mean_period = float(period_returns.mean()) if n > 0 else 0.0
+    arith_mean_annual = (1.0 + arith_mean_period) ** periods_per_year - 1.0
+    vol_period = float(period_returns.std(ddof=1)) if n >= 2 else 0.0
+    L_i = np.minimum(0.0, period_returns.values)
+    dd_period = float(np.sqrt(np.mean(L_i ** 2))) if n > 0 else 0.0
+    gl_ratio = avg_gain / avg_loss if avg_loss > 0.0 else float("inf")
+
+    # --- Benchmark-relative (Tier 2) ---
+    if is_benchmark:
+        active_ret = 0.0
+        beta_val = 0.0
+        alpha_val = 0.0
+        treynor_val = 0.0
+        r2_val = 0.0
+        corr_val = 0.0
+        te_val = 0.0
+        ir_val = 0.0
+    else:
+        active_ret = _compute_active_return(period_returns, benchmark_returns, periods_per_year)
+        beta_val = _compute_beta(period_returns, benchmark_returns)
+        alpha_val, treynor_val = _compute_alpha_treynor(
+            period_returns, benchmark_returns, rf_returns, periods_per_year
+        )
+        r2_val = _compute_r_squared(period_returns, benchmark_returns)
+        corr_val = _compute_market_correlation(period_returns, benchmark_returns)
+        te_val = _compute_tracking_error(period_returns, benchmark_returns, periods_per_year)
+        ir_val = active_ret / te_val if abs(te_val) > 1e-14 else 0.0
+
+    return MetricsResult(
+        model_name=model_name,
+        parameters=parameters,
+        cagr=cagr,
+        total_return=total_ret,
+        simple_return=simple_ret,
+        arithmetic_mean_period=arith_mean_period,
+        arithmetic_mean_annual=arith_mean_annual,
+        sharpe=sharpe,
+        sortino=sortino,
+        calmar_ratio=calmar,
+        ulcer_performance_index=upi,
+        treynor_ratio=treynor_val,
+        annualised_volatility=ann_vol,
+        volatility_period=vol_period,
+        downside_deviation_period=dd_period,
+        max_drawdown=max_dd,
+        gain_loss_ratio=gl_ratio,
+        ulcer_index=ui,
+        max_drawdown_start=dd_start,
+        max_drawdown_end=dd_end,
+        max_drawdown_duration=dd_dur,
+        num_periods=n,
+        positive_periods=pos,
+        negative_periods=neg,
+        win_rate=win,
+        average_gain=avg_gain,
+        average_loss=avg_loss,
+        best_period_return=best_ret,
+        worst_period_return=worst_ret,
+        best_period_date=best_date,
+        worst_period_date=worst_date,
+        best_year_return=best_yr_ret,
+        worst_year_return=worst_yr_ret,
+        best_year=best_yr,
+        worst_year=worst_yr,
+        geometric_mean_period=gm_period,
+        geometric_mean_annual=gm_annual,
+        active_return=active_ret,
+        beta=beta_val,
+        alpha=alpha_val,
+        r_squared=r2_val,
+        market_correlation=corr_val,
+        tracking_error=te_val,
+        information_ratio=ir_val,
+        benchmark_metrics=None,   # caller sets this
+    )

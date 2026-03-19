@@ -38,11 +38,11 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 | Market Data | ✅ Complete | `market_data/`, `sources/` |
 | Model Store | ✅ Complete | `model_store/model_store.py` |
 | Indicator | ✅ Complete | `indicators/indicators.py`, `indicators/lbp.py` |
-| Signal | ✅ Complete  | `signals/signals.py`, `tests/signals/test_signals.py` |
-| Decision | 🔲 Stub only | `decisions/decisions.py` |
-| Allocation | 🔲 Stub only | `allocation/allocation.py` |
-| Simulation | 🔲 Stub only | `simulation/simulation.py` |
-| Analytics | 🔲 Stub only | `analytics/analytics.py` |
+| Signal | ✅ Complete | `signals/signals.py` |
+| Decision | ✅ Complete (pass-through) | `decisions/decisions.py` |
+| Allocation | ✅ Complete | `allocation/allocation.py` |
+| Simulation | ✅ Complete — PV-verified | `simulation/simulation.py` |
+| Analytics | ✅ Complete — PV-verified | `analytics/analytics.py` |
 | Presentation | 🔲 Stub only | `presentation/` |
 
 ---
@@ -81,9 +81,11 @@ tassall/
 │   ├── test_contracts.py
 │   ├── test_orchestrator.py
 │   ├── market_data/
-│   └── indicators/
-│       ├── test_lbp.py
-│       └── test_indicators.py
+│   ├── indicators/
+│   │   ├── test_lbp.py
+│   │   └── test_indicators.py
+│   └── analytics/
+│       └── test_analytics.py
 ├── configs/
 │   ├── reference/      ← committed; canonical published model INI files
 │   └── private/        ← gitignored; never read, never write, never reference
@@ -124,6 +126,31 @@ These are non-negotiable. Do not introduce exceptions.
 - shift(1) is applied in the Allocation layer and only there
 - Warmup truncation happens in the Simulation layer and only there
 
+### Analytics Layer
+- Entry point: `AnalyticsLayer.compute(result: BacktestResult, model: Model) -> MetricsResult`
+- `MetricsResult` has 45 fields — all metrics are computed here, none in Presentation
+- CAGR = annualised geometric mean of period returns: `(1 + gm_period)^ppy - 1`
+  This matches PV exactly. Do NOT use elapsed calendar days for CAGR.
+- Sharpe uses `ddof=1` (sample std) on excess returns, annualised by `sqrt(ppy)`
+- Sortino denominator uses `mean(min(0, r_i)^2)` over all N periods (not just negative periods)
+- Alpha = OLS intercept × ppy (arithmetic annualisation, not geometric)
+- R² = OLS regression R², not `corr²`
+- Treynor = `mean_period_excess / beta × ppy`
+- `n < 2` guards on all functions that call `np.cov`, `std(ddof=1)`, or `np.corrcoef`
+- `abs(std) < 1e-14` guard (not `== 0.0`) for near-zero std checks
+- `market_correlation` is Pearson corr vs the model benchmark — it will not match
+  PV's "Stock Market Correlation" when the model benchmark is not a broad market index
+- TDM golden values are encoded as hardcoded constants in `tests/analytics/test_analytics.py`
+  in the `TestPVVerification` class — do not change these without a deliberate re-baseline
+
+### Presentation Layer
+- Zero computation — if something must be calculated to render it, belongs in Analytics
+- Never receives `Model` — use `metrics.parameters` dict only
+- Entry point: `ExcelPresenter.render(result, metrics, output_dir)`
+- `xlsxwriter` only — do not introduce `openpyxl`
+- Debug Excel (`--dump-excel`) is a separate raw audit tool in the Orchestrator,
+  not part of the Presentation layer
+
 ### Frequency Compatibility
 - `BaseSource.source_frequency` must be declared on every source adapter: `"D"` (daily)
   or `"ME"` (monthly). The base class default is `"D"` — only override when the source
@@ -147,7 +174,7 @@ These are non-negotiable. Do not introduce exceptions.
 - `basic_model` in `conftest.py` uses `lbp_units=["M"]` and `lbp_weights=[100]` — not
   `"months"` or `1`. If you see legacy values, update them.
 
-### Signal Layer (complete)
+### Signal Layer
 - Consumes: `IndicatorData`, `Model` → Produces: `SignalData`
 - Entry point: `SignalLayer.compute(indicators, model)` in `signals/signals.py`
 - **Gate 1 (Possession):** `possession_tickers` if non-empty, else `offensive_tickers`.
@@ -199,6 +226,9 @@ Summary of decisions an agent must respect:
 - Tie-breaking in Indicator layer (RANK mode) — do not move to Signal layer
 - DD-as-indicator deferred — `drawdown.py` reserved, do not implement without explicit instruction
 - Per-universe LBP params deferred — `Model.lbp(universe)` is wired but all universes use model defaults
+- CAGR = geometric mean annual — do not use elapsed days formula
+- Analytics `n < 2` guards — all dispersion/regression functions must guard against single-period input
+- `indicator_data` omitted from `BacktestResult` — deferred; do not add without explicit instruction
 
 ---
 

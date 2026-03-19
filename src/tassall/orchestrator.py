@@ -4,7 +4,10 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import AllocationSeries, BacktestResult, DecisionData, IndicatorData, Model, PriceData, SignalData
+from tassall.contracts import (
+    AllocationSeries, BacktestResult, DecisionData, IndicatorData,
+    MetricsResult, Model, PriceData, SignalData,
+)
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
@@ -13,6 +16,7 @@ from tassall.signals.signals import SignalLayer
 from tassall.decisions.decisions import DecisionLayer
 from tassall.allocation.allocation import AllocationLayer
 from tassall.simulation.simulation import SimulationLayer
+from tassall.analytics.analytics import AnalyticsLayer
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +62,7 @@ class Orchestrator:
         self.decision_layer = DecisionLayer()
         self.allocation_layer = AllocationLayer()
         self.simulation_layer = SimulationLayer()
+        self.analytics_layer = AnalyticsLayer()
 
     def run(
         self,
@@ -93,6 +98,9 @@ class Orchestrator:
                     allocation, prices, signals, decisions, config
                 )
 
+                metrics = self.analytics_layer.compute(result, config)
+
+                # --- Console output ---
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} → {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
@@ -124,9 +132,21 @@ class Orchestrator:
                       f"first weight date={first_weight_date}")
 
                 print(f"[{model_name}] Simulation:   "
-                      f"periods={len(result.portfolio_value)}, "
-                      f"start={result.portfolio_value.iloc[0]:.2f}, "
-                      f"end={result.portfolio_value.iloc[-1]:.2f}")
+                      f"start={result.portfolio_value.iloc[0]:,.2f}, "
+                      f"end={result.portfolio_value.iloc[-1]:,.2f}, "
+                      f"periods={len(result.portfolio_value)}")
+
+                print(f"[{model_name}] Analytics:    "
+                      f"CAGR={metrics.cagr:.2%}, "
+                      f"Sharpe={metrics.sharpe:.2f}, "
+                      f"MaxDD={metrics.max_drawdown:.2%}")
+
+                bm = metrics.benchmark_metrics
+                if bm is not None:
+                    print(f"[{model_name}] Benchmark [{bm.model_name}]: "
+                          f"CAGR={bm.cagr:.2%}, "
+                          f"Sharpe={bm.sharpe:.2f}, "
+                          f"MaxDD={bm.max_drawdown:.2%}")
 
                 if dump_excel:
                     _dump_debug_excel(
@@ -137,6 +157,7 @@ class Orchestrator:
                         decisions=decisions,
                         allocation=allocation,
                         result=result,
+                        metrics=metrics,
                         output_dir=output_dir,
                     )
 
@@ -200,6 +221,7 @@ def _dump_debug_excel(
     decisions: DecisionData,
     allocation: AllocationSeries,
     result: BacktestResult,
+    metrics: MetricsResult,
     output_dir: Path,
 ) -> None:
     """
@@ -207,24 +229,26 @@ def _dump_debug_excel(
     from every completed layer. One sheet per DataFrame.
 
     Sheet inventory:
-      prices          — PriceData.prices (adj_close, date × ticker)
-      returns         — PriceData.returns (daily returns, date × ticker)
-      availability    — PriceData.availability as 0/1 (date × ticker)
-      ind_possession  — IndicatorData possession universe (flattened columns)
-      ind_offensive   — IndicatorData offensive universe (flattened columns)
-      ind_defensive   — IndicatorData defensive universe (flattened columns)
-      sig_possession  — SignalData possession (next_possession column)
-      sig_offensive   — SignalData offensive (next_asset_1..N columns)
-      sig_defensive   — SignalData defensive (next_asset_1..N columns)
-      dec_decisions   — DecisionData.decisions audit trail (all four columns)
-      dec_assets      — DecisionData.final_assets (final_asset_1..N columns)
-      dec_possession  — DecisionData.final_possession as a single-column DataFrame
-      alloc_weights      — AllocationSeries.weights
-      alloc_possession   — AllocationSeries.possession
-      alloc_assets       — AllocationSeries.chosen_assets
+      prices            — PriceData.prices (adj_close, date × ticker)
+      returns           — PriceData.returns (daily returns, date × ticker)
+      availability      — PriceData.availability as 0/1 (date × ticker)
+      ind_possession    — IndicatorData possession universe (flattened columns)
+      ind_offensive     — IndicatorData offensive universe (flattened columns)
+      ind_defensive     — IndicatorData defensive universe (flattened columns)
+      sig_possession    — SignalData possession (next_possession column)
+      sig_offensive     — SignalData offensive (next_asset_1..N columns)
+      sig_defensive     — SignalData defensive (next_asset_1..N columns)
+      dec_decisions     — DecisionData.decisions audit trail (all four columns)
+      dec_assets        — DecisionData.final_assets (final_asset_1..N columns)
+      dec_possession    — DecisionData.final_possession as a single-column DataFrame
+      alloc_weights     — AllocationSeries.weights
+      alloc_possession  — AllocationSeries.possession
+      alloc_assets      — AllocationSeries.chosen_assets
       alloc_signal_period — AllocationSeries.signal_period
       sim_portfolio_value — BacktestResult.portfolio_value
       sim_period_returns  — BacktestResult.period_returns
+      analytics_strategy  — MetricsResult scalar fields as metric/value rows
+      analytics_benchmark — benchmark_metrics scalar fields (if non-None)
 
     IndicatorData MultiIndex columns are flattened to "ticker|indicator"
     strings so Excel renders a single readable header row.
@@ -278,6 +302,13 @@ def _dump_debug_excel(
     sheets["sim_portfolio_value"] = result.portfolio_value.rename("portfolio_value").to_frame()
     sheets["sim_period_returns"]  = result.period_returns.rename("period_return").to_frame()
 
+    # Analytics layer — flatten MetricsResult to metric/value rows.
+    # parameters dict is serialised as JSON-like string; benchmark_metrics
+    # gets its own sheet rather than being nested here.
+    sheets["analytics_strategy"]  = _metrics_to_df(metrics)
+    if metrics.benchmark_metrics is not None:
+        sheets["analytics_benchmark"] = _metrics_to_df(metrics.benchmark_metrics)
+
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():
             df_out = _strip_time_from_index(df)
@@ -286,6 +317,36 @@ def _dump_debug_excel(
 
     print(f"[{model_name}] Debug Excel written → {path}")
     logger.info("Debug Excel written: %s", path)
+
+
+def _metrics_to_df(metrics: MetricsResult) -> "pd.DataFrame":
+    """
+    Flatten a MetricsResult into a two-column DataFrame suitable for Excel.
+
+    Columns: "Metric", "Value"
+    One row per scalar field. Excluded fields:
+      - parameters  (dict — serialised separately as a string row)
+      - benchmark_metrics  (recursive MetricsResult — gets its own sheet)
+
+    The parameters dict is included as a single string row at the top so
+    the sheet is self-contained for debugging without being unreadable.
+    """
+    import pandas as pd
+    from dataclasses import fields as dc_fields
+
+    rows = []
+    skip = {"benchmark_metrics"}
+
+    for f in dc_fields(metrics):
+        if f.name in skip:
+            continue
+        val = getattr(metrics, f.name)
+        if f.name == "parameters":
+            # Render as a compact string — enough for debugging
+            val = str(val)
+        rows.append({"Metric": f.name, "Value": val})
+
+    return pd.DataFrame(rows).set_index("Metric")
 
 
 def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":
