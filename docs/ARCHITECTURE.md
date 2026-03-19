@@ -76,9 +76,19 @@ tassall/                          ← repo root
 ├── README.md
 │
 ├── docs/                         ← all documentation except README.md
-│   ├── ARCHITECTURE.md           ← this file
+│   ├── ARCHITECTURE.md           ← this file (project-level overview)
 │   ├── DECISIONS.md              ← architectural decision log (ADR)
-│   └── AGENTS.md                 ← agent orientation: context, conventions, DO/DON'T
+│   ├── AGENTS.md                 ← agent orientation: context, conventions, DO/DON'T
+│   └── layers/                   ← per-layer deep-dive documents
+│       ├── market_data.md
+│       ├── model_store.md
+│       ├── indicators.md
+│       ├── signals.md
+│       ├── decisions.md
+│       ├── allocation.md
+│       ├── simulation.md
+│       ├── analytics.md
+│       └── presentation.md
 │
 ├── src/
 │   └── tassall/                  ← the Python package
@@ -138,7 +148,10 @@ tassall/                          ← repo root
 │           ├── __init__.py
 │           ├── cli.py
 │           ├── excel.py
-│           └── web.py
+│           └── web/              ← deferred sub-package
+│               ├── __init__.py
+│               ├── api.py
+│               └── server.py
 │
 ├── tests/                        ← mirrors src/tassall/ structure
 │   ├── conftest.py
@@ -225,10 +238,13 @@ tassall/                          ← repo root
 │  Output: MetricsResult                              │
 ├─────────────────────────────────────────────────────┤
 │  PRESENTATION LAYER                                 │
-│  Excel, Web UI, CLI                                 │
+│  Phase 1: Excel output + CLI                        │
+│  Phase 2: Web UI (deferred)                         │
 │  Zero computation                                   │
 └─────────────────────────────────────────────────────┘
 ```
+
+See `docs/layers/` for per-layer deep-dive documentation.
 
 ---
 
@@ -237,263 +253,19 @@ tassall/                          ← repo root
 All contracts are defined in `src/tassall/contracts.py`.
 Every layer imports from `tassall.contracts`. Do not define dataclasses inside layer packages.
 
-### PriceData
-```python
-@dataclass
-class PriceData:
-    prices:             pd.DataFrame        # date × ticker, daily adj_close
-    returns:            pd.DataFrame        # date × ticker, daily period returns
-    availability:       pd.DataFrame        # date × ticker, bool mask
-                                            # False = ticker not eligible this period
-    date_range:         tuple[date, date]
-    tickers:            list[str]
-    source_frequencies: dict[str, str]      # ticker → "D" (daily) or "ME" (monthly)
-                                            # populated by MarketData from source registry
-```
-Notes:
-- `availability` is derived from non-NaN prices by default
-- Overridden by `valid_from`/`valid_to` in Model
-- Backfill chains are resolved here — downstream sees one clean spliced series
-- Warmup window is included (not truncated here)
-- `source_frequencies` reflects the native frequency of the source adapter for each ticker,
-  not the trading frequency of the model. Used by the Orchestrator for compatibility checks.
+For full contract definitions see the individual layer docs in `docs/layers/`.
+Key contract types and their owning layers:
 
----
-
-### TickerConfig
-```python
-@dataclass
-class TickerConfig:
-    ticker:     str
-    source:     str                   # source registry key, e.g. "YF", "PV", "FRED"
-                                      # always resolved at parse time — never None downstream
-    valid_from: date | None = None    # None = use full available history
-    valid_to:   date | None = None    # None = use full available history
-    backfill:   TickerConfig | None = None   # recursive backfill chain
-```
-
----
-
-### Model
-```python
-@dataclass
-class Model:
-    # Identity
-    name:               str
-    description:        str
-    strategy:           str           # registry key e.g. "XDM" — resolves to a strategy class
-    link:               str | None
-
-    # Universe definitions
-    possession_tickers: list[TickerConfig]   # empty = derive from offensive
-    offensive_tickers:  list[TickerConfig]
-    defensive_tickers:  list[TickerConfig]
-
-    # Execution parameters
-    trading_frequency:  str           # "ME", "W-FRI", "Q", etc. (pandas offset alias)
-    num_assets:         int           # default 1; assets to hold simultaneously
-    warmup_periods:     int           # derived from max indicator lookback
-
-    # Indicator parameters
-    indicators:         list[str]     # e.g. ["LBP"]
-    lbp_lengths:        list[int]
-    lbp_units:          list[str]     # "M" (monthly) or "D" (daily) per period
-    lbp_weights:        list[int]     # sum to 100
-    lbp_weighting:      str           # "PERF" or "RANK"
-
-    # LBP per-universe overrides (None = use model-level default)
-    # Fields: {possession|offensive|defensive}_lbp_{lengths|units|weights|weighting}
-    # All default to None — Model.lbp(universe) resolves the effective params.
-
-    # Decision parameters
-    asset_drawdown_threshold: float   # 0.0 = disabled
-
-    # Simulation parameters
-    start_date:         date
-    end_date:           date
-    start_balance:      float
-    risk_free_ticker:   TickerConfig
-    benchmark_ticker:   TickerConfig
-
-    # source is the model-level default registry key for tickers without an explicit prefix
-    source:             str
-```
-Notes:
-- Hydrated from INI config by Model Store layer
-- DEFAULT section in INI provides base values; model section overrides
-- Presentation layer never receives Model — it receives MetricsResult which
-  carries a parameter snapshot
-- `strategy` field is a registry key, not a class name
-- `risk_free_ticker` and `benchmark_ticker` are `TickerConfig` objects with source resolved
-- `Model.lbp(universe)` returns resolved `(lengths, units, weights, weighting)` for a given
-  universe, applying per-universe overrides over model-level defaults
-
----
-
-### IndicatorData
-```python
-@dataclass
-class IndicatorData:
-    by_universe:       dict[str, pd.DataFrame]
-    # Keys: Universe.value strings — "possession", "offensive", "defensive"
-    # Each DataFrame: date × (ticker, indicator_name) MultiIndex columns
-    #   - ticker level: e.g. "SPY", "CASH"
-    #   - indicator level: e.g. "lbp_score"
-    # Indexed at trading_frequency dates
-    # Includes warmup window — NOT truncated here
-    trading_frequency: str    # carried forward
-```
-Notes:
-- Availability mask from PriceData is applied: unavailable (date, ticker) cells are NaN
-- Signal layer reads scores with: `df.xs("lbp_score", axis=1, level="indicator")`
-- PERF mode: higher lbp_score = better → Signal uses `idxmax`
-- RANK mode: lower lbp_score = better → Signal uses `idxmin`
-- POSSESSION universe output includes the risk_free ticker as a regular column;
-  Signal layer compares asset scores against risk_free score for absolute momentum check
-- OFFENSIVE universe output excludes risk_free
-- DEFENSIVE universe output is defensive tickers only
-- `lbp_weighting` must be carried forward so Signal layer knows which direction to sort
-
----
-
-### SignalData
-```python
-@dataclass
-class SignalData:
-    by_universe:       dict[str, pd.DataFrame]
-    # "possession" → DataFrame with column "next_possession"
-    #                values: "offensive" | "defensive" | NaN (warmup / all-NaN row)
-    # "offensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
-    #                values: ticker string | NaN (slot unfilled)
-    # "defensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
-    #                values: ticker string | NaN (slot unfilled)
-    # Scores are NOT carried here — they remain in IndicatorData (on BacktestResult)
-    # and are joined at presentation time.
-    # DecisionReason is entirely a Decision layer concern — not produced here.
-    trading_frequency: str    # carried forward
-```
-Notes:
-- All values represent END-of-period recommendations for the NEXT period
-- No shifting happens in this layer — shift(1) is the Allocation layer's responsibility
-- Possession state (Gate 1) is the central output — determines offensive/defensive stance
-- Gate 2 (individual offensive asset vs. rf check) is the Decision layer's responsibility
-- Signal layer is the "playbook": rules applied mechanically to indicators
-- NaN scores from IndicatorData propagate naturally — no special warmup logic needed
-- All-NaN rows produce NaN selections with a warning logged; full index always preserved
-
----
-
-### DecisionData
-```python
-@dataclass
-class PeriodDecision:
-    signal_reason:  DecisionReason    # what Signal recommended
-    final_reason:   DecisionReason    # what Decision actually chose
-    overridden:     bool              # did Decision override Signal?
-    override_cause: str | None        # "model_dd_threshold", "asset_dd_threshold", etc.
-
-@dataclass
-class DecisionData:
-    decisions:         pd.DataFrame   # date × PeriodDecision fields
-    final_assets:      pd.DataFrame   # date × slot (up to num_assets)
-    trading_frequency: str
-```
-
-### DecisionReason (enum)
-```python
-class DecisionReason(Enum):
-    BEST_ASSET   = "best_asset"    # clean case, no fallback needed
-    SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
-    AUDIBLE      = "audible"       # stayed with possession asset
-    PUNT         = "punt"          # fell to defensive/offensive cross
-    TIMEOUT      = "timeout"       # cash
-    TURNOVER     = "turnover"      # defensive → offensive cross
-```
-Notes:
-- Decision layer owns DecisionReason entirely
-- Signal feeds a recommendation; Decision confirms or overrides
-- Asset-level DD threshold: computed in Indicator layer, evaluated in Decision layer
-- Model-level DD threshold: Decision layer maintains running portfolio state
-  for this purpose independently of Simulation layer
-
----
-
-### AllocationSeries
-```python
-@dataclass
-class AllocationSeries:
-    weights:        pd.DataFrame   # date × ticker, sums to 1.0 per row
-    possession:     pd.Series      # date → "offensive"|"defensive"|"cash"
-    chosen_assets:  pd.DataFrame   # date × slot (up to num_assets)
-    signal_period:  pd.Series      # date → date (audit trail: which signal drove this)
-```
-Notes:
-- shift(1) is applied HERE and only here
-- weights[t] is always driven by decisions[t-1]
-- weights sum to 1.0 per row regardless of num_assets
-
----
-
-### BacktestResult
-```python
-@dataclass
-class BacktestResult:
-    portfolio_value:  pd.Series         # date → float, starts at start_balance
-    period_returns:   pd.Series         # date → float
-    allocations:      AllocationSeries  # carried forward
-    price_data:       PriceData         # carried forward for presentation
-    signal_data:      SignalData        # carried forward for debug/presentation
-    decision_data:    DecisionData      # carried forward for debug/presentation
-```
-Notes:
-- Warmup rows are dropped HERE and only here
-- This is the single truncation point in the entire pipeline
-- indicator_data intentionally omitted — deferred until Presentation layer is scoped
-- period_returns: first value reflects actual first live period return (not zero);
-  the prior period price (last warmup month-end) anchors the pct_change computation
-  
----
-
-### MetricsResult
-45-field dataclass. Full field list in src/tassall/contracts.py.
-Key groupings:
-```python
-@dataclass
-class MetricsResult:
-# Identity
-model_name:              str
-parameters:              dict    # plain dict snapshot — Presentation never sees Model
-
-# Core returns: cagr, total_return, simple_return
-# Mean returns: arithmetic_mean_period, arithmetic_mean_annual
-# Risk-adjusted: sharpe, sortino, calmar_ratio, ulcer_performance_index, treynor_ratio
-# Volatility: annualised_volatility, volatility_period, downside_deviation_period
-#             max_drawdown, gain_loss_ratio
-# Drawdown detail: ulcer_index, max_drawdown_start, max_drawdown_end, max_drawdown_duration
-# Period stats: num_periods, positive_periods, negative_periods, win_rate,
-#               average_gain, average_loss, best/worst_period_return/date
-# Annual stats: best/worst_year_return, best/worst_year,
-#               geometric_mean_period, geometric_mean_annual
-# Benchmark-relative: active_return, beta, alpha, r_squared,
-#                     market_correlation, tracking_error, information_ratio
-
-benchmark_metrics:       MetricsResult | None = None
-```
-Notes:
-- All return metrics are decimal floats (0.10 = 10%)
-- max_drawdown is a negative float (-0.35 = 35% drawdown)
-- All ratio metrics (Sharpe, Sortino, Calmar, Treynor, UPI) are annualised
-- CAGR = annualised geometric mean: (1 + gm_period)^ppy - 1. Matches PV exactly.
-Do NOT use elapsed calendar days.
-- Alpha = OLS intercept × ppy (arithmetic annualisation)
-- R² = OLS regression R² (not corr²)
-- market_correlation = Pearson corr vs model benchmark; will differ from PV's
-"Stock Market Correlation" when benchmark is not a broad market index
-- Presentation layer never receives Model — parameters dict carries the snapshot
-- benchmark_metrics is computed in parallel inside AnalyticsLayer.compute()
-(not by the Orchestrator calling compute() twice)
-- Fully PV-verified for TDM (Jan 1998–Feb 2026, n=338). Golden values in
-tests/analytics/test_analytics.py::TestPVVerification.
+| Contract          | Produced by     | Consumed by                       |
+|-------------------|-----------------|-----------------------------------|
+| `PriceData`       | Market Data     | Indicator, Simulation             |
+| `Model`           | Model Store     | All layers (read-only)            |
+| `IndicatorData`   | Indicator       | Signal                            |
+| `SignalData`      | Signal          | Decision                          |
+| `DecisionData`    | Decision        | Allocation                        |
+| `AllocationSeries`| Allocation      | Simulation                        |
+| `BacktestResult`  | Simulation      | Analytics, Presentation           |
+| `MetricsResult`   | Analytics       | Presentation                      |
 
 ---
 
@@ -538,9 +310,9 @@ tests/analytics/test_analytics.py::TestPVVerification.
 
 ### Presentation Layer
 - Zero computation
-- Receives BacktestResult and MetricsResult only
-- Never receives Model
-- If something must be calculated to render it, it belongs in Analytics layer
+- Receives `BacktestResult` and `MetricsResult` only
+- Never receives `Model`
+- If something must be calculated to render it, it belongs in the Analytics layer
 
 ### num_assets
 - Defaults to 1 (current behavior)
@@ -589,156 +361,9 @@ for model_name in models:
 
 ### Execution Flags (examples)
 - `--models "TDM ADM"` — run named models sequentially
-- `--generate-excel` — produce Excel debug output
+- `--generate-excel` — produce Excel output
 - `--force-refresh` — bypass market data cache, force new fetch
 - `--debug` — set log level to DEBUG; each layer emits head/tail of its output DataFrames
-
----
-
-## Market Data Layer
-
-### Source Adapters
-Each source adapter extends `BaseSource` and declares:
-- `source_name` — auto-derived from class name (e.g. `YFinanceSource` → `"YFinance"`)
-- `source_frequency` — `"D"` (daily, default) or `"ME"` (monthly); override in monthly adapters
-- `api_key_required` — bool, default `True`
-- `COLUMN_MAPPINGS` — raw column name → TASSALL standard name
-- `COLUMN_ORDER` — columns in canonical order
-
-Monthly-native adapters (`source_frequency = "ME"`) have their date index snapped to
-true calendar month-end by `BaseSource._normalize()` automatically. No adapter needs
-to implement this logic itself.
-
-### Caching
-- One CSV file per ticker per source
-- Folder structure: `data/cache/{source_key}/{ticker}.csv`
-  (e.g. `data/cache/YF/VFINX.csv`, `data/cache/FRED/DTB3.csv`, `data/cache/PV/CASH.csv`)
-- Cache validity determined by file mtime
-- `--force-refresh` flag bypasses cache only — never touches `data/custom/`
-- OHLCV + Adjusted Close stored per file
-- Indicator data is NOT cached (recalculation is fast enough; caching adds complexity)
-
-### Ticker Token Syntax (INI files)
-```
-[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]
-```
-Examples:
-```ini
-VFINX                         # source = model default
-PV|CASH                       # PortfolioVisualizer source
-FRED|DTB3                     # FRED source
-YF|TSLA:2012-01-01:2023-12-31 # YF source, both date bounds
-TSLA:2012-01-01:              # model default source, valid_from only
-VFINX::2005-12-31             # model default source, valid_to only
-```
-`TickerConfig.source` is always resolved at parse time by `ModelStore`. No fallback
-logic exists downstream — the Fetcher routes directly via `registry[config.source]`.
-
----
-
-## Indicator Layer
-
-### Files
-- `src/tassall/indicators/indicators.py` — `IndicatorLayer` class (entry point)
-- `src/tassall/indicators/lbp.py` — LBP implementation (`compute_lbp`, internal helpers)
-
-### LBP Frequency Handling
-The Indicator layer is responsible for aligning all indicator output to `trading_frequency`
-before returning `IndicatorData`. The resample strategy per (native, indicator unit, trading):
-
-| native | indicator | trading | approach |
-|--------|-----------|---------|----------|
-| ME | M | ME | resample ME → pct_change(N months) |
-| D  | M | ME | resample ME → pct_change(N months) → reindex to daily → resample ME |
-| D  | M | W  | pct_change(N × 21 days) on daily → resample W-FRI |
-| D  | D | ME | pct_change(N days) on daily → resample ME |
-| D  | D | W  | pct_change(N days) on daily → resample W-FRI |
-
-Key rules:
-- `_compute_period_perf()` always returns a DataFrame with the **same index as input prices**
-  (never a resampled index). This ensures mixed-unit LBPs can be safely accumulated.
-  For `D/M/ME`, prices are resampled internally then reindexed back via ffill.
-- The `× 21` approximation for `D/M/W` is the correct and intended behavior, confirmed
-  by PortfolioVisualizer author. It is not a fallback — it is how sub-monthly rebalance
-  on monthly-unit lookbacks must work.
-- Final `resample(trading_frequency).last()` is called once in `compute_lbp()` after all
-  periods are accumulated.
-
-### Mixed-Unit LBP
-A single LBP may contain up to 5 periods with different units (e.g. `30D 60D 6M 250D`).
-Each period is computed independently on the same daily price series. `M` periods use
-`length × 21`, `D` periods use `length` directly. All results share the same daily index
-and can be safely added. The final resample to `trading_frequency` happens once at the end.
-
-### LBP Ticker Scope
-| Universe | Compute set | Output set |
-|----------|-------------|------------|
-| POSSESSION | risk_free + possession + offensive | risk_free + (possession or offensive) |
-| OFFENSIVE | risk_free + possession + offensive | offensive only |
-| DEFENSIVE | defensive | defensive |
-
-Risk_free is included in POSSESSION output because the Signal layer uses its lbp_score
-as the absolute momentum comparison threshold. It is excluded from OFFENSIVE and DEFENSIVE.
-
-### PERF vs RANK
-`IndicatorData` carries a single `lbp_score` column per ticker. Its meaning depends on
-`lbp_weighting` (carried in `Model`):
-- `PERF`: weighted sum of period returns. Higher = better. Signal uses `idxmax`.
-- `RANK`: weighted sum of per-period ranks + tie-breaking. Lower = better. Signal uses `idxmin`.
-
-Tie-breaking lives in `lbp.py` (`_break_ranking_ties`). It is an Indicator layer concern —
-part of producing the correct score, not a selection decision.
-
-### Debug Logging
-All intermediate DataFrames are logged at `DEBUG` level via `logging.getLogger("tassall.indicators")`.
-Enable with `--debug` flag or `logging.basicConfig(level=logging.DEBUG)`.
-
----
-
-## Analytics Layer
-
-### Files
-- src/tassall/analytics/analytics.py — AnalyticsLayer class (entry point)
-
-### Entry Point
-AnalyticsLayer.compute(result: BacktestResult, model: Model) -> MetricsResult
-
-Consumes BacktestResult and Model. Produces MetricsResult (45 fields).
-Zero side effects. No I/O. Does not mutate upstream contracts.
-
-### Key Formula Decisions
-These are binding — do not change without an explicit DECISIONS.md entry:
-
-CAGR: (1 + geometric_mean_period)^periods_per_year - 1
-where gm_period = prod(1 + r_i)^(1/N) - 1. This matches PV exactly.
-A date-ratio formula (elapsed days / 365.25) does NOT match PV.
-
-Sharpe: mean(excess) / std(excess, ddof=1) × sqrt(ppy)
-where excess = period_returns - rf_returns.
-
-Sortino: mean(excess) / sqrt(mean(min(0, excess)²)) × sqrt(ppy)
-Denominator divides by N (all periods), not count of negative periods. Matches PV.
-
-Alpha: OLS intercept × ppy (arithmetic annualisation). Matches PV.
-
-R²: OLS regression R². Not corr².
-
-Treynor: mean_period_excess / beta × ppy
-
-### Benchmark
-MetricsResult.benchmark_metrics is computed inside AnalyticsLayer.compute()
-using the same _compute_metrics() helper with is_benchmark=True.
-The Orchestrator does NOT call compute() twice — the benchmark is an Analytics
-layer concern.
-
-### Annualisation
-Derived from model.trading_frequency via _get_periods_per_year():
-ME/MS=12, W*=52, QS/Q=4, D/B=252. Unknown frequencies raise ValueError.
-
-### Guard Conventions
-- n < 2 guard on all functions calling np.cov, std(ddof=1), np.corrcoef
-- abs(val) < 1e-14 for near-zero float checks (not == 0.0)
-- NaN in rf data raises ValueError — do not fill silently
 
 ---
 
@@ -755,6 +380,21 @@ See DECISIONS.md for the deferred decision entry.
 Currently all universes use the same model-level LBP config. When this feature is activated,
 no changes to contracts or the Indicator layer interface are needed.
 See DECISIONS.md for the deferred decision entry.
+
+### Decision Layer Override Logic (deferred)
+Gate 2, drawdown thresholds, AUDIBLE, TURNOVER, PUNT, TIMEOUT, and decision flags.
+Currently the Decision layer is a confirmed pass-through (all signals confirmed as `BEST_ASSET`).
+See DECISIONS.md for the deferred decision entry.
+
+### DecisionProfile Concept (deferred)
+A forward-looking architectural preference to define decision switches/levers separately
+from model definitions, so one model can be run multiple ways without multiple INI files.
+See DECISIONS.md for the deferred decision entry.
+
+### Presentation Phase 2 — Web UI (deferred)
+REST API + browser client for model CRUD, run management, and result review.
+Will be scoped as a separate sub-system that treats TASSALL as a library.
+May live in a separate repo. See `docs/layers/presentation.md` when scoped.
 
 ### Dynamic Universe Selection
 A future Universe Selection layer (above Market Data) will support rolling universe
