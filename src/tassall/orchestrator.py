@@ -4,10 +4,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import (
-    AllocationSeries, BacktestResult, DecisionData, IndicatorData,
-    MetricsResult, Model, PriceData, SignalData,
-)
+from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, SignalData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
@@ -17,6 +14,7 @@ from tassall.decisions.decisions import DecisionLayer
 from tassall.allocation.allocation import AllocationLayer
 from tassall.simulation.simulation import SimulationLayer
 from tassall.analytics.analytics import AnalyticsLayer
+from tassall.presentation.excel import ExcelPresenter
 
 logger = logging.getLogger(__name__)
 
@@ -63,16 +61,25 @@ class Orchestrator:
         self.allocation_layer = AllocationLayer()
         self.simulation_layer = SimulationLayer()
         self.analytics_layer = AnalyticsLayer()
+        self.excel_presenter = ExcelPresenter()
 
     def run(
         self,
         model_names: list[str],
         config_dir: Path | None = None,
         dump_excel: bool = False,
+        generate_excel: bool = False,
         output_dir: Path = Path("outputs"),
     ) -> None:
         for model_name in model_names:
             try:
+                # --- Generate run_id once per model run ---
+                # Format: {ModelName}_Results_{YYYYMMDDTHHMMSS}
+                # Used for both the presentation Excel and debug Excel filenames.
+                timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+                run_id = f"{model_name}_Results_{timestamp}"
+                logger.info("[%s] run_id=%s", model_name, run_id)
+
                 config = self.model_store.load(model_name, config_dir=config_dir)
 
                 strategy_class = STRATEGY_REGISTRY.get(config.strategy)
@@ -95,12 +102,18 @@ class Orchestrator:
                 allocation = self.allocation_layer.compute(decisions, config)
 
                 result = self.simulation_layer.run(
-                    allocation, prices, signals, decisions, config
+                    allocation=allocation,
+                    prices=prices,
+                    signals=signals,
+                    decisions=decisions,
+                    model=config,
                 )
 
+                # Store run_id in parameters before Analytics so Presentation can
+                # derive filenames from it without needing the Model object.
                 metrics = self.analytics_layer.compute(result, config)
+                metrics.parameters["run_id"] = run_id
 
-                # --- Console output ---
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} → {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
@@ -132,24 +145,15 @@ class Orchestrator:
                       f"first weight date={first_weight_date}")
 
                 print(f"[{model_name}] Simulation:   "
-                      f"start={result.portfolio_value.iloc[0]:,.2f}, "
-                      f"end={result.portfolio_value.iloc[-1]:,.2f}, "
+                      f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
                       f"periods={len(result.portfolio_value)}")
-
                 print(f"[{model_name}] Analytics:    "
-                      f"CAGR={metrics.cagr:.2%}, "
-                      f"Sharpe={metrics.sharpe:.2f}, "
-                      f"MaxDD={metrics.max_drawdown:.2%}")
-
-                bm = metrics.benchmark_metrics
-                if bm is not None:
-                    print(f"[{model_name}] Benchmark [{bm.model_name}]: "
-                          f"CAGR={bm.cagr:.2%}, "
-                          f"Sharpe={bm.sharpe:.2f}, "
-                          f"MaxDD={bm.max_drawdown:.2%}")
+                      f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
+                      f"MaxDD={metrics.max_drawdown:.4f}")
 
                 if dump_excel:
                     _dump_debug_excel(
+                        run_id=run_id,
                         model_name=model_name,
                         prices=prices,
                         indicators=indicators,
@@ -157,9 +161,12 @@ class Orchestrator:
                         decisions=decisions,
                         allocation=allocation,
                         result=result,
-                        metrics=metrics,
                         output_dir=output_dir,
                     )
+
+                if generate_excel:
+                    output_dir.mkdir(parents=True, exist_ok=True)
+                    self.excel_presenter.render(result, metrics, output_dir=output_dir)
 
             except Exception as e:
                 logger.exception(f"[{model_name}] failed")
@@ -211,49 +218,25 @@ class Orchestrator:
 # Debug Excel dump — raw layer output, no computation, no formatting.
 # Triggered by --dump-excel / dump_excel=True. Not part of the Presentation
 # layer — zero computed columns, zero formulas, no aggregation.
+# File name: {run_id}_Debug.xlsx
 # ---------------------------------------------------------------------------
 
 def _dump_debug_excel(
+    run_id: str,
     model_name: str,
     prices: PriceData,
     indicators: IndicatorData,
     signals: SignalData,
     decisions: DecisionData,
     allocation: AllocationSeries,
-    result: BacktestResult,
-    metrics: MetricsResult,
+    result,              # BacktestResult — imported locally to avoid circular
     output_dir: Path,
 ) -> None:
     """
-    Write a single timestamped .xlsx file containing raw DataFrame output
-    from every completed layer. One sheet per DataFrame.
+    Write a single .xlsx file containing raw DataFrame output from every
+    completed layer. One sheet per DataFrame. No formatting, no aggregation.
 
-    Sheet inventory:
-      prices            — PriceData.prices (adj_close, date × ticker)
-      returns           — PriceData.returns (daily returns, date × ticker)
-      availability      — PriceData.availability as 0/1 (date × ticker)
-      ind_possession    — IndicatorData possession universe (flattened columns)
-      ind_offensive     — IndicatorData offensive universe (flattened columns)
-      ind_defensive     — IndicatorData defensive universe (flattened columns)
-      sig_possession    — SignalData possession (next_possession column)
-      sig_offensive     — SignalData offensive (next_asset_1..N columns)
-      sig_defensive     — SignalData defensive (next_asset_1..N columns)
-      dec_decisions     — DecisionData.decisions audit trail (all four columns)
-      dec_assets        — DecisionData.final_assets (final_asset_1..N columns)
-      dec_possession    — DecisionData.final_possession as a single-column DataFrame
-      alloc_weights     — AllocationSeries.weights
-      alloc_possession  — AllocationSeries.possession
-      alloc_assets      — AllocationSeries.chosen_assets
-      alloc_signal_period — AllocationSeries.signal_period
-      sim_portfolio_value — BacktestResult.portfolio_value
-      sim_period_returns  — BacktestResult.period_returns
-      analytics_strategy  — MetricsResult scalar fields as metric/value rows
-      analytics_benchmark — benchmark_metrics scalar fields (if non-None)
-
-    IndicatorData MultiIndex columns are flattened to "ticker|indicator"
-    strings so Excel renders a single readable header row.
-
-    Output path: {output_dir}/{model_name}_debug_{YYYYMMDDTHHMMSS}.xlsx
+    File name: {run_id}_Debug.xlsx
     """
     try:
         import xlsxwriter  # noqa: F401 — presence check before doing any work
@@ -267,15 +250,14 @@ def _dump_debug_excel(
     import pandas as pd
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    path = output_dir / f"{model_name}_debug_{timestamp}.xlsx"
+    path = output_dir / f"{run_id}_Debug.xlsx"
 
     sheets: dict[str, pd.DataFrame] = {}
 
     # Market Data layer
     sheets["prices"]       = prices.prices
     sheets["returns"]      = prices.returns
-    sheets["availability"] = prices.availability.astype(int)  # bool → 0/1
+    sheets["availability"] = prices.availability.astype(int)
 
     # Indicator layer — flatten MultiIndex columns to "ticker|indicator"
     for universe, df in indicators.by_universe.items():
@@ -299,15 +281,14 @@ def _dump_debug_excel(
     sheets["alloc_signal_period"] = allocation.signal_period.rename("signal_period").to_frame()
 
     # Simulation layer
-    sheets["sim_portfolio_value"] = result.portfolio_value.rename("portfolio_value").to_frame()
-    sheets["sim_period_returns"]  = result.period_returns.rename("period_return").to_frame()
-
-    # Analytics layer — flatten MetricsResult to metric/value rows.
-    # parameters dict is serialised as JSON-like string; benchmark_metrics
-    # gets its own sheet rather than being nested here.
-    sheets["analytics_strategy"]  = _metrics_to_df(metrics)
-    if metrics.benchmark_metrics is not None:
-        sheets["analytics_benchmark"] = _metrics_to_df(metrics.benchmark_metrics)
+    sheets["sim_portfolio"]  = result.portfolio_value.rename("portfolio_value").to_frame()
+    sheets["sim_returns"]    = result.period_returns.rename("period_return").to_frame()
+    if result.benchmark_value is not None:
+        sheets["sim_benchmark"] = result.benchmark_value.rename("benchmark_value").to_frame()
+    if result.drawdown_series is not None:
+        sheets["sim_drawdown"] = result.drawdown_series.rename("drawdown").to_frame()
+    if result.annual_asset_returns is not None:
+        sheets["sim_annual_returns"] = result.annual_asset_returns
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():
@@ -319,42 +300,11 @@ def _dump_debug_excel(
     logger.info("Debug Excel written: %s", path)
 
 
-def _metrics_to_df(metrics: MetricsResult) -> "pd.DataFrame":
-    """
-    Flatten a MetricsResult into a two-column DataFrame suitable for Excel.
-
-    Columns: "Metric", "Value"
-    One row per scalar field. Excluded fields:
-      - parameters  (dict — serialised separately as a string row)
-      - benchmark_metrics  (recursive MetricsResult — gets its own sheet)
-
-    The parameters dict is included as a single string row at the top so
-    the sheet is self-contained for debugging without being unreadable.
-    """
-    import pandas as pd
-    from dataclasses import fields as dc_fields
-
-    rows = []
-    skip = {"benchmark_metrics"}
-
-    for f in dc_fields(metrics):
-        if f.name in skip:
-            continue
-        val = getattr(metrics, f.name)
-        if f.name == "parameters":
-            # Render as a compact string — enough for debugging
-            val = str(val)
-        rows.append({"Metric": f.name, "Value": val})
-
-    return pd.DataFrame(rows).set_index("Metric")
-
-
 def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":
     """
     Return a copy of df with its DatetimeIndex converted to date-only
     (YYYY-MM-DD) so Excel renders clean date values without a time component.
     Non-DatetimeIndex objects are returned unchanged.
-    The underlying DataFrame in memory is not modified.
     """
     import pandas as pd
     if isinstance(df.index, pd.DatetimeIndex):
@@ -369,23 +319,16 @@ def _autofit_columns(writer: "pd.ExcelWriter", sheet_name: str, df: "pd.DataFram
     """
     Set each column width to the maximum content length in that column,
     capped at 50 characters. Freeze the top row and index column.
-    Operates on an xlsxwriter Worksheet via the ExcelWriter's book handle.
-
-    xlsxwriter does not introspect written cell values, so widths are derived
-    directly from the DataFrame and its index before writing completes.
     """
     import pandas as pd
 
     ws = writer.sheets[sheet_name]
+    ws.freeze_panes(1, 1)
 
-    ws.freeze_panes(1, 1)  # freeze row 1 (header) and col 0 (index)
-
-    # Index column — column 0 in the sheet
     index_width = max(len(str(v)) for v in df.index)
     index_width = min(max(index_width, len(str(df.index.name or "date"))) + 2, 50)
     ws.set_column(0, 0, index_width)
 
-    # Data columns — start at sheet column 1
     for col_idx, col_name in enumerate(df.columns, start=1):
         header_len = len(str(col_name))
         data_len = df[col_name].astype(str).str.len().max() if len(df) > 0 else 0

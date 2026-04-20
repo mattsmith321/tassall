@@ -236,12 +236,35 @@ class AllocationSeries:
 
 @dataclass
 class BacktestResult:
-    portfolio_value:  pd.Series         # date → float, starts at start_balance
-    period_returns:   pd.Series         # date → float
-    allocations:      AllocationSeries  # carried forward
-    price_data:       PriceData         # carried forward for presentation
-    signal_data:      SignalData        # carried forward for debug/presentation
-    decision_data:    DecisionData      # carried forward for debug/presentation
+    portfolio_value:             pd.Series         # date → float, starts at start_balance
+    period_returns:              pd.Series         # date → float
+    allocations:                 AllocationSeries  # carried forward
+    price_data:                  PriceData         # carried forward for presentation
+    signal_data:                 SignalData        # carried forward for debug/presentation
+    decision_data:               DecisionData      # carried forward for debug/presentation
+
+    # --- Derived series added by SimulationLayer for Presentation layer consumption ---
+    # These are pure derivations of data already in hand at simulation time.
+    # Zero computation in Presentation layer is maintained — all series computed here.
+
+    benchmark_value:             pd.Series | None = None
+    # Benchmark portfolio compounded from model.start_balance using benchmark ticker
+    # returns. Same index as portfolio_value. Computed from model.benchmark_ticker.
+
+    drawdown_series:             pd.Series | None = None
+    # Per-period drawdown of portfolio_value.
+    # drawdown[t] = (portfolio_value[t] / running_max[t]) - 1
+    # Values <= 0. Same index as portfolio_value.
+
+    benchmark_drawdown_series:   pd.Series | None = None
+    # Per-period drawdown of benchmark_value. Same formula as drawdown_series.
+    # None if benchmark_value is None.
+
+    annual_asset_returns:        pd.DataFrame | None = None
+    # Calendar-year compound returns for all tickers in price_data.
+    # Index: integer year (e.g. 1998, 1999 ...).
+    # Columns: all tickers from price_data.tickers.
+    # Computed via (1 + period_returns).resample("YE").prod() - 1 on period prices.
 
 
 # ---------------------------------------------------------------------------
@@ -250,81 +273,68 @@ class BacktestResult:
 
 @dataclass
 class MetricsResult:
-    """
-    Output of the Analytics layer. Produced by AnalyticsLayer.compute().
+    # Identity
+    model_name:                  str
+    parameters:                  dict            # snapshot of Model — Presentation layer
+                                                 # never touches Model directly
 
-    All metrics are computed over the live period only (no warmup).
-    Ratio metrics (Sharpe, Sortino, Calmar, UPI) are annualised.
-    Volatility metrics (annualised_volatility) are annualised.
-    All return metrics are decimal floats (0.10 = 10%).
-    max_drawdown is a negative float (-0.35 = 35% drawdown).
+    # Core returns
+    cagr:                        float           # annualised geometric mean of period returns
+    total_return:                float           # (end_balance / start_balance) - 1
+    simple_return:               float           # arithmetic sum of period returns
 
-    benchmark_metrics mirrors this structure. Fields that require a
-    benchmark comparison (active_return, beta) are 0.0 on benchmark_metrics
-    itself (no recursive benchmark-of-benchmark).
-    """
-
-    # Identity / provenance
-    model_name:              str
-    parameters:              dict          # plain dict snapshot — Presentation never sees Model
-
-    # Core return metrics
-    cagr:                    float
-    total_return:            float         # compound: (end_val / start_balance) - 1
-    simple_return:           float         # arithmetic: period_returns.sum()
-
-    # Mean return metrics (Tier 1)
-    arithmetic_mean_period:  float         # period_returns.mean()
-    arithmetic_mean_annual:  float         # (1 + arithmetic_mean_period)^periods_per_year - 1
+    # Mean returns
+    arithmetic_mean_period:      float           # mean(period_returns)
+    arithmetic_mean_annual:      float           # (1 + arith_mean_period)^ppy - 1
 
     # Risk-adjusted ratios
-    sharpe:                  float
-    sortino:                 float
-    calmar_ratio:            float         # CAGR (36-period window) / abs(max_drawdown)
-    ulcer_performance_index: float         # CAGR / ulcer_index
-    treynor_ratio:           float         # mean_period_excess / beta * periods_per_year; 0.0 on benchmark_metrics
+    sharpe:                      float           # annualised Sharpe ratio
+    sortino:                     float           # annualised Sortino ratio (PV-matching)
+    calmar_ratio:                float           # CAGR(36m) / abs(max_dd(36m))
+    ulcer_performance_index:     float           # CAGR / ulcer_index
+    treynor_ratio:               float           # (CAGR - rf) / beta, annualised %
 
-    # Volatility / dispersion (Tier 1)
-    annualised_volatility:   float         # std(period_returns, ddof=1) * sqrt(periods_per_year)
-    volatility_period:       float         # std(period_returns, ddof=1) -- per-period
-    downside_deviation_period: float       # sqrt(mean(min(0, r)^2)), MAR=0 -- per-period
-    max_drawdown:            float         # negative float, e.g. -0.35
-    gain_loss_ratio:         float         # average_gain / average_loss
+    # Volatility / dispersion
+    annualised_volatility:       float           # std(period_returns, ddof=1) * sqrt(ppy)
+    volatility_period:           float           # std(period_returns, ddof=1)
+    downside_deviation_period:   float           # sqrt(mean(min(0, r)^2))
+    max_drawdown:                float           # negative float, e.g. -0.35
+    gain_loss_ratio:             float           # avg_gain / avg_loss
 
     # Drawdown detail
-    ulcer_index:             float
-    max_drawdown_start:      date
-    max_drawdown_end:        date          # trough date
-    max_drawdown_duration:   int           # periods from peak to recovery
+    ulcer_index:                 float           # RMS of drawdown series
+    max_drawdown_start:          date            # first period of the max drawdown decline
+    max_drawdown_end:            date            # trough of max drawdown
+    max_drawdown_duration:       int             # periods from peak to trough
 
     # Period statistics
-    num_periods:             int
-    positive_periods:        int
-    negative_periods:        int
-    win_rate:                float
-    average_gain:            float
-    average_loss:            float
-    best_period_return:      float
-    worst_period_return:     float
-    best_period_date:        date
-    worst_period_date:       date
+    num_periods:                 int
+    positive_periods:            int
+    negative_periods:            int
+    win_rate:                    float           # positive_periods / num_periods
+    average_gain:                float           # mean of positive returns
+    average_loss:                float           # mean of abs(negative returns)
+    best_period_return:          float
+    worst_period_return:         float
+    best_period_date:            date
+    worst_period_date:           date
 
     # Annual statistics
-    best_year_return:        float
-    worst_year_return:       float
-    best_year:               int
-    worst_year:              int
-    geometric_mean_period:   float         # per-period geometric mean return
-    geometric_mean_annual:   float         # annualised: (1 + gm_period)^periods_per_year - 1
+    best_year_return:            float
+    worst_year_return:           float
+    best_year:                   int
+    worst_year:                  int
+    geometric_mean_period:       float           # prod(1+r)^(1/N) - 1
+    geometric_mean_annual:       float           # (1 + gm_period)^ppy - 1
 
-    # Benchmark-relative metrics (Tier 2; 0.0 on benchmark_metrics itself)
-    active_return:           float         # annualised geometric mean diff vs benchmark
-    beta:                    float         # cov(portfolio, benchmark) / var(benchmark)
-    alpha:                   float         # OLS intercept * periods_per_year (arithmetic)
-    r_squared:               float         # OLS R^2
-    market_correlation:      float         # Pearson corr(portfolio, benchmark_returns)
-    tracking_error:          float         # std(active_returns, ddof=1) * sqrt(ppy)
-    information_ratio:       float         # active_return / tracking_error
+    # Benchmark-relative metrics
+    active_return:               float           # annualised geometric excess return vs benchmark
+    beta:                        float           # systematic risk vs benchmark
+    alpha:                       float           # annualised Jensen's alpha
+    r_squared:                   float           # fraction of variance explained by benchmark
+    market_correlation:          float           # Pearson correlation with benchmark returns
+    tracking_error:              float           # annualised std of active returns
+    information_ratio:           float           # active_return / tracking_error
 
-    # Recursive benchmark
-    benchmark_metrics:       MetricsResult | None = None
+    # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)
+    benchmark_metrics:           MetricsResult | None = None

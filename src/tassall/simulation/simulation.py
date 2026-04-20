@@ -22,6 +22,11 @@ period returns.
   - Compound portfolio value from model.start_balance.
   - Carry AllocationSeries, PriceData, SignalData, DecisionData forward into
     BacktestResult unchanged — this layer does not modify upstream outputs.
+  - Compute four derived series for the Presentation layer:
+      benchmark_value             — benchmark compounded from start_balance
+      drawdown_series             — per-period drawdown of portfolio_value
+      benchmark_drawdown_series   — per-period drawdown of benchmark_value
+      annual_asset_returns        — calendar-year compound returns per ticker
 
 ## What this layer does NOT do
 
@@ -35,17 +40,16 @@ period returns.
 
 ## BacktestResult contract
 
-  portfolio_value — date → float Series. First value is model.start_balance
-                    on model.start_date. Subsequent values compound via
-                    portfolio_value[t] = portfolio_value[t-1] * (1 + period_return[t]).
-  period_returns  — date → float Series. Same index as portfolio_value.
-                    First value is the return for the first live rebalance period
-                    (start_date month-end). NaN returns in the live period are
-                    filled with 0.0 (hold-at-prior-value) with a WARNING logged.
-  allocations     — AllocationSeries carried forward unchanged.
-  price_data      — PriceData carried forward unchanged.
-  signal_data     — SignalData carried forward unchanged.
-  decision_data   — DecisionData carried forward unchanged.
+  portfolio_value   — date → float Series. Compounded from model.start_balance.
+  period_returns    — date → float Series. Same index as portfolio_value.
+  benchmark_value   — date → float Series. Benchmark compounded from start_balance.
+  drawdown_series   — date → float Series. Per-period drawdown of portfolio_value (≤ 0).
+  benchmark_drawdown_series — date → float Series. Per-period drawdown of benchmark_value.
+  annual_asset_returns — DataFrame: year (int) × ticker, calendar-year compound returns.
+  allocations       — AllocationSeries carried forward unchanged.
+  price_data        — PriceData carried forward unchanged.
+  signal_data       — SignalData carried forward unchanged.
+  decision_data     — DecisionData carried forward unchanged.
 
 ## Patterns
 
@@ -60,6 +64,7 @@ period returns.
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import pandas as pd
 
@@ -115,7 +120,7 @@ class SimulationLayer:
             Output of the Decision layer — carried forward into BacktestResult unchanged.
         model : Model
             Hydrated model config. Used for start_date, start_balance,
-            and trading_frequency.
+            trading_frequency, and benchmark_ticker.
 
         Returns
         -------
@@ -156,14 +161,40 @@ class SimulationLayer:
         logger.debug("Period returns (head):\n%s", period_returns.head())
 
         # Step 5 — Compound portfolio value from start_balance.
-        portfolio_value = _compute_portfolio_value(
-            period_returns, model.start_balance
-        )
+        portfolio_value = _compute_portfolio_value(period_returns, model.start_balance)
         logger.debug(
             "Portfolio value: start=%.2f, end=%.2f, periods=%d",
             portfolio_value.iloc[0],
             portfolio_value.iloc[-1],
             len(portfolio_value),
+        )
+
+        # Step 6 — Derived series for the Presentation layer.
+        bm_ticker = model.benchmark_ticker.ticker
+        benchmark_value = _compute_benchmark_value(
+            period_prices=period_prices,
+            benchmark_ticker=bm_ticker,
+            live_index=live_weights.index,
+            start_balance=model.start_balance,
+        )
+        logger.debug(
+            "Benchmark value (%s): start=%.2f, end=%.2f",
+            bm_ticker,
+            benchmark_value.iloc[0],
+            benchmark_value.iloc[-1],
+        )
+
+        drawdown_series = _compute_drawdown_series(portfolio_value)
+        benchmark_drawdown_series = _compute_drawdown_series(benchmark_value)
+
+        annual_asset_returns = _compute_annual_asset_returns(
+            period_prices=period_prices,
+            live_index=live_weights.index,
+        )
+        logger.debug(
+            "Annual asset returns: %d years × %d tickers",
+            len(annual_asset_returns),
+            len(annual_asset_returns.columns),
         )
 
         result = BacktestResult(
@@ -173,6 +204,10 @@ class SimulationLayer:
             price_data=prices,
             signal_data=signals,
             decision_data=decisions,
+            benchmark_value=benchmark_value,
+            drawdown_series=drawdown_series,
+            benchmark_drawdown_series=benchmark_drawdown_series,
+            annual_asset_returns=annual_asset_returns,
         )
 
         logger.debug("SimulationLayer.run() complete")
@@ -186,7 +221,7 @@ class SimulationLayer:
 
 def _truncate_weights(
     weights: pd.DataFrame,
-    start_date: "date",  # noqa: F821 — date imported via __future__ annotations
+    start_date: date,
 ) -> pd.DataFrame:
     """
     Drop all rows where the index date is strictly before start_date.
@@ -268,7 +303,6 @@ def _compute_asset_returns(
     """
     raw_returns = period_prices.pct_change(1)
 
-    # Identify any weights_index dates not present in raw_returns before reindex.
     missing = weights_index.difference(raw_returns.index)
     if len(missing) > 0:
         logger.debug(
@@ -291,22 +325,14 @@ def _compute_period_returns(
     For each period t:
         portfolio_return[t] = sum(weights[t][ticker] * asset_return[t][ticker])
 
-    This is a vectorised dot product: (weights * asset_returns).sum(axis=1).
-    Because weights already sum to 1.0 per live row (zeros for non-held tickers),
-    no special logic is needed for multi-asset or future CASH/TIMEOUT rows.
-
     NaN handling:
       - NaN asset returns in the live period (data gaps) are filled with 0.0
         before the dot product. A WARNING is logged per affected period.
-      - The first period return will be NaN only if no prior period price
-        exists to anchor pct_change — this is surfaced as a WARNING and filled.
-        In normal operation (sufficient warmup) this does not occur.
 
     Parameters
     ----------
     weights : pd.DataFrame
-        Live-period weights — date × ticker, sums to 1.0 per row, zeros for
-        non-held tickers. Index is the authoritative rebalance date sequence.
+        Live-period weights — date × ticker, sums to 1.0 per row.
     asset_returns : pd.DataFrame
         Output of _compute_asset_returns — aligned to weights.index.
 
@@ -314,13 +340,8 @@ def _compute_period_returns(
     -------
     pd.Series — date → float portfolio period return. No NaN values.
     """
-    # Align asset_returns columns to weights columns.
-    # Only tickers present in weights participate in the dot product.
-    # Tickers in asset_returns but not in weights are ignored.
-    # Tickers in weights but not in asset_returns receive NaN returns (filled below).
     returns_aligned = asset_returns.reindex(columns=weights.columns)
 
-    # Detect and fill NaN returns in the live period.
     nan_mask = returns_aligned.isna().any(axis=1)
     nan_periods = returns_aligned.index[nan_mask]
     if len(nan_periods) > 0:
@@ -346,14 +367,6 @@ def _compute_portfolio_value(
 
     portfolio_value[t] = start_balance * product((1 + period_return[i]) for i in 0..t)
 
-    Because period_returns has no NaN values after _compute_period_returns fills
-    gaps, cumprod is safe. The first value of portfolio_value equals:
-        start_balance * (1 + period_returns.iloc[0])
-
-    In normal operation (sufficient warmup), period_returns.iloc[0] is the clean
-    return for the first live rebalance period — not zero — so portfolio_value
-    starts at start_balance * (1 + first_period_return), not start_balance itself.
-
     Parameters
     ----------
     period_returns : pd.Series
@@ -369,3 +382,121 @@ def _compute_portfolio_value(
     portfolio_value = start_balance * (1 + period_returns).cumprod()
     portfolio_value.name = "portfolio_value"
     return portfolio_value
+
+
+def _compute_benchmark_value(
+    period_prices: pd.DataFrame,
+    benchmark_ticker: str,
+    live_index: pd.DatetimeIndex,
+    start_balance: float,
+) -> pd.Series:
+    """
+    Construct a benchmark portfolio_value series compounded from start_balance.
+
+    Uses the same pct_change + reindex approach as the main portfolio.
+    The benchmark starts at start_balance * (1 + first_period_return).
+
+    Parameters
+    ----------
+    period_prices : pd.DataFrame
+        Output of _compute_period_prices — period-end prices at trading_frequency.
+        Must contain benchmark_ticker as a column.
+    benchmark_ticker : str
+        Bare ticker string (without source prefix), e.g. "VFINX".
+    live_index : pd.DatetimeIndex
+        The live portfolio_value index — authoritative date sequence.
+    start_balance : float
+        model.start_balance — anchor value.
+
+    Returns
+    -------
+    pd.Series — date → float benchmark portfolio value, same index as live_index.
+                Named "benchmark_value".
+
+    Raises
+    ------
+    KeyError
+        If benchmark_ticker is not present in period_prices.
+    """
+    if benchmark_ticker not in period_prices.columns:
+        raise KeyError(
+            f"Benchmark ticker '{benchmark_ticker}' not found in period_prices. "
+            f"Available: {list(period_prices.columns)}"
+        )
+
+    bm_raw_returns = period_prices[benchmark_ticker].pct_change(1)
+    bm_aligned = bm_raw_returns.reindex(live_index, method="ffill")
+
+    if bm_aligned.isna().any():
+        nan_idx = bm_aligned[bm_aligned.isna()].index
+        logger.debug(
+            "_compute_benchmark_value: %d NaN return(s) after ffill — "
+            "filling with 0.0. Dates: %s",
+            len(nan_idx),
+            [d.date() for d in nan_idx],
+        )
+        bm_aligned = bm_aligned.fillna(0.0)
+
+    bm_value = start_balance * (1 + bm_aligned).cumprod()
+    bm_value.name = "benchmark_value"
+    return bm_value
+
+
+def _compute_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
+    """
+    Compute the per-period drawdown series from portfolio_value.
+
+    drawdown[t] = (portfolio_value[t] - running_max[t]) / running_max[t]
+
+    Values are zero at new equity peaks and negative during drawdown periods.
+
+    Parameters
+    ----------
+    portfolio_value : pd.Series
+        date → float portfolio value series.
+
+    Returns
+    -------
+    pd.Series — date → float, values <= 0. Named "drawdown".
+    """
+    running_max = portfolio_value.cummax()
+    dd = (portfolio_value - running_max) / running_max
+    dd.name = "drawdown"
+    return dd
+
+
+def _compute_annual_asset_returns(
+    period_prices: pd.DataFrame,
+    live_index: pd.DatetimeIndex,
+) -> pd.DataFrame:
+    """
+    Compute calendar-year compound returns for all tickers in period_prices,
+    restricted to the live backtest period.
+
+    Steps:
+      1. Compute period returns from period_prices via pct_change(1).
+      2. Align to live_index (same ffill approach as asset_returns).
+      3. Resample to calendar year via (1 + r).resample("YE").prod() - 1.
+      4. Re-index to integer years for presentation clarity.
+
+    Parameters
+    ----------
+    period_prices : pd.DataFrame
+        date × ticker period-end prices at trading_frequency.
+    live_index : pd.DatetimeIndex
+        Authoritative live period date sequence (post-warmup).
+
+    Returns
+    -------
+    pd.DataFrame — year (int) × ticker compound returns.
+                   Columns = all tickers in period_prices.
+    """
+    raw_returns = period_prices.pct_change(1)
+    aligned = raw_returns.reindex(live_index, method="ffill").fillna(0.0)
+
+    annual = (1 + aligned).resample("YE").prod() - 1
+
+    # Convert DatetimeIndex of year-end timestamps to integer years
+    annual.index = annual.index.year
+
+    return annual

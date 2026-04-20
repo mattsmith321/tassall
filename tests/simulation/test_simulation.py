@@ -5,12 +5,16 @@ Mirrors the structure of tests/allocation/test_allocation.py.
 
 ## Test classes
 
-  TestWarmupTruncation  — warmup rows dropped correctly; start_date boundary
-  TestPeriodReturns     — asset return computation, dot product, column alignment
-  TestPortfolioValue    — compounding correctness, start_balance application
-  TestWeightAlignment   — reindex ffill behaviour, ffill DEBUG logging
-  TestMultiAsset        — multi-ticker dot product with equal weights
-  TestEdgeCases         — NaN in live returns, single-period backtest, flat prices
+  TestWarmupTruncation           — warmup rows dropped correctly; start_date boundary
+  TestPeriodReturns              — asset return computation, dot product, column alignment
+  TestPortfolioValue             — compounding correctness, start_balance application
+  TestWeightAlignment            — reindex ffill behaviour, ffill DEBUG logging
+  TestMultiAsset                 — multi-ticker dot product with equal weights
+  TestEdgeCases                  — NaN in live returns, single-period backtest, flat prices
+  TestComputeBenchmarkValue      — benchmark value compounding, KeyError on missing ticker
+  TestComputeDrawdownSeries      — always ≤ 0, zero at new peaks, reaches max at trough
+  TestComputeAnnualAssetReturns  — shape, integer year index, spot-check compounding
+  TestDerivedFieldsIntegration   — SimulationLayer.run() populates all four new fields
 
 ## Conventions (from DECISIONS.md)
 
@@ -41,7 +45,10 @@ from tassall.contracts import (
 )
 from tassall.simulation.simulation import (
     SimulationLayer,
+    _compute_annual_asset_returns,
     _compute_asset_returns,
+    _compute_benchmark_value,
+    _compute_drawdown_series,
     _compute_period_prices,
     _compute_period_returns,
     _compute_portfolio_value,
@@ -67,6 +74,7 @@ def _make_model(
     offensive: list[str] | None = None,
     defensive: list[str] | None = None,
     num_assets: int = 1,
+    benchmark: str = "SPY",
 ) -> Model:
     """Build a minimal Model for simulation tests."""
     off = offensive or ["SPY"]
@@ -82,6 +90,7 @@ def _make_model(
         offensive_tickers=[TickerConfig(ticker=t, source="YF") for t in off],
         defensive_tickers=[TickerConfig(ticker=t, source="YF") for t in dfn],
         risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+        benchmark_ticker=TickerConfig(ticker=benchmark, source="YF"),
         num_assets=num_assets,
     )
 
@@ -196,6 +205,29 @@ def _make_passthrough_decisions(index: pd.DatetimeIndex) -> DecisionData:
         ),
         trading_frequency="ME",
     )
+
+
+def _make_period_prices(
+    tickers: list[str],
+    returns_by_ticker: dict[str, list[float]],
+    start: str = "1998-01-31",
+) -> pd.DataFrame:
+    """
+    Build a period_prices DataFrame from known per-period returns.
+
+    Start price = 100.0 for all tickers; subsequent prices compound by return.
+    Returns n+1 rows (one anchor row before the first live period).
+    """
+    n = len(next(iter(returns_by_ticker.values()))) + 1
+    idx = pd.date_range(start=start, periods=n, freq="ME")
+    data = {}
+    for ticker in tickers:
+        rets = returns_by_ticker.get(ticker, [0.0] * (n - 1))
+        prices = [100.0]
+        for r in rets:
+            prices.append(prices[-1] * (1 + r))
+        data[ticker] = prices
+    return pd.DataFrame(data, index=idx)
 
 
 # ===========================================================================
@@ -679,7 +711,7 @@ class TestEdgeCases:
         assert np.allclose(result.portfolio_value.values, 10_000.0, atol=1e-6)
 
     def test_backtest_result_contract_fields(self):
-        """BacktestResult must carry all six contracted fields with correct types."""
+        """BacktestResult must carry all contracted fields with correct types."""
         index = _make_monthly_index(3)
         tickers = ["SPY"]
 
@@ -748,3 +780,314 @@ class TestEdgeCases:
 
         assert not result.portfolio_value.isna().any()
         assert not result.period_returns.isna().any()
+
+
+# ===========================================================================
+# TestComputeBenchmarkValue
+# ===========================================================================
+
+
+class TestComputeBenchmarkValue:
+    """Benchmark value compounding, name, index alignment, error handling."""
+
+    def test_starts_compounding_from_start_balance(self):
+        """First benchmark value = start_balance * (1 + first_period_return)."""
+        rets = [0.10, 0.05, -0.03]
+        # Anchor row at 1997-12-31; live_index starts at 1998-01-31 (first return row).
+        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-12-31")
+        idx = _make_monthly_index(len(rets), start="1998-01-31")
+        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
+        assert np.isclose(bm.iloc[0], 10_000.0 * 1.10, rtol=1e-6)
+
+    def test_compounds_correctly_over_multiple_periods(self):
+        """Terminal value matches manual compounding of all period returns."""
+        rets = [0.10, 0.05, -0.03]
+        # Anchor row at 1997-12-31; live_index starts at 1998-01-31 (first return row).
+        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-12-31")
+        idx = _make_monthly_index(len(rets), start="1998-01-31")
+        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
+        expected = 10_000.0 * 1.10 * 1.05 * 0.97
+        assert np.isclose(bm.iloc[-1], expected, rtol=1e-6)
+
+    def test_same_index_as_live_index(self):
+        """Returned series has the same index as live_index."""
+        rets = [0.01, 0.02, 0.03, 0.04]
+        pp = _make_period_prices(["SPY"], {"SPY": rets})
+        idx = _make_monthly_index(len(rets))
+        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
+        assert list(bm.index) == list(idx)
+
+    def test_named_benchmark_value(self):
+        """Returned series must be named 'benchmark_value'."""
+        rets = [0.01, 0.02]
+        pp = _make_period_prices(["SPY"], {"SPY": rets})
+        idx = _make_monthly_index(len(rets))
+        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
+        assert bm.name == "benchmark_value"
+
+    def test_missing_ticker_raises_key_error(self):
+        """KeyError with the missing ticker name when ticker not in period_prices."""
+        pp = _make_period_prices(["SPY"], {"SPY": [0.01, 0.02]})
+        idx = _make_monthly_index(2)
+        with pytest.raises(KeyError, match="MISSING"):
+            _compute_benchmark_value(pp, "MISSING", idx, 10_000.0)
+
+    def test_no_nan_values_in_result(self):
+        """Returned series must contain no NaN values."""
+        rets = [0.05, -0.02, 0.03, 0.01]
+        pp = _make_period_prices(["SPY"], {"SPY": rets})
+        idx = _make_monthly_index(len(rets))
+        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
+        assert not bm.isna().any()
+
+    def test_all_values_positive(self):
+        """Benchmark value must always be positive (cannot go below zero)."""
+        rets = [0.05, -0.90, 0.10]   # extreme loss but not -100%
+        pp = _make_period_prices(["SPY"], {"SPY": rets})
+        idx = _make_monthly_index(len(rets))
+        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
+        assert (bm > 0).all()
+
+
+# ===========================================================================
+# TestComputeDrawdownSeries
+# ===========================================================================
+
+
+class TestComputeDrawdownSeries:
+    """Drawdown series invariants: always ≤ 0, zero at new peaks, correct values."""
+
+    def _make_pv(self, values: list[float]) -> pd.Series:
+        idx = _make_monthly_index(len(values))
+        pv  = pd.Series(values, index=idx, name="portfolio_value")
+        return pv
+
+    def test_always_non_positive(self):
+        """All drawdown values must be <= 0."""
+        pv = self._make_pv([10_000, 10_500, 9_800, 10_200, 9_500, 10_800])
+        dd = _compute_drawdown_series(pv)
+        assert (dd <= 0).all(), f"Positive drawdown values found:\n{dd[dd > 0]}"
+
+    def test_zero_at_every_new_peak(self):
+        """Drawdown is exactly 0.0 at each new equity peak."""
+        pv = self._make_pv([10_000, 11_000, 10_500, 12_000, 11_000])
+        dd = _compute_drawdown_series(pv)
+        assert np.isclose(dd.iloc[0], 0.0)   # first point is always a peak
+        assert np.isclose(dd.iloc[1], 0.0)   # new high at 11,000
+        assert np.isclose(dd.iloc[3], 0.0)   # new high at 12,000
+
+    def test_correct_drawdown_value(self):
+        """drawdown = (current - peak) / peak."""
+        # Peak at 10,000, trough at 8,000 → -0.20
+        pv = self._make_pv([10_000, 10_000, 8_000])
+        dd = _compute_drawdown_series(pv)
+        assert np.isclose(dd.iloc[2], -0.20, atol=1e-6)
+
+    def test_min_matches_max_drawdown(self):
+        """min(drawdown_series) must equal the scalar max drawdown."""
+        pv = self._make_pv([10_000, 12_000, 9_600, 11_000, 8_800, 13_000])
+        dd = _compute_drawdown_series(pv)
+        # Peak = 12,000, trough = 8,800
+        expected = (8_800 - 12_000) / 12_000
+        assert np.isclose(dd.min(), expected, atol=1e-6)
+
+    def test_named_drawdown(self):
+        """Returned series must be named 'drawdown'."""
+        pv = self._make_pv([10_000, 9_500])
+        dd = _compute_drawdown_series(pv)
+        assert dd.name == "drawdown"
+
+    def test_monotone_rising_all_zeros(self):
+        """Monotone rising portfolio → all drawdowns are exactly 0."""
+        pv = self._make_pv([10_000, 11_000, 12_000, 13_000])
+        dd = _compute_drawdown_series(pv)
+        assert np.allclose(dd.values, 0.0)
+
+    def test_same_index_as_portfolio_value(self):
+        """Drawdown series index matches portfolio_value index."""
+        pv = self._make_pv([10_000, 9_500, 10_500])
+        dd = _compute_drawdown_series(pv)
+        assert dd.index.equals(pv.index)
+
+
+# ===========================================================================
+# TestComputeAnnualAssetReturns
+# ===========================================================================
+
+
+class TestComputeAnnualAssetReturns:
+    """Calendar-year compounding, integer year index, ticker coverage."""
+
+    def test_shape_year_x_ticker(self):
+        """Result has one row per calendar year, one column per ticker."""
+        rets = [0.01] * 36  # 3 full years
+        pp = _make_period_prices(["SPY", "AGG"], {"SPY": rets, "AGG": rets},
+                                  start="1998-01-31")
+        idx = _make_monthly_index(36, start="1998-01-31")
+        annual = _compute_annual_asset_returns(pp, idx)
+        assert annual.shape == (3, 2)
+        assert set(annual.columns) == {"SPY", "AGG"}
+
+    def test_integer_year_index(self):
+        """Index must contain integer years, not Timestamps."""
+        rets = [0.01] * 24
+        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1998-01-31")
+        idx = _make_monthly_index(24, start="1998-01-31")
+        annual = _compute_annual_asset_returns(pp, idx)
+        for yr in annual.index:
+            assert isinstance(yr, (int, np.integer)), f"Non-integer year: {yr!r}"
+
+    def test_annual_compound_correctness(self):
+        """12 identical monthly returns of +1% → annual = 1.01^12 - 1."""
+        rets = [0.01] * 12
+        # Anchor row at 1997-12-31; live_index covers all 12 return rows in 1998.
+        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-12-31")
+        idx = _make_monthly_index(12, start="1998-01-31")
+        annual = _compute_annual_asset_returns(pp, idx)
+        expected = (1.01 ** 12) - 1
+        assert np.isclose(annual.loc[1998, "SPY"], expected, rtol=1e-5)
+
+    def test_multi_year_independence(self):
+        """Annual returns for different years are computed independently."""
+        rets_yr1 = [0.02] * 12
+        rets_yr2 = [-0.01] * 12
+        # Anchor row at 1997-12-31; live_index covers 1998 and 1999.
+        pp = _make_period_prices(["SPY"], {"SPY": rets_yr1 + rets_yr2},
+                                  start="1997-12-31")
+        idx = _make_monthly_index(24, start="1998-01-31")
+        annual = _compute_annual_asset_returns(pp, idx)
+        assert np.isclose(annual.loc[1998, "SPY"], (1.02 ** 12) - 1, rtol=1e-4)
+        assert np.isclose(annual.loc[1999, "SPY"], (0.99 ** 12) - 1, rtol=1e-4)
+
+    def test_live_index_restricts_to_covered_years(self):
+        """Only years covered by live_index appear in the result."""
+        rets = [0.01] * 36
+        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-01-31")
+        idx = _make_monthly_index(24, start="1998-01-31")  # 1998–1999 only
+        annual = _compute_annual_asset_returns(pp, idx)
+        assert 1997 not in annual.index
+        assert 1998 in annual.index
+        assert 1999 in annual.index
+
+    def test_all_tickers_in_period_prices_are_included(self):
+        """Columns match all tickers present in period_prices."""
+        tickers = ["SPY", "AGG", "GLD"]
+        rets = [0.01] * 12
+        pp = _make_period_prices(tickers, {t: rets for t in tickers},
+                                  start="1998-01-31")
+        idx = _make_monthly_index(12, start="1998-01-31")
+        annual = _compute_annual_asset_returns(pp, idx)
+        assert set(annual.columns) == set(tickers)
+
+
+# ===========================================================================
+# TestDerivedFieldsIntegration
+# ===========================================================================
+
+
+class TestDerivedFieldsIntegration:
+    """
+    Integration tests: SimulationLayer.run() populates all four new
+    BacktestResult fields and they satisfy their invariants.
+    """
+
+    def _run(self, n: int = 12, benchmark: str = "SPY") -> BacktestResult:
+        """Run SimulationLayer with minimal synthetic data."""
+        tickers = ["SPY", "AGG"]
+        index   = _make_monthly_index(n)
+        daily   = pd.date_range("1997-01-01", periods=600, freq="B")
+
+        spy_prices = [100.0 * (1.001 ** i) for i in range(len(daily))]
+        agg_prices = [100.0 * (1.0005 ** i) for i in range(len(daily))]
+        prices = _make_prices(tickers, daily, {"SPY": spy_prices, "AGG": agg_prices})
+
+        rows = [[1.0, 0.0]] * n
+        allocation = _make_allocation(index, tickers, rows)
+        model      = _make_model(
+            start_date=date(1998, 1, 1),
+            end_date=date(1998, 12, 31),
+            offensive=["SPY"],
+            defensive=["AGG"],
+            benchmark=benchmark,
+        )
+        signals   = _make_passthrough_signals(index)
+        decisions = _make_passthrough_decisions(index)
+
+        return SimulationLayer().run(allocation, prices, signals, decisions, model)
+
+    # --- benchmark_value ---
+
+    def test_benchmark_value_is_series(self):
+        result = self._run()
+        assert isinstance(result.benchmark_value, pd.Series)
+
+    def test_benchmark_value_same_index_as_portfolio(self):
+        result = self._run()
+        assert list(result.benchmark_value.index) == list(result.portfolio_value.index)
+
+    def test_benchmark_value_named_correctly(self):
+        result = self._run()
+        assert result.benchmark_value.name == "benchmark_value"
+
+    def test_benchmark_value_all_positive(self):
+        result = self._run()
+        assert (result.benchmark_value > 0).all()
+
+    def test_benchmark_value_no_nan(self):
+        result = self._run()
+        assert not result.benchmark_value.isna().any()
+
+    # --- drawdown_series ---
+
+    def test_drawdown_series_is_series(self):
+        result = self._run()
+        assert isinstance(result.drawdown_series, pd.Series)
+
+    def test_drawdown_series_always_non_positive(self):
+        result = self._run()
+        assert (result.drawdown_series <= 1e-10).all()
+
+    def test_drawdown_series_same_index_as_portfolio(self):
+        result = self._run()
+        assert list(result.drawdown_series.index) == list(result.portfolio_value.index)
+
+    # --- benchmark_drawdown_series ---
+
+    def test_benchmark_drawdown_is_series(self):
+        result = self._run()
+        assert isinstance(result.benchmark_drawdown_series, pd.Series)
+
+    def test_benchmark_drawdown_always_non_positive(self):
+        result = self._run()
+        assert (result.benchmark_drawdown_series <= 1e-10).all()
+
+    def test_benchmark_drawdown_same_index_as_portfolio(self):
+        result = self._run()
+        assert (
+            list(result.benchmark_drawdown_series.index) ==
+            list(result.portfolio_value.index)
+        )
+
+    # --- annual_asset_returns ---
+
+    def test_annual_asset_returns_is_dataframe(self):
+        result = self._run(n=24)
+        assert isinstance(result.annual_asset_returns, pd.DataFrame)
+
+    def test_annual_asset_returns_integer_index(self):
+        result = self._run(n=24)
+        for yr in result.annual_asset_returns.index:
+            assert isinstance(yr, (int, np.integer))
+
+    def test_annual_asset_returns_has_ticker_columns(self):
+        result = self._run(n=12)
+        assert "SPY" in result.annual_asset_returns.columns
+
+    # --- all four fields non-None ---
+
+    def test_all_four_derived_fields_non_none(self):
+        result = self._run()
+        assert result.benchmark_value is not None
+        assert result.drawdown_series is not None
+        assert result.benchmark_drawdown_series is not None
+        assert result.annual_asset_returns is not None

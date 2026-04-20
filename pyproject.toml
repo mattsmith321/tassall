@@ -8,10 +8,10 @@ version = "0.1.0"
 description = "Tactical Asset Allocation backtesting engine"
 requires-python = ">=3.12"
 dependencies = [
-    "pandas>=2.0",
     "numpy>=1.26",
+    "openpyxl>=3.1",
+    "pandas>=2.0",
     "yfinance>=0.2",
-    "XlsxWriter>=3.0",
 ]
 
 [project.optional-dependencies]
