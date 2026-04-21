@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, SignalData
+from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, RunContext, SignalData
 from tassall.market_data import build_registry, build_fetcher, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
@@ -109,9 +109,12 @@ class Orchestrator:
                     model=config,
                 )
 
-                # Store run_id in parameters before Analytics so Presentation can
-                # derive filenames from it without needing the Model object.
-                metrics = self.analytics_layer.compute(result, config)
+                run_context = RunContext(
+                    run_id=f"{model_name}_{datetime.now().strftime(config.timestamp_format)}",
+                    timestamp=datetime.now(),
+                )
+
+                metrics = self.analytics_layer.compute(result, config, run_context)
                 metrics.parameters["run_id"] = run_id
 
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
@@ -166,7 +169,7 @@ class Orchestrator:
 
                 if generate_excel:
                     output_dir.mkdir(parents=True, exist_ok=True)
-                    self.excel_presenter.render(result, metrics, output_dir=output_dir)
+                    self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
 
             except Exception as e:
                 logger.exception(f"[{model_name}] failed")

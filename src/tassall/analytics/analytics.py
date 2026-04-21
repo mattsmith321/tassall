@@ -12,8 +12,8 @@ benchmark, and produces MetricsResult.
   - Derive rf period returns from result.price_data for Sharpe/Sortino.
   - Construct benchmark portfolio_value by compounding benchmark price returns
     from model.start_balance, then compute parallel MetricsResult for it.
-  - Build a plain dict snapshot of Model for MetricsResult.parameters so the
-    Presentation layer never receives a Model object.
+  - Build a RunContext and pass it through to MetricsResult so the
+    Presentation layer has execution metadata (run_id, timestamp).
 
 ## What this layer does NOT do
 
@@ -32,7 +32,7 @@ benchmark, and produces MetricsResult.
   - annualised_volatility = std(period_returns, ddof=1) * sqrt(periods_per_year).
   - CAGR uses actual first/last dates from portfolio_value.index.
   - active_return and beta are 0.0 on benchmark_metrics (no recursive benchmark).
-  - Ticker strings in parameters dict carry source prefix: "YF:VFINX", "PV:CASH".
+  - Ticker strings in model carry source prefix: "YF:VFINX", "PV:CASH".
 
 ## Patterns
 
@@ -51,7 +51,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from tassall.contracts import BacktestResult, MetricsResult, Model
+from tassall.contracts import BacktestResult, MetricsResult, Model, RunContext
 
 logger = logging.getLogger("tassall.analytics")
 
@@ -91,7 +91,8 @@ class AnalyticsLayer:
     No side effects. No I/O.
     """
 
-    def compute(self, result: BacktestResult, model: Model) -> MetricsResult:
+    def compute(self, result: BacktestResult, model: Model,
+                run_context: "RunContext | None" = None) -> MetricsResult:
         """
         Main entry point. Called by the Orchestrator after SimulationLayer.run().
 
@@ -101,7 +102,10 @@ class AnalyticsLayer:
             Output of the Simulation layer.
         model : Model
             Hydrated model config. Used for trading_frequency, start_balance,
-            risk_free_ticker, benchmark_ticker, and the parameters snapshot.
+            risk_free_ticker, and benchmark_ticker.
+        run_context : RunContext | None
+            Execution metadata created by the Orchestrator. If None (e.g. in
+            tests), a minimal RunContext is synthesised from model.name.
 
         Returns
         -------
@@ -145,8 +149,15 @@ class AnalyticsLayer:
             bm_portfolio_value.iloc[-1],
         )
 
+        # --- RunContext — supplied by Orchestrator; synthesise minimal fallback for tests ---
+        if run_context is None:
+            from datetime import datetime as _dt
+            run_context = RunContext(
+                run_id=f"{model.name}_Results",
+                timestamp=_dt.now(),
+            )
+
         # --- Strategy metrics ---
-        parameters = _build_parameters_dict(model)
         metrics = _compute_metrics(
             portfolio_value=result.portfolio_value,
             period_returns=result.period_returns,
@@ -155,7 +166,7 @@ class AnalyticsLayer:
             periods_per_year=ppy,
             start_balance=model.start_balance,
             model_name=model.name,
-            parameters=parameters,
+            run_context=run_context,
             is_benchmark=False,
         )
 
@@ -170,7 +181,7 @@ class AnalyticsLayer:
             periods_per_year=ppy,
             start_balance=model.start_balance,
             model_name=bm_name,
-            parameters={},
+            run_context=run_context,
             is_benchmark=True,
         )
 
@@ -774,61 +785,6 @@ def _compute_tracking_error(
     return float(active.std(ddof=1)) * np.sqrt(periods_per_year)
 
 
-def _build_parameters_dict(model: Model) -> dict:
-    """
-    Build a plain dict snapshot of Model fields for MetricsResult.parameters.
-
-    Ticker fields are rendered as "SOURCE:TICKER" strings.
-    Per-universe LBP override fields are included only when non-None.
-    The Presentation layer never receives a Model object directly.
-
-    Parameters
-    ----------
-    model : Model
-
-    Returns
-    -------
-    dict
-    """
-    def _ticker_str(tc) -> str:
-        return f"{tc.source}:{tc.ticker}"
-
-    def _ticker_list(tcs) -> list[str]:
-        return [_ticker_str(tc) for tc in tcs]
-
-    params: dict = {
-        "name":                   model.name,
-        "description":            model.description,
-        "strategy":               model.strategy,
-        "link":                   model.link,
-        "start_date":             model.start_date,
-        "end_date":               model.end_date,
-        "start_balance":          model.start_balance,
-        "trading_frequency":      model.trading_frequency,
-        "lbp_lengths":            model.lbp_lengths,
-        "lbp_units":              model.lbp_units,
-        "lbp_weights":            model.lbp_weights,
-        "lbp_weighting":          model.lbp_weighting,
-        "num_assets":             model.num_assets,
-        "asset_drawdown_threshold": model.asset_drawdown_threshold,
-        "offensive_tickers":      _ticker_list(model.offensive_tickers),
-        "defensive_tickers":      _ticker_list(model.defensive_tickers),
-        "possession_tickers":     _ticker_list(model.possession_tickers),
-        "benchmark_ticker":       _ticker_str(model.benchmark_ticker),
-        "risk_free_ticker":       _ticker_str(model.risk_free_ticker),
-    }
-
-    # Per-universe LBP overrides — include only when non-None
-    for universe in ("possession", "offensive", "defensive"):
-        for attr in ("lbp_lengths", "lbp_units", "lbp_weights", "lbp_weighting"):
-            key = f"{universe}_{attr}"
-            val = getattr(model, key)
-            if val is not None:
-                params[key] = val
-
-    return params
-
-
 def _compute_metrics(
     portfolio_value: pd.Series,
     period_returns: pd.Series,
@@ -837,7 +793,7 @@ def _compute_metrics(
     periods_per_year: float,
     start_balance: float,
     model_name: str,
-    parameters: dict,
+    run_context: "RunContext",
     is_benchmark: bool,
 ) -> MetricsResult:
     """
@@ -856,7 +812,7 @@ def _compute_metrics(
     periods_per_year : float
     start_balance : float
     model_name : str
-    parameters : dict
+    run_context : RunContext
     is_benchmark : bool
 
     Returns
@@ -941,7 +897,7 @@ def _compute_metrics(
 
     return MetricsResult(
         model_name=model_name,
-        parameters=parameters,
+        run_context=run_context,
         cagr=cagr,
         total_return=total_ret,
         simple_return=simple_ret,

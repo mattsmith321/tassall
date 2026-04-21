@@ -12,14 +12,15 @@ and MetricsResult and renders a formatted, user-facing Excel workbook.
   - All values come directly from BacktestResult or MetricsResult — zero
     computation performed here.
   - Every data range is a named Excel Table (TableStyleMedium2, Blue).
-  - Derive the output filename from metrics.parameters["run_id"].
+  - Derive the output filename from metrics.run_context.run_id.
   - Charts reference visible table data only — no hidden helper columns.
 
 ## Hard invariants (from ARCHITECTURE.md and DECISIONS.md)
 
   - Zero computation. If a value must be calculated to render it, it belongs
     in a lower layer. This layer formats and arranges — nothing more.
-  - Never receives Model. All model parameters arrive via MetricsResult.parameters.
+  - Receives Model directly — reads model.start_balance, model.start_date,
+    model.end_date, and other config fields. Never imports Model Store layer.
   - xlsxwriter exclusively — do not import or use openpyxl.
   - Entry point is render(), not run() or compute().
 
@@ -60,7 +61,7 @@ from typing import Any
 
 import pandas as pd
 
-from tassall.contracts import BacktestResult, MetricsResult
+from tassall.contracts import BacktestResult, MetricsResult, Model
 
 logger = logging.getLogger("tassall.presentation")
 
@@ -103,6 +104,7 @@ class ExcelPresenter:
         self,
         result: BacktestResult,
         metrics: MetricsResult,
+        model: Model,
         output_dir: Path | str = Path("outputs"),
     ) -> None:
         """
@@ -112,6 +114,7 @@ class ExcelPresenter:
         ----------
         result : BacktestResult
         metrics : MetricsResult
+        model : Model
         output_dir : Path | str
         """
         import xlsxwriter
@@ -130,10 +133,10 @@ class ExcelPresenter:
         # Sheet order: Portfolio first so the Summary chart can reference it
         # by name without forward-reference issues in xlsxwriter.
         write_portfolio_sheet(wb, result, styles)
-        write_summary_sheet(wb, result, metrics, styles)
-        write_metrics_sheet(wb, metrics, styles)
-        write_annual_returns_sheet(wb, result, metrics, styles)
-        write_monthly_returns_sheet(wb, result, metrics, styles)
+        write_summary_sheet(wb, result, metrics, model, styles)
+        write_metrics_sheet(wb, metrics, model, styles)
+        write_annual_returns_sheet(wb, result, metrics, model, styles)
+        write_monthly_returns_sheet(wb, result, metrics, model, styles)
         write_drawdowns_sheet(wb, result, metrics, styles)
 
         wb.close()
@@ -319,8 +322,8 @@ def _add_table(ws, first_row: int, first_col: int,
 # ===========================================================================
 
 def _output_path(metrics: MetricsResult, output_dir: Path) -> Path:
-    """Derive output path from metrics.parameters['run_id']."""
-    run_id = metrics.parameters.get("run_id") if metrics.parameters else None
+    """Derive output path from metrics.run_context.run_id."""
+    run_id = metrics.run_context.run_id if metrics.run_context.run_id else None
     filename = f"{run_id}.xlsx" if run_id else f"{metrics.model_name}_Results.xlsx"
     return output_dir / filename
 
@@ -348,7 +351,7 @@ def _write_pct(ws, row: int, col: int, val, fmt_pct, fmt_pos, fmt_neg) -> None:
 # (no xlsxwriter dependencies — these are the canonical implementations)
 # ===========================================================================
 
-def build_summary_table(metrics: MetricsResult) -> pd.DataFrame:
+def build_summary_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
     """
     Build the two-row Performance Summary table.
 
@@ -356,17 +359,14 @@ def build_summary_table(metrics: MetricsResult) -> pd.DataFrame:
              CAGR | Stdev | Best Year | Worst Year | Max Drawdown | Sharpe Ratio |
              Sortino Ratio | Market Correlation
 
-    Start/End Date come from parameters["start_date"] / ["end_date"].
-    The benchmark MetricsResult is created with parameters={}, so we fall back
-    to the strategy parameters for dates (both rows cover the same period).
+    Start/End Date and start_balance come directly from Model.
+    Both strategy and benchmark rows cover the same period.
     """
-    strat_p = metrics.parameters or {}
+    start_bal  = model.start_balance
+    start_date = str(model.start_date)
+    end_date   = str(model.end_date)
 
     def _row(m: MetricsResult) -> dict:
-        p = m.parameters if m.parameters else {}
-        start_bal  = p.get("start_balance", strat_p.get("start_balance", 10_000.0))
-        start_date = str(p.get("start_date", strat_p.get("start_date", "")))
-        end_date   = str(p.get("end_date",   strat_p.get("end_date",   "")))
         return {
             "Portfolio":          m.model_name,
             "Start Date":         start_date,
@@ -389,11 +389,10 @@ def build_summary_table(metrics: MetricsResult) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def build_metrics_table(metrics: MetricsResult) -> pd.DataFrame:
+def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
     """Full Metric / Strategy / Benchmark table, four sections matching PV layout."""
     bm = metrics.benchmark_metrics
-    p  = metrics.parameters or {}
-    start_bal = p.get("start_balance", 10_000.0)
+    start_bal = model.start_balance
 
     def _bm(attr, default=None):
         return getattr(bm, attr, default) if bm is not None else "N/A"
@@ -460,7 +459,8 @@ def build_metrics_table(metrics: MetricsResult) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["Metric", "Strategy", "Benchmark"])
 
 
-def build_annual_returns_table(result: BacktestResult, metrics: MetricsResult) -> pd.DataFrame:
+def build_annual_returns_table(result: BacktestResult, metrics: MetricsResult,
+                               model: Model) -> pd.DataFrame:
     """Year × {strategy return, balance, benchmark return, balance, per-ticker returns}."""
     strat_annual = (1 + result.period_returns).resample("YE").prod() - 1
     strat_annual.index = strat_annual.index.year
@@ -476,8 +476,7 @@ def build_annual_returns_table(result: BacktestResult, metrics: MetricsResult) -
     if result.benchmark_value is not None:
         bm_annual = (
             result.benchmark_value.pct_change(1)
-            .fillna(result.benchmark_value.iloc[0] /
-                    metrics.parameters.get("start_balance", 10_000.0) - 1)
+            .fillna(result.benchmark_value.iloc[0] / model.start_balance - 1)
             .resample("YE").apply(lambda x: (1 + x).prod() - 1)
         )
         bm_annual.index = bm_annual.index.year
@@ -665,7 +664,7 @@ def write_portfolio_sheet(wb, result: BacktestResult, styles: dict) -> None:
 
 
 def write_summary_sheet(wb, result: BacktestResult, metrics: MetricsResult,
-                        styles: dict) -> None:
+                        model: Model, styles: dict) -> None:
     """
     Write the Summary sheet.
 
@@ -674,7 +673,7 @@ def write_summary_sheet(wb, result: BacktestResult, metrics: MetricsResult,
     """
     ws = wb.add_worksheet("Summary")
 
-    summary_df = build_summary_table(metrics)
+    summary_df = build_summary_table(metrics, model)
     headers    = list(summary_df.columns)
     n_data     = len(summary_df)
 
@@ -758,7 +757,8 @@ def write_summary_sheet(wb, result: BacktestResult, metrics: MetricsResult,
     ws.insert_chart(chart_anchor_row, 0, chart, {"x_offset": 36, "y_offset": 4})
 
 
-def write_metrics_sheet(wb, metrics: MetricsResult, styles: dict) -> None:
+def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,
+                        styles: dict) -> None:
     """
     Write the Metrics sheet.
 
@@ -769,7 +769,7 @@ def write_metrics_sheet(wb, metrics: MetricsResult, styles: dict) -> None:
     to the Strategy and Benchmark value columns for all percentage rows.
     """
     ws  = wb.add_worksheet("Metrics")
-    df  = build_metrics_table(metrics)
+    df  = build_metrics_table(metrics, model)
     n   = len(df)
 
     section_markers = {
@@ -844,7 +844,8 @@ def write_metrics_sheet(wb, metrics: MetricsResult, styles: dict) -> None:
 
 
 def write_annual_returns_sheet(wb, result: BacktestResult,
-                                metrics: MetricsResult, styles: dict) -> None:
+                                metrics: MetricsResult, model: Model,
+                                styles: dict) -> None:
     """
     Write the Annual Returns sheet. Named table: tbl_annual_returns.
 
@@ -852,7 +853,7 @@ def write_annual_returns_sheet(wb, result: BacktestResult,
     """
     ws = wb.add_worksheet("Annual Returns")
 
-    df = build_annual_returns_table(result, metrics)
+    df = build_annual_returns_table(result, metrics, model)
     df = df.reset_index()   # Year becomes a column
 
     return_cols  = [c for c in df.columns if "Return" in c]
@@ -899,7 +900,8 @@ def write_annual_returns_sheet(wb, result: BacktestResult,
 
 
 def write_monthly_returns_sheet(wb, result: BacktestResult,
-                                 metrics: MetricsResult, styles: dict) -> None:
+                                 metrics: MetricsResult, model: Model,
+                                 styles: dict) -> None:
     """
     Write the Monthly Returns sheet.
 
@@ -965,8 +967,7 @@ def write_monthly_returns_sheet(wb, result: BacktestResult,
 
     if result.benchmark_value is not None:
         bm_returns = result.benchmark_value.pct_change(1)
-        bm_returns.iloc[0] = (result.benchmark_value.iloc[0] /
-                               metrics.parameters.get("start_balance", 10_000.0) - 1)
+        bm_returns.iloc[0] = (result.benchmark_value.iloc[0] / model.start_balance - 1)
         bm_grid = build_monthly_returns_grid(bm_returns, "benchmark")
         bm_name = (metrics.benchmark_metrics.model_name
                    if metrics.benchmark_metrics else "Benchmark")

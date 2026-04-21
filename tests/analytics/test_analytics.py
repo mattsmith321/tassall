@@ -14,7 +14,6 @@ Mirrors the structure of tests/simulation/test_simulation.py.
   TestYearlyReturns          — _compute_yearly_returns compounding
   TestCalmar                 — _compute_calmar window and edge cases
   TestBenchmark              — benchmark value construction and parallel MetricsResult
-  TestParametersSnapshot     — _build_parameters_dict contents and type safety
   TestComputeMetrics         — _compute_metrics integration, is_benchmark flag
   TestEdgeCases              — single period, zero drawdown, all-negative returns,
                                zero std (Sharpe guard), zero downside deviation (Sortino guard)
@@ -43,12 +42,12 @@ from tassall.contracts import (
     MetricsResult,
     Model,
     PriceData,
+    RunContext,
     SignalData,
     TickerConfig,
 )
 from tassall.analytics.analytics import (
     AnalyticsLayer,
-    _build_parameters_dict,
     _compute_active_return,
     _compute_alpha_treynor,
     _compute_benchmark_value,
@@ -156,6 +155,11 @@ def _make_model(
         lbp_units=["M"],
         lbp_weights=[100],
     )
+
+
+def _make_run_context(run_id: str = "TEST_Results") -> RunContext:
+    from datetime import datetime
+    return RunContext(run_id=run_id, timestamp=datetime(2026, 4, 20, 12, 0, 0))
 
 
 def _make_stub_backtest_result(
@@ -521,7 +525,7 @@ class TestPVVerification:
             periods_per_year=_TDM_PPY,
             start_balance=_TDM_START_BAL,
             model_name="TDM",
-            parameters={},
+            run_context=_make_run_context("TDM_Results"),
             is_benchmark=False,
         )
 
@@ -995,61 +999,6 @@ class TestBenchmark:
 
 
 # ===========================================================================
-# TestParametersSnapshot
-# ===========================================================================
-
-
-class TestParametersSnapshot:
-    def test_required_fields_present(self):
-        model = _make_model()
-        params = _build_parameters_dict(model)
-        required = [
-            "name", "description", "strategy",
-            "start_date", "end_date", "start_balance", "trading_frequency",
-            "lbp_lengths", "lbp_units", "lbp_weights", "lbp_weighting",
-            "num_assets", "asset_drawdown_threshold",
-            "offensive_tickers", "defensive_tickers", "possession_tickers",
-            "benchmark_ticker", "risk_free_ticker",
-        ]
-        for key in required:
-            assert key in params, f"Missing key: {key}"
-
-    def test_no_ticker_config_objects(self):
-        model = _make_model()
-        params = _build_parameters_dict(model)
-        # Tickers must be plain strings, not TickerConfig objects
-        for key in ("benchmark_ticker", "risk_free_ticker"):
-            assert isinstance(params[key], str), f"{key} should be str"
-        for key in ("offensive_tickers", "defensive_tickers", "possession_tickers"):
-            for item in params[key]:
-                assert isinstance(item, str), f"{key} items should be str"
-
-    def test_ticker_format_includes_source_prefix(self):
-        model = _make_model(rf_ticker="CASH", rf_source="PV",
-                            bm_ticker="VFINX", bm_source="YF")
-        params = _build_parameters_dict(model)
-        assert params["risk_free_ticker"] == "PV:CASH"
-        assert params["benchmark_ticker"] == "YF:VFINX"
-
-    def test_per_universe_overrides_omitted_when_none(self):
-        # Default model has all per-universe overrides as None
-        model = _make_model()
-        params = _build_parameters_dict(model)
-        for universe in ("possession", "offensive", "defensive"):
-            for attr in ("lbp_lengths", "lbp_units", "lbp_weights", "lbp_weighting"):
-                assert f"{universe}_{attr}" not in params
-
-    def test_per_universe_overrides_included_when_set(self):
-        model = _make_model()
-        model.offensive_lbp_lengths = [6, 12]
-        params = _build_parameters_dict(model)
-        assert "offensive_lbp_lengths" in params
-        assert params["offensive_lbp_lengths"] == [6, 12]
-        # Other universes still absent
-        assert "defensive_lbp_lengths" not in params
-
-
-# ===========================================================================
 # TestComputeMetrics
 # ===========================================================================
 
@@ -1071,7 +1020,7 @@ class TestComputeMetrics:
             periods_per_year=12.0,
             start_balance=start_balance,
             model_name="TEST",
-            parameters={"name": "TEST"},
+            run_context=_make_run_context(),
             is_benchmark=False,
         )
 
@@ -1135,7 +1084,7 @@ class TestComputeMetrics:
             periods_per_year=12.0,
             start_balance=10_000.0,
             model_name="BM",
-            parameters={},
+            run_context=_make_run_context(),
             is_benchmark=True,
         )
         assert m.active_return == 0.0
@@ -1172,7 +1121,7 @@ class TestTier1Tier2:
         return _compute_metrics(
             portfolio_value=pv, period_returns=pr, rf_returns=rf,
             benchmark_returns=bm, periods_per_year=12.0, start_balance=10_000.0,
-            model_name="TEST", parameters={}, is_benchmark=False,
+            model_name="TEST", run_context=_make_run_context(), is_benchmark=False,
         ), pr, rf, bm
 
     # --- Tier 1 ---
@@ -1237,7 +1186,7 @@ class TestTier1Tier2:
         m = _compute_metrics(
             portfolio_value=pv, period_returns=pr, rf_returns=rf,
             benchmark_returns=bm, periods_per_year=12.0, start_balance=10_000.0,
-            model_name="BM", parameters={}, is_benchmark=True,
+            model_name="BM", run_context=_make_run_context(), is_benchmark=True,
         )
         assert m.alpha == 0.0
 
@@ -1303,7 +1252,7 @@ class TestTier1Tier2:
         m = _compute_metrics(
             portfolio_value=pv, period_returns=pr, rf_returns=rf,
             benchmark_returns=bm, periods_per_year=12.0, start_balance=10_000.0,
-            model_name="BM", parameters={}, is_benchmark=True,
+            model_name="BM", run_context=_make_run_context(), is_benchmark=True,
         )
         assert m.treynor_ratio == 0.0
 
@@ -1348,7 +1297,7 @@ class TestEdgeCases:
             periods_per_year=12.0,
             start_balance=10_000.0,
             model_name="TEST",
-            parameters={},
+            run_context=_make_run_context(),
             is_benchmark=False,
         )
         assert np.isfinite(m.cagr)
@@ -1365,7 +1314,7 @@ class TestEdgeCases:
         m = _compute_metrics(
             portfolio_value=pv, period_returns=pr, rf_returns=rf,
             benchmark_returns=bm, periods_per_year=12.0, start_balance=10_000.0,
-            model_name="TEST", parameters={}, is_benchmark=False,
+            model_name="TEST", run_context=_make_run_context(), is_benchmark=False,
         )
         assert m.max_drawdown == 0.0
         assert m.ulcer_index == 0.0
@@ -1381,7 +1330,7 @@ class TestEdgeCases:
         m = _compute_metrics(
             portfolio_value=pv, period_returns=pr, rf_returns=rf,
             benchmark_returns=bm, periods_per_year=12.0, start_balance=10_000.0,
-            model_name="TEST", parameters={}, is_benchmark=False,
+            model_name="TEST", run_context=_make_run_context(), is_benchmark=False,
         )
         assert m.cagr < 0
         assert m.max_drawdown < 0

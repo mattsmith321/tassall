@@ -9,7 +9,7 @@ Do not define dataclasses inside layer packages.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 
 import pandas as pd
@@ -268,16 +268,50 @@ class BacktestResult:
 
 
 # ---------------------------------------------------------------------------
+# Run Metadata
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RunContext:
+    """
+    Execution metadata for a single backtest run.
+
+    Produced by the Orchestrator immediately before AnalyticsLayer.compute()
+    and passed through to the Presentation layer alongside BacktestResult,
+    MetricsResult, and Model.
+
+    Fields
+    ------
+    run_id    : str
+        Unique identifier for this run. Format: "{model_name}_{timestamp}"
+        using model.timestamp_format. Used as the output filename stem.
+    timestamp : datetime
+        Wall-clock time at the start of this run (UTC). Stored as a
+        datetime object; the Presentation layer formats it for display.
+    """
+    run_id:    str
+    timestamp: datetime
+
+
+# ---------------------------------------------------------------------------
 # Analytics Layer
 # ---------------------------------------------------------------------------
 
 @dataclass
 class MetricsResult:
-    # Identity
-    model_name:                  str
-    parameters:                  dict            # snapshot of Model — Presentation layer
-                                                 # never touches Model directly
+    """
+    Performance metrics for a single portfolio (strategy or benchmark).
 
+    Produced by AnalyticsLayer.compute(). The Presentation layer receives
+    this alongside BacktestResult, RunContext, and Model — it never reads
+    Model fields through this object.
+
+    benchmark_metrics carries a parallel MetricsResult for the benchmark
+    portfolio. It is None on the benchmark MetricsResult itself (no
+    recursive benchmark-of-benchmark).
+    """
+    model_name:                  str
+    run_context:                 RunContext      # execution metadata — run_id, timestamp
     # Core returns
     cagr:                        float           # annualised geometric mean of period returns
     total_return:                float           # (end_balance / start_balance) - 1
@@ -286,6 +320,8 @@ class MetricsResult:
     # Mean returns
     arithmetic_mean_period:      float           # mean(period_returns)
     arithmetic_mean_annual:      float           # (1 + arith_mean_period)^ppy - 1
+    geometric_mean_period:       float           # prod(1+r)^(1/N) - 1
+    geometric_mean_annual:       float           # (1 + gm_period)^ppy - 1
 
     # Risk-adjusted ratios
     sharpe:                      float           # annualised Sharpe ratio
@@ -324,8 +360,6 @@ class MetricsResult:
     worst_year_return:           float
     best_year:                   int
     worst_year:                  int
-    geometric_mean_period:       float           # prod(1+r)^(1/N) - 1
-    geometric_mean_annual:       float           # (1 + gm_period)^ppy - 1
 
     # Benchmark-relative metrics
     active_return:               float           # annualised geometric excess return vs benchmark
