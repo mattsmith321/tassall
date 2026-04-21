@@ -249,7 +249,12 @@ def _make_backtest_result(
     start: str = "1998-01-31",
 ) -> BacktestResult:
     """Build a minimal BacktestResult with all optional fields populated."""
-    tickers = tickers or ["VFINX", "VGTSX", "VBMFX", "CASH"]
+    from tassall.contracts import COL_KEY_DEFENSIVE, COL_KEY_MODEL, COL_KEY_OFFENSIVE
+
+    tickers    = tickers or ["VFINX", "VGTSX", "VBMFX", "CASH"]
+    bm_ticker  = "VFINX"   # matches _make_model() benchmark_ticker
+    idx        = _monthly_index(n, start=start)
+
     pv      = _make_portfolio_value(n, start=start)
     rets    = _make_period_returns(n, start=start)
     alloc   = _make_allocation(["VFINX"], n, start=start)
@@ -257,21 +262,29 @@ def _make_backtest_result(
     sigs    = _make_signal_data(n, start=start)
     decs    = _make_decision_data(n, start=start)
 
-    bm_value = 10_000.0 * pd.Series(
-        [(1.007) ** (i + 1) for i in range(n)],
-        index=_monthly_index(n, start=start),
-        name="benchmark_value",
-    )
+    # Build period_returns_df: model + universe keys + all tickers
+    ret_data = {
+        COL_KEY_MODEL:     rets.values,
+        COL_KEY_OFFENSIVE: np.array([0.010] * n),
+        COL_KEY_DEFENSIVE: np.array([0.005] * n),
+    }
+    for t in tickers:
+        ret_data[t] = np.array([0.007] * n)
+    period_returns_df = pd.DataFrame(ret_data, index=idx)
 
-    dd_series = _make_drawdown_series(pv)
-    bm_dd     = _make_drawdown_series(bm_value)
+    # Portfolio values from compounding
+    portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
 
-    # annual_asset_returns — n // 12 full years
-    n_years    = n // 12
-    year_start = int(start[:4])
-    annual_idx = list(range(year_start, year_start + n_years))
-    annual_data = {t: [0.05 + i * 0.01 for i in range(n_years)] for t in tickers}
-    annual_df   = pd.DataFrame(annual_data, index=annual_idx)
+    # Drawdown DataFrame
+    def _dd(s: pd.Series) -> pd.Series:
+        running_max = s.cummax()
+        return (s - running_max) / running_max
+
+    drawdown_df = portfolio_values_df.apply(_dd)
+
+    # Annual returns DataFrame
+    annual_returns_df = (1 + period_returns_df).resample("YE").prod() - 1
+    annual_returns_df.index = annual_returns_df.index.year
 
     return BacktestResult(
         portfolio_value=pv,
@@ -280,10 +293,10 @@ def _make_backtest_result(
         price_data=prices,
         signal_data=sigs,
         decision_data=decs,
-        benchmark_value=bm_value,
-        drawdown_series=dd_series,
-        benchmark_drawdown_series=bm_dd,
-        annual_asset_returns=annual_df,
+        period_returns_df=period_returns_df,
+        portfolio_values_df=portfolio_values_df,
+        drawdown_df=drawdown_df,
+        annual_returns_df=annual_returns_df,
     )
 
 
@@ -418,8 +431,11 @@ class TestBuildAnnualReturnsTable:
         result  = _make_backtest_result(n=24, tickers=tickers)
         metrics = _make_metrics(n=24)
         df = build_annual_returns_table(result, metrics, _make_model())
+        # VFINX is the benchmark — appears as "Benchmark Return", not "VFINX Return"
+        assert "Benchmark Return" in df.columns
         for t in tickers:
-            assert f"{t} Return" in df.columns, f"Missing column: {t} Return"
+            if t != "VFINX":
+                assert f"{t} Return" in df.columns, f"Missing column: {t} Return"
 
     def test_integer_year_index(self):
         result  = _make_backtest_result(n=24)
@@ -442,9 +458,11 @@ class TestBuildAnnualReturnsTable:
         assert (df["Strategy Balance"] > 0).all()
 
     def test_no_benchmark_gives_nan_columns(self):
-        result               = _make_backtest_result(n=24)
-        result.benchmark_value = None
-        metrics              = _make_metrics(n=24, with_benchmark=False)
+        result  = _make_backtest_result(n=24)
+        # Remove benchmark column to simulate no-benchmark scenario
+        bm_ticker = _make_model().benchmark_ticker.ticker
+        result.annual_returns_df = result.annual_returns_df.drop(columns=[bm_ticker])
+        metrics = _make_metrics(n=24, with_benchmark=False)
         df = build_annual_returns_table(result, metrics, _make_model())
         assert df["Benchmark Return"].isna().all()
 
@@ -509,42 +527,43 @@ class TestBuildDrawdownTable:
 
     def test_strategy_drawdown_column_present(self):
         result = _make_backtest_result(n=12)
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         assert "Strategy Drawdown" in df.columns
 
     def test_benchmark_drawdown_column_present(self):
         result = _make_backtest_result(n=12)
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         assert "Benchmark Drawdown" in df.columns
 
     def test_all_strategy_values_non_positive(self):
         result = _make_backtest_result(n=24)
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         assert (df["Strategy Drawdown"] <= 1e-10).all()
 
     def test_all_benchmark_values_non_positive(self):
         result = _make_backtest_result(n=24)
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         non_nan = df["Benchmark Drawdown"].dropna()
         assert (non_nan <= 1e-10).all()
 
     def test_row_count_matches_periods(self):
         n = 24
         result = _make_backtest_result(n=n)
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         assert len(df) == n
 
     def test_index_is_date_type(self):
         result = _make_backtest_result(n=12)
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         assert df.index.name == "Date"
         for v in df.index:
             assert isinstance(v, date)
 
     def test_no_benchmark_gives_nan_column(self):
-        result = _make_backtest_result(n=12)
-        result.benchmark_drawdown_series = None
-        df = build_drawdown_table(result)
+        result    = _make_backtest_result(n=12)
+        bm_ticker = _make_model().benchmark_ticker.ticker
+        result.drawdown_df = result.drawdown_df.drop(columns=[bm_ticker])
+        df = build_drawdown_table(result, _make_model())
         assert df["Benchmark Drawdown"].isna().all()
 
 
@@ -557,12 +576,12 @@ class TestBuildPortfolioTable:
     def test_row_count_matches_periods(self):
         n      = 24
         result = _make_backtest_result(n=n)
-        df     = build_portfolio_table(result)
+        df     = build_portfolio_table(result, _make_model())
         assert len(df) == n
 
     def test_required_columns_present(self):
         result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result)
+        df     = build_portfolio_table(result, _make_model())
         assert "Portfolio Value"  in df.columns
         assert "Period Return"    in df.columns
         assert "Possession"       in df.columns
@@ -570,31 +589,32 @@ class TestBuildPortfolioTable:
 
     def test_weight_columns_present(self):
         result     = _make_backtest_result(n=12)
-        df         = build_portfolio_table(result)
+        df         = build_portfolio_table(result, _make_model())
         weight_cols = [c for c in df.columns if c.startswith("Weight_")]
         assert len(weight_cols) >= 1
 
     def test_index_is_date_type(self):
         result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result)
+        df     = build_portfolio_table(result, _make_model())
         assert df.index.name == "Date"
         for v in df.index:
             assert isinstance(v, date)
 
     def test_portfolio_values_positive(self):
         result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result)
+        df     = build_portfolio_table(result, _make_model())
         assert (df["Portfolio Value"] > 0).all()
 
     def test_benchmark_value_column_present_when_available(self):
         result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result)
+        df     = build_portfolio_table(result, _make_model())
         assert "Benchmark Value" in df.columns
 
     def test_no_benchmark_value_column_when_absent(self):
-        result               = _make_backtest_result(n=12)
-        result.benchmark_value = None
-        df                   = build_portfolio_table(result)
+        result    = _make_backtest_result(n=12)
+        bm_ticker = _make_model().benchmark_ticker.ticker
+        result.portfolio_values_df = result.portfolio_values_df.drop(columns=[bm_ticker])
+        df = build_portfolio_table(result, _make_model())
         assert "Benchmark Value" not in df.columns
 
 
@@ -736,47 +756,51 @@ class TestEdgeCases:
 
     def test_zero_drawdown_produces_all_zeros(self):
         """Monotone rising portfolio → drawdown series is all zeros."""
-        n  = 12
-        pv = pd.Series(
+        from tassall.contracts import COL_KEY_MODEL
+        n         = 12
+        idx       = _monthly_index(n)
+        pv        = pd.Series(
             [10_000.0 * (1.01 ** (i + 1)) for i in range(n)],
-            index=_monthly_index(n),
-            name="portfolio_value",
+            index=idx, name="portfolio_value",
         )
-        bm = pd.Series(
+        bm        = pd.Series(
             [10_000.0 * (1.008 ** (i + 1)) for i in range(n)],
-            index=_monthly_index(n),
-            name="benchmark_value",
+            index=idx, name="benchmark_value",
         )
-        running_max = pv.cummax()
-        dd = (pv - running_max) / running_max
-        dd.name = "drawdown"
-        bm_dd = (bm - bm.cummax()) / bm.cummax()
-        bm_dd.name = "drawdown"
+        dd        = (pv - pv.cummax()) / pv.cummax()
+        bm_dd     = (bm - bm.cummax()) / bm.cummax()
 
         result = _make_backtest_result(n=n)
-        result.portfolio_value           = pv
-        result.period_returns            = pd.Series([0.01] * n, index=pv.index)
-        result.benchmark_value           = bm
-        result.drawdown_series           = dd
-        result.benchmark_drawdown_series = bm_dd
+        result.portfolio_value = pv
+        result.period_returns  = pd.Series([0.01] * n, index=idx)
+        bm_ticker = _make_model().benchmark_ticker.ticker
+        result.drawdown_df = pd.DataFrame({
+            COL_KEY_MODEL: dd.values,
+            bm_ticker:     bm_dd.values,
+        }, index=idx)
 
-        df = build_drawdown_table(result)
+        df = build_drawdown_table(result, _make_model())
         assert np.allclose(df["Strategy Drawdown"].values, 0.0, atol=1e-10)
 
     def test_no_benchmark_value_drawdown_table(self):
-        """When benchmark_drawdown_series is None, Benchmark Drawdown column is NaN."""
-        result = _make_backtest_result(n=12)
-        result.benchmark_drawdown_series = None
-        df = build_drawdown_table(result)
+        """When bm_ticker absent from drawdown_df, Benchmark Drawdown column is NaN."""
+        result    = _make_backtest_result(n=12)
+        bm_ticker = _make_model().benchmark_ticker.ticker
+        result.drawdown_df = result.drawdown_df.drop(columns=[bm_ticker])
+        df = build_drawdown_table(result, _make_model())
         assert df["Benchmark Drawdown"].isna().all()
 
     def test_render_without_benchmark(self):
-        """render() completes without error when benchmark is absent."""
+        """render() completes without error when benchmark columns are absent."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            result               = _make_backtest_result(n=24)
-            result.benchmark_value           = None
-            result.benchmark_drawdown_series = None
-            metrics              = _make_metrics(n=24, with_benchmark=False)
+            result    = _make_backtest_result(n=24)
+            bm_ticker = _make_model().benchmark_ticker.ticker
+            # Remove benchmark from all unified DataFrames
+            result.period_returns_df   = result.period_returns_df.drop(columns=[bm_ticker])
+            result.portfolio_values_df = result.portfolio_values_df.drop(columns=[bm_ticker])
+            result.drawdown_df         = result.drawdown_df.drop(columns=[bm_ticker])
+            result.annual_returns_df   = result.annual_returns_df.drop(columns=[bm_ticker])
+            metrics = _make_metrics(n=24, with_benchmark=False)
             ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1

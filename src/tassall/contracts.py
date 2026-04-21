@@ -234,37 +234,33 @@ class AllocationSeries:
 # Simulation Layer
 # ---------------------------------------------------------------------------
 
+# Column key constants for BacktestResult unified DataFrames.
+# Benchmark key is always model.benchmark_ticker.ticker — no constant.
+# Asset keys are bare ticker strings (e.g. "VFINX", "CASH").
+COL_KEY_MODEL     = "model"
+COL_KEY_OFFENSIVE = "offensive"
+COL_KEY_DEFENSIVE = "defensive"
+
+
 @dataclass
 class BacktestResult:
-    portfolio_value:             pd.Series         # date → float, starts at start_balance
-    period_returns:              pd.Series         # date → float
-    allocations:                 AllocationSeries  # carried forward
-    price_data:                  PriceData         # carried forward for presentation
-    signal_data:                 SignalData        # carried forward for debug/presentation
-    decision_data:               DecisionData      # carried forward for debug/presentation
+    # Strategy — named fields, load-bearing, touched by every layer
+    portfolio_value:      pd.Series           # date → float, model compounded value
+    period_returns:       pd.Series           # date → float, model period returns
 
-    # --- Derived series added by SimulationLayer for Presentation layer consumption ---
-    # These are pure derivations of data already in hand at simulation time.
-    # Zero computation in Presentation layer is maintained — all series computed here.
+    # Carried-forward layer outputs (unchanged)
+    allocations:          AllocationSeries
+    price_data:           PriceData
+    signal_data:          SignalData
+    decision_data:        DecisionData
 
-    benchmark_value:             pd.Series | None = None
-    # Benchmark portfolio compounded from model.start_balance using benchmark ticker
-    # returns. Same index as portfolio_value. Computed from model.benchmark_ticker.
-
-    drawdown_series:             pd.Series | None = None
-    # Per-period drawdown of portfolio_value.
-    # drawdown[t] = (portfolio_value[t] / running_max[t]) - 1
-    # Values <= 0. Same index as portfolio_value.
-
-    benchmark_drawdown_series:   pd.Series | None = None
-    # Per-period drawdown of benchmark_value. Same formula as drawdown_series.
-    # None if benchmark_value is None.
-
-    annual_asset_returns:        pd.DataFrame | None = None
-    # Calendar-year compound returns for all tickers in price_data.
-    # Index: integer year (e.g. 1998, 1999 ...).
-    # Columns: all tickers from price_data.tickers.
-    # Computed via (1 + period_returns).resample("YE").prod() - 1 on period prices.
+    # Unified derived DataFrames (all default None — populated by SimulationLayer)
+    # Column keys: COL_KEY_MODEL, COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE,
+    #              bm_ticker string, per-asset ticker strings
+    period_returns_df:    pd.DataFrame | None = None
+    portfolio_values_df:  pd.DataFrame | None = None
+    drawdown_df:          pd.DataFrame | None = None
+    annual_returns_df:    pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +365,12 @@ class MetricsResult:
     market_correlation:          float           # Pearson correlation with benchmark returns
     tracking_error:              float           # annualised std of active returns
     information_ratio:           float           # active_return / tracking_error
+
+    # Per-universe and per-asset MetricsResult (computed by AnalyticsLayer)
+    # Keys match BacktestResult DataFrame column keys.
+    # benchmark_metrics remains a separate named field (established contract).
+    universe_metrics:            dict[str, MetricsResult] | None = None
+    asset_metrics:               dict[str, MetricsResult] | None = None
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)
     benchmark_metrics:           MetricsResult | None = None

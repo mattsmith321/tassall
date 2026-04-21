@@ -51,7 +51,15 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from tassall.contracts import BacktestResult, MetricsResult, Model, RunContext
+from tassall.contracts import (
+    COL_KEY_DEFENSIVE,
+    COL_KEY_MODEL,
+    COL_KEY_OFFENSIVE,
+    BacktestResult,
+    MetricsResult,
+    Model,
+    RunContext,
+)
 
 logger = logging.getLogger("tassall.analytics")
 
@@ -130,18 +138,10 @@ class AnalyticsLayer:
         )
         logger.debug("RF returns computed: %d periods, mean=%.6f", len(rf_returns), rf_returns.mean())
 
-        # --- Benchmark portfolio value and returns ---
+        # --- Benchmark portfolio value and returns (pre-computed in SimulationLayer) ---
         bm_ticker = model.benchmark_ticker.ticker
-        bm_portfolio_value = _compute_benchmark_value(
-            price_data=result.price_data,
-            benchmark_ticker=bm_ticker,
-            trading_frequency=model.trading_frequency,
-            start_balance=model.start_balance,
-            weights_index=result.portfolio_value.index,
-        )
-        bm_period_returns = bm_portfolio_value.pct_change(1).fillna(
-            bm_portfolio_value.iloc[0] / model.start_balance - 1
-        )
+        bm_portfolio_value = result.portfolio_values_df[bm_ticker]
+        bm_period_returns  = result.period_returns_df[bm_ticker]
         logger.debug(
             "Benchmark '%s' portfolio value: start=%.2f, end=%.2f",
             bm_ticker,
@@ -187,11 +187,34 @@ class AnalyticsLayer:
 
         metrics.benchmark_metrics = bm_metrics
 
+        # --- Per-universe MetricsResult ---
+        metrics.universe_metrics = _compute_universe_metrics(
+            result=result,
+            rf_returns=rf_returns,
+            bm_period_returns=bm_period_returns,
+            ppy=ppy,
+            start_balance=model.start_balance,
+            run_context=run_context,
+        )
+
+        # --- Per-asset MetricsResult ---
+        metrics.asset_metrics = _compute_asset_metrics(
+            result=result,
+            rf_returns=rf_returns,
+            bm_period_returns=bm_period_returns,
+            ppy=ppy,
+            start_balance=model.start_balance,
+            run_context=run_context,
+        )
+
         logger.debug(
-            "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f",
+            "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f, "
+            "universe_metrics=%s, asset_metrics=%s",
             metrics.cagr,
             metrics.sharpe,
             metrics.max_drawdown,
+            list(metrics.universe_metrics.keys()) if metrics.universe_metrics else [],
+            list(metrics.asset_metrics.keys()) if metrics.asset_metrics else [],
         )
         return metrics
 
@@ -282,63 +305,6 @@ def _compute_rf_period_returns(
     rf_aligned.name = "rf_return"
     return rf_aligned
 
-
-def _compute_benchmark_value(
-    price_data,
-    benchmark_ticker: str,
-    trading_frequency: str,
-    start_balance: float,
-    weights_index: pd.DatetimeIndex,
-) -> pd.Series:
-    """
-    Construct a benchmark portfolio_value series compounded from start_balance.
-
-    Uses the same resample + pct_change + reindex approach as the Simulation
-    layer. The benchmark starts at start_balance on weights_index[0].
-
-    Parameters
-    ----------
-    price_data : PriceData
-        Carries the full daily price series including the benchmark ticker.
-    benchmark_ticker : str
-        Bare ticker string (without source prefix).
-    trading_frequency : str
-        Pandas offset alias.
-    start_balance : float
-        model.start_balance — anchor value.
-    weights_index : pd.DatetimeIndex
-        The live portfolio_value index — authoritative date sequence.
-
-    Returns
-    -------
-    pd.Series — date → float benchmark portfolio value, same index as weights_index.
-    """
-    if benchmark_ticker not in price_data.prices.columns:
-        raise KeyError(
-            f"Benchmark ticker '{benchmark_ticker}' not found in PriceData.prices. "
-            f"Available: {list(price_data.prices.columns)}"
-        )
-
-    bm_daily = price_data.prices[[benchmark_ticker]]
-    bm_period = bm_daily.resample(trading_frequency).last()
-    bm_raw_returns = bm_period.pct_change(1)[benchmark_ticker]
-    bm_aligned = bm_raw_returns.reindex(weights_index, method="ffill")
-
-    # For the first period, pct_change produces NaN — substitute the actual
-    # return by computing directly from the price before the first live date.
-    if bm_aligned.isna().any():
-        nan_idx = bm_aligned[bm_aligned.isna()].index
-        logger.debug(
-            "_compute_benchmark_value: %d NaN return(s) after ffill — "
-            "filling with 0.0. Dates: %s",
-            len(nan_idx),
-            [d.date() for d in nan_idx],
-        )
-        bm_aligned = bm_aligned.fillna(0.0)
-
-    bm_value = start_balance * (1 + bm_aligned).cumprod()
-    bm_value.name = "benchmark_value"
-    return bm_value
 
 
 def _compute_cagr(period_returns: pd.Series, periods_per_year: float) -> float:
@@ -942,3 +908,131 @@ def _compute_metrics(
         information_ratio=ir_val,
         benchmark_metrics=None,   # caller sets this
     )
+
+
+def _compute_universe_metrics(
+    result: BacktestResult,
+    rf_returns: pd.Series,
+    bm_period_returns: pd.Series,
+    ppy: float,
+    start_balance: float,
+    run_context: "RunContext",
+) -> "dict[str, MetricsResult]":
+    """
+    Compute MetricsResult for COL_KEY_OFFENSIVE and COL_KEY_DEFENSIVE universe
+    hypotheticals, if those columns exist in result.period_returns_df.
+
+    Calls _compute_metrics() with the column's non-NaN return series and a
+    recomputed portfolio value. NaN periods (Decision 7) are dropped before
+    metric computation.
+
+    Parameters
+    ----------
+    result : BacktestResult
+    rf_returns : pd.Series
+        Risk-free period returns aligned to portfolio index.
+    bm_period_returns : pd.Series
+        Benchmark period returns aligned to portfolio index.
+    ppy : float
+    start_balance : float
+    run_context : RunContext
+
+    Returns
+    -------
+    dict[str, MetricsResult] — keys are COL_KEY_OFFENSIVE and/or COL_KEY_DEFENSIVE.
+    """
+    universe_metrics: dict[str, MetricsResult] = {}
+
+    if result.period_returns_df is None:
+        return universe_metrics
+
+    for key in (COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE):
+        if key not in result.period_returns_df.columns:
+            continue
+
+        period_returns = result.period_returns_df[key].dropna()
+        if period_returns.empty or len(period_returns) < 2:
+            continue
+
+        # Recompute portfolio value from non-NaN returns for consistent metrics
+        portfolio_value = start_balance * (1 + period_returns).cumprod()
+
+        # Align rf and benchmark to the non-NaN index
+        rf_aligned = rf_returns.reindex(period_returns.index)
+        bm_aligned = bm_period_returns.reindex(period_returns.index)
+
+        universe_metrics[key] = _compute_metrics(
+            portfolio_value=portfolio_value,
+            period_returns=period_returns,
+            rf_returns=rf_aligned,
+            benchmark_returns=bm_aligned,
+            periods_per_year=ppy,
+            start_balance=start_balance,
+            model_name=key,
+            run_context=run_context,
+            is_benchmark=False,
+        )
+
+    return universe_metrics
+
+
+def _compute_asset_metrics(
+    result: BacktestResult,
+    rf_returns: pd.Series,
+    bm_period_returns: pd.Series,
+    ppy: float,
+    start_balance: float,
+    run_context: "RunContext",
+) -> "dict[str, MetricsResult]":
+    """
+    Compute MetricsResult for each ticker column in result.period_returns_df,
+    excluding the three non-ticker keys (COL_KEY_MODEL, COL_KEY_OFFENSIVE,
+    COL_KEY_DEFENSIVE).
+
+    Keys match the DataFrame column names (bare ticker strings).
+
+    Parameters
+    ----------
+    result : BacktestResult
+    rf_returns : pd.Series
+    bm_period_returns : pd.Series
+    ppy : float
+    start_balance : float
+    run_context : RunContext
+
+    Returns
+    -------
+    dict[str, MetricsResult] — keys are ticker strings.
+    """
+    asset_metrics: dict[str, MetricsResult] = {}
+    skip_keys = {COL_KEY_MODEL, COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}
+
+    if result.period_returns_df is None:
+        return asset_metrics
+
+    for ticker in result.period_returns_df.columns:
+        if ticker in skip_keys:
+            continue
+
+        period_returns = result.period_returns_df[ticker].dropna()
+        if period_returns.empty or len(period_returns) < 2:
+            continue
+
+        portfolio_value = start_balance * (1 + period_returns).cumprod()
+
+        rf_aligned = rf_returns.reindex(period_returns.index)
+        bm_aligned = bm_period_returns.reindex(period_returns.index)
+
+        asset_metrics[ticker] = _compute_metrics(
+            portfolio_value=portfolio_value,
+            period_returns=period_returns,
+            rf_returns=rf_aligned,
+            benchmark_returns=bm_aligned,
+            periods_per_year=ppy,
+            start_balance=start_balance,
+            model_name=ticker,
+            run_context=run_context,
+            is_benchmark=False,
+        )
+
+    return asset_metrics

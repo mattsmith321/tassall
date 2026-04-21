@@ -35,6 +35,9 @@ import pandas as pd
 import pytest
 
 from tassall.contracts import (
+    COL_KEY_DEFENSIVE,
+    COL_KEY_MODEL,
+    COL_KEY_OFFENSIVE,
     AllocationSeries,
     BacktestResult,
     DecisionData,
@@ -45,6 +48,10 @@ from tassall.contracts import (
 )
 from tassall.simulation.simulation import (
     SimulationLayer,
+    _compute_all_annual_returns,
+    _compute_all_drawdowns,
+    _compute_all_period_returns,
+    _compute_all_portfolio_values,
     _compute_annual_asset_returns,
     _compute_asset_returns,
     _compute_benchmark_value,
@@ -52,6 +59,7 @@ from tassall.simulation.simulation import (
     _compute_period_prices,
     _compute_period_returns,
     _compute_portfolio_value,
+    _resolve_asset_tickers,
     _truncate_weights,
 )
 
@@ -981,14 +989,14 @@ class TestComputeAnnualAssetReturns:
 
 
 # ===========================================================================
-# TestDerivedFieldsIntegration
+# TestUnifiedDataFrames
 # ===========================================================================
 
 
-class TestDerivedFieldsIntegration:
+class TestUnifiedDataFrames:
     """
-    Integration tests: SimulationLayer.run() populates all four new
-    BacktestResult fields and they satisfy their invariants.
+    Integration tests: SimulationLayer.run() populates all four unified
+    BacktestResult DataFrames and they satisfy their invariants.
     """
 
     def _run(self, n: int = 12, benchmark: str = "SPY") -> BacktestResult:
@@ -1015,79 +1023,121 @@ class TestDerivedFieldsIntegration:
 
         return SimulationLayer().run(allocation, prices, signals, decisions, model)
 
-    # --- benchmark_value ---
+    # --- period_returns_df columns ---
 
-    def test_benchmark_value_is_series(self):
+    def test_period_returns_df_has_model_column(self):
         result = self._run()
-        assert isinstance(result.benchmark_value, pd.Series)
+        assert COL_KEY_MODEL in result.period_returns_df.columns
 
-    def test_benchmark_value_same_index_as_portfolio(self):
+    def test_period_returns_df_has_offensive_column(self):
         result = self._run()
-        assert list(result.benchmark_value.index) == list(result.portfolio_value.index)
+        assert COL_KEY_OFFENSIVE in result.period_returns_df.columns
 
-    def test_benchmark_value_named_correctly(self):
+    def test_period_returns_df_has_defensive_column(self):
         result = self._run()
-        assert result.benchmark_value.name == "benchmark_value"
+        assert COL_KEY_DEFENSIVE in result.period_returns_df.columns
 
-    def test_benchmark_value_all_positive(self):
+    def test_period_returns_df_has_benchmark_column(self):
+        result = self._run(benchmark="SPY")
+        assert "SPY" in result.period_returns_df.columns
+
+    def test_period_returns_df_has_asset_columns(self):
+        """Asset tickers (SPY, AGG) must appear as columns in period_returns_df."""
         result = self._run()
-        assert (result.benchmark_value > 0).all()
+        assert "SPY" in result.period_returns_df.columns
+        assert "AGG" in result.period_returns_df.columns
 
-    def test_benchmark_value_no_nan(self):
+    def test_model_column_matches_period_returns_series(self):
+        """period_returns_df[COL_KEY_MODEL] must equal result.period_returns."""
         result = self._run()
-        assert not result.benchmark_value.isna().any()
-
-    # --- drawdown_series ---
-
-    def test_drawdown_series_is_series(self):
-        result = self._run()
-        assert isinstance(result.drawdown_series, pd.Series)
-
-    def test_drawdown_series_always_non_positive(self):
-        result = self._run()
-        assert (result.drawdown_series <= 1e-10).all()
-
-    def test_drawdown_series_same_index_as_portfolio(self):
-        result = self._run()
-        assert list(result.drawdown_series.index) == list(result.portfolio_value.index)
-
-    # --- benchmark_drawdown_series ---
-
-    def test_benchmark_drawdown_is_series(self):
-        result = self._run()
-        assert isinstance(result.benchmark_drawdown_series, pd.Series)
-
-    def test_benchmark_drawdown_always_non_positive(self):
-        result = self._run()
-        assert (result.benchmark_drawdown_series <= 1e-10).all()
-
-    def test_benchmark_drawdown_same_index_as_portfolio(self):
-        result = self._run()
-        assert (
-            list(result.benchmark_drawdown_series.index) ==
-            list(result.portfolio_value.index)
+        assert np.allclose(
+            result.period_returns_df[COL_KEY_MODEL].values,
+            result.period_returns.values,
+            rtol=1e-9,
         )
 
-    # --- annual_asset_returns ---
+    # --- portfolio_values_df ---
 
-    def test_annual_asset_returns_is_dataframe(self):
-        result = self._run(n=24)
-        assert isinstance(result.annual_asset_returns, pd.DataFrame)
+    def test_portfolio_values_df_model_matches_portfolio_value(self):
+        """portfolio_values_df[COL_KEY_MODEL] must equal result.portfolio_value."""
+        result = self._run()
+        assert np.allclose(
+            result.portfolio_values_df[COL_KEY_MODEL].values,
+            result.portfolio_value.values,
+            rtol=1e-9,
+        )
 
-    def test_annual_asset_returns_integer_index(self):
+    # --- drawdown_df ---
+
+    def test_drawdown_df_model_all_non_positive(self):
+        """drawdown_df[COL_KEY_MODEL] must be all <= 0."""
+        result = self._run()
+        assert (result.drawdown_df[COL_KEY_MODEL] <= 1e-10).all()
+
+    # --- annual_returns_df ---
+
+    def test_annual_returns_df_integer_index(self):
         result = self._run(n=24)
-        for yr in result.annual_asset_returns.index:
+        for yr in result.annual_returns_df.index:
             assert isinstance(yr, (int, np.integer))
 
-    def test_annual_asset_returns_has_ticker_columns(self):
-        result = self._run(n=12)
-        assert "SPY" in result.annual_asset_returns.columns
+    # --- NaN behaviour (Decision 7) ---
 
-    # --- all four fields non-None ---
+    def test_universe_nan_stays_nan(self):
+        """
+        When the signal-layer offensive pick is NaN for a period,
+        period_returns_df[COL_KEY_OFFENSIVE] must be NaN for that period.
+        """
+        n = 6
+        index   = _make_monthly_index(n)
+        tickers = ["SPY", "AGG"]
+        daily   = pd.date_range("1997-01-01", periods=300, freq="B")
+        spy_prices = [100.0 * (1.001 ** i) for i in range(len(daily))]
+        agg_prices = [100.0 * (1.0005 ** i) for i in range(len(daily))]
+        prices = _make_prices(tickers, daily, {"SPY": spy_prices, "AGG": agg_prices})
 
-    def test_all_four_derived_fields_non_none(self):
-        result = self._run()
-        assert result.benchmark_value is not None
-        assert result.drawdown_series is not None
-        assert result.benchmark_drawdown_series is not None
-        assert result.annual_asset_returns is not None
+        rows = [[1.0, 0.0]] * n
+        allocation = _make_allocation(index, tickers, rows)
+        model = _make_model(
+            start_date=date(1998, 1, 1),
+            end_date=date(1998, 6, 30),
+            offensive=["SPY"],
+            defensive=["AGG"],
+        )
+        decisions = _make_passthrough_decisions(index)
+
+        # Inject NaN into the offensive pick for period index[2]
+        off_picks = ["SPY", "SPY", None, "SPY", "SPY", "SPY"]
+        signals = SignalData(
+            by_universe={
+                "possession": pd.DataFrame(
+                    {"next_possession": ["offensive"] * n}, index=index
+                ),
+                "offensive": pd.DataFrame(
+                    {"next_asset_1": off_picks}, index=index, dtype=object
+                ),
+                "defensive": pd.DataFrame(
+                    {"next_asset_1": ["AGG"] * n}, index=index
+                ),
+            },
+            trading_frequency="ME",
+        )
+
+        result = SimulationLayer().run(allocation, prices, signals, decisions, model)
+
+        # Period at index[2] should be NaN in the offensive column
+        assert pd.isna(result.period_returns_df.loc[index[2], COL_KEY_OFFENSIVE])
+        # Other periods should not be NaN
+        assert not pd.isna(result.period_returns_df.loc[index[0], COL_KEY_OFFENSIVE])
+
+    # --- asset tickers (Decision 4) ---
+
+    def test_asset_tickers_deduped_sorted(self):
+        """_resolve_asset_tickers returns sorted, de-duplicated tickers."""
+        model = _make_model(offensive=["SPY", "QQQ"], defensive=["AGG", "SPY"], benchmark="SPY")
+        tickers = _resolve_asset_tickers(model)
+        # De-duped: SPY, QQQ, AGG, SPY (benchmark) → {AGG, CASH, QQQ, SPY}
+        assert tickers == sorted(set(tickers))
+        assert len(tickers) == len(set(tickers))
+        assert "SPY" in tickers
+        assert "AGG" in tickers

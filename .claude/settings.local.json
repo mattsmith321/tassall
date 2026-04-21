@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m pytest tests/simulation/ -v)",
+      "Bash(python -m pytest tests/analytics/ -v)",
+      "Bash(python -m pytest tests/presentation/ -v)",
+      "Bash(python -m pytest tests/ -v)",
+      "Bash(python -m tassall.orchestrator --models TDM)",
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(python -m tassall.presentation.cli --models TDM)",
+      "Bash(python -m tassall.presentation.cli TDM)",
+      "Bash(.venv/Scripts/tassall models:*)"
+    ]
+  }
+}

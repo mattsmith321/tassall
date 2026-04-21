@@ -110,15 +110,14 @@ class Orchestrator:
                 )
 
                 run_context = RunContext(
-                    run_id=f"{model_name}_{datetime.now().strftime(config.timestamp_format)}",
+                    run_id=run_id,
                     timestamp=datetime.now(),
                 )
 
                 metrics = self.analytics_layer.compute(result, config, run_context)
-                metrics.parameters["run_id"] = run_id
 
                 print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
-                      f"{prices.date_range[0]} → {prices.date_range[1]}, "
+                      f"{prices.date_range[0]} -> {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
                 for universe, df in indicators.by_universe.items():
                     n_valid = df.dropna().shape[0] if not df.empty else 0
@@ -286,12 +285,14 @@ def _dump_debug_excel(
     # Simulation layer
     sheets["sim_portfolio"]  = result.portfolio_value.rename("portfolio_value").to_frame()
     sheets["sim_returns"]    = result.period_returns.rename("period_return").to_frame()
-    if result.benchmark_value is not None:
-        sheets["sim_benchmark"] = result.benchmark_value.rename("benchmark_value").to_frame()
-    if result.drawdown_series is not None:
-        sheets["sim_drawdown"] = result.drawdown_series.rename("drawdown").to_frame()
-    if result.annual_asset_returns is not None:
-        sheets["sim_annual_returns"] = result.annual_asset_returns
+    if result.period_returns_df is not None:
+        sheets["sim_period_returns"] = result.period_returns_df
+    if result.portfolio_values_df is not None:
+        sheets["sim_portfolio_values"] = result.portfolio_values_df
+    if result.drawdown_df is not None:
+        sheets["sim_drawdowns"] = result.drawdown_df
+    if result.annual_returns_df is not None:
+        sheets["sim_annual_returns"] = result.annual_returns_df
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():

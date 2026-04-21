@@ -22,11 +22,11 @@ period returns.
   - Compound portfolio value from model.start_balance.
   - Carry AllocationSeries, PriceData, SignalData, DecisionData forward into
     BacktestResult unchanged — this layer does not modify upstream outputs.
-  - Compute four derived series for the Presentation layer:
-      benchmark_value             — benchmark compounded from start_balance
-      drawdown_series             — per-period drawdown of portfolio_value
-      benchmark_drawdown_series   — per-period drawdown of benchmark_value
-      annual_asset_returns        — calendar-year compound returns per ticker
+  - Build four unified derived DataFrames for the Presentation layer:
+      period_returns_df   — date × column key period returns
+      portfolio_values_df — date × column key compounded values
+      drawdown_df         — date × column key drawdown series
+      annual_returns_df   — year × column key annual compound returns
 
 ## What this layer does NOT do
 
@@ -42,10 +42,10 @@ period returns.
 
   portfolio_value   — date → float Series. Compounded from model.start_balance.
   period_returns    — date → float Series. Same index as portfolio_value.
-  benchmark_value   — date → float Series. Benchmark compounded from start_balance.
-  drawdown_series   — date → float Series. Per-period drawdown of portfolio_value (≤ 0).
-  benchmark_drawdown_series — date → float Series. Per-period drawdown of benchmark_value.
-  annual_asset_returns — DataFrame: year (int) × ticker, calendar-year compound returns.
+  period_returns_df    — date × column key DataFrame of period returns.
+  portfolio_values_df  — date × column key DataFrame of compounded values.
+  drawdown_df          — date × column key DataFrame of drawdown series.
+  annual_returns_df    — year (int) × column key DataFrame of annual compound returns.
   allocations       — AllocationSeries carried forward unchanged.
   price_data        — PriceData carried forward unchanged.
   signal_data       — SignalData carried forward unchanged.
@@ -69,6 +69,9 @@ from datetime import date
 import pandas as pd
 
 from tassall.contracts import (
+    COL_KEY_DEFENSIVE,
+    COL_KEY_MODEL,
+    COL_KEY_OFFENSIVE,
     AllocationSeries,
     BacktestResult,
     DecisionData,
@@ -169,32 +172,26 @@ class SimulationLayer:
             len(portfolio_value),
         )
 
-        # Step 6 — Derived series for the Presentation layer.
-        bm_ticker = model.benchmark_ticker.ticker
-        benchmark_value = _compute_benchmark_value(
+        # Step 6 — Build unified derived DataFrames.
+        asset_tickers = _resolve_asset_tickers(model)
+        period_ret_df = _compute_all_period_returns(
             period_prices=period_prices,
-            benchmark_ticker=bm_ticker,
-            live_index=live_weights.index,
-            start_balance=model.start_balance,
+            weights_index=live_weights.index,
+            signals=signals,
+            model=model,
+            asset_tickers=asset_tickers,
+            model_period_returns=period_returns,
         )
-        logger.debug(
-            "Benchmark value (%s): start=%.2f, end=%.2f",
-            bm_ticker,
-            benchmark_value.iloc[0],
-            benchmark_value.iloc[-1],
-        )
+        portfolio_vals = _compute_all_portfolio_values(period_ret_df, model.start_balance)
+        drawdown_df    = _compute_all_drawdowns(portfolio_vals)
+        annual_ret_df  = _compute_all_annual_returns(period_ret_df)
 
-        drawdown_series = _compute_drawdown_series(portfolio_value)
-        benchmark_drawdown_series = _compute_drawdown_series(benchmark_value)
-
-        annual_asset_returns = _compute_annual_asset_returns(
-            period_prices=period_prices,
-            live_index=live_weights.index,
-        )
         logger.debug(
-            "Annual asset returns: %d years × %d tickers",
-            len(annual_asset_returns),
-            len(annual_asset_returns.columns),
+            "Unified DataFrames: period_returns_df=%s cols, portfolio_values_df=%s cols, "
+            "annual_returns_df=%d years",
+            list(period_ret_df.columns),
+            list(portfolio_vals.columns),
+            len(annual_ret_df),
         )
 
         result = BacktestResult(
@@ -204,10 +201,10 @@ class SimulationLayer:
             price_data=prices,
             signal_data=signals,
             decision_data=decisions,
-            benchmark_value=benchmark_value,
-            drawdown_series=drawdown_series,
-            benchmark_drawdown_series=benchmark_drawdown_series,
-            annual_asset_returns=annual_asset_returns,
+            period_returns_df=period_ret_df,
+            portfolio_values_df=portfolio_vals,
+            drawdown_df=drawdown_df,
+            annual_returns_df=annual_ret_df,
         )
 
         logger.debug("SimulationLayer.run() complete")
@@ -499,4 +496,216 @@ def _compute_annual_asset_returns(
     # Convert DatetimeIndex of year-end timestamps to integer years
     annual.index = annual.index.year
 
+    return annual
+
+
+# ===========================================================================
+# Unified DataFrame helpers — Step 6 of SimulationLayer.run()
+# ===========================================================================
+
+
+def _resolve_asset_tickers(model: Model) -> list[str]:
+    """
+    Return de-duped sorted union of all model ticker categories.
+
+    Includes risk_free_ticker, possession_tickers, offensive_tickers,
+    defensive_tickers, and benchmark_ticker (Decision 4).
+
+    Parameters
+    ----------
+    model : Model
+
+    Returns
+    -------
+    list[str] — sorted unique ticker strings.
+    """
+    tickers: set[str] = set()
+    tickers.add(model.risk_free_ticker.ticker)
+    tickers.update(tc.ticker for tc in model.possession_tickers)
+    tickers.update(tc.ticker for tc in model.offensive_tickers)
+    tickers.update(tc.ticker for tc in model.defensive_tickers)
+    tickers.add(model.benchmark_ticker.ticker)
+    return sorted(tickers)
+
+
+def _lookup_per_period_returns(
+    ticker_series: pd.Series,
+    aligned_returns: pd.DataFrame,
+) -> pd.Series:
+    """
+    For each period, look up the return of the ticker named in ticker_series.
+
+    Returns NaN if the ticker itself is NaN or not found in aligned_returns.
+    This preserves NaN per Decision 7 — do not fill with 0.0.
+
+    Parameters
+    ----------
+    ticker_series : pd.Series
+        date → ticker string (or NaN).
+    aligned_returns : pd.DataFrame
+        date × ticker returns, aligned to the same index as ticker_series.
+
+    Returns
+    -------
+    pd.Series — date → float, NaN where ticker is NaN or missing.
+    """
+    result = pd.Series(float("nan"), index=ticker_series.index, dtype=float)
+    for dt, ticker in ticker_series.items():
+        if pd.isna(ticker):
+            continue  # leave NaN
+        if ticker not in aligned_returns.columns:
+            continue  # leave NaN
+        if dt not in aligned_returns.index:
+            continue  # leave NaN
+        result[dt] = aligned_returns.loc[dt, ticker]
+    return result
+
+
+def _compute_all_period_returns(
+    period_prices: pd.DataFrame,
+    weights_index: pd.DatetimeIndex,
+    signals: SignalData,
+    model: Model,
+    asset_tickers: list[str],
+    model_period_returns: pd.Series,
+) -> pd.DataFrame:
+    """
+    Build the full period_returns_df with all column keys.
+
+    Columns
+    -------
+    COL_KEY_MODEL     — the model portfolio period returns (pre-computed, no NaN).
+    COL_KEY_OFFENSIVE — return of the signal-layer offensive pick each period.
+                        NaN if signal pick is NaN (Decision 7).
+    COL_KEY_DEFENSIVE — return of the signal-layer defensive pick each period.
+                        NaN if signal pick is NaN (Decision 7).
+    bm_ticker         — raw period return of the benchmark ticker; NaN filled 0.0
+                        (matches _compute_benchmark_value behavior).
+    asset_tickers     — raw buy-and-hold period return for each ticker; NaN stays NaN.
+
+    Parameters
+    ----------
+    period_prices : pd.DataFrame
+        Period-end prices at trading_frequency.
+    weights_index : pd.DatetimeIndex
+        Live (post-warmup) rebalance date sequence.
+    signals : SignalData
+        Signal layer output carrying per-universe offensive/defensive picks.
+    model : Model
+    asset_tickers : list[str]
+        Sorted unique union of all model ticker categories.
+    model_period_returns : pd.Series
+        Pre-computed model portfolio period returns (from _compute_period_returns).
+
+    Returns
+    -------
+    pd.DataFrame — date × column key.
+    """
+    # Raw returns aligned to weights_index — preserve NaN (no fillna)
+    raw_returns = period_prices.pct_change(1)
+    aligned = raw_returns.reindex(weights_index, method="ffill")
+
+    bm_ticker = model.benchmark_ticker.ticker
+    data: dict[str, pd.Series] = {}
+
+    # Model column (pre-computed, no NaN)
+    data[COL_KEY_MODEL] = model_period_returns
+
+    # Offensive universe hypothetical — from signal layer, gap-free
+    off_univ = signals.by_universe.get("offensive", pd.DataFrame(index=weights_index))
+    if "next_asset_1" in off_univ.columns:
+        off_picks = off_univ["next_asset_1"].reindex(weights_index)
+        data[COL_KEY_OFFENSIVE] = _lookup_per_period_returns(off_picks, aligned)
+
+    # Defensive universe hypothetical — from signal layer, gap-free
+    def_univ = signals.by_universe.get("defensive", pd.DataFrame(index=weights_index))
+    if "next_asset_1" in def_univ.columns:
+        def_picks = def_univ["next_asset_1"].reindex(weights_index)
+        data[COL_KEY_DEFENSIVE] = _lookup_per_period_returns(def_picks, aligned)
+
+    # Benchmark — fill NaN with 0.0 to match existing _compute_benchmark_value behavior
+    if bm_ticker in aligned.columns:
+        bm_rets = aligned[bm_ticker].copy()
+        if bm_rets.isna().any():
+            bm_rets = bm_rets.fillna(0.0)
+        data[bm_ticker] = bm_rets
+
+    # Per-asset tickers — raw buy-and-hold, NaN stays NaN
+    for ticker in asset_tickers:
+        if ticker in aligned.columns and ticker not in data:
+            data[ticker] = aligned[ticker]
+
+    return pd.DataFrame(data, index=weights_index)
+
+
+def _compute_all_portfolio_values(
+    period_returns_df: pd.DataFrame,
+    start_balance: float,
+) -> pd.DataFrame:
+    """
+    For each column in period_returns_df, compound from start_balance.
+
+    portfolio_values[t] = start_balance * product(1 + r_i for i in 0..t)
+
+    NaN in a column propagates through cumprod — acceptable; surfaces gaps.
+    The COL_KEY_MODEL column is guaranteed NaN-free (from _compute_period_returns).
+
+    Parameters
+    ----------
+    period_returns_df : pd.DataFrame
+    start_balance : float
+
+    Returns
+    -------
+    pd.DataFrame — same shape and columns as period_returns_df.
+    """
+    return (1 + period_returns_df).cumprod() * start_balance
+
+
+def _compute_all_drawdowns(portfolio_values_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Apply _compute_drawdown_series() to each column of portfolio_values_df.
+
+    Columns with NaN (from cumprod propagation) are handled by computing
+    drawdown on the non-NaN portion and reindexing back to the full index.
+
+    Parameters
+    ----------
+    portfolio_values_df : pd.DataFrame
+
+    Returns
+    -------
+    pd.DataFrame — same columns as portfolio_values_df.
+    """
+    result: dict[str, pd.Series] = {}
+    for col in portfolio_values_df.columns:
+        series = portfolio_values_df[col]
+        valid = series.dropna()
+        if valid.empty:
+            result[col] = pd.Series(float("nan"), index=series.index)
+        else:
+            dd = _compute_drawdown_series(valid)
+            result[col] = dd.reindex(series.index)
+    return pd.DataFrame(result, index=portfolio_values_df.index)
+
+
+def _compute_all_annual_returns(period_returns_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Compound period_returns_df into calendar-year returns.
+
+    Formula: (1 + period_returns_df).resample("YE").prod() - 1
+    Index is converted to integer years.
+
+    NaN in a column propagates through the product for that year — acceptable.
+
+    Parameters
+    ----------
+    period_returns_df : pd.DataFrame
+
+    Returns
+    -------
+    pd.DataFrame — year (int) × column key.
+    """
+    annual = (1 + period_returns_df).resample("YE").prod() - 1
+    annual.index = annual.index.year
     return annual

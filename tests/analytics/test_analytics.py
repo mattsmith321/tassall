@@ -50,7 +50,6 @@ from tassall.analytics.analytics import (
     AnalyticsLayer,
     _compute_active_return,
     _compute_alpha_treynor,
-    _compute_benchmark_value,
     _compute_beta,
     _compute_cagr,
     _compute_calmar,
@@ -166,12 +165,16 @@ def _make_stub_backtest_result(
     portfolio_value: pd.Series,
     period_returns: pd.Series,
     price_data: PriceData | None = None,
+    bm_ticker: str = "VFINX",
+    trading_frequency: str = "ME",
 ) -> BacktestResult:
     """
     Build a minimal BacktestResult sufficient for analytics tests.
-    The AllocationSeries, SignalData, DecisionData stubs are not used by the
-    Analytics layer but are required by the contract.
+    Includes period_returns_df and portfolio_values_df so that
+    AnalyticsLayer.compute() can read benchmark data from them.
     """
+    from tassall.contracts import COL_KEY_DEFENSIVE, COL_KEY_MODEL, COL_KEY_OFFENSIVE
+
     idx = portfolio_value.index
     if price_data is None:
         price_data = _make_price_data(["CASH", "VFINX"], n_daily=400)
@@ -194,6 +197,35 @@ def _make_stub_backtest_result(
         final_possession=pd.Series(["offensive"] * len(idx), index=idx),
         trading_frequency="ME",
     )
+
+    # Build benchmark series from price_data
+    if bm_ticker in price_data.prices.columns:
+        bm_period = price_data.prices[[bm_ticker]].resample(trading_frequency).last()
+        bm_raw = bm_period.pct_change(1)[bm_ticker]
+        bm_aligned = bm_raw.reindex(idx, method="ffill").fillna(0.0)
+        bm_value = 10_000.0 * (1 + bm_aligned).cumprod()
+    else:
+        bm_aligned = pd.Series([0.001] * len(idx), index=idx, dtype=float)
+        bm_value = 10_000.0 * (1 + bm_aligned).cumprod()
+
+    # Synthetic offensive/defensive returns for universe metrics tests
+    off_rets = pd.Series([0.01] * len(idx), index=idx, dtype=float)
+    def_rets = pd.Series([0.005] * len(idx), index=idx, dtype=float)
+
+    period_returns_df = pd.DataFrame({
+        COL_KEY_MODEL:     period_returns.values,
+        COL_KEY_OFFENSIVE: off_rets.values,
+        COL_KEY_DEFENSIVE: def_rets.values,
+        bm_ticker:         bm_aligned.values,
+    }, index=idx)
+
+    portfolio_values_df = pd.DataFrame({
+        COL_KEY_MODEL:     portfolio_value.values,
+        COL_KEY_OFFENSIVE: (10_000.0 * (1 + off_rets).cumprod()).values,
+        COL_KEY_DEFENSIVE: (10_000.0 * (1 + def_rets).cumprod()).values,
+        bm_ticker:         bm_value.values,
+    }, index=idx)
+
     return BacktestResult(
         portfolio_value=portfolio_value,
         period_returns=period_returns,
@@ -201,6 +233,8 @@ def _make_stub_backtest_result(
         price_data=price_data,
         signal_data=signal,
         decision_data=decision,
+        period_returns_df=period_returns_df,
+        portfolio_values_df=portfolio_values_df,
     )
 
 
@@ -981,22 +1015,6 @@ class TestBenchmark:
         metrics = AnalyticsLayer().compute(result, model)
         assert metrics.benchmark_metrics.benchmark_metrics is None
 
-    def test_benchmark_value_anchored_at_start_balance(self):
-        # Verify _compute_benchmark_value starts at start_balance
-        price_data = _make_price_data(["VFINX"], n_daily=600, start="1999-01-01")
-        idx = _monthly_index(24, start="2000-01-31")
-        bm_pv = _compute_benchmark_value(
-            price_data=price_data,
-            benchmark_ticker="VFINX",
-            trading_frequency="ME",
-            start_balance=10_000.0,
-            weights_index=idx,
-        )
-        # First value should be close to start_balance * (1 + first period return)
-        # Not exactly start_balance, but compounded from it — just check it's finite and positive
-        assert np.isfinite(bm_pv.iloc[0])
-        assert bm_pv.iloc[0] > 0
-
 
 # ===========================================================================
 # TestComputeMetrics
@@ -1366,8 +1384,78 @@ class TestEdgeCases:
         with pytest.raises(KeyError, match="CASH"):
             _compute_rf_period_returns(price_data, "CASH", "ME", idx)
 
-    def test_benchmark_ticker_missing_raises(self):
-        price_data = _make_price_data(["CASH"], n_daily=400, start="1999-01-01")
+
+# ===========================================================================
+# TestUniverseMetrics
+# ===========================================================================
+
+
+class TestUniverseMetrics:
+    def _run(self) -> MetricsResult:
         idx = _monthly_index(24, start="2000-01-31")
-        with pytest.raises(KeyError, match="VFINX"):
-            _compute_benchmark_value(price_data, "VFINX", "ME", 10_000.0, idx)
+        pv = _make_portfolio_value([0.01] * 24, index=idx)
+        pr = _make_period_returns([0.01] * 24, index=idx)
+        price_data = _make_price_data(["CASH", "VFINX"], n_daily=800, start="1999-01-01")
+        result = _make_stub_backtest_result(pv, pr, price_data=price_data)
+        model = _make_model()
+        run_context = _make_run_context()
+        return AnalyticsLayer().compute(result, model, run_context)
+
+    def test_universe_metrics_keys_present(self):
+        from tassall.contracts import COL_KEY_DEFENSIVE, COL_KEY_OFFENSIVE
+        metrics = self._run()
+        assert metrics.universe_metrics is not None
+        assert COL_KEY_OFFENSIVE in metrics.universe_metrics
+        assert COL_KEY_DEFENSIVE in metrics.universe_metrics
+
+    def test_offensive_metrics_is_metrics_result(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        metrics = self._run()
+        assert isinstance(metrics.universe_metrics[COL_KEY_OFFENSIVE], MetricsResult)
+
+    def test_defensive_metrics_is_metrics_result(self):
+        from tassall.contracts import COL_KEY_DEFENSIVE
+        metrics = self._run()
+        assert isinstance(metrics.universe_metrics[COL_KEY_DEFENSIVE], MetricsResult)
+
+    def test_universe_metrics_no_nested_benchmark(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        metrics = self._run()
+        assert metrics.universe_metrics[COL_KEY_OFFENSIVE].benchmark_metrics is None
+
+
+# ===========================================================================
+# TestAssetMetrics
+# ===========================================================================
+
+
+class TestAssetMetrics:
+    def _run(self) -> MetricsResult:
+        idx = _monthly_index(24, start="2000-01-31")
+        pv = _make_portfolio_value([0.01] * 24, index=idx)
+        pr = _make_period_returns([0.01] * 24, index=idx)
+        price_data = _make_price_data(["CASH", "VFINX"], n_daily=800, start="1999-01-01")
+        result = _make_stub_backtest_result(pv, pr, price_data=price_data)
+        model = _make_model()
+        run_context = _make_run_context()
+        return AnalyticsLayer().compute(result, model, run_context)
+
+    def test_asset_metrics_keys_are_tickers(self):
+        metrics = self._run()
+        assert metrics.asset_metrics is not None
+        for key in metrics.asset_metrics:
+            assert isinstance(key, str)
+
+    def test_asset_metrics_values_are_metrics_result(self):
+        metrics = self._run()
+        for v in metrics.asset_metrics.values():
+            assert isinstance(v, MetricsResult)
+
+    def test_asset_metrics_no_nested_benchmark(self):
+        metrics = self._run()
+        for v in metrics.asset_metrics.values():
+            assert v.benchmark_metrics is None
+
+    def test_benchmark_ticker_has_asset_metrics_entry(self):
+        metrics = self._run()
+        assert "VFINX" in metrics.asset_metrics

@@ -61,7 +61,14 @@ from typing import Any
 
 import pandas as pd
 
-from tassall.contracts import BacktestResult, MetricsResult, Model
+from tassall.contracts import (
+    COL_KEY_DEFENSIVE,
+    COL_KEY_MODEL,
+    COL_KEY_OFFENSIVE,
+    BacktestResult,
+    MetricsResult,
+    Model,
+)
 
 logger = logging.getLogger("tassall.presentation")
 
@@ -132,16 +139,16 @@ class ExcelPresenter:
 
         # Sheet order: Portfolio first so the Summary chart can reference it
         # by name without forward-reference issues in xlsxwriter.
-        write_portfolio_sheet(wb, result, styles)
+        write_portfolio_sheet(wb, result, model, styles)
         write_summary_sheet(wb, result, metrics, model, styles)
         write_metrics_sheet(wb, metrics, model, styles)
         write_annual_returns_sheet(wb, result, metrics, model, styles)
         write_monthly_returns_sheet(wb, result, metrics, model, styles)
-        write_drawdowns_sheet(wb, result, metrics, styles)
+        write_drawdowns_sheet(wb, result, metrics, model, styles)
 
         wb.close()
         logger.info("ExcelPresenter.render() complete → %s", path)
-        print(f"[{metrics.model_name}] Presentation Excel written → {path}")
+        print(f"[{metrics.model_name}] Presentation Excel written -> {path}")
 
 
 # ===========================================================================
@@ -462,6 +469,9 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
 def build_annual_returns_table(result: BacktestResult, metrics: MetricsResult,
                                model: Model) -> pd.DataFrame:
     """Year × {strategy return, balance, benchmark return, balance, per-ticker returns}."""
+    bm_ticker  = model.benchmark_ticker.ticker
+    skip_keys  = {COL_KEY_MODEL, COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}
+
     strat_annual = (1 + result.period_returns).resample("YE").prod() - 1
     strat_annual.index = strat_annual.index.year
     strat_balance = result.portfolio_value.resample("YE").last()
@@ -473,24 +483,27 @@ def build_annual_returns_table(result: BacktestResult, metrics: MetricsResult,
         "Strategy Balance": strat_balance.reindex(strat_annual.index).values,
     }).set_index("Year")
 
-    if result.benchmark_value is not None:
-        bm_annual = (
-            result.benchmark_value.pct_change(1)
-            .fillna(result.benchmark_value.iloc[0] / model.start_balance - 1)
-            .resample("YE").apply(lambda x: (1 + x).prod() - 1)
-        )
-        bm_annual.index = bm_annual.index.year
-        bm_balance = result.benchmark_value.resample("YE").last()
-        bm_balance.index = bm_balance.index.year
-        df["Benchmark Return"]  = bm_annual.reindex(df.index)
-        df["Benchmark Balance"] = bm_balance.reindex(df.index)
+    has_bm = (
+        result.annual_returns_df is not None
+        and bm_ticker in result.annual_returns_df.columns
+    )
+    if has_bm:
+        df["Benchmark Return"] = result.annual_returns_df[bm_ticker].reindex(df.index)
+        if (result.portfolio_values_df is not None
+                and bm_ticker in result.portfolio_values_df.columns):
+            bm_balance = result.portfolio_values_df[bm_ticker].resample("YE").last()
+            bm_balance.index = bm_balance.index.year
+            df["Benchmark Balance"] = bm_balance.reindex(df.index)
+        else:
+            df["Benchmark Balance"] = float("nan")
     else:
         df["Benchmark Return"]  = float("nan")
         df["Benchmark Balance"] = float("nan")
 
-    if result.annual_asset_returns is not None:
-        for ticker in result.annual_asset_returns.columns:
-            df[f"{ticker} Return"] = result.annual_asset_returns[ticker].reindex(df.index)
+    if result.annual_returns_df is not None:
+        for col in result.annual_returns_df.columns:
+            if col not in skip_keys and col != bm_ticker:
+                df[f"{col} Return"] = result.annual_returns_df[col].reindex(df.index)
 
     return df
 
@@ -515,30 +528,38 @@ def build_monthly_returns_grid(period_returns: pd.Series, label: str) -> pd.Data
     return pivot
 
 
-def build_drawdown_table(result: BacktestResult) -> pd.DataFrame:
+def build_drawdown_table(result: BacktestResult, model: Model) -> pd.DataFrame:
     """Per-period drawdown table: Date | Strategy Drawdown | Benchmark Drawdown."""
-    df = result.drawdown_series.rename("Strategy Drawdown").to_frame()
-    df.index = df.index.date
-    df.index.name = "Date"
+    bm_ticker = model.benchmark_ticker.ticker
 
-    if result.benchmark_drawdown_series is not None:
-        bm = result.benchmark_drawdown_series.copy()
-        bm.index = bm.index.date
-        df["Benchmark Drawdown"] = bm
+    strat_dd = result.drawdown_df[COL_KEY_MODEL].copy()
+    strat_dd.index = strat_dd.index.date
+    strat_dd.index.name = "Date"
+    df = strat_dd.rename("Strategy Drawdown").to_frame()
+
+    has_bm = (
+        result.drawdown_df is not None
+        and bm_ticker in result.drawdown_df.columns
+    )
+    if has_bm:
+        bm_dd = result.drawdown_df[bm_ticker].copy()
+        bm_dd.index = bm_dd.index.date
+        df["Benchmark Drawdown"] = bm_dd
     else:
         df["Benchmark Drawdown"] = float("nan")
 
     return df
 
 
-def build_portfolio_table(result: BacktestResult) -> pd.DataFrame:
+def build_portfolio_table(result: BacktestResult, model: Model) -> pd.DataFrame:
     """
     Full period-by-period allocation audit trail, live periods only.
 
     Columns: Date | Portfolio Value | [Benchmark Value] | Period Return |
              Possession | Chosen Asset 1..N | Weight_{ticker}...
     """
-    live_idx = result.portfolio_value.index
+    bm_ticker = model.benchmark_ticker.ticker
+    live_idx  = result.portfolio_value.index
 
     df = pd.DataFrame({
         "Portfolio Value": result.portfolio_value,
@@ -546,8 +567,13 @@ def build_portfolio_table(result: BacktestResult) -> pd.DataFrame:
         "Possession":      result.allocations.possession.reindex(live_idx),
     })
 
-    if result.benchmark_value is not None:
-        df.insert(1, "Benchmark Value", result.benchmark_value.reindex(live_idx))
+    has_bm = (
+        result.portfolio_values_df is not None
+        and bm_ticker in result.portfolio_values_df.columns
+    )
+    if has_bm:
+        df.insert(1, "Benchmark Value",
+                  result.portfolio_values_df[bm_ticker].reindex(live_idx))
 
     for col in result.allocations.chosen_assets.columns:
         df[col] = result.allocations.chosen_assets[col].reindex(live_idx)
@@ -564,7 +590,7 @@ def build_portfolio_table(result: BacktestResult) -> pd.DataFrame:
 # Sheet writers
 # ===========================================================================
 
-def write_portfolio_sheet(wb, result: BacktestResult, styles: dict) -> None:
+def write_portfolio_sheet(wb, result: BacktestResult, model: Model, styles: dict) -> None:
     """
     Write the Portfolio sheet.
 
@@ -575,7 +601,7 @@ def write_portfolio_sheet(wb, result: BacktestResult, styles: dict) -> None:
     """
     ws = wb.add_worksheet("Portfolio")
 
-    df        = build_portfolio_table(result)
+    df        = build_portfolio_table(result, model)
     headers   = ["Date"] + list(df.columns)
     n_cols    = len(headers)
     n_rows    = len(df)
@@ -716,7 +742,7 @@ def write_summary_sheet(wb, result: BacktestResult, metrics: MetricsResult,
 
     # --- Portfolio Growth chart ---
     # Referencing Portfolio sheet by name — no worksheet object needed.
-    port_df      = build_portfolio_table(result)
+    port_df      = build_portfolio_table(result, model)
     port_headers = ["Date"] + list(port_df.columns)
     n_port       = len(port_df)
 
@@ -965,9 +991,13 @@ def write_monthly_returns_sheet(wb, result: BacktestResult,
     next_row = _write_grid(strategy_grid, metrics.model_name,
                            "tbl_monthly_strategy", start_row=0)
 
-    if result.benchmark_value is not None:
-        bm_returns = result.benchmark_value.pct_change(1)
-        bm_returns.iloc[0] = (result.benchmark_value.iloc[0] / model.start_balance - 1)
+    bm_ticker = model.benchmark_ticker.ticker
+    has_bm = (
+        result.period_returns_df is not None
+        and bm_ticker in result.period_returns_df.columns
+    )
+    if has_bm:
+        bm_returns = result.period_returns_df[bm_ticker]
         bm_grid = build_monthly_returns_grid(bm_returns, "benchmark")
         bm_name = (metrics.benchmark_metrics.model_name
                    if metrics.benchmark_metrics else "Benchmark")
@@ -978,7 +1008,7 @@ def write_monthly_returns_sheet(wb, result: BacktestResult,
 
 
 def write_drawdowns_sheet(wb, result: BacktestResult,
-                           metrics: MetricsResult, styles: dict) -> None:
+                           metrics: MetricsResult, model: Model, styles: dict) -> None:
     """
     Write the Drawdowns sheet.
 
@@ -988,7 +1018,7 @@ def write_drawdowns_sheet(wb, result: BacktestResult,
     """
     ws = wb.add_worksheet("Drawdowns")
 
-    dd_df = build_drawdown_table(result)
+    dd_df = build_drawdown_table(result, model)
     n     = len(dd_df)
 
     # Chart occupies rows 0–21 (approx 22 rows at default height).
