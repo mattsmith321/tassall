@@ -3,15 +3,15 @@ test_excel.py — Presentation layer Excel test suite.
 
 ## Test classes
 
-  TestBuildSummaryTable       — correct fields, row count, benchmark handling
-  TestBuildMetricsTable       — all fields present, section markers, N/A for benchmark fields
-  TestBuildAnnualReturnsTable — year range, ticker columns, compound correctness
+  TestBuildAnnualHubTable     — hub table columns, index type, value constraints
+  TestBuildSummaryRow         — row fields sourced from tab_metrics and model
+  TestBuildParametersTable    — section headers, model identity, universe, tickers
+  TestBuildMetricsTable       — all fields present, section markers, N/A for benchmark
   TestBuildMonthlyReturnsGrid — grid shape, Total column, partial years, NaN handling
-  TestBuildDrawdownTable      — all values <= 0, benchmark column, index is date
-  TestBuildPortfolioTable     — row count, column set, date index
   TestOutputPath              — filename derived from run_id, fallback without run_id
-  TestExcelFileOutput         — file created, correct name, sheet names, opens without error
-  TestEdgeCases               — no benchmark, single period, zero drawdown
+  TestHubSheetIntegration     — sheet names, tab order verified via openpyxl
+  TestExcelFileOutput         — file created, correct name, opens without error
+  TestEdgeCases               — no benchmark, single period, render edge cases
 
 ## Conventions
 
@@ -19,7 +19,6 @@ test_excel.py — Presentation layer Excel test suite.
   - No round-trip reads of rendered cell values — assert on data being written.
   - np.isclose() for float comparisons.
   - One class per logical group.
-  - TDM golden constants used for spot-checks where applicable.
 """
 
 from __future__ import annotations
@@ -35,6 +34,9 @@ import pytest
 from tassall.contracts import (
     AllocationSeries,
     BacktestResult,
+    COL_KEY_DEFENSIVE,
+    COL_KEY_MODEL,
+    COL_KEY_OFFENSIVE,
     DecisionData,
     MetricsResult,
     Model,
@@ -46,12 +48,11 @@ from tassall.contracts import (
 from tassall.presentation.excel import (
     ExcelPresenter,
     _output_path,
-    build_annual_returns_table,
-    build_drawdown_table,
+    build_annual_hub_table,
     build_metrics_table,
     build_monthly_returns_grid,
-    build_portfolio_table,
-    build_summary_table,
+    build_parameters_table,
+    build_summary_row,
 )
 
 
@@ -91,13 +92,6 @@ def _make_period_returns(n: int = 12, start: str = "1998-01-31") -> pd.Series:
     idx  = _monthly_index(n, start=start)
     rets = pd.Series([0.008] * n, index=idx, name="period_return")
     return rets
-
-
-def _make_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
-    running_max = portfolio_value.cummax()
-    dd = (portfolio_value - running_max) / running_max
-    dd.name = "drawdown"
-    return dd
 
 
 def _make_price_data(tickers: list[str], n_daily: int = 300,
@@ -180,66 +174,84 @@ def _make_model(name: str = "Test Model") -> Model:
     )
 
 
+def _make_minimal_metrics(name: str, is_bm: bool = False) -> MetricsResult:
+    """Build a MetricsResult with no nested universe_metrics/asset_metrics."""
+    return MetricsResult(
+        model_name=name,
+        run_context=_make_run_context(),
+        cagr=_TDM_CAGR if not is_bm else 0.09,
+        total_return=(_TDM_END_BAL / _TDM_START_BAL - 1) if not is_bm else 10.45,
+        simple_return=2.5,
+        arithmetic_mean_period=0.0088,
+        arithmetic_mean_annual=0.1109,
+        sharpe=_TDM_SHARPE if not is_bm else 0.51,
+        sortino=_TDM_SORTINO if not is_bm else 0.73,
+        calmar_ratio=2.19,
+        ulcer_performance_index=1.50,
+        treynor_ratio=0.1429,
+        annualised_volatility=_TDM_STDEV if not is_bm else 0.1531,
+        volatility_period=0.036,
+        downside_deviation_period=0.023,
+        max_drawdown=_TDM_MAX_DD if not is_bm else -0.5097,
+        gain_loss_ratio=0.96,
+        ulcer_index=0.065,
+        max_drawdown_start=date(2022, 1, 31),
+        max_drawdown_end=date(2023, 10, 31),
+        max_drawdown_duration=22,
+        num_periods=12,
+        positive_periods=8,
+        negative_periods=4,
+        win_rate=0.66,
+        average_gain=0.028,
+        average_loss=0.025,
+        best_period_return=0.109,
+        worst_period_return=-0.145,
+        best_period_date=date(2020, 11, 30),
+        worst_period_date=date(1998, 8, 31),
+        best_year_return=_TDM_BEST_YEAR if not is_bm else 0.3218,
+        worst_year_return=_TDM_WORST_YEAR if not is_bm else -0.3702,
+        best_year=2013,
+        worst_year=2000,
+        geometric_mean_period=0.0082,
+        geometric_mean_annual=0.1024,
+        active_return=0.012 if not is_bm else 0.0,
+        beta=0.59 if not is_bm else 0.0,
+        alpha=0.047 if not is_bm else 0.0,
+        r_squared=0.528 if not is_bm else 0.0,
+        market_correlation=_TDM_CORR if not is_bm else 0.99,
+        tracking_error=0.106 if not is_bm else 0.0,
+        information_ratio=0.11 if not is_bm else 0.0,
+        benchmark_metrics=None,
+    )
+
+
 def _make_metrics(
     model_name: str = "Test Model",
     n: int = 12,
     with_benchmark: bool = True,
     run_id: str = "Test_Model_Results_20260319T120000",
 ) -> MetricsResult:
-    """Build a minimal MetricsResult with plausible values."""
+    """Build a full MetricsResult including universe_metrics and asset_metrics."""
+    m = _make_minimal_metrics(model_name)
+    m.run_context = _make_run_context(run_id=run_id)
+    m.num_periods = n
+    m.positive_periods = int(n * 0.66)
+    m.negative_periods = int(n * 0.34)
 
-    def _m(name: str, is_bm: bool = False) -> MetricsResult:
-        return MetricsResult(
-            model_name=name,
-            run_context=_make_run_context(run_id=run_id),
-            cagr=_TDM_CAGR if not is_bm else 0.09,
-            total_return=(_TDM_END_BAL / _TDM_START_BAL - 1) if not is_bm else 10.45,
-            simple_return=2.5,
-            arithmetic_mean_period=0.0088,
-            arithmetic_mean_annual=0.1109,
-            sharpe=_TDM_SHARPE if not is_bm else 0.51,
-            sortino=_TDM_SORTINO if not is_bm else 0.73,
-            calmar_ratio=2.19,
-            ulcer_performance_index=1.50,
-            treynor_ratio=0.1429,
-            annualised_volatility=_TDM_STDEV if not is_bm else 0.1531,
-            volatility_period=0.036,
-            downside_deviation_period=0.023,
-            max_drawdown=_TDM_MAX_DD if not is_bm else -0.5097,
-            gain_loss_ratio=0.96,
-            ulcer_index=0.065,
-            max_drawdown_start=date(2022, 1, 31),
-            max_drawdown_end=date(2023, 10, 31),
-            max_drawdown_duration=22,
-            num_periods=n,
-            positive_periods=int(n * 0.66),
-            negative_periods=int(n * 0.34),
-            win_rate=0.66,
-            average_gain=0.028,
-            average_loss=0.025,
-            best_period_return=0.109,
-            worst_period_return=-0.145,
-            best_period_date=date(2020, 11, 30),
-            worst_period_date=date(1998, 8, 31),
-            best_year_return=_TDM_BEST_YEAR if not is_bm else 0.3218,
-            worst_year_return=_TDM_WORST_YEAR if not is_bm else -0.3702,
-            best_year=2013,
-            worst_year=2000,
-            geometric_mean_period=0.0082,
-            geometric_mean_annual=0.1024,
-            active_return=0.012 if not is_bm else 0.0,
-            beta=0.59 if not is_bm else 0.0,
-            alpha=0.047 if not is_bm else 0.0,
-            r_squared=0.528 if not is_bm else 0.0,
-            market_correlation=_TDM_CORR if not is_bm else 0.99,
-            tracking_error=0.106 if not is_bm else 0.0,
-            information_ratio=0.11 if not is_bm else 0.0,
-            benchmark_metrics=None,
-        )
-
-    m = _m(model_name)
     if with_benchmark:
-        m.benchmark_metrics = _m("Vanguard 500 Index Investor", is_bm=True)
+        m.benchmark_metrics = _make_minimal_metrics("Vanguard 500 Index Investor",
+                                                     is_bm=True)
+
+    m.universe_metrics = {
+        COL_KEY_OFFENSIVE: _make_minimal_metrics("Offensive"),
+        COL_KEY_DEFENSIVE: _make_minimal_metrics("Defensive"),
+    }
+    m.asset_metrics = {
+        "VFINX": _make_minimal_metrics("VFINX"),
+        "VGTSX": _make_minimal_metrics("VGTSX"),
+        "VBMFX": _make_minimal_metrics("VBMFX"),
+        "CASH":  _make_minimal_metrics("CASH"),
+    }
     return m
 
 
@@ -249,11 +261,9 @@ def _make_backtest_result(
     start: str = "1998-01-31",
 ) -> BacktestResult:
     """Build a minimal BacktestResult with all optional fields populated."""
-    from tassall.contracts import COL_KEY_DEFENSIVE, COL_KEY_MODEL, COL_KEY_OFFENSIVE
-
-    tickers    = tickers or ["VFINX", "VGTSX", "VBMFX", "CASH"]
-    bm_ticker  = "VFINX"   # matches _make_model() benchmark_ticker
-    idx        = _monthly_index(n, start=start)
+    tickers   = tickers or ["VFINX", "VGTSX", "VBMFX", "CASH"]
+    bm_ticker = "VFINX"
+    idx       = _monthly_index(n, start=start)
 
     pv      = _make_portfolio_value(n, start=start)
     rets    = _make_period_returns(n, start=start)
@@ -262,7 +272,6 @@ def _make_backtest_result(
     sigs    = _make_signal_data(n, start=start)
     decs    = _make_decision_data(n, start=start)
 
-    # Build period_returns_df: model + universe keys + all tickers
     ret_data = {
         COL_KEY_MODEL:     rets.values,
         COL_KEY_OFFENSIVE: np.array([0.010] * n),
@@ -272,17 +281,14 @@ def _make_backtest_result(
         ret_data[t] = np.array([0.007] * n)
     period_returns_df = pd.DataFrame(ret_data, index=idx)
 
-    # Portfolio values from compounding
     portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
 
-    # Drawdown DataFrame
     def _dd(s: pd.Series) -> pd.Series:
         running_max = s.cummax()
         return (s - running_max) / running_max
 
     drawdown_df = portfolio_values_df.apply(_dd)
 
-    # Annual returns DataFrame
     annual_returns_df = (1 + period_returns_df).resample("YE").prod() - 1
     annual_returns_df.index = annual_returns_df.index.year
 
@@ -301,66 +307,145 @@ def _make_backtest_result(
 
 
 # ===========================================================================
-# TestBuildSummaryTable
+# TestBuildAnnualHubTable
 # ===========================================================================
 
-class TestBuildSummaryTable:
+class TestBuildAnnualHubTable:
 
-    def test_two_rows_with_benchmark(self):
-        metrics = _make_metrics(with_benchmark=True)
-        df = build_summary_table(metrics, _make_model())
-        assert len(df) == 2
+    def test_has_required_columns(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert df is not None
+        assert list(df.columns) == ["Return", "Cumulative Return",
+                                     "Portfolio Value", "Drawdown"]
 
-    def test_one_row_without_benchmark(self):
-        metrics = _make_metrics(with_benchmark=False)
-        df = build_summary_table(metrics, _make_model())
-        assert len(df) == 1
+    def test_year_index_is_integer(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert df is not None
+        for yr in df.index:
+            assert isinstance(yr, (int, np.integer))
 
-    def test_expected_columns(self):
-        """Summary table must include Start Date and End Date columns."""
+    def test_return_column_matches_annual_returns_df(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert df is not None
+        expected = result.annual_returns_df[COL_KEY_MODEL]
+        assert np.allclose(df["Return"].values, expected.reindex(df.index).values,
+                           equal_nan=True)
+
+    def test_portfolio_value_positive(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert df is not None
+        assert (df["Portfolio Value"].dropna() > 0).all()
+
+    def test_drawdown_non_positive(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert df is not None
+        assert (df["Drawdown"].dropna() <= 1e-10).all()
+
+    def test_returns_none_for_missing_col_key(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table("NONEXISTENT", result, _make_model())
+        assert df is None
+
+    def test_asset_key_works(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table("VFINX", result, _make_model())
+        assert df is not None
+        assert len(df) > 0
+
+
+# ===========================================================================
+# TestBuildSummaryRow
+# ===========================================================================
+
+class TestBuildSummaryRow:
+
+    def test_strategy_row_uses_tab_metrics(self):
         metrics = _make_metrics()
-        df = build_summary_table(metrics, _make_model())
-        expected = [
-            "Portfolio", "Start Date", "End Date",
-            "Initial Balance", "Final Balance", "CAGR", "Stdev",
-            "Best Year", "Worst Year", "Max Drawdown",
-            "Sharpe Ratio", "Sortino Ratio", "Market Correlation",
+        row = build_summary_row(metrics, _make_model())
+        assert row["Name"] == metrics.model_name
+        assert np.isclose(row["CAGR"], metrics.cagr)
+
+    def test_benchmark_row_uses_benchmark_metrics(self):
+        metrics = _make_metrics(with_benchmark=True)
+        bm = metrics.benchmark_metrics
+        row = build_summary_row(bm, _make_model())
+        assert row["Name"] == bm.model_name
+        assert np.isclose(row["CAGR"], bm.cagr)
+
+    def test_dates_from_model(self):
+        model = _make_model()
+        metrics = _make_metrics()
+        row = build_summary_row(metrics, model)
+        assert row["Start Date"] == str(model.start_date)
+        assert row["End Date"]   == str(model.end_date)
+
+    def test_balance_from_model(self):
+        model = _make_model()
+        metrics = _make_metrics()
+        row = build_summary_row(metrics, model)
+        assert np.isclose(row["Initial Balance"], model.start_balance)
+
+    def test_final_balance_derived(self):
+        model = _make_model()
+        metrics = _make_metrics()
+        row = build_summary_row(metrics, model)
+        expected = model.start_balance * (1 + metrics.total_return)
+        assert np.isclose(row["Final Balance"], expected)
+
+    def test_expected_keys(self):
+        row = build_summary_row(_make_metrics(), _make_model())
+        expected_keys = [
+            "Name", "Start Date", "End Date", "Initial Balance", "Final Balance",
+            "CAGR", "Std Dev", "Best Year", "Worst Year", "Max Drawdown",
+            "Sharpe", "Sortino", "Market Correlation",
         ]
-        assert list(df.columns) == expected
+        assert list(row.keys()) == expected_keys
 
-    def test_start_date_and_end_date_present(self):
-        """Start Date and End Date are populated from parameters."""
-        metrics = _make_metrics()
-        df = build_summary_table(metrics, _make_model())
-        assert df.iloc[0]["Start Date"] != ""
-        assert df.iloc[0]["End Date"] != ""
 
-    def test_benchmark_row_inherits_dates_from_strategy(self):
-        """Benchmark row falls back to strategy parameters for dates."""
-        metrics = _make_metrics(with_benchmark=True)
-        df = build_summary_table(metrics, _make_model())
-        assert df.iloc[1]["Start Date"] == df.iloc[0]["Start Date"]
-        assert df.iloc[1]["End Date"]   == df.iloc[0]["End Date"]
+# ===========================================================================
+# TestBuildParametersTable
+# ===========================================================================
 
-    def test_strategy_row_cagr(self):
-        metrics = _make_metrics()
-        df = build_summary_table(metrics, _make_model())
-        assert np.isclose(df.iloc[0]["CAGR"], _TDM_CAGR)
+class TestBuildParametersTable:
 
-    def test_strategy_row_max_drawdown(self):
-        metrics = _make_metrics()
-        df = build_summary_table(metrics, _make_model())
-        assert np.isclose(df.iloc[0]["Max Drawdown"], _TDM_MAX_DD)
+    def test_has_model_identity_section(self):
+        rows = build_parameters_table(_make_model())
+        section_keys = [k for k, v, is_sec in rows if is_sec]
+        assert "Model Identity" in section_keys
 
-    def test_benchmark_row_name(self):
-        metrics = _make_metrics(with_benchmark=True)
-        df = build_summary_table(metrics, _make_model())
-        assert df.iloc[1]["Portfolio"] == "Vanguard 500 Index Investor"
+    def test_has_simulation_section(self):
+        rows = build_parameters_table(_make_model())
+        section_keys = [k for k, v, is_sec in rows if is_sec]
+        assert "Simulation" in section_keys
 
-    def test_initial_balance_from_parameters(self):
-        metrics = _make_metrics()
-        df = build_summary_table(metrics, _make_model())
-        assert np.isclose(df.iloc[0]["Initial Balance"], _TDM_START_BAL)
+    def test_has_universe_section(self):
+        rows = build_parameters_table(_make_model())
+        section_keys = [k for k, v, is_sec in rows if is_sec]
+        assert "Universe Compositions" in section_keys
+
+    def test_ticker_format_source_prefix(self):
+        """Ticker values use SOURCE|TICKER format."""
+        rows = build_parameters_table(_make_model())
+        data_rows = {k: v for k, v, is_sec in rows if not is_sec}
+        bm_val = data_rows.get("Benchmark Ticker", "")
+        assert "|" in bm_val, f"Expected 'SOURCE|TICKER' format, got: {bm_val!r}"
+
+    def test_model_name_present(self):
+        rows = build_parameters_table(_make_model())
+        data_rows = {k: v for k, v, is_sec in rows if not is_sec}
+        assert data_rows.get("Name") == "Test Model"
+
+    def test_is_list_of_tuples(self):
+        rows = build_parameters_table(_make_model())
+        assert isinstance(rows, list)
+        for item in rows:
+            assert len(item) == 3
+            assert isinstance(item[2], bool)
 
 
 # ===========================================================================
@@ -401,7 +486,7 @@ class TestBuildMetricsTable:
     def test_no_benchmark_gives_na_strings(self):
         metrics = _make_metrics(with_benchmark=False)
         df = build_metrics_table(metrics, _make_model())
-        numeric_rows = df[~df["Metric"].str.startswith("──") & (df["Metric"] != "")]
+        numeric_rows = df[~df["Metric"].str.startswith("--") & (df["Metric"] != "")]
         na_rows = numeric_rows[numeric_rows["Benchmark"] == "N/A"]
         assert len(na_rows) > 0
 
@@ -413,68 +498,13 @@ class TestBuildMetricsTable:
 
 
 # ===========================================================================
-# TestBuildAnnualReturnsTable
-# ===========================================================================
-
-class TestBuildAnnualReturnsTable:
-
-    def test_has_required_columns(self):
-        result  = _make_backtest_result(n=24)
-        metrics = _make_metrics(n=24)
-        df = build_annual_returns_table(result, metrics, _make_model())
-        assert "Strategy Return"  in df.columns
-        assert "Strategy Balance" in df.columns
-        assert "Benchmark Return" in df.columns
-
-    def test_has_ticker_return_columns(self):
-        tickers = ["VFINX", "VGTSX", "VBMFX", "CASH"]
-        result  = _make_backtest_result(n=24, tickers=tickers)
-        metrics = _make_metrics(n=24)
-        df = build_annual_returns_table(result, metrics, _make_model())
-        # VFINX is the benchmark — appears as "Benchmark Return", not "VFINX Return"
-        assert "Benchmark Return" in df.columns
-        for t in tickers:
-            if t != "VFINX":
-                assert f"{t} Return" in df.columns, f"Missing column: {t} Return"
-
-    def test_integer_year_index(self):
-        result  = _make_backtest_result(n=24)
-        metrics = _make_metrics(n=24)
-        df = build_annual_returns_table(result, metrics, _make_model())
-        for yr in df.index:
-            assert isinstance(yr, (int, np.integer))
-
-    def test_correct_year_range(self):
-        result  = _make_backtest_result(n=24, start="1998-01-31")
-        metrics = _make_metrics(n=24)
-        df = build_annual_returns_table(result, metrics, _make_model())
-        assert 1998 in df.index
-        assert 1999 in df.index
-
-    def test_strategy_balance_positive(self):
-        result  = _make_backtest_result(n=24)
-        metrics = _make_metrics(n=24)
-        df = build_annual_returns_table(result, metrics, _make_model())
-        assert (df["Strategy Balance"] > 0).all()
-
-    def test_no_benchmark_gives_nan_columns(self):
-        result  = _make_backtest_result(n=24)
-        # Remove benchmark column to simulate no-benchmark scenario
-        bm_ticker = _make_model().benchmark_ticker.ticker
-        result.annual_returns_df = result.annual_returns_df.drop(columns=[bm_ticker])
-        metrics = _make_metrics(n=24, with_benchmark=False)
-        df = build_annual_returns_table(result, metrics, _make_model())
-        assert df["Benchmark Return"].isna().all()
-
-
-# ===========================================================================
 # TestBuildMonthlyReturnsGrid
 # ===========================================================================
 
 class TestBuildMonthlyReturnsGrid:
 
     def test_grid_shape(self):
-        """24 months of returns → 2 years, 13 columns (Jan–Dec + Total)."""
+        """24 months of returns -> 2 years, 13 columns (Jan-Dec + Total)."""
         rets = _make_period_returns(24, start="1998-01-31")
         grid = build_monthly_returns_grid(rets, "test")
         assert grid.shape == (2, 13)
@@ -501,7 +531,7 @@ class TestBuildMonthlyReturnsGrid:
             assert isinstance(yr, (int, np.integer))
 
     def test_partial_year_has_nan(self):
-        """3-month series → only Jan/Feb/Mar populated; Apr–Dec are NaN."""
+        """3-month series -> only Jan/Feb/Mar populated; Apr-Dec are NaN."""
         rets = pd.Series([0.01, 0.02, 0.03],
                           index=_monthly_index(3, "1998-01-31"),
                           name="period_return")
@@ -517,105 +547,6 @@ class TestBuildMonthlyReturnsGrid:
         assert np.isclose(grid.loc[1998, "Jan"], 0.05)
         assert np.isclose(grid.loc[1998, "Feb"], 0.03)
         assert np.isclose(grid.loc[1998, "Mar"], 0.01)
-
-
-# ===========================================================================
-# TestBuildDrawdownTable
-# ===========================================================================
-
-class TestBuildDrawdownTable:
-
-    def test_strategy_drawdown_column_present(self):
-        result = _make_backtest_result(n=12)
-        df = build_drawdown_table(result, _make_model())
-        assert "Strategy Drawdown" in df.columns
-
-    def test_benchmark_drawdown_column_present(self):
-        result = _make_backtest_result(n=12)
-        df = build_drawdown_table(result, _make_model())
-        assert "Benchmark Drawdown" in df.columns
-
-    def test_all_strategy_values_non_positive(self):
-        result = _make_backtest_result(n=24)
-        df = build_drawdown_table(result, _make_model())
-        assert (df["Strategy Drawdown"] <= 1e-10).all()
-
-    def test_all_benchmark_values_non_positive(self):
-        result = _make_backtest_result(n=24)
-        df = build_drawdown_table(result, _make_model())
-        non_nan = df["Benchmark Drawdown"].dropna()
-        assert (non_nan <= 1e-10).all()
-
-    def test_row_count_matches_periods(self):
-        n = 24
-        result = _make_backtest_result(n=n)
-        df = build_drawdown_table(result, _make_model())
-        assert len(df) == n
-
-    def test_index_is_date_type(self):
-        result = _make_backtest_result(n=12)
-        df = build_drawdown_table(result, _make_model())
-        assert df.index.name == "Date"
-        for v in df.index:
-            assert isinstance(v, date)
-
-    def test_no_benchmark_gives_nan_column(self):
-        result    = _make_backtest_result(n=12)
-        bm_ticker = _make_model().benchmark_ticker.ticker
-        result.drawdown_df = result.drawdown_df.drop(columns=[bm_ticker])
-        df = build_drawdown_table(result, _make_model())
-        assert df["Benchmark Drawdown"].isna().all()
-
-
-# ===========================================================================
-# TestBuildPortfolioTable
-# ===========================================================================
-
-class TestBuildPortfolioTable:
-
-    def test_row_count_matches_periods(self):
-        n      = 24
-        result = _make_backtest_result(n=n)
-        df     = build_portfolio_table(result, _make_model())
-        assert len(df) == n
-
-    def test_required_columns_present(self):
-        result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result, _make_model())
-        assert "Portfolio Value"  in df.columns
-        assert "Period Return"    in df.columns
-        assert "Possession"       in df.columns
-        assert "chosen_asset_1"   in df.columns
-
-    def test_weight_columns_present(self):
-        result     = _make_backtest_result(n=12)
-        df         = build_portfolio_table(result, _make_model())
-        weight_cols = [c for c in df.columns if c.startswith("Weight_")]
-        assert len(weight_cols) >= 1
-
-    def test_index_is_date_type(self):
-        result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result, _make_model())
-        assert df.index.name == "Date"
-        for v in df.index:
-            assert isinstance(v, date)
-
-    def test_portfolio_values_positive(self):
-        result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result, _make_model())
-        assert (df["Portfolio Value"] > 0).all()
-
-    def test_benchmark_value_column_present_when_available(self):
-        result = _make_backtest_result(n=12)
-        df     = build_portfolio_table(result, _make_model())
-        assert "Benchmark Value" in df.columns
-
-    def test_no_benchmark_value_column_when_absent(self):
-        result    = _make_backtest_result(n=12)
-        bm_ticker = _make_model().benchmark_ticker.ticker
-        result.portfolio_values_df = result.portfolio_values_df.drop(columns=[bm_ticker])
-        df = build_portfolio_table(result, _make_model())
-        assert "Benchmark Value" not in df.columns
 
 
 # ===========================================================================
@@ -649,6 +580,63 @@ class TestOutputPath:
 
 
 # ===========================================================================
+# TestHubSheetIntegration
+# ===========================================================================
+
+class TestHubSheetIntegration:
+    """Verify tab structure using openpyxl for round-trip sheet-name checks."""
+
+    @pytest.fixture
+    def rendered_wb(self):
+        """Render a workbook and return the path + openpyxl wb."""
+        openpyxl = pytest.importorskip("openpyxl")
+        import shutil
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result  = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            assert len(files) == 1
+            check_path = Path(tmpdir) / "check.xlsx"
+            shutil.copy2(files[0], check_path)
+            wb = openpyxl.load_workbook(check_path, read_only=True)
+            yield wb
+            wb.close()
+
+    def test_model_tab_written(self, rendered_wb):
+        assert "Model" in rendered_wb.sheetnames
+
+    def test_offensive_tab_written(self, rendered_wb):
+        assert "Offensive" in rendered_wb.sheetnames
+
+    def test_defensive_tab_written(self, rendered_wb):
+        assert "Defensive" in rendered_wb.sheetnames
+
+    def test_parameters_tab_written(self, rendered_wb):
+        assert "Parameters" in rendered_wb.sheetnames
+
+    def test_metrics_tab_written(self, rendered_wb):
+        assert "Metrics" in rendered_wb.sheetnames
+
+    def test_possession_tab_written(self, rendered_wb):
+        assert "Possession" in rendered_wb.sheetnames
+
+    def test_asset_tabs_written_for_each_ticker(self, rendered_wb):
+        """Each key in asset_metrics gets its own tab."""
+        expected_tickers = {"VFINX", "VGTSX", "VBMFX", "CASH"}
+        assert expected_tickers.issubset(set(rendered_wb.sheetnames))
+
+    def test_tab_order_correct(self, rendered_wb):
+        """Model is first; Parameters, Metrics, Possession follow."""
+        names = rendered_wb.sheetnames
+        assert names[0] == "Model"
+        assert names[1] == "Parameters"
+        assert names[2] == "Metrics"
+        assert names[3] == "Possession"
+
+
+# ===========================================================================
 # TestExcelFileOutput
 # ===========================================================================
 
@@ -659,7 +647,8 @@ class TestExcelFileOutput:
         with tempfile.TemporaryDirectory() as tmpdir:
             result  = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1, f"Expected 1 xlsx file, found: {files}"
 
@@ -668,12 +657,13 @@ class TestExcelFileOutput:
         with tempfile.TemporaryDirectory() as tmpdir:
             result  = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24, run_id=run_id)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert any(run_id in f.name for f in files)
 
     def test_file_is_valid_xlsx(self):
-        """File produced by xlsxwriter can be opened by openpyxl for sheet-name validation."""
+        """File produced by xlsxwriter can be opened by openpyxl."""
         try:
             import openpyxl
         except ImportError:
@@ -682,44 +672,21 @@ class TestExcelFileOutput:
         with tempfile.TemporaryDirectory() as tmpdir:
             result  = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
-            # Copy to a separate path on Windows to avoid handle contention.
             import shutil
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
-            assert "Summary"         in wb.sheetnames
-            assert "Metrics"         in wb.sheetnames
-            assert "Annual Returns"  in wb.sheetnames
-            assert "Monthly Returns" in wb.sheetnames
-            assert "Drawdowns"       in wb.sheetnames
-            assert "Portfolio"       in wb.sheetnames
-            wb.close()
-
-    def test_sheet_order_is_correct(self):
-        """Sheet tab order: Portfolio, Summary, Metrics, Annual Returns, Monthly Returns, Drawdowns."""
-        try:
-            import openpyxl
-        except ImportError:
-            pytest.skip("openpyxl not available for sheet-order validation")
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
-            metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
-            files = list(Path(tmpdir).glob("*.xlsx"))
-            import shutil
-            check_path = Path(tmpdir) / "check.xlsx"
-            shutil.copy2(files[0], check_path)
-            wb = openpyxl.load_workbook(check_path, read_only=True)
-            # Portfolio is written first (for chart cross-ref); all six sheets present
-            assert set(wb.sheetnames) == {
-                "Portfolio", "Summary", "Metrics",
-                "Annual Returns", "Monthly Returns", "Drawdowns",
-            }
+            assert "Model"      in wb.sheetnames
+            assert "Parameters" in wb.sheetnames
+            assert "Metrics"    in wb.sheetnames
+            assert "Possession" in wb.sheetnames
+            assert "Offensive"  in wb.sheetnames
+            assert "Defensive"  in wb.sheetnames
             wb.close()
 
     def test_output_dir_created_if_missing(self):
@@ -728,7 +695,8 @@ class TestExcelFileOutput:
             new_dir = Path(tmpdir) / "new_subdir" / "deep"
             result  = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=new_dir)
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=new_dir)
             assert new_dir.exists()
             assert len(list(new_dir.glob("*.xlsx"))) == 1
 
@@ -739,13 +707,8 @@ class TestExcelFileOutput:
 
 class TestEdgeCases:
 
-    def test_no_benchmark_summary_has_one_row(self):
-        metrics = _make_metrics(with_benchmark=False)
-        df = build_summary_table(metrics, _make_model())
-        assert len(df) == 1
-
     def test_single_period_monthly_grid(self):
-        """One period → one year, Jan column populated, others NaN."""
+        """One period -> one year, Jan column populated, others NaN."""
         rets = pd.Series([0.05],
                           index=pd.DatetimeIndex(["1998-01-31"]),
                           name="period_return")
@@ -754,63 +717,56 @@ class TestEdgeCases:
         assert not pd.isna(grid.loc[1998, "Jan"])
         assert pd.isna(grid.loc[1998, "Feb"])
 
-    def test_zero_drawdown_produces_all_zeros(self):
-        """Monotone rising portfolio → drawdown series is all zeros."""
-        from tassall.contracts import COL_KEY_MODEL
-        n         = 12
-        idx       = _monthly_index(n)
-        pv        = pd.Series(
-            [10_000.0 * (1.01 ** (i + 1)) for i in range(n)],
-            index=idx, name="portfolio_value",
-        )
-        bm        = pd.Series(
-            [10_000.0 * (1.008 ** (i + 1)) for i in range(n)],
-            index=idx, name="benchmark_value",
-        )
-        dd        = (pv - pv.cummax()) / pv.cummax()
-        bm_dd     = (bm - bm.cummax()) / bm.cummax()
-
-        result = _make_backtest_result(n=n)
-        result.portfolio_value = pv
-        result.period_returns  = pd.Series([0.01] * n, index=idx)
-        bm_ticker = _make_model().benchmark_ticker.ticker
-        result.drawdown_df = pd.DataFrame({
-            COL_KEY_MODEL: dd.values,
-            bm_ticker:     bm_dd.values,
-        }, index=idx)
-
-        df = build_drawdown_table(result, _make_model())
-        assert np.allclose(df["Strategy Drawdown"].values, 0.0, atol=1e-10)
-
-    def test_no_benchmark_value_drawdown_table(self):
-        """When bm_ticker absent from drawdown_df, Benchmark Drawdown column is NaN."""
-        result    = _make_backtest_result(n=12)
-        bm_ticker = _make_model().benchmark_ticker.ticker
-        result.drawdown_df = result.drawdown_df.drop(columns=[bm_ticker])
-        df = build_drawdown_table(result, _make_model())
-        assert df["Benchmark Drawdown"].isna().all()
+    def test_annual_hub_table_none_for_empty_df(self):
+        """Returns None when col_key is absent from all DataFrames."""
+        result = _make_backtest_result(n=12)
+        df = build_annual_hub_table("NONEXISTENT_KEY", result, _make_model())
+        assert df is None
 
     def test_render_without_benchmark(self):
         """render() completes without error when benchmark columns are absent."""
         with tempfile.TemporaryDirectory() as tmpdir:
             result    = _make_backtest_result(n=24)
             bm_ticker = _make_model().benchmark_ticker.ticker
-            # Remove benchmark from all unified DataFrames
             result.period_returns_df   = result.period_returns_df.drop(columns=[bm_ticker])
             result.portfolio_values_df = result.portfolio_values_df.drop(columns=[bm_ticker])
             result.drawdown_df         = result.drawdown_df.drop(columns=[bm_ticker])
             result.annual_returns_df   = result.annual_returns_df.drop(columns=[bm_ticker])
             metrics = _make_metrics(n=24, with_benchmark=False)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
     def test_render_with_many_tickers(self):
-        """render() handles wide Portfolio table (many Weight_ columns)."""
+        """render() handles wide BacktestResult (many ticker columns)."""
         tickers = ["VFINX", "VGTSX", "VBMFX", "CASH", "IEF", "GLD"]
         with tempfile.TemporaryDirectory() as tmpdir:
             result  = _make_backtest_result(n=24, tickers=tickers)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(), output_dir=Path(tmpdir))
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            assert len(files) == 1
+
+    def test_render_no_universe_metrics(self):
+        """render() handles missing universe_metrics gracefully (stub tabs)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result  = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            metrics.universe_metrics = None
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            assert len(files) == 1
+
+    def test_render_no_asset_metrics(self):
+        """render() handles missing asset_metrics gracefully (no asset tabs)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result  = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            metrics.asset_metrics = None
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
