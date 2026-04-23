@@ -5,13 +5,13 @@ Hub-and-spoke layout:
   Model | Parameters | Metrics | Possession | Offensive | Defensive | [asset tabs]
 
 Each hub tab has three zones:
-  - Performance Summary table (top, row 0)
-  - Annual Returns table + Monthly Returns grid (left side, rows 4+)
-  - 3 stacked charts: Return, Portfolio Value, Drawdown (right side, col 7+)
+  - Performance Summary table (top, row 0), preceded by a Heading 1 title
+  - Annual Returns table + Monthly Returns table (long format, one row per period)
+  - 4 stacked line charts: Cumulative Return, Compound Return, Balance, Drawdown
 
 Zero computation — all values come directly from BacktestResult or MetricsResult.
-Exception: cumulative return = period_ret.cumsum().resample("YE").last() is
-pure formatting on an already-computed series (acceptable in Presentation layer).
+Exception: resampling period_returns to annual for the Annual table is pure
+presentational grouping (acceptable in Presentation layer); no business logic.
 """
 
 from __future__ import annotations
@@ -46,21 +46,24 @@ _CLR_GREEN_TEXT   = "#006100"
 _CLR_SECTION_TEXT = "#FFFFFF"
 _CLR_SECTION_BG   = "#404040"
 
-# Month labels for monthly returns grid
-_MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                 "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Total"]
-
 # xlsxwriter table style
 _TABLE_STYLE = "Table Style Medium 2"
 
 # ---------------------------------------------------------------------------
 # Hub tab layout constants (0-based row/col)
 # ---------------------------------------------------------------------------
-_SUMMARY_HDR_ROW   = 0   # Performance Summary header row
-_ANNUAL_START_ROW  = 4   # Annual Returns header row (gap below summary)
-_ANNUAL_TABLE_COLS = 5   # Year + Return + Cumulative Return + Portfolio Value + Drawdown
-_CHART_START_COL   = 7   # = _ANNUAL_TABLE_COLS + 2
-_CHART_ROW_HEIGHT  = 22  # approximate Excel rows per chart
+_SUMMARY_TITLE_ROW  = 0   # "Performance Summary" heading row
+_SUMMARY_HDR_ROW    = 1   # Table header row
+_ANNUAL_TABLE_COLS  = 5   # Year + Return + Cumulative Return + Compound Return + Balance
+_MONTHLY_TABLE_COLS = 6   # Date + Return + Cumulative Return + Compound Return + Balance + Drawdown
+_CHART_START_COL    = 7   # = _ANNUAL_TABLE_COLS + 2
+
+# Chart sizing / positioning — adjust these to move/resize all charts at once
+_CHART_TOP_ROW_OFFSET = 5   # chart 0 starts this many rows below row 0 (accounts for summary table)
+_CHART_WIDTH_COLS     = 8   # approximate width in columns
+_CHART_HEIGHT_ROWS    = 20  # approximate height in rows (used for stacking)
+_CHART_X_SCALE        = 2.0
+_CHART_Y_SCALE        = 1.5
 
 # Summary table column definitions (shared by all hub tabs)
 _SUMMARY_COLS      = [
@@ -72,6 +75,12 @@ _SUMMARY_PCT_COLS  = frozenset({"CAGR", "Std Dev", "Best Year", "Worst Year",
                                  "Max Drawdown", "Market Correlation"})
 _SUMMARY_CURR_COLS = frozenset({"Initial Balance", "Final Balance"})
 _SUMMARY_RATIO_COLS = frozenset({"Sharpe", "Sortino"})
+
+# Annual table columns (Drawdown removed — not meaningful at annual level)
+_ANNUAL_COLS = ["Year", "Return", "Cumulative Return", "Compound Return", "Balance"]
+
+# Monthly (long-format) table columns
+_MONTHLY_COLS = ["Date", "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"]
 
 
 # ===========================================================================
@@ -107,9 +116,15 @@ class ExcelPresenter:
         bm_ticker  = model.benchmark_ticker.ticker
         bm_metrics = metrics.benchmark_metrics
 
+        # Pre-compute the complete set of hub sheet names that will be written.
+        # _write_hub_charts uses this to gate benchmark cross-sheet series on actual
+        # sheet existence — prevents xlsxwriter "Unknown worksheet reference" warnings.
+        asset_sheet_names: set[str] = set(sorted(metrics.asset_metrics or {}))
+        hub_sheet_names: set[str] = {"Model", "Offensive", "Defensive"} | asset_sheet_names
+
         # Tab order: Model | Parameters | Metrics | Possession | Offensive | Defensive | assets
         write_hub_sheet(wb, "Model", COL_KEY_MODEL, metrics, result, model,
-                        styles, bm_metrics=bm_metrics)
+                        styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, styles)
         write_possession_sheet(wb, styles)
@@ -117,12 +132,13 @@ class ExcelPresenter:
         off_metrics = (metrics.universe_metrics or {}).get(COL_KEY_OFFENSIVE)
         def_metrics = (metrics.universe_metrics or {}).get(COL_KEY_DEFENSIVE)
         write_hub_sheet(wb, "Offensive", COL_KEY_OFFENSIVE, off_metrics, result, model,
-                        styles, bm_metrics=bm_metrics)
+                        styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
         write_hub_sheet(wb, "Defensive", COL_KEY_DEFENSIVE, def_metrics, result, model,
-                        styles, bm_metrics=bm_metrics)
+                        styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
 
         for ticker in sorted(metrics.asset_metrics or {}):
-            write_asset_sheet(wb, ticker, result, metrics, model, styles)
+            write_asset_sheet(wb, ticker, result, metrics, model, styles,
+                              hub_sheet_names=hub_sheet_names)
 
         wb.close()
         logger.info("ExcelPresenter.render() complete -> %s", path)
@@ -164,6 +180,7 @@ def _make_styles(wb) -> dict[str, Any]:
     s["integer"]  = _fmt(num_format="0",          align="right")
     s["date_fmt"] = _fmt(num_format="yyyy-mm-dd", align="left",
                          num_format_index=14)
+    s["date_ym"]  = _fmt(num_format="yyyy-mm",    align="left")
 
     s["pct_pos"]  = _fmt(num_format="0.00%", align="right",
                          font_color=_CLR_GREEN_TEXT)
@@ -283,40 +300,46 @@ def _xl_col(col_idx: int) -> str:
 def build_annual_hub_table(col_key: str, result: BacktestResult,
                            model: Model) -> pd.DataFrame | None:
     """
-    Build the Annual Returns table for a hub tab.
+    Build the Annual Returns table for a hub tab by resampling monthly data.
 
-    Columns: Return | Cumulative Return | Portfolio Value | Drawdown
+    Columns: Return | Cumulative Return | Compound Return | Balance
     Index: integer year.
+
+    Resampling period_returns to annual is presentational grouping only —
+    no business-logic computation occurs here.
 
     Returns None if the required data is not available for col_key.
     """
-    if result.annual_returns_df is None or col_key not in result.annual_returns_df.columns:
-        return None
     if result.period_returns_df is None or col_key not in result.period_returns_df.columns:
         return None
     if result.portfolio_values_df is None or col_key not in result.portfolio_values_df.columns:
         return None
-    if result.drawdown_df is None or col_key not in result.drawdown_df.columns:
-        return None
 
-    annual_ret = result.annual_returns_df[col_key]            # index: int year
-    period_ret = result.period_returns_df[col_key]            # index: DatetimeIndex
+    period_ret = result.period_returns_df[col_key]       # index: DatetimeIndex
+    port_val   = result.portfolio_values_df[col_key]     # index: DatetimeIndex
 
-    cumulative = period_ret.cumsum().resample("YE").last()
-    cumulative.index = cumulative.index.year
+    # Annual return = compound product of monthly returns within each year
+    annual_ret = period_ret.resample("YE").apply(lambda r: (1 + r).prod() - 1)
+    annual_ret.index = annual_ret.index.year
 
-    port_val = result.portfolio_values_df[col_key].resample("YE").last()
-    port_val.index = port_val.index.year
+    # Cumulative return = simple sum of period returns up to year-end
+    cum_ret = period_ret.cumsum().resample("YE").last()
+    cum_ret.index = cum_ret.index.year
 
-    dd = result.drawdown_df[col_key].resample("YE").last()
-    dd.index = dd.index.year
+    # Compound return = compound growth since inception to year-end
+    compound_ret = ((1 + period_ret).cumprod() - 1).resample("YE").last()
+    compound_ret.index = compound_ret.index.year
+
+    # Balance = portfolio value at year-end
+    balance = port_val.resample("YE").last()
+    balance.index = balance.index.year
 
     idx = annual_ret.index
     return pd.DataFrame({
-        "Return":            annual_ret.reindex(idx).values,
-        "Cumulative Return": cumulative.reindex(idx).values,
-        "Portfolio Value":   port_val.reindex(idx).values,
-        "Drawdown":          dd.reindex(idx).values,
+        "Return":           annual_ret.reindex(idx).values,
+        "Cumulative Return": cum_ret.reindex(idx).values,
+        "Compound Return":  compound_ret.reindex(idx).values,
+        "Balance":          balance.reindex(idx).values,
     }, index=idx)
 
 
@@ -401,24 +424,37 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     return rows
 
 
-def build_monthly_returns_grid(period_returns: pd.Series, label: str) -> pd.DataFrame:
-    """Pivot period_returns into a Year x Month calendar grid (Jan-Dec + Total)."""
-    df = period_returns.to_frame("return")
-    df["year"]  = df.index.year
-    df["month"] = df.index.month
+def build_monthly_hub_table(col_key: str, result: BacktestResult) -> pd.DataFrame | None:
+    """
+    Build the Monthly Returns table for a hub tab (long format, one row per period).
 
-    pivot = df.pivot_table(index="year", columns="month", values="return", aggfunc="sum")
-    month_map = {i: _MONTH_LABELS[i - 1] for i in range(1, 13)}
-    pivot.rename(columns=month_map, inplace=True)
+    Columns: Date | Return | Cumulative Return | Compound Return | Balance | Drawdown
+    Index: DatetimeIndex (monthly periods).
 
-    for m in _MONTH_LABELS[:12]:
-        if m not in pivot.columns:
-            pivot[m] = float("nan")
-    pivot = pivot[_MONTH_LABELS[:12]]
-    pivot["Total"] = pivot.apply(lambda row: (1 + row.dropna()).prod() - 1, axis=1)
+    Returns None if required data is missing for col_key.
+    """
+    if result.period_returns_df is None or col_key not in result.period_returns_df.columns:
+        return None
+    if result.portfolio_values_df is None or col_key not in result.portfolio_values_df.columns:
+        return None
+    if result.drawdown_df is None or col_key not in result.drawdown_df.columns:
+        return None
 
-    logger.debug("build_monthly_returns_grid [%s]: %d years", label, len(pivot))
-    return pivot
+    period_ret = result.period_returns_df[col_key]
+    port_val   = result.portfolio_values_df[col_key]
+    drawdown   = result.drawdown_df[col_key]
+
+    cum_ret      = period_ret.cumsum()
+    compound_ret = (1 + period_ret).cumprod() - 1
+
+    idx = period_ret.index
+    return pd.DataFrame({
+        "Return":           period_ret.values,
+        "Cumulative Return": cum_ret.values,
+        "Compound Return":  compound_ret.values,
+        "Balance":          port_val.reindex(idx).values,
+        "Drawdown":         drawdown.reindex(idx).values,
+    }, index=idx)
 
 
 def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
@@ -498,18 +534,24 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
 
 def _write_summary_section(ws, tab_metrics: MetricsResult,
                             bm_metrics: MetricsResult | None,
-                            model: Model, styles: dict) -> None:
-    """Write Performance Summary table at row 0. Two rows: strategy + benchmark."""
-    # Header
+                            model: Model, styles: dict) -> int:
+    """
+    Write 'Performance Summary' heading + table starting at row 0.
+
+    Returns the row index immediately after the last table row.
+    """
+    ws.write(_SUMMARY_TITLE_ROW, 0, "Performance Summary", styles["heading1"])
+
+    hdr_row = _SUMMARY_HDR_ROW  # = 1
     for col_idx, col_name in enumerate(_SUMMARY_COLS):
-        ws.write(_SUMMARY_HDR_ROW, col_idx, col_name, styles["header"])
+        ws.write(hdr_row, col_idx, col_name, styles["header"])
 
     rows = [build_summary_row(tab_metrics, model)]
     if bm_metrics is not None:
         rows.append(build_summary_row(bm_metrics, model))
 
     for row_offset, row_dict in enumerate(rows):
-        excel_row = _SUMMARY_HDR_ROW + 1 + row_offset
+        excel_row = hdr_row + 1 + row_offset
         for col_idx, col_name in enumerate(_SUMMARY_COLS):
             val = row_dict.get(col_name)
             if val is None:
@@ -528,154 +570,191 @@ def _write_summary_section(ws, tab_metrics: MetricsResult,
                          styles["default"])
 
     n_data = len(rows)
-    _add_table(ws, _SUMMARY_HDR_ROW, 0,
-               _SUMMARY_HDR_ROW + n_data, len(_SUMMARY_COLS) - 1,
-               _SUMMARY_COLS)
+    last_table_row = hdr_row + n_data
+    _add_table(ws, hdr_row, 0, last_table_row, len(_SUMMARY_COLS) - 1, _SUMMARY_COLS)
+    return last_table_row + 1  # caller starts next section here
 
 
 def _write_annual_section(ws, annual_df: pd.DataFrame,
                           start_row: int, styles: dict) -> int:
     """
-    Write annual hub table. Returns number of data rows written.
+    Write 'Annual Returns' heading + table starting at start_row.
 
-    Columns written: Year | Return | Cumulative Return | Portfolio Value | Drawdown
+    Columns: Year | Return | Cumulative Return | Compound Return | Balance
+    Returns number of data rows written (0 if empty).
     """
     if annual_df is None or annual_df.empty:
         return 0
 
+    ws.write(start_row, 0, "Annual Returns", styles["heading1"])
+    hdr_row = start_row + 1
+
+    for col_idx, col_name in enumerate(_ANNUAL_COLS):
+        ws.write(hdr_row, col_idx, col_name, styles["header"])
+
     n_years = len(annual_df)
-    all_cols = ["Year", "Return", "Cumulative Return", "Portfolio Value", "Drawdown"]
-
-    # Header
-    for col_idx, col_name in enumerate(all_cols):
-        ws.write(start_row, col_idx, col_name, styles["header"])
-
-    # Data
     for row_offset, (year, row) in enumerate(annual_df.iterrows()):
-        excel_row = start_row + 1 + row_offset
+        excel_row = hdr_row + 1 + row_offset
 
         ws.write_number(excel_row, 0, int(year), styles["integer"])
 
-        for col_idx, col_name in enumerate(["Return", "Cumulative Return"], start=1):
+        # Return (col 1), Cumulative Return (col 2), Compound Return (col 3)
+        for col_idx, col_name in enumerate(["Return", "Cumulative Return", "Compound Return"],
+                                           start=1):
             val = row[col_name]
             if pd.notna(val):
                 ws.write_number(excel_row, col_idx, val, styles["percent"])
             else:
                 ws.write_blank(excel_row, col_idx, None, styles["percent"])
 
-        # Portfolio Value (col 3)
-        val = row["Portfolio Value"]
+        # Balance (col 4)
+        val = row["Balance"]
         if pd.notna(val):
-            ws.write_number(excel_row, 3, val, styles["currency"])
+            ws.write_number(excel_row, 4, val, styles["currency"])
         else:
-            ws.write_blank(excel_row, 3, None, styles["currency"])
+            ws.write_blank(excel_row, 4, None, styles["currency"])
 
-        # Drawdown (col 4)
-        val = row["Drawdown"]
-        if pd.notna(val):
-            ws.write_number(excel_row, 4, val, styles["percent"])
-        else:
-            ws.write_blank(excel_row, 4, None, styles["percent"])
+    last_data_row = hdr_row + n_years
+    _add_table(ws, hdr_row, 0, last_data_row, len(_ANNUAL_COLS) - 1, _ANNUAL_COLS)
 
-    last_data_row = start_row + n_years
-    _add_table(ws, start_row, 0, last_data_row, 4, all_cols)
-
-    # Sign CF on Return (1), Cumulative Return (2), Drawdown (4)
+    # Sign CF on Return (1), Cumulative Return (2), Compound Return (3)
     if n_years > 0:
-        for col_idx in (1, 2, 4):
-            col_range = (f"{_xl_col(col_idx)}{start_row + 2}:"
+        for col_idx in (1, 2, 3):
+            col_range = (f"{_xl_col(col_idx)}{hdr_row + 2}:"
                          f"{_xl_col(col_idx)}{last_data_row + 1}")
             _apply_sign_cf(ws, col_range, styles)
 
     return n_years
 
 
-def _write_monthly_section(ws, period_rets: pd.Series, label: str,
-                            start_row: int, styles: dict) -> None:
-    """Write monthly returns calendar grid starting at start_row."""
-    grid = build_monthly_returns_grid(period_rets, label)
-    n_years = len(grid)
-    if n_years == 0:
-        return
+def _write_monthly_section(ws, monthly_df: pd.DataFrame,
+                            start_row: int, styles: dict) -> int:
+    """
+    Write 'Monthly Returns' heading + long-format table starting at start_row.
 
-    ws.write(start_row, 0, label, styles["bold"])
+    Columns: Date | Return | Cumulative Return | Compound Return | Balance | Drawdown
+    Returns number of data rows written (0 if empty/None).
+    """
+    if monthly_df is None or monthly_df.empty:
+        return 0
 
-    header_row = start_row + 1
-    data_start = start_row + 2
-    data_end   = data_start + n_years - 1
+    ws.write(start_row, 0, "Monthly Returns", styles["heading1"])
+    hdr_row = start_row + 1
 
-    ws.write(header_row, 0, "Year", styles["month_hdr"])
-    for col_offset, col_name in enumerate(_MONTH_LABELS, start=1):
-        ws.write(header_row, col_offset, col_name, styles["month_hdr"])
+    for col_idx, col_name in enumerate(_MONTHLY_COLS):
+        ws.write(hdr_row, col_idx, col_name, styles["header"])
 
-    for row_offset, (year, row) in enumerate(grid.iterrows()):
-        excel_row = data_start + row_offset
-        ws.write_number(excel_row, 0, int(year), styles["integer"])
-        for col_offset, col_name in enumerate(_MONTH_LABELS, start=1):
-            val = row.get(col_name, float("nan"))
-            if pd.isna(val):
-                ws.write_blank(excel_row, col_offset, None, styles["month_pct"])
+    n_periods = len(monthly_df)
+    for row_offset, (dt, row) in enumerate(monthly_df.iterrows()):
+        excel_row = hdr_row + 1 + row_offset
+
+        # Date (col 0) — written as a real Excel date so it sorts/filters correctly,
+        # displayed as yyyy-mm (e.g. "1998-01") via the date_ym number format.
+        ws.write_datetime(excel_row, 0,
+                          dt.to_pydatetime() if hasattr(dt, "to_pydatetime") else dt,
+                          styles["date_ym"])
+
+        # Return (1), Cumulative Return (2), Compound Return (3) — percent cols
+        for col_idx, col_name in enumerate(
+            ["Return", "Cumulative Return", "Compound Return"], start=1
+        ):
+            val = row[col_name]
+            if pd.notna(val):
+                ws.write_number(excel_row, col_idx, val, styles["percent"])
             else:
-                ws.write_number(excel_row, col_offset, val, styles["month_pct"])
+                ws.write_blank(excel_row, col_idx, None, styles["percent"])
 
-    _add_table(ws, header_row, 0, data_end, 13, ["Year"] + _MONTH_LABELS)
+        # Balance (col 4)
+        val = row["Balance"]
+        if pd.notna(val):
+            ws.write_number(excel_row, 4, val, styles["currency"])
+        else:
+            ws.write_blank(excel_row, 4, None, styles["currency"])
 
-    if n_years > 0:
-        month_range = (f"{_xl_col(1)}{data_start + 1}:"
-                       f"{_xl_col(12)}{data_end + 1}")
-        _apply_3color_scale(ws, month_range)
-        _apply_sign_cf(ws, month_range, styles)
+        # Drawdown (col 5)
+        val = row["Drawdown"]
+        if pd.notna(val):
+            ws.write_number(excel_row, 5, val, styles["percent"])
+        else:
+            ws.write_blank(excel_row, 5, None, styles["percent"])
 
-        total_range = (f"{_xl_col(13)}{data_start + 1}:"
-                       f"{_xl_col(13)}{data_end + 1}")
-        _apply_3color_scale(ws, total_range)
-        _apply_sign_cf(ws, total_range, styles)
+    last_data_row = hdr_row + n_periods
+    _add_table(ws, hdr_row, 0, last_data_row, len(_MONTHLY_COLS) - 1, _MONTHLY_COLS)
+
+    if n_periods > 0:
+        # Sign CF on Return (1), Cumulative Return (2), Compound Return (3), Drawdown (5)
+        for col_idx in (1, 2, 3, 5):
+            col_range = (f"{_xl_col(col_idx)}{hdr_row + 2}:"
+                         f"{_xl_col(col_idx)}{last_data_row + 1}")
+            _apply_sign_cf(ws, col_range, styles)
+
+    return n_periods
 
 
 def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
-                      annual_start_row: int, n_years: int,
+                      monthly_hdr_row: int, n_periods: int,
                       has_bm_tab: bool, styles: dict) -> None:
     """
-    Write 3 stacked charts to the right of the annual table.
+    Write 4 stacked line charts to the right of the data tables.
 
-    Charts reference the annual table on this sheet for the strategy series,
-    and the benchmark ticker sheet for the benchmark series.
-    xlsxwriter resolves cross-sheet references at wb.close() time.
+    All charts source from the Monthly Returns table on this sheet.
+    Charts: Cumulative Return | Compound Return | Balance | Drawdown
+
+    Positioning is controlled by the module-level _CHART_* constants.
     """
-    first_data_row = annual_start_row + 1   # 0-based row of first data row
-    last_data_row  = annual_start_row + n_years
-    year_col = 0
-    data_cols = [1, 3, 4]  # Return, Portfolio Value, Drawdown
-    titles    = ["Annual Return", "Portfolio Value", "Drawdown"]
-    types_    = ["column", "line", "line"]
-    y_fmts    = ["0.00%", "$#,##0", "0.00%"]
+    if n_periods == 0:
+        return
 
-    for chart_idx in range(3):
-        chart = wb.add_chart({"type": types_[chart_idx]})
-        dcol  = data_cols[chart_idx]
+    first_data_row = monthly_hdr_row + 1   # 0-based first data row in monthly table
+    last_data_row  = monthly_hdr_row + n_periods
+    date_col       = 0   # "Date" column index in monthly table
+
+    # (monthly_table_col_idx, title, y_format, y_axis_label)
+    chart_defs = [
+        (2, "Cumulative Return", "0.00%",  "Cumulative Return"),
+        (3, "Compound Return",   "0.00%",  "Compound Return"),
+        (4, "Balance",           "$#,##0", "Portfolio Value ($)"),
+        (5, "Drawdown",          "0.00%",  "Drawdown"),
+    ]
+
+    for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
+        full_title = f"{sheet_name} — {raw_title}"
+        chart = wb.add_chart({"type": "line"})
 
         chart.add_series({
             "name":       sheet_name,
             "values":     [sheet_name, first_data_row, dcol, last_data_row, dcol],
-            "categories": [sheet_name, first_data_row, year_col,
-                           last_data_row, year_col],
+            "categories": [sheet_name, first_data_row, date_col,
+                           last_data_row, date_col],
         })
 
         if has_bm_tab and col_key != bm_ticker:
             chart.add_series({
                 "name":       bm_ticker,
                 "values":     [bm_ticker, first_data_row, dcol, last_data_row, dcol],
-                "categories": [bm_ticker, first_data_row, year_col,
-                               last_data_row, year_col],
+                "categories": [bm_ticker, first_data_row, date_col,
+                               last_data_row, date_col],
             })
 
-        chart.set_title({"name": titles[chart_idx]})
-        chart.set_y_axis({"num_format": y_fmts[chart_idx]})
-        chart.set_legend({"position": "bottom"})
-        chart.set_size({"x_scale": 2.0, "y_scale": 1.5})
+        _x_axis_opts = {
+            "name":            "Date",
+            "date_axis":       True,
+            "major_unit":      12,
+            "major_unit_type": "months",
+            "label_position":  "low",
+        }
 
-        chart_row = chart_idx * _CHART_ROW_HEIGHT
+        chart.set_title({"name": full_title})
+        chart.set_x_axis(_x_axis_opts if raw_title != "Drawdown"
+                         else {**_x_axis_opts, "crossing": "min"})
+        chart.set_y_axis({"name": y_label, "num_format": y_fmt})
+        chart.set_legend({"position": "bottom"})
+        chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
+
+        chart_row = _CHART_TOP_ROW_OFFSET + chart_idx * _CHART_HEIGHT_ROWS
         ws.insert_chart(chart_row, _CHART_START_COL, chart)
+
+    logger.debug("_write_hub_charts [%s]: 4 charts inserted", sheet_name)
 
 
 # ===========================================================================
@@ -691,12 +770,25 @@ def write_hub_sheet(
     model: Model,
     styles: dict,
     bm_metrics: MetricsResult | None = None,
+    hub_sheet_names: set[str] | None = None,
 ) -> None:
     """
     Write a hub tab (Model, Offensive, Defensive, or asset ticker).
 
-    Layout: Performance Summary (top) | Annual table + Monthly grid (left) |
-            3 charts (right).
+    Layout:
+      Heading 1: "Performance Summary"  (row 0)
+      Summary table                     (rows 1-2/3)
+      [blank row]
+      Heading 1: "Annual Returns"
+      Annual table
+      [blank row]
+      Heading 1: "Monthly Returns"
+      Monthly long-format table
+      Charts (right side, col 7+)
+
+    hub_sheet_names: the complete set of hub tab names being written in this
+    workbook. Used to gate benchmark cross-sheet chart series on actual sheet
+    existence, preventing xlsxwriter "Unknown worksheet reference" warnings.
     """
     ws = wb.add_worksheet(sheet_name)
 
@@ -705,48 +797,52 @@ def write_hub_sheet(
         return
 
     # 1. Performance Summary
-    _write_summary_section(ws, tab_metrics, bm_metrics, model, styles)
+    next_row = _write_summary_section(ws, tab_metrics, bm_metrics, model, styles)
 
-    # 2. Annual Returns table
+    # 2. Annual Returns table  (blank row separator, then heading inside writer)
+    annual_start = next_row + 1   # +1 blank row
     annual_df = build_annual_hub_table(col_key, result, model)
     n_years = 0
     if annual_df is not None and not annual_df.empty:
-        n_years = _write_annual_section(ws, annual_df, _ANNUAL_START_ROW, styles)
+        n_years = _write_annual_section(ws, annual_df, annual_start, styles)
 
-    # 3. Monthly Returns grid
-    monthly_start = _ANNUAL_START_ROW + n_years + 2
-    if (n_years > 0
-            and result.period_returns_df is not None
-            and col_key in result.period_returns_df.columns):
-        _write_monthly_section(
-            ws, result.period_returns_df[col_key],
-            tab_metrics.model_name, monthly_start, styles,
-        )
+    # 3. Monthly Returns table (blank row separator, then heading inside writer)
+    monthly_start = annual_start + (n_years + 2 if n_years > 0 else 0) + 1
+    monthly_df = build_monthly_hub_table(col_key, result)
+    n_periods = 0
+    if monthly_df is not None and not monthly_df.empty:
+        n_periods = _write_monthly_section(ws, monthly_df, monthly_start, styles)
 
-    # 4. Charts
+    # monthly_hdr_row is the table header row inside _write_monthly_section
+    monthly_hdr_row = monthly_start + 1   # heading1 at monthly_start, header at +1
+
+    # 4. Charts (sourced from monthly table)
     bm_ticker = model.benchmark_ticker.ticker
-    has_bm_tab = bm_metrics is not None  # benchmark tab will be written
-    if n_years > 0:
+    # Benchmark cross-sheet series is only safe when bm_ticker has its own hub sheet.
+    bm_sheet_exists = (hub_sheet_names is not None and bm_ticker in hub_sheet_names)
+    has_bm_series   = bm_metrics is not None and bm_sheet_exists and col_key != bm_ticker
+    if n_periods > 0:
         _write_hub_charts(wb, ws, sheet_name, col_key, bm_ticker,
-                          _ANNUAL_START_ROW, n_years, has_bm_tab, styles)
+                          monthly_hdr_row, n_periods, has_bm_series, styles)
 
-    # Column widths (applied once; covers both summary and annual table columns)
-    ws.set_column(0, 0, 20)   # Name (summary) / Year (annual/monthly)
-    ws.set_column(1, 1, 14)   # Start Date / Return / Jan
-    ws.set_column(2, 2, 18)   # End Date / Cumulative Return / Feb
-    ws.set_column(3, 3, 16)   # Initial Balance / Portfolio Value / Mar
-    ws.set_column(4, 4, 14)   # Final Balance / Drawdown / Apr
-    ws.set_column(5, 12, 14)  # CAGR .. Market Correlation / May..Dec
-    ws.set_column(13, 13, 9)  # (Total col in monthly grid)
+    # Column widths (covers summary, annual, and monthly columns)
+    ws.set_column(0, 0, 20)   # Name / Year / Date
+    ws.set_column(1, 1, 14)   # Start Date / Return
+    ws.set_column(2, 2, 18)   # End Date / Cumulative Return
+    ws.set_column(3, 3, 16)   # Initial Balance / Compound Return
+    ws.set_column(4, 4, 14)   # Final Balance / Balance
+    ws.set_column(5, 5, 14)   # CAGR / Drawdown
+    ws.set_column(6, 12, 14)  # Std Dev .. Market Correlation
 
 
 def write_asset_sheet(wb, ticker: str, result: BacktestResult,
-                      metrics: MetricsResult, model: Model, styles: dict) -> None:
+                      metrics: MetricsResult, model: Model, styles: dict,
+                      hub_sheet_names: set[str] | None = None) -> None:
     """Write a hub tab for a single asset ticker."""
     tab_metrics = (metrics.asset_metrics or {}).get(ticker)
     bm_metrics  = metrics.benchmark_metrics
     write_hub_sheet(wb, ticker, ticker, tab_metrics, result, model, styles,
-                    bm_metrics=bm_metrics)
+                    bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
 
 
 def write_parameters_sheet(wb, model: Model, styles: dict) -> None:
