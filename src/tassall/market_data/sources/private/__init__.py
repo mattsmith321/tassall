@@ -14,6 +14,9 @@ To add a private source:
 from __future__ import annotations
 
 from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.private.lazyportfolioetf_source import (
+    LazyPortfolioETFSource,
+)
 from tassall.market_data.sources.private.portfoliovisualizer_source import (
     PortfolioVisualizerSource,
 )
@@ -26,4 +29,6 @@ def register_private_sources(registry: dict[str, BaseSource]) -> None:
     Args:
         registry: The SOURCE_REGISTRY dict to mutate in place.
     """
+    registry["LZP"] = LazyPortfolioETFSource()
     registry["PV"] = PortfolioVisualizerSource()
+ 

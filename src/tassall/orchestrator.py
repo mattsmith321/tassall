@@ -152,6 +152,15 @@ class Orchestrator:
                 print(f"[{model_name}] Analytics:    "
                       f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
                       f"MaxDD={metrics.max_drawdown:.4f}")
+                print(f"[{model_name}] Analytics:    "
+                      f"{config.start_date},{config.end_date},"
+                      f"{config.start_balance:.0f},{result.portfolio_value.iloc[-1]:.0f},"
+                      f"{metrics.cagr:.4f},{metrics.annualised_volatility:.4f},"
+                      f"{metrics.best_year_return:.4f},{metrics.worst_year_return:.4f},"
+                      f"{metrics.max_drawdown:.4f},"
+                      f"{metrics.sharpe:.4f},{metrics.sortino:.4f},"
+                      f"{metrics.market_correlation:.4f}")
+
 
                 if dump_excel:
                     _dump_debug_excel(

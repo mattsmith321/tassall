@@ -33,6 +33,11 @@ from tassall.contracts import (
 
 logger = logging.getLogger("tassall.presentation")
 
+# Sheets
+_SHEET_MODEL     = "Model"
+_SHEET_OFFENSIVE = "Offensive"
+_SHEET_DEFENSIVE = "Defensive"
+
 # ---------------------------------------------------------------------------
 # Colour palette (hex)
 # ---------------------------------------------------------------------------
@@ -47,7 +52,7 @@ _CLR_SECTION_TEXT = "#FFFFFF"
 _CLR_SECTION_BG   = "#404040"
 
 # xlsxwriter table style
-_TABLE_STYLE = "Table Style Medium 2"
+_TABLE_STYLE = "Table Style Medium 6"
 
 # ---------------------------------------------------------------------------
 # Hub tab layout constants (0-based row/col)
@@ -61,7 +66,7 @@ _CHART_START_COL    = 7   # = _ANNUAL_TABLE_COLS + 2
 # Chart sizing / positioning — adjust these to move/resize all charts at once
 _CHART_TOP_ROW_OFFSET = 5   # chart 0 starts this many rows below row 0 (accounts for summary table)
 _CHART_WIDTH_COLS     = 8   # approximate width in columns
-_CHART_HEIGHT_ROWS    = 20  # approximate height in rows (used for stacking)
+_CHART_HEIGHT_ROWS    = 23  # approximate height in rows (used for stacking)
 _CHART_X_SCALE        = 2.0
 _CHART_Y_SCALE        = 1.5
 
@@ -120,10 +125,10 @@ class ExcelPresenter:
         # _write_hub_charts uses this to gate benchmark cross-sheet series on actual
         # sheet existence — prevents xlsxwriter "Unknown worksheet reference" warnings.
         asset_sheet_names: set[str] = set(sorted(metrics.asset_metrics or {}))
-        hub_sheet_names: set[str] = {"Model", "Offensive", "Defensive"} | asset_sheet_names
+        hub_sheet_names: set[str] = {_SHEET_MODEL, _SHEET_OFFENSIVE, _SHEET_DEFENSIVE} | asset_sheet_names
 
         # Tab order: Model | Parameters | Metrics | Possession | Offensive | Defensive | assets
-        write_hub_sheet(wb, "Model", COL_KEY_MODEL, metrics, result, model,
+        write_hub_sheet(wb, _SHEET_MODEL, COL_KEY_MODEL, metrics, result, model,
                         styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, styles)
@@ -131,9 +136,9 @@ class ExcelPresenter:
 
         off_metrics = (metrics.universe_metrics or {}).get(COL_KEY_OFFENSIVE)
         def_metrics = (metrics.universe_metrics or {}).get(COL_KEY_DEFENSIVE)
-        write_hub_sheet(wb, "Offensive", COL_KEY_OFFENSIVE, off_metrics, result, model,
+        write_hub_sheet(wb, _SHEET_OFFENSIVE, COL_KEY_OFFENSIVE, off_metrics, result, model,
                         styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
-        write_hub_sheet(wb, "Defensive", COL_KEY_DEFENSIVE, def_metrics, result, model,
+        write_hub_sheet(wb, _SHEET_DEFENSIVE, COL_KEY_DEFENSIVE, def_metrics, result, model,
                         styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
 
         for ticker in sorted(metrics.asset_metrics or {}):
@@ -711,15 +716,31 @@ def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
 
     # (monthly_table_col_idx, title, y_format, y_axis_label)
     chart_defs = [
-        (2, "Cumulative Return", "0.00%",  "Cumulative Return"),
-        (3, "Compound Return",   "0.00%",  "Compound Return"),
+        (2, "Cumulative Return", "0%",  "Cumulative Return"),
+        (3, "Compound Return",   "0%",  "Compound Return"),
         (4, "Balance",           "$#,##0", "Portfolio Value ($)"),
-        (5, "Drawdown",          "0.00%",  "Drawdown"),
+        (5, "Drawdown",          "0%",  "Drawdown"),
     ]
 
     for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
         full_title = f"{sheet_name} — {raw_title}"
         chart = wb.add_chart({"type": "line"})
+
+        if sheet_name != _SHEET_MODEL:
+            chart.add_series({
+                "name":       _SHEET_MODEL,
+                "values":     [_SHEET_MODEL, first_data_row, dcol, last_data_row, dcol],
+                "categories": [_SHEET_MODEL, first_data_row, date_col,
+                            last_data_row, date_col],
+            })
+
+        if has_bm_tab and col_key != bm_ticker:
+            chart.add_series({
+                "name":       f"Benchmark ({bm_ticker})",
+                "values":     [bm_ticker, first_data_row, dcol, last_data_row, dcol],
+                "categories": [bm_ticker, first_data_row, date_col,
+                               last_data_row, date_col],
+            })
 
         chart.add_series({
             "name":       sheet_name,
@@ -727,14 +748,6 @@ def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
             "categories": [sheet_name, first_data_row, date_col,
                            last_data_row, date_col],
         })
-
-        if has_bm_tab and col_key != bm_ticker:
-            chart.add_series({
-                "name":       bm_ticker,
-                "values":     [bm_ticker, first_data_row, dcol, last_data_row, dcol],
-                "categories": [bm_ticker, first_data_row, date_col,
-                               last_data_row, date_col],
-            })
 
         _x_axis_opts = {
             "name":            "Date",
