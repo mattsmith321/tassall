@@ -104,6 +104,7 @@ class Orchestrator:
                 result = self.simulation_layer.run(
                     allocation=allocation,
                     prices=prices,
+                    indicators=indicators,
                     signals=signals,
                     decisions=decisions,
                     model=config,

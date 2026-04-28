@@ -38,6 +38,7 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
     DecisionData,
+    IndicatorData,
     MetricsResult,
     Model,
     PriceData,
@@ -48,10 +49,13 @@ from tassall.contracts import (
 from tassall.presentation.excel import (
     ExcelPresenter,
     _output_path,
+    _possession_asset_signal_col_letter,
+    _possession_ticker_order,
     build_annual_hub_table,
     build_metrics_table,
     build_monthly_hub_table,
     build_parameters_table,
+    build_possession_table,
     build_summary_row,
 )
 
@@ -150,6 +154,30 @@ def _make_decision_data(n: int, start: str = "1998-01-31") -> DecisionData:
     return DecisionData(
         decisions=dec, final_assets=assets,
         final_possession=poss, trading_frequency="ME",
+    )
+
+
+def _make_indicator_data(
+    n: int,
+    start: str = "1997-12-31",
+    tickers: list[str] | None = None,
+) -> IndicatorData:
+    """
+    Build a minimal IndicatorData with a MultiIndex (ticker, "LBP") column
+    structure for the "offensive" universe.
+
+    The index starts one period before the live period (T₀) so that
+    build_possession_table() has the pre-period warmup row available.
+
+    tickers defaults to ["VFINX", "VBMFX"] to match the default _make_model().
+    """
+    tickers = tickers or ["VFINX", "VBMFX"]
+    idx = _monthly_index(n, start=start)
+    mi  = pd.MultiIndex.from_product([tickers, ["LBP"]], names=["ticker", "indicator"])
+    df  = pd.DataFrame(0.10, index=idx, columns=mi)
+    return IndicatorData(
+        by_universe={"offensive": df},
+        trading_frequency="ME",
     )
 
 
@@ -285,6 +313,8 @@ def _make_backtest_result(
         period_returns=rets,
         allocations=alloc,
         price_data=prices,
+        indicator_data=_make_indicator_data(n + 1, start="1997-12-31",
+                                             tickers=["VFINX", "VBMFX"]),
         signal_data=sigs,
         decision_data=decs,
         period_returns_df=period_returns_df,
@@ -841,3 +871,350 @@ class TestEdgeCases:
                                     output_dir=Path(tmpdir))
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1   # should not crash
+
+# ===========================================================================
+# TestPossessionTickerOrder
+# ===========================================================================
+
+class TestPossessionTickerOrder:
+    """_possession_ticker_order returns correctly ordered, deduplicated tickers."""
+
+    def test_basic_order(self):
+        """Risk-free first, then offensive alpha, then defensive alpha."""
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            offensive_tickers=[
+                TickerConfig(ticker="VFINX", source="YF"),
+                TickerConfig(ticker="VGTSX", source="YF"),
+            ],
+            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+        )
+        result = _possession_ticker_order(model)
+        assert result == ["CASH", "VFINX", "VGTSX", "VBMFX"]
+
+    def test_possession_tickers_after_risk_free(self):
+        """Explicit possession universe tickers follow the risk-free ticker."""
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            possession_tickers=[TickerConfig(ticker="VEIEX", source="YF")],
+            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+        )
+        result = _possession_ticker_order(model)
+        assert result == ["CASH", "VEIEX", "VFINX", "VBMFX"]
+
+    def test_deduplication_rf_in_defensive(self):
+        """Risk-free ticker appearing in defensive universe is not duplicated."""
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
+            defensive_tickers=[
+                TickerConfig(ticker="CASH", source="PV"),
+                TickerConfig(ticker="VBMFX", source="YF"),
+            ],
+        )
+        result = _possession_ticker_order(model)
+        assert result.count("CASH") == 1
+        assert result[0] == "CASH"
+
+    def test_offensive_is_alphabetical(self):
+        """Offensive tickers are sorted alphabetically within their group."""
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            offensive_tickers=[
+                TickerConfig(ticker="VGTSX", source="YF"),
+                TickerConfig(ticker="VFINX", source="YF"),
+            ],
+            defensive_tickers=[],
+        )
+        result = _possession_ticker_order(model)
+        assert result == ["CASH", "VFINX", "VGTSX"]
+
+    def test_empty_universes(self):
+        """Only risk-free ticker when all universes are empty."""
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+        )
+        result = _possession_ticker_order(model)
+        assert result == ["CASH"]
+
+
+# ===========================================================================
+# TestBuildPossessionTable
+# ===========================================================================
+
+class TestBuildPossessionTable:
+    """build_possession_table returns a correctly shaped and populated DataFrame."""
+
+    def _make_result_with_preperiod(self, n: int = 12) -> tuple:
+        """
+        Build a BacktestResult where decision_data.final_possession includes
+        n+1 rows: one pre-period (T₀) row at 1997-12-31 plus n live rows.
+        """
+        live_start = "1998-01-31"
+        pre_start  = "1997-12-31"
+
+        live_idx = _monthly_index(n, start=live_start)
+        full_idx = _monthly_index(n + 1, start=pre_start)
+
+        model    = _make_model()
+        result   = _make_backtest_result(n=n, start=live_start)
+
+        # Override decision_data to include T₀ row
+        dec = pd.DataFrame({
+            "signal_reason":  ["best_asset"] * (n + 1),
+            "final_reason":   ["best_asset"] * (n + 1),
+            "overridden":     [False] * (n + 1),
+            "override_cause": [None] * (n + 1),
+        }, index=full_idx)
+        assets = pd.DataFrame({"final_asset_1": ["VFINX"] * (n + 1)}, index=full_idx)
+        poss   = pd.Series(["offensive"] * (n + 1), index=full_idx)
+        result.decision_data = DecisionData(
+            decisions=dec, final_assets=assets,
+            final_possession=poss, trading_frequency="ME",
+        )
+
+        # Override indicator_data to match full_idx
+        mi = pd.MultiIndex.from_product(
+            [["VFINX", "VBMFX"], ["LBP"]], names=["ticker", "indicator"]
+        )
+        ind_df = pd.DataFrame(0.10, index=full_idx, columns=mi)
+        result.indicator_data = IndicatorData(
+            by_universe={"offensive": ind_df},
+            trading_frequency="ME",
+        )
+
+        return result, model, full_idx, live_idx
+
+    def test_returns_dataframe(self):
+        result, model, _, _ = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        assert df is not None
+        assert isinstance(df, pd.DataFrame)
+
+    def test_row_count_is_t0_plus_live(self):
+        """Table has exactly n+1 rows: one T₀ row plus n live rows."""
+        n = 12
+        result, model, full_idx, live_idx = self._make_result_with_preperiod(n)
+        df = build_possession_table(result, model)
+        assert len(df) == n + 1
+
+    def test_first_row_is_t0(self):
+        """First row of table is T₀ (the period immediately before live_index[0])."""
+        result, model, full_idx, live_idx = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        assert df.index[0] < live_idx[0]
+
+    def test_second_row_is_t1(self):
+        """Second row of table is T₁ (first live period)."""
+        result, model, full_idx, live_idx = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        assert df.index[1] == live_idx[0]
+
+    def test_excess_warmup_rows_trimmed(self):
+        """When decision_data contains many warmup rows, only T₀ is included."""
+        n = 6
+        live_start = "1998-01-31"
+        live_idx   = _monthly_index(n, start=live_start)
+        # Build decision_data with 13 warmup rows (1997-01-31 .. 1997-12-31) + n live
+        many_warmup_idx = _monthly_index(n + 13, start="1997-01-31")
+        model  = _make_model()
+        result = _make_backtest_result(n=n, start=live_start)
+
+        dec    = pd.DataFrame({
+            "signal_reason":  ["best_asset"] * len(many_warmup_idx),
+            "final_reason":   ["best_asset"] * len(many_warmup_idx),
+            "overridden":     [False] * len(many_warmup_idx),
+            "override_cause": [None] * len(many_warmup_idx),
+        }, index=many_warmup_idx)
+        assets = pd.DataFrame({"final_asset_1": ["VFINX"] * len(many_warmup_idx)},
+                               index=many_warmup_idx)
+        poss   = pd.Series(["offensive"] * len(many_warmup_idx), index=many_warmup_idx)
+        result.decision_data = DecisionData(
+            decisions=dec, final_assets=assets,
+            final_possession=poss, trading_frequency="ME",
+        )
+        mi     = pd.MultiIndex.from_product([["VFINX", "VBMFX"], ["LBP"]],
+                                             names=["ticker", "indicator"])
+        ind_df = pd.DataFrame(0.10, index=many_warmup_idx, columns=mi)
+        result.indicator_data = IndicatorData(
+            by_universe={"offensive": ind_df}, trading_frequency="ME"
+        )
+
+        df = build_possession_table(result, model)
+        # Should have exactly n+1 rows: one T₀ (1997-12-31) + n live
+        assert len(df) == n + 1
+        assert df.index[0] == live_idx[0] - pd.DateOffset(months=1)
+        assert df.index[1] == live_idx[0]
+
+    def test_required_columns_present(self):
+        """Table has Possession, Asset, ticker scores, Possession Signal, Asset Signal."""
+        result, model, _, _ = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        assert "Possession" in df.columns
+        assert "Asset" in df.columns
+        assert "Possession Signal" in df.columns
+        assert "Asset Signal" in df.columns
+
+    def test_ticker_columns_present(self):
+        """Each ticker from _possession_ticker_order appears as a column."""
+        result, model, _, _ = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        ticker_order = _possession_ticker_order(model)
+        for t in ticker_order:
+            if t in ["VFINX", "VBMFX"]:   # only those in indicator_data
+                assert t in df.columns, f"Missing ticker column: {t}"
+
+    def test_t0_row_has_empty_possession_and_asset(self):
+        """The T₀ row has empty strings for Possession and Asset (nothing held yet)."""
+        result, model, full_idx, live_idx = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        t0 = full_idx[0]
+        assert df.loc[t0, "Possession"] == ""
+        assert df.loc[t0, "Asset"] == ""
+
+    def test_live_rows_have_possession(self):
+        """Live rows (T₁ onward) have non-empty Possession values."""
+        result, model, full_idx, live_idx = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        t1 = live_idx[0]
+        assert df.loc[t1, "Possession"] != ""
+
+    def test_t0_row_has_signal_columns(self):
+        """The T₀ row has Possession Signal and Asset Signal populated."""
+        result, model, full_idx, _ = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        t0 = full_idx[0]
+        assert df.loc[t0, "Possession Signal"] != ""
+        assert df.loc[t0, "Asset Signal"] != ""
+
+    def test_returns_none_when_indicator_data_is_none(self):
+        """Returns None when result.indicator_data is None."""
+        result, model, _, _ = self._make_result_with_preperiod()
+        result.indicator_data = None
+        df = build_possession_table(result, model)
+        assert df is None
+
+    def test_indicator_scores_are_numeric(self):
+        """Ticker score columns contain numeric (float) values for non-T₀ rows."""
+        result, model, _, live_idx = self._make_result_with_preperiod()
+        df = build_possession_table(result, model)
+        for ticker in ["VFINX", "VBMFX"]:
+            if ticker in df.columns:
+                val = df.loc[live_idx[0], ticker]
+                assert isinstance(val, float), f"{ticker} score should be float, got {type(val)}"
+
+
+# ===========================================================================
+# TestWritePossessionSheet
+# ===========================================================================
+
+class TestWritePossessionSheet:
+    """write_possession_sheet produces a readable Possession tab."""
+
+    def test_possession_sheet_exists_in_output(self):
+        """render() always produces a Possession sheet."""
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result  = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
+            import shutil
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            check_path = Path(tmpdir) / "check.xlsx"
+            shutil.copy2(files[0], check_path)
+            wb = openpyxl.load_workbook(check_path, read_only=True)
+            assert "Possession" in wb.sheetnames
+            wb.close()
+
+    def test_possession_sheet_is_fourth_tab(self):
+        """Possession tab is always the 4th sheet (index 3) in the workbook."""
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result  = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
+            import shutil
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            check_path = Path(tmpdir) / "check.xlsx"
+            shutil.copy2(files[0], check_path)
+            wb = openpyxl.load_workbook(check_path, read_only=True)
+            assert wb.sheetnames[3] == "Possession"
+            wb.close()
+
+    def test_render_succeeds_with_none_indicator_data(self):
+        """render() completes without error when indicator_data is None."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result  = _make_backtest_result(n=24)
+            result.indicator_data = None
+            metrics = _make_metrics(n=24)
+            ExcelPresenter().render(result, metrics, model=_make_model(),
+                                    output_dir=Path(tmpdir))
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            assert len(files) == 1
+
+
+# ===========================================================================
+# TestPossessionAssetSignalColLetter
+# ===========================================================================
+
+class TestPossessionAssetSignalColLetter:
+    """_possession_asset_signal_col_letter returns the correct Excel column letter."""
+
+    def test_no_possession_tickers(self):
+        """
+        With no possession universe tickers, layout is:
+          A=Date, B=Possession, C=Asset, D=CASH, E=VBMFX, F=VFINX,
+          G=Possession Signal, H=Asset Signal
+        risk_free=CASH, offensive=[VFINX], defensive=[VBMFX] → 3 ticker cols
+        asset_sig_idx = 3 + 3 + 1 = 7 → col H
+        """
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+        )
+        assert _possession_asset_signal_col_letter(model) == "H"
+
+    def test_with_possession_ticker(self):
+        """
+        Adding a possession ticker (VEIEX) inserts one more column:
+          ticker cols = CASH, VEIEX, VFINX, VBMFX → 4 tickers
+          asset_sig_idx = 3 + 4 + 1 = 8 → col I
+        """
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            possession_tickers=[TickerConfig(ticker="VEIEX", source="YF")],
+            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+        )
+        assert _possession_asset_signal_col_letter(model) == "I"
+
+    def test_single_ticker(self):
+        """
+        Minimal model: risk_free only, no other tickers.
+          ticker cols = CASH → 1 ticker
+          asset_sig_idx = 3 + 1 + 1 = 5 → col F
+        """
+        model = Model(
+            name="T", description="", strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+        )
+        assert _possession_asset_signal_col_letter(model) == "F"

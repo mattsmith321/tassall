@@ -251,6 +251,8 @@ class BacktestResult:
     # Carried-forward layer outputs (unchanged)
     allocations:          AllocationSeries
     price_data:           PriceData
+    indicator_data:       IndicatorData         # carried forward for Presentation layer
+                                                # (LBP scores used by Possession tab)
     signal_data:          SignalData
     decision_data:        DecisionData
 

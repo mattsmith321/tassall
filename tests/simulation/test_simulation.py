@@ -41,6 +41,7 @@ from tassall.contracts import (
     AllocationSeries,
     BacktestResult,
     DecisionData,
+    IndicatorData,
     Model,
     PriceData,
     SignalData,
@@ -215,6 +216,25 @@ def _make_passthrough_decisions(index: pd.DatetimeIndex) -> DecisionData:
     )
 
 
+def _make_passthrough_indicators(
+    index: pd.DatetimeIndex,
+    tickers: list[str] | None = None,
+) -> IndicatorData:
+    """
+    Build a minimal IndicatorData stub for pass-through tests.
+
+    Creates a single "offensive" universe DataFrame with a MultiIndex (ticker, "LBP")
+    column structure, all values 0.10 (a plausible LBP score).
+    """
+    tickers = tickers or ["SPY", "AGG"]
+    mi = pd.MultiIndex.from_product([tickers, ["LBP"]], names=["ticker", "indicator"])
+    df = pd.DataFrame(0.10, index=index, columns=mi)
+    return IndicatorData(
+        by_universe={"offensive": df},
+        trading_frequency="ME",
+    )
+
+
 def _make_period_prices(
     tickers: list[str],
     returns_by_ticker: dict[str, list[float]],
@@ -328,7 +348,7 @@ class TestWarmupTruncation:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, signals, decisions, model)
+        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         assert result.portfolio_value.index[0].date() >= model.start_date
 
@@ -690,7 +710,7 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, signals, decisions, model)
+        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         assert len(result.portfolio_value) == 1
         assert len(result.period_returns) == 1
@@ -711,7 +731,7 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, signals, decisions, model)
+        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         # All period returns should be 0.0
         assert np.allclose(result.period_returns.values, 0.0, atol=1e-10)
@@ -734,7 +754,7 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, signals, decisions, model)
+        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         assert isinstance(result, BacktestResult)
         assert isinstance(result.portfolio_value, pd.Series)
@@ -761,7 +781,7 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, signals, decisions, model)
+        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         assert result.allocations is allocation
         assert result.price_data is prices
@@ -784,7 +804,7 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, signals, decisions, model)
+        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         assert not result.portfolio_value.isna().any()
         assert not result.period_returns.isna().any()
@@ -1021,7 +1041,7 @@ class TestUnifiedDataFrames:
         signals   = _make_passthrough_signals(index)
         decisions = _make_passthrough_decisions(index)
 
-        return SimulationLayer().run(allocation, prices, signals, decisions, model)
+        return SimulationLayer().run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
     # --- period_returns_df columns ---
 
@@ -1123,7 +1143,7 @@ class TestUnifiedDataFrames:
             trading_frequency="ME",
         )
 
-        result = SimulationLayer().run(allocation, prices, signals, decisions, model)
+        result = SimulationLayer().run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
 
         # Period at index[2] should be NaN in the offensive column
         assert pd.isna(result.period_returns_df.loc[index[2], COL_KEY_OFFENSIVE])

@@ -9,6 +9,49 @@ Each hub tab has three zones:
   - Annual Returns table + Monthly Returns table (long format, one row per period)
   - 4 stacked line charts: Cumulative Return, Compound Return, Balance, Drawdown
 
+Possession tab layout:
+  Row 0: "Possession" heading (heading1)
+  Row 1: table header
+  Row 2: T₀ pre-period row (last warmup period — signal fired, nothing held yet)
+  Row 3+: T₁ onwards, aligned 1:1 with the hub-spoke Monthly Returns data rows
+
+  Columns: Date | Possession | Asset | <indicator tickers...> | Possession Signal | Asset Signal
+
+  "Possession" and "Asset" = what was held this period (from AllocationSeries).
+  Indicator ticker columns = LBP composite score for each ticker as of this date.
+  "Possession Signal" and "Asset Signal" = what was decided at close of this period
+  (from DecisionData — drives the next period's hold).
+
+  Ticker column ordering:
+    1. Risk-free ticker (CASH)
+    2. Possession universe tickers (if any, in model order)
+    3. Offensive tickers (alphabetical)
+    4. Defensive tickers (alphabetical)
+    Duplicates suppressed — each ticker appears once in its first eligible position.
+
+  The T₀ row has empty Possession/Asset (nothing held yet) but has indicator
+  scores and signal columns — showing what fired the first live decision.
+
+CF design:
+  Possession tab:
+    - "Possession" column (col B) only: orange bg = offensive, blue bg = defensive.
+      Single-column formula CF, self-referencing.
+    - Indicator score columns: winner highlight (gold bg) on the cell whose column
+      header matches "Asset Signal" for that row. Keyed on Asset Signal column.
+    - Sign CF on all indicator score columns (green/red font).
+
+  Hub-spoke tabs (Offensive, Defensive, asset tabs):
+    - "Return" cell only in the Monthly Returns table.
+    - Offensive/Defensive tabs key on Possession col (B) — the hold-era value.
+    - Asset tabs key on Asset col (C) — also the hold-era value.
+    - Both use the same row offset so alignment is consistent: the Return at row T
+      on a hub tab maps to the Possession/Asset hold value at row T on the Possession tab.
+    - Offensive tab:  =INDIRECT("Possession!$B"&(ROW()-offset))="offensive"
+    - Defensive tab:  =INDIRECT("Possession!$B"&(ROW()-offset))="defensive"
+    - Asset tabs:     =INDIRECT("Possession!$C"&(ROW()-offset))="<ticker>"
+    - Model tab: no winner highlight (aggregate, not a single-winner concept).
+    - offset = monthly_hdr_row - _POSSESSION_DATA_ROW (computed per-tab in write_hub_sheet).
+
 Zero computation — all values come directly from BacktestResult or MetricsResult.
 Exception: resampling period_returns to annual for the Annual table is pure
 presentational grouping (acceptable in Presentation layer); no business logic.
@@ -27,6 +70,7 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
     BacktestResult,
+    IndicatorData,
     MetricsResult,
     Model,
 )
@@ -87,6 +131,26 @@ _ANNUAL_COLS = ["Year", "Return", "Cumulative Return", "Compound Return", "Balan
 # Monthly (long-format) table columns
 _MONTHLY_COLS = ["Date", "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"]
 
+# ---------------------------------------------------------------------------
+# Possession tab layout constants (0-based row indices)
+# ---------------------------------------------------------------------------
+# Table header row and first data row (T₀ pre-period row).
+_POSSESSION_TITLE_ROW    = 0   # "Possession" heading1
+_POSSESSION_HDR_ROW      = 1   # named table header row
+_POSSESSION_DATA_ROW     = 2   # first data row = T₀ (last warmup period)
+                               # T₁ (first live period) is at row 3
+
+# Fixed column indices within the Possession table (0-based).
+_POSS_COL_DATE           = 0
+_POSS_COL_POSSESSION     = 1
+_POSS_COL_ASSET          = 2
+# Indicator ticker columns: indices 3 .. (3 + n_tickers - 1)  — dynamic width
+# "Possession Signal" and "Asset Signal" follow after the last ticker column.
+
+# CF reference column letter for Possession column (B = index 1).
+# Used in cross-sheet CF formulas on hub tabs.
+_POSS_CF_POSSESSION_COL  = "B"   # Excel column letter for Possession (col index 1)
+
 
 # ===========================================================================
 # Public entry point
@@ -132,7 +196,7 @@ class ExcelPresenter:
                         styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, styles)
-        write_possession_sheet(wb, styles)
+        write_possession_sheet(wb, result, model, styles)
 
         off_metrics = (metrics.universe_metrics or {}).get(COL_KEY_OFFENSIVE)
         def_metrics = (metrics.universe_metrics or {}).get(COL_KEY_DEFENSIVE)
@@ -202,6 +266,14 @@ def _make_styles(wb) -> dict[str, Any]:
                                     "border": 1, "border_color": _CLR_OFFENSIVE_BD})
     s["cf_def_bg"] = wb.add_format({"bg_color": _CLR_DEFENSIVE_BG,
                                     "border": 1, "border_color": _CLR_DEFENSIVE_BD})
+    # Winner highlight — used for:
+    #   (a) the winning asset's LBP score cell on the Possession tab, and
+    #   (b) the Return cell on hub-spoke tabs when that tab was the selected
+    #       possession/asset for that period.
+    s["cf_winner"] = wb.add_format({"bg_color":     "#FFEB9C",
+                                    "border":        1,
+                                    "border_color":  "#FF8C00",
+                                    "bold":          True})
 
     s["section"] = wb.add_format({
         "bold": True, "bg_color": _CLR_SECTION_BG,
@@ -429,6 +501,187 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     return rows
 
 
+def _possession_ticker_order(model: Model) -> list[str]:
+    """
+    Return the ordered, deduplicated list of ticker column names for the
+    Possession tab indicator score columns.
+
+    Order:
+      1. Risk-free ticker (e.g. CASH)
+      2. Possession universe tickers (model order, if any)
+      3. Offensive tickers (alphabetical)
+      4. Defensive tickers (alphabetical)
+
+    Each ticker appears at most once — its first eligible position wins.
+
+    Parameters
+    ----------
+    model : Model
+
+    Returns
+    -------
+    list[str] — bare ticker strings (no source prefix).
+    """
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    candidates = (
+        [model.risk_free_ticker.ticker]
+        + [tc.ticker for tc in model.possession_tickers]
+        + sorted(tc.ticker for tc in model.offensive_tickers)
+        + sorted(tc.ticker for tc in model.defensive_tickers)
+    )
+    for t in candidates:
+        if t not in seen:
+            seen.add(t)
+            ordered.append(t)
+    return ordered
+
+
+def _possession_asset_signal_col_letter(model: Model) -> str:
+    """
+    Return the Excel column letter for the 'Asset Signal' column on the
+    Possession tab, derived from the model's ticker layout.
+
+    Possession tab column layout (0-based indices):
+      0: Date
+      1: Possession
+      2: Asset  (not used — skipped)
+      3 .. 3+n-1: indicator ticker columns (n = len(_possession_ticker_order))
+      3+n: Possession Signal
+      3+n+1: Asset Signal  ← this function returns its letter
+
+    Parameters
+    ----------
+    model : Model
+
+    Returns
+    -------
+    str — Excel column letter, e.g. "H" or "I".
+    """
+    n_tickers       = len(_possession_ticker_order(model))
+    asset_sig_idx   = 3 + n_tickers + 1   # 0-based
+    return _xl_col(asset_sig_idx)
+
+
+def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame | None:
+    """
+    Build the Possession tab data table.
+
+    Index: DatetimeIndex covering T₀ (last warmup period) through the last live
+    period. T₀ is the period immediately before result.period_returns.index[0];
+    in practice this is whatever period is in decision_data.final_possession that
+    precedes the first live period.
+
+    Columns
+    -------
+    Possession        — hold this period (from allocations.possession); "" on T₀.
+    Asset             — asset held this period (from allocations.chosen_assets
+                        "final_asset_1"); "" on T₀.
+    <ticker columns>  — LBP composite score per ticker (from indicator_data).
+                        Ordered by _possession_ticker_order(model).
+    Possession Signal — possession decided at close of this period
+                        (from decision_data.final_possession).
+    Asset Signal      — asset decided at close of this period
+                        (from decision_data.final_assets "final_asset_1").
+
+    The T₀ row has empty Possession/Asset (nothing was held yet) but has
+    indicator scores and signal columns, showing what fired the first live
+    decision.
+
+    Returns None if indicator_data is not available on result.
+
+    Parameters
+    ----------
+    result : BacktestResult
+    model : Model
+
+    Returns
+    -------
+    pd.DataFrame | None
+    """
+    if result.indicator_data is None:
+        logger.warning(
+            "build_possession_table: result.indicator_data is None — "
+            "Possession tab will be empty."
+        )
+        return None
+
+    live_index = result.period_returns.index   # T₁ .. T_N (DatetimeIndex)
+    if live_index.empty:
+        return None
+
+    # Decision data covers all warmup periods and all live periods.
+    # We want only T₀ (the single period immediately before T₁) plus the live periods.
+    dec_poss   = result.decision_data.final_possession    # date → "offensive"|"defensive"|NaN
+    dec_assets = result.decision_data.final_assets        # date × slot DataFrame
+
+    t1 = live_index[0]
+    pre_periods = dec_poss.index[dec_poss.index < t1]
+    if len(pre_periods) > 0:
+        t0_index = dec_poss.index[[dec_poss.index.get_loc(pre_periods[-1])]]
+        full_index = t0_index.append(live_index)
+    else:
+        full_index = live_index
+
+    # ---------- Possession / Asset (hold columns) ----------
+    # Allocations start at T₁. Reindex to full_index so T₀ becomes NaN → "".
+    hold_poss  = result.allocations.possession.reindex(full_index)
+    hold_asset = (
+        result.allocations.chosen_assets["final_asset_1"].reindex(full_index)
+        if "final_asset_1" in result.allocations.chosen_assets.columns
+        else pd.Series("", index=full_index)
+    )
+
+    # ---------- LBP indicator score columns ----------
+    # IndicatorData.by_universe[universe] has MultiIndex columns: (ticker, indicator_name).
+    # We want the "LBP" score for each ticker. Search universes in priority order
+    # (possession → offensive → defensive); take each ticker from the first universe
+    # that provides it to avoid duplicates.
+    ticker_cols = _possession_ticker_order(model)
+    score_series: dict[str, pd.Series] = {}
+
+    for universe in ("possession", "offensive", "defensive"):
+        ind_df = result.indicator_data.by_universe.get(universe)
+        if ind_df is None or ind_df.empty:
+            continue
+        for ticker in ticker_cols:
+            if ticker in score_series:
+                continue   # already sourced from a higher-priority universe
+            if ticker not in ind_df.columns.get_level_values(0):
+                continue
+            ticker_slice = ind_df[ticker]
+            if isinstance(ticker_slice, pd.DataFrame):
+                if "LBP" in ticker_slice.columns:
+                    raw = ticker_slice["LBP"]
+                else:
+                    raw = ticker_slice.iloc[:, 0]   # fallback: first column
+            else:
+                raw = ticker_slice   # already a Series
+            score_series[ticker] = raw.reindex(full_index)
+
+    # ---------- Signal columns ----------
+    poss_signal  = dec_poss.reindex(full_index)
+    asset_signal = (
+        dec_assets["final_asset_1"].reindex(full_index)
+        if "final_asset_1" in dec_assets.columns
+        else pd.Series("", index=full_index)
+    )
+
+    # ---------- Assemble ----------
+    data: dict[str, pd.Series] = {}
+    data["Possession"] = hold_poss.fillna("").astype(object)
+    data["Asset"]      = hold_asset.fillna("").astype(object)
+    for ticker in ticker_cols:
+        data[ticker] = score_series.get(
+            ticker, pd.Series(float("nan"), index=full_index)
+        )
+    data["Possession Signal"] = poss_signal.fillna("").astype(object)
+    data["Asset Signal"]      = asset_signal.fillna("").astype(object)
+
+    return pd.DataFrame(data, index=full_index)
+
+
 def build_monthly_hub_table(col_key: str, result: BacktestResult) -> pd.DataFrame | None:
     """
     Build the Monthly Returns table for a hub tab (long format, one row per period).
@@ -633,12 +886,21 @@ def _write_annual_section(ws, annual_df: pd.DataFrame,
 
 
 def _write_monthly_section(ws, monthly_df: pd.DataFrame,
-                            start_row: int, styles: dict) -> int:
+                            start_row: int, styles: dict,
+                            winner_cf_formula: str | None = None) -> int:
     """
     Write 'Monthly Returns' heading + long-format table starting at start_row.
 
     Columns: Date | Return | Cumulative Return | Compound Return | Balance | Drawdown
     Returns number of data rows written (0 if empty/None).
+
+    winner_cf_formula : str | None
+        If provided, applied as a formula-based CF on the Return column (col 1)
+        to highlight rows where this tab was the selected possession/asset.
+        The formula must use a relative row reference so xlsxwriter can expand
+        it across the range. Example:
+          '=INDIRECT("Possession!$B"&(ROW()-offset))="offensive"'
+        Passed in by write_hub_sheet; None for tabs that need no winner highlight.
     """
     if monthly_df is None or monthly_df.empty:
         return 0
@@ -692,6 +954,17 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
             col_range = (f"{_xl_col(col_idx)}{hdr_row + 2}:"
                          f"{_xl_col(col_idx)}{last_data_row + 1}")
             _apply_sign_cf(ws, col_range, styles)
+
+        # Winner highlight on Return (col 1) only — applied after sign CF so it
+        # takes precedence (xlsxwriter applies CF rules in registration order,
+        # last registered wins for conflicting rules; winner bg overrides font color).
+        if winner_cf_formula is not None:
+            return_range = (f"B{hdr_row + 2}:B{last_data_row + 1}")
+            ws.conditional_format(return_range, {
+                "type":     "formula",
+                "criteria": winner_cf_formula,
+                "format":   styles["cf_winner"],
+            })
 
     return n_periods
 
@@ -824,7 +1097,39 @@ def write_hub_sheet(
     monthly_df = build_monthly_hub_table(col_key, result)
     n_periods = 0
     if monthly_df is not None and not monthly_df.empty:
-        n_periods = _write_monthly_section(ws, monthly_df, monthly_start, styles)
+        # Compute winner CF formula for the Return column.
+        # The formula references the Possession tab using INDIRECT so that each row
+        # in the monthly table looks up its corresponding Possession row.
+        #
+        # Row alignment:
+        #   Hub monthly data row 1 (1-based) = monthly_hdr_row + 2
+        #   Possession data row 1 (1-based)  = _POSSESSION_DATA_ROW + 2
+        #   offset = hub_first_data_row - poss_first_data_row
+        #          = (monthly_hdr_row + 2) - (_POSSESSION_DATA_ROW + 2)
+        #          = monthly_hdr_row - _POSSESSION_DATA_ROW
+        #
+        # monthly_hdr_row = monthly_start + 1 (heading at monthly_start, header at +1)
+        monthly_hdr_row_local = monthly_start + 1
+        row_offset = monthly_hdr_row_local - _POSSESSION_DATA_ROW
+
+        poss_col   = "B"   # Possession column on Possession tab (col index 1, hold value)
+        asset_col  = "C"   # Asset column on Possession tab (col index 2, hold value)
+
+        if col_key == COL_KEY_OFFENSIVE:
+            winner_formula = f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="offensive"'
+        elif col_key == COL_KEY_DEFENSIVE:
+            winner_formula = f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="defensive"'
+        elif col_key == COL_KEY_MODEL:
+            winner_formula = None   # Model tab shows aggregate — no single-winner highlight
+        else:
+            # Asset tab — col_key is the bare ticker string (e.g. "VFINX").
+            # Key on Asset (col C) — the hold-era column — not Asset Signal.
+            # Asset Signal is the decision made at period T, driving the hold at T+1.
+            # Asset is the hold in effect at T, matching the Return on this tab at T.
+            winner_formula = f'=INDIRECT("Possession!${asset_col}"&(ROW()-{row_offset}))="{col_key}"'
+
+        n_periods = _write_monthly_section(ws, monthly_df, monthly_start, styles,
+                                           winner_cf_formula=winner_formula)
 
     # monthly_hdr_row is the table header row inside _write_monthly_section
     monthly_hdr_row = monthly_start + 1   # heading1 at monthly_start, header at +1
@@ -885,10 +1190,170 @@ def write_parameters_sheet(wb, model: Model, styles: dict) -> None:
     ws.set_column(1, 1, 60)
 
 
-def write_possession_sheet(wb, styles: dict) -> None:
-    """Stub tab — Possession detail coming soon."""
+def write_possession_sheet(wb, result: BacktestResult, model: Model,
+                           styles: dict) -> int:
+    """
+    Write the Possession tab.
+
+    Layout (0-based rows):
+      Row 0: "Possession" heading1
+      Row 1: table header
+      Row 2: T₀ pre-period row (last warmup period — indicators + signal, no hold)
+      Row 3+: T₁ onward, one row per live period
+
+    Columns: Date | Possession | Asset | <LBP scores...> | Possession Signal | Asset Signal
+
+    Named table: tbl_possession.
+
+    Conditional formatting:
+      - Possession and Asset columns: orange bg = offensive, blue bg = defensive.
+        Applied as full-row CF (entire table width) keyed on Possession column.
+      - Indicator score columns: green/red sign CF.
+
+    Returns
+    -------
+    int
+        0-based row index of the first data row (_POSSESSION_DATA_ROW = 2).
+        The caller uses this to compute the CF row offset for hub tab highlighting.
+    """
     ws = wb.add_worksheet("Possession")
-    ws.write(0, 0, "Possession detail — coming soon.", styles["default"])
+
+    df = build_possession_table(result, model)
+    if df is None or df.empty:
+        ws.write(0, 0, "Possession data not available.", styles["default"])
+        return _POSSESSION_DATA_ROW
+
+    ticker_cols = _possession_ticker_order(model)
+    # Only keep tickers that are actually present in df
+    ticker_cols = [t for t in ticker_cols if t in df.columns]
+
+    headers = (
+        ["Date", "Possession", "Asset"]
+        + ticker_cols
+        + ["Possession Signal", "Asset Signal"]
+    )
+    n_cols   = len(headers)
+    n_rows   = len(df)
+    hdr_row  = _POSSESSION_HDR_ROW   # = 1
+    data_row = _POSSESSION_DATA_ROW  # = 2  (first data row, 0-based)
+    last_row = data_row + n_rows - 1  # 0-based, inclusive
+
+    # Identify column indices for CF
+    poss_col_idx   = headers.index("Possession")   # = 1
+    asset_col_idx  = headers.index("Asset")        # = 2
+    ticker_start   = 3
+    ticker_end     = ticker_start + len(ticker_cols) - 1  # inclusive
+    poss_sig_idx   = headers.index("Possession Signal")
+    asset_sig_idx  = headers.index("Asset Signal")
+
+    # --- Heading ---
+    ws.write(_POSSESSION_TITLE_ROW, 0, "Possession", styles["heading1"])
+
+    # --- Header row ---
+    for col_idx, col_name in enumerate(headers):
+        ws.write(hdr_row, col_idx, col_name, styles["header"])
+
+    # --- Data rows ---
+    for row_offset, (dt, row) in enumerate(df.iterrows()):
+        excel_row = data_row + row_offset
+
+        # Date — write as real Excel date, display as yyyy-mm
+        ws.write_datetime(
+            excel_row, 0,
+            dt.to_pydatetime() if hasattr(dt, "to_pydatetime") else dt,
+            styles["date_ym"],
+        )
+
+        # Possession (col 1)
+        poss_val = row.get("Possession", "")
+        ws.write(excel_row, poss_col_idx, poss_val if poss_val else "", styles["default"])
+
+        # Asset (col 2)
+        asset_val = row.get("Asset", "")
+        ws.write(excel_row, asset_col_idx, asset_val if asset_val else "", styles["default"])
+
+        # Indicator score columns
+        for col_offset, ticker in enumerate(ticker_cols):
+            col_idx = ticker_start + col_offset
+            val = row.get(ticker)
+            if val is None or (not isinstance(val, str) and pd.isna(val)):
+                ws.write_blank(excel_row, col_idx, None, styles["percent"])
+            else:
+                ws.write_number(excel_row, col_idx, float(val), styles["percent"])
+
+        # Possession Signal
+        ps_val = row.get("Possession Signal", "")
+        ws.write(excel_row, poss_sig_idx, ps_val if ps_val else "", styles["default"])
+
+        # Asset Signal
+        as_val = row.get("Asset Signal", "")
+        ws.write(excel_row, asset_sig_idx, as_val if as_val else "", styles["default"])
+
+    # --- Named table ---
+    _add_table(ws, hdr_row, 0, last_row, n_cols - 1, headers, name="tbl_possession")
+
+    # --- Column widths ---
+    ws.set_column(0, 0, 12)   # Date
+    ws.set_column(1, 1, 14)   # Possession
+    ws.set_column(2, 2, 12)   # Asset
+    for col_idx in range(ticker_start, ticker_start + len(ticker_cols)):
+        ws.set_column(col_idx, col_idx, 10)
+    ws.set_column(poss_sig_idx, poss_sig_idx, 18)   # Possession Signal
+    ws.set_column(asset_sig_idx, asset_sig_idx, 14)  # Asset Signal
+
+    # --- Conditional formatting ---
+    if n_rows > 0:
+        poss_col_letter     = _xl_col(poss_col_idx)     # "B"
+        asset_sig_col_letter = _xl_col(asset_sig_idx)   # dynamic — depends on ticker count
+
+        # 1. Possession column only: orange = offensive, blue = defensive.
+        poss_range = f"{poss_col_letter}{data_row + 1}:{poss_col_letter}{last_row + 1}"
+        ws.conditional_format(poss_range, {
+            "type":     "formula",
+            "criteria": f'=${poss_col_letter}{data_row + 1}="offensive"',
+            "format":   styles["cf_off_bg"],
+        })
+        ws.conditional_format(poss_range, {
+            "type":     "formula",
+            "criteria": f'=${poss_col_letter}{data_row + 1}="defensive"',
+            "format":   styles["cf_def_bg"],
+        })
+
+        # 2. Winner highlight on each indicator score cell where the column's
+        #    ticker matches Asset Signal for that row.
+        #    Formula per score column: =$<asset_sig_col><data_row+1>=<ticker_col_letter>$<hdr_row+1>
+        #    i.e. "does Asset Signal on this row equal this column's header value?"
+        for col_offset, ticker in enumerate(ticker_cols):
+            score_col_idx    = ticker_start + col_offset
+            score_col_letter = _xl_col(score_col_idx)
+            score_range      = (
+                f"{score_col_letter}{data_row + 1}:"
+                f"{score_col_letter}{last_row + 1}"
+            )
+            ws.conditional_format(score_range, {
+                "type":     "formula",
+                "criteria": (
+                    f'=${asset_sig_col_letter}{data_row + 1}'
+                    f'={score_col_letter}${hdr_row + 1}'
+                ),
+                "format":   styles["cf_winner"],
+            })
+
+        # 3. Sign CF on all indicator score columns (layered after winner highlight).
+        if ticker_cols:
+            score_range = (
+                f"{_xl_col(ticker_start)}{data_row + 1}:"
+                f"{_xl_col(ticker_end)}{last_row + 1}"
+            )
+            _apply_sign_cf(ws, score_range, styles)
+
+    logger.debug(
+        "write_possession_sheet: %d rows written, %d ticker columns, "
+        "data_start_row=%d",
+        n_rows, len(ticker_cols), _POSSESSION_DATA_ROW,
+    )
+
+    return _POSSESSION_DATA_ROW
 
 
 def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,

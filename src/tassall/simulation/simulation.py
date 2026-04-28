@@ -48,6 +48,7 @@ period returns.
   annual_returns_df    — year (int) × column key DataFrame of annual compound returns.
   allocations       — AllocationSeries carried forward unchanged.
   price_data        — PriceData carried forward unchanged.
+  indicator_data    — IndicatorData carried forward unchanged.
   signal_data       — SignalData carried forward unchanged.
   decision_data     — DecisionData carried forward unchanged.
 
@@ -75,6 +76,7 @@ from tassall.contracts import (
     AllocationSeries,
     BacktestResult,
     DecisionData,
+    IndicatorData,
     Model,
     PriceData,
     SignalData,
@@ -103,6 +105,7 @@ class SimulationLayer:
         self,
         allocation: AllocationSeries,
         prices: PriceData,
+        indicators: IndicatorData,
         signals: SignalData,
         decisions: DecisionData,
         model: Model,
@@ -117,6 +120,9 @@ class SimulationLayer:
             dates, including warmup NaN rows.
         prices : PriceData
             Output of the Market Data layer — daily adj_close prices for all tickers.
+        indicators : IndicatorData
+            Output of the Indicator layer — carried forward into BacktestResult
+            unchanged. Used by the Presentation layer (Possession tab LBP scores).
         signals : SignalData
             Output of the Signal layer — carried forward into BacktestResult unchanged.
         decisions : DecisionData
@@ -199,6 +205,7 @@ class SimulationLayer:
             period_returns=period_returns,
             allocations=allocation,
             price_data=prices,
+            indicator_data=indicators,
             signal_data=signals,
             decision_data=decisions,
             period_returns_df=period_ret_df,
