@@ -195,7 +195,7 @@ class ExcelPresenter:
         write_hub_sheet(wb, _SHEET_MODEL, COL_KEY_MODEL, metrics, result, model,
                         styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
         write_parameters_sheet(wb, model, styles)
-        write_metrics_sheet(wb, metrics, model, styles)
+        write_metrics_sheet(wb, metrics, model, result, styles)
         write_possession_sheet(wb, result, model, styles)
 
         off_metrics = (metrics.universe_metrics or {}).get(COL_KEY_OFFENSIVE)
@@ -713,6 +713,90 @@ def build_monthly_hub_table(col_key: str, result: BacktestResult) -> pd.DataFram
         "Balance":          port_val.reindex(idx).values,
         "Drawdown":         drawdown.reindex(idx).values,
     }, index=idx)
+
+
+def build_allocation_table(
+    metrics: MetricsResult,
+    model: Model,
+) -> pd.DataFrame:
+    """
+    Build the allocation summary table for the right-side panel of the Metrics sheet.
+
+    Reads exclusively from metrics.allocation_stats — zero computation performed here.
+    All held-period scoping is done in AnalyticsLayer._compute_allocation_stats().
+
+    Two sections in one table:
+      -- Assets --     one row per ticker (possession → offensive → defensive, model order)
+      -- Universes --  one row per universe present in allocation_stats
+
+    Columns: Asset | Universe | Periods Held | % of Periods | Avg Return | Avg Gain | Avg Loss
+
+    Avg Return is the per-period geometric mean of held-period returns.
+    Avg Gain / Avg Loss are the mean positive / negative held-period returns.
+    average_loss is a negative float — _write_pct will colour it red automatically.
+    """
+    cols = ["Asset", "Universe", "Periods Held", "% of Periods",
+            "Avg Return", "Avg Gain", "Avg Loss"]
+
+    if not metrics.allocation_stats:
+        return pd.DataFrame(columns=cols)
+
+    allocation_stats = metrics.allocation_stats
+
+    # Universe label lookup — ticker → universe name for display
+    universe_tag: dict[str, str] = {}
+    for tc in model.possession_tickers:
+        universe_tag[tc.ticker] = "Possession"
+    for tc in model.offensive_tickers:
+        universe_tag[tc.ticker] = "Offensive"
+    for tc in model.defensive_tickers:
+        universe_tag[tc.ticker] = "Defensive"
+
+    # Asset rows — iterate allocation_stats keys in their computed order,
+    # skipping universe keys (COL_KEY_OFFENSIVE / COL_KEY_DEFENSIVE)
+    universe_keys = {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}
+    ticker_rows = []
+    for key, s in allocation_stats.items():
+        if key in universe_keys:
+            continue
+        ticker_rows.append({
+            "Asset":        key,
+            "Universe":     universe_tag.get(key, ""),
+            "Periods Held": s.periods_held,
+            "% of Periods": s.pct_of_periods,
+            "Avg Return":   s.geometric_mean_period,
+            "Avg Gain":     s.average_gain,
+            "Avg Loss":     s.average_loss,
+        })
+
+    # Universe rows
+    universe_rows = []
+    for col_key, label in (
+        (COL_KEY_OFFENSIVE, "Offensive"),
+        (COL_KEY_DEFENSIVE, "Defensive"),
+    ):
+        s = allocation_stats.get(col_key)
+        if s is None:
+            continue
+        universe_rows.append({
+            "Asset":        label,
+            "Universe":     "—",
+            "Periods Held": s.periods_held,
+            "% of Periods": s.pct_of_periods,
+            "Avg Return":   s.geometric_mean_period,
+            "Avg Gain":     s.average_gain,
+            "Avg Loss":     s.average_loss,
+        })
+
+    section_asset    = dict(zip(cols, ["-- Assets --",    "", "", "", "", "", ""]))
+    section_universe = dict(zip(cols, ["-- Universes --", "", "", "", "", "", ""]))
+    blank            = dict(zip(cols, ["",                "", "", "", "", "", ""]))
+
+    rows = [section_asset] + ticker_rows
+    if universe_rows:
+        rows += [blank, section_universe] + universe_rows
+
+    return pd.DataFrame(rows, columns=cols)
 
 
 def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
@@ -1357,17 +1441,23 @@ def write_possession_sheet(wb, result: BacktestResult, model: Model,
 
 
 def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,
-                        styles: dict) -> None:
+                        result: BacktestResult, styles: dict) -> None:
     """
     Write the Metrics sheet.
 
-    Full Metric / Strategy / Benchmark table, five labelled sections.
-    Named table: tbl_metrics.
+    Left side  (cols A–C): Full Metric / Strategy / Benchmark table.  Named table: tbl_metrics.
+    Right side (cols E–J): Asset / Universe allocation summary table. Named table: tbl_allocation.
+
+    The two tables are top-aligned (both start at row 0). A blank gap column (D)
+    separates them visually.
     """
     ws  = wb.add_worksheet("Metrics")
     df  = build_metrics_table(metrics, model)
     n   = len(df)
 
+    # ---------------------------------------------------------------------------
+    # Left table — Metric / Strategy / Benchmark
+    # ---------------------------------------------------------------------------
     section_markers = {
         "-- Portfolio Performance --", "-- Risk and Return Metrics --",
         "-- Drawdown Detail --", "-- Period Statistics --",
@@ -1437,3 +1527,93 @@ def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,
     ws.set_column(0, 0, 36)
     ws.set_column(1, 1, 22)
     ws.set_column(2, 2, 22)
+
+    # ---------------------------------------------------------------------------
+    # Right table — Asset / Universe allocation summary (starts at col 4 = "E")
+    # ---------------------------------------------------------------------------
+    _write_allocation_table(wb, ws, metrics, model, styles)
+
+
+def _write_allocation_table(
+    wb, ws, metrics: MetricsResult,
+    model: Model, styles: dict,
+) -> None:
+    """
+    Write the tbl_allocation table to the right of tbl_metrics on the Metrics sheet.
+
+    Layout: starts at row 0, col 4 (Excel column E), with col 3 (D) as a gap.
+    Columns: Asset | Universe | Periods Held | % of Periods | Avg Return | Avg Gain | Avg Loss
+
+    Section marker rows ("-- Assets --", "-- Universes --") use heading2 style,
+    spanning all 7 columns (merged visually via blank cells in same style).
+    Blank separator rows between sections use default style.
+    """
+    _ALLOC_START_COL = 4   # col E (0-based)
+    _ALLOC_COLS = ["Asset", "Universe", "Periods Held", "% of Periods",
+                   "Avg Return", "Avg Gain", "Avg Loss"]
+    _ALLOC_SECTION_MARKERS = {"-- Assets --", "-- Universes --"}
+    _ALLOC_PCT_COLS  = {"% of Periods", "Avg Return", "Avg Gain", "Avg Loss"}
+    _ALLOC_INT_COLS  = {"Periods Held"}
+
+    alloc_df = build_allocation_table(metrics, model)
+    na = len(alloc_df)
+
+    # Header row
+    for ci, col_name in enumerate(_ALLOC_COLS):
+        ws.write(0, _ALLOC_START_COL + ci, col_name, styles["header"])
+
+    for row_idx in range(na):
+        excel_row = row_idx + 1
+        asset_val = alloc_df.iloc[row_idx]["Asset"]
+
+        if asset_val in _ALLOC_SECTION_MARKERS:
+            # Section marker: write in heading2 style, blank remaining columns
+            ws.write(excel_row, _ALLOC_START_COL, asset_val, styles["heading2"])
+            for ci in range(1, len(_ALLOC_COLS)):
+                ws.write_blank(excel_row, _ALLOC_START_COL + ci, None, styles["heading2"])
+            continue
+
+        if not asset_val:
+            # Blank separator row
+            for ci in range(len(_ALLOC_COLS)):
+                ws.write_blank(excel_row, _ALLOC_START_COL + ci, None, styles["default"])
+            continue
+
+        # Data row
+        for ci, col_name in enumerate(_ALLOC_COLS):
+            val = alloc_df.iloc[row_idx][col_name]
+            abs_col = _ALLOC_START_COL + ci
+
+            if val == "" or val is None:
+                ws.write_blank(excel_row, abs_col, None, styles["default"])
+            elif col_name in _ALLOC_PCT_COLS and isinstance(val, (int, float)):
+                _write_pct(ws, excel_row, abs_col, val,
+                           styles["percent"], styles["pct_pos"], styles["pct_neg"])
+            elif col_name in _ALLOC_INT_COLS and isinstance(val, (int, float)):
+                ws.write_number(excel_row, abs_col, int(val), styles["integer"])
+            elif isinstance(val, (int, float)):
+                ws.write_number(excel_row, abs_col, val, styles["ratio"])
+            else:
+                ws.write(excel_row, abs_col, str(val), styles["default"])
+
+    _add_table(ws, 0, _ALLOC_START_COL, na, _ALLOC_START_COL + len(_ALLOC_COLS) - 1,
+               _ALLOC_COLS, name="tbl_allocation")
+
+    # Column widths for allocation table
+    ws.set_column(_ALLOC_START_COL + 0, _ALLOC_START_COL + 0, 14)  # Asset
+    ws.set_column(_ALLOC_START_COL + 1, _ALLOC_START_COL + 1, 12)  # Universe
+    ws.set_column(_ALLOC_START_COL + 2, _ALLOC_START_COL + 2, 14)  # Periods Held
+    ws.set_column(_ALLOC_START_COL + 3, _ALLOC_START_COL + 3, 14)  # % of Periods
+    ws.set_column(_ALLOC_START_COL + 4, _ALLOC_START_COL + 4, 12)  # Avg Return
+    ws.set_column(_ALLOC_START_COL + 5, _ALLOC_START_COL + 5, 12)  # Avg Gain
+    ws.set_column(_ALLOC_START_COL + 6, _ALLOC_START_COL + 6, 12)  # Avg Loss
+
+    logger.debug(
+        "_write_allocation_table: %d rows written (%d assets, %d universe rows)",
+        na,
+        sum(1 for i in range(na)
+            if alloc_df.iloc[i]["Asset"] not in _ALLOC_SECTION_MARKERS
+            and alloc_df.iloc[i]["Asset"] != ""
+            and alloc_df.iloc[i]["Universe"] != "—"),
+        sum(1 for i in range(na) if alloc_df.iloc[i]["Universe"] == "—"),
+    )

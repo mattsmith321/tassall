@@ -33,6 +33,7 @@ import pytest
 
 from tassall.contracts import (
     AllocationSeries,
+    AllocationStats,
     BacktestResult,
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
@@ -238,7 +239,7 @@ def _make_metrics(
             negative_periods=int(n * 0.34),
             win_rate=0.66,
             average_gain=0.028,
-            average_loss=0.025,
+            average_loss=-0.025,
             best_period_return=0.109,
             worst_period_return=-0.145,
             best_period_date=date(2020, 11, 30),
@@ -262,6 +263,24 @@ def _make_metrics(
     m = _m(model_name)
     if with_benchmark:
         m.benchmark_metrics = _m("Vanguard 500 Index Investor", is_bm=True)
+    # Minimal allocation_stats so _write_allocation_table has at least one data row.
+    # VFINX is the offensive ticker and chosen asset in _make_model / _make_backtest_result.
+    m.allocation_stats = {
+        "VFINX": AllocationStats(
+            periods_held=n,
+            pct_of_periods=1.0,
+            average_gain=0.028,
+            average_loss=-0.025,
+            geometric_mean_period=0.0082,
+        ),
+        COL_KEY_OFFENSIVE: AllocationStats(
+            periods_held=n,
+            pct_of_periods=1.0,
+            average_gain=0.010,
+            average_loss=0.0,
+            geometric_mean_period=0.010,
+        ),
+    }
     return m
 
 

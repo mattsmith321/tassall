@@ -296,6 +296,37 @@ class RunContext:
 # ---------------------------------------------------------------------------
 
 @dataclass
+class AllocationStats:
+    """
+    Held-period selection statistics for a single asset or universe.
+
+    All return fields are scoped exclusively to periods when the asset or
+    universe was actually held — not buy-and-hold across the full backtest.
+
+    Produced by AnalyticsLayer._compute_allocation_stats() and stored in
+    MetricsResult.allocation_stats.
+
+    Keys in allocation_stats
+    ------------------------
+    Assets   : bare ticker strings (e.g. "VFINX", "CASH")
+    Universes: COL_KEY_OFFENSIVE / COL_KEY_DEFENSIVE
+
+    Fields
+    ------
+    periods_held         : number of live periods this asset/universe was held
+    pct_of_periods       : periods_held / total live periods (metrics.num_periods)
+    average_gain         : mean of positive held-period returns (positive float)
+    average_loss         : mean of negative held-period returns (negative float; 0.0 if none)
+    geometric_mean_period: per-period geometric mean of held-period returns
+    """
+    periods_held:          int
+    pct_of_periods:        float
+    average_gain:          float   # positive
+    average_loss:          float   # negative, or 0.0 if no losing periods
+    geometric_mean_period: float
+
+
+@dataclass
 class MetricsResult:
     """
     Performance metrics for a single portfolio (strategy or benchmark).
@@ -347,7 +378,7 @@ class MetricsResult:
     negative_periods:            int
     win_rate:                    float           # positive_periods / num_periods
     average_gain:                float           # mean of positive returns
-    average_loss:                float           # mean of negative returns (negative value; gain_loss_ratio uses abs internally)
+    average_loss:                float           # mean of abs(negative returns)
     best_period_return:          float
     worst_period_return:         float
     best_period_date:            date
@@ -373,6 +404,11 @@ class MetricsResult:
     # benchmark_metrics remains a separate named field (established contract).
     universe_metrics:            dict[str, MetricsResult] | None = None
     asset_metrics:               dict[str, MetricsResult] | None = None
+
+    # Held-period selection statistics — scoped to periods actually held.
+    # Keys: bare ticker strings for assets, COL_KEY_OFFENSIVE/COL_KEY_DEFENSIVE for universes.
+    # Ordered: possession tickers → offensive tickers → defensive tickers → universe keys.
+    allocation_stats:            dict[str, AllocationStats] | None = None
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)
     benchmark_metrics:           MetricsResult | None = None

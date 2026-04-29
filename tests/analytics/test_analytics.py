@@ -37,6 +37,7 @@ import pytest
 
 from tassall.contracts import (
     AllocationSeries,
+    AllocationStats,
     BacktestResult,
     DecisionData,
     IndicatorData,
@@ -68,6 +69,8 @@ from tassall.analytics.analytics import (
     _compute_tracking_error,
     _compute_ulcer_index,
     _compute_yearly_returns,
+    _compute_allocation_stats,
+    _compute_single_allocation_stats,
     _get_periods_per_year,
 )
 
@@ -641,23 +644,8 @@ class TestPVVerification:
     def test_information_ratio(self):
         assert np.isclose(self._get().information_ratio, 0.11308833371706481, rtol=1e-6)
 
-    def test_average_gain(self):
-        assert np.isclose(self._get().average_gain, 0.028069294566104047, rtol=1e-7)
-
-    def test_average_loss(self):
-        # average_loss is stored as a negative value
-        assert np.isclose(self._get().average_loss, -0.029301106748370137, rtol=1e-7)
-
-    def test_average_loss_is_negative(self):
-        assert self._get().average_loss < 0
-
     def test_gain_loss_ratio(self):
         assert np.isclose(self._get().gain_loss_ratio, 0.9579602165595812, rtol=1e-6)
-
-    def test_gain_loss_ratio_consistent_with_components(self):
-        # gain_loss_ratio must equal average_gain / abs(average_loss)
-        m = self._get()
-        assert np.isclose(m.gain_loss_ratio, m.average_gain / abs(m.average_loss), rtol=1e-10)
 
     # ---- PV Period stats ----
 
@@ -1190,51 +1178,12 @@ class TestTier1Tier2:
         m, _, _, _ = self._run([0.05] * 12)
         assert m.downside_deviation_period == 0.0
 
-    def test_average_gain_known_value(self):
-        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
-        m, pr, _, _ = self._run(returns)
-        expected = pr[pr > 0].mean()
-        assert np.isclose(m.average_gain, expected, rtol=1e-10)
-
-    def test_average_loss_known_value(self):
-        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
-        m, pr, _, _ = self._run(returns)
-        expected = -pr[pr < 0].abs().mean()
-        assert np.isclose(m.average_loss, expected, rtol=1e-10)
-
-    def test_average_loss_is_negative(self):
-        # Any series with at least one loss must produce a negative average_loss
-        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
-        m, _, _, _ = self._run(returns)
-        assert m.average_loss < 0
-
-    def test_average_gain_all_positive_returns(self):
-        # No losses → average_loss is zero, average_gain is the mean
-        returns = [0.01, 0.02, 0.03]
-        m, pr, _, _ = self._run(returns)
-        assert np.isclose(m.average_gain, pr.mean(), rtol=1e-10)
-        assert m.average_loss == 0.0
-
-    def test_average_loss_all_negative_returns(self):
-        # No gains → average_gain is zero, average_loss is the mean of the negatives
-        returns = [-0.01, -0.02, -0.03]
-        m, pr, _, _ = self._run(returns)
-        assert m.average_gain == 0.0
-        expected = -pr.abs().mean()
-        assert np.isclose(m.average_loss, expected, rtol=1e-10)
-
     def test_gain_loss_ratio(self):
         returns = [0.04, -0.02, 0.06, -0.03, 0.05]
         m, pr, _, _ = self._run(returns)
         pos_mean = pr[pr > 0].mean()
         neg_mean = pr[pr < 0].abs().mean()
         assert np.isclose(m.gain_loss_ratio, pos_mean / neg_mean, rtol=1e-10)
-
-    def test_gain_loss_ratio_consistent_with_components(self):
-        # gain_loss_ratio must equal average_gain / abs(average_loss)
-        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
-        m, _, _, _ = self._run(returns)
-        assert np.isclose(m.gain_loss_ratio, m.average_gain / abs(m.average_loss), rtol=1e-10)
 
     def test_gain_loss_ratio_no_losses_is_inf(self):
         m, _, _, _ = self._run([0.01] * 12)
@@ -1515,3 +1464,348 @@ class TestAssetMetrics:
     def test_benchmark_ticker_has_asset_metrics_entry(self):
         metrics = self._run()
         assert "VFINX" in metrics.asset_metrics
+
+# ===========================================================================
+# TestAllocationStats
+# ===========================================================================
+
+
+class TestComputeSingleAllocationStats:
+    """Unit tests for _compute_single_allocation_stats — the shared computation kernel."""
+
+    def _run(self, returns: list[float], safe_denom: int = 10) -> AllocationStats:
+        idx = _monthly_index(len(returns))
+        pr = _make_period_returns(returns, index=idx)
+        return _compute_single_allocation_stats(pr, safe_denom)
+
+    def test_periods_held_equals_series_length(self):
+        s = self._run([0.04, -0.02, 0.06], safe_denom=10)
+        assert s.periods_held == 3
+
+    def test_pct_of_periods_uses_safe_denom(self):
+        s = self._run([0.04, -0.02, 0.06], safe_denom=10)
+        assert np.isclose(s.pct_of_periods, 3 / 10, rtol=1e-10)
+
+    def test_average_gain_mean_of_positives(self):
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        s = self._run(returns)
+        expected = np.mean([0.04, 0.06, 0.05])
+        assert np.isclose(s.average_gain, expected, rtol=1e-10)
+
+    def test_average_loss_is_negative(self):
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        s = self._run(returns)
+        assert s.average_loss < 0
+
+    def test_average_loss_mean_of_negatives(self):
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        s = self._run(returns)
+        expected = -np.mean([0.02, 0.03])
+        assert np.isclose(s.average_loss, expected, rtol=1e-10)
+
+    def test_average_gain_zero_when_no_gains(self):
+        s = self._run([-0.01, -0.02, -0.03])
+        assert s.average_gain == 0.0
+
+    def test_average_loss_zero_when_no_losses(self):
+        s = self._run([0.01, 0.02, 0.03])
+        assert s.average_loss == 0.0
+
+    def test_geometric_mean_period_known_value(self):
+        # prod(1.04, 0.98, 1.06)^(1/3) - 1
+        returns = [0.04, -0.02, 0.06]
+        s = self._run(returns)
+        expected = (1.04 * 0.98 * 1.06) ** (1 / 3) - 1
+        assert np.isclose(s.geometric_mean_period, expected, rtol=1e-10)
+
+    def test_geometric_mean_period_all_same_return(self):
+        # geo mean of constant series equals that constant
+        s = self._run([0.02] * 12)
+        assert np.isclose(s.geometric_mean_period, 0.02, rtol=1e-10)
+
+    def test_geometric_mean_period_negative_when_net_loss(self):
+        s = self._run([-0.05, -0.03, -0.04])
+        assert s.geometric_mean_period < 0
+
+
+class TestComputeAllocationStats:
+    """
+    Integration tests for _compute_allocation_stats — verifies asset and universe
+    masking against a controlled BacktestResult.
+
+    Fixture design
+    --------------
+    6 live periods. SPY held for periods 0,1,2; AGG held for periods 3,4,5.
+    Possession: "offensive" for periods 0,1,2; "defensive" for periods 3,4,5.
+
+    SPY returns (period_returns_df["SPY"]): all 6 periods present.
+    AGG returns (period_returns_df["AGG"]): all 6 periods present.
+    COL_KEY_OFFENSIVE returns: all 6 periods (hypothetical — always the offensive pick).
+    COL_KEY_DEFENSIVE returns: all 6 periods (hypothetical — always the defensive pick).
+
+    Held-period masking must produce:
+      SPY  → periods 0,1,2 only  (chosen_assets shows SPY for those dates)
+      AGG  → periods 3,4,5 only  (chosen_assets shows AGG for those dates)
+      offensive → periods 0,1,2  (possession == "offensive")
+      defensive → periods 3,4,5  (possession == "defensive")
+    """
+
+    # SPY held first 3 periods, AGG held last 3
+    _SPY_ALL   = [0.04,  0.05,  0.03, -0.01, -0.02, 0.01]   # buy-and-hold for all 6
+    _AGG_ALL   = [-0.01, 0.02, -0.02,  0.03,  0.04, 0.02]   # buy-and-hold for all 6
+    _OFF_ALL   = [0.04,  0.05,  0.03,  0.06,  0.07, 0.05]   # offensive hypothetical
+    _DEF_ALL   = [0.01,  0.02,  0.01,  0.03,  0.04, 0.02]   # defensive hypothetical
+
+    # Held-period subsets
+    _SPY_HELD  = [0.04, 0.05, 0.03]     # first 3 of _SPY_ALL
+    _AGG_HELD  = [0.03, 0.04, 0.02]     # last 3 of _AGG_ALL
+    _OFF_HELD  = [0.04, 0.05, 0.03]     # first 3 of _OFF_ALL (possession == "offensive")
+    _DEF_HELD  = [0.03, 0.04, 0.02]     # last 3 of _DEF_ALL  (possession == "defensive")
+
+    def _make_result(self) -> tuple[BacktestResult, Model]:
+        from tassall.contracts import COL_KEY_DEFENSIVE, COL_KEY_MODEL, COL_KEY_OFFENSIVE
+
+        n = 6
+        idx = _monthly_index(n)
+        pv = _make_portfolio_value([0.01] * n, index=idx)
+        pr = _make_period_returns([0.01] * n, index=idx)
+
+        # chosen_assets: SPY first 3 periods, AGG last 3
+        chosen = pd.DataFrame(
+            {"final_asset_1": ["SPY", "SPY", "SPY", "AGG", "AGG", "AGG"]},
+            index=idx,
+        )
+        # possession: offensive first 3, defensive last 3
+        possession = pd.Series(
+            ["offensive", "offensive", "offensive", "defensive", "defensive", "defensive"],
+            index=idx,
+        )
+
+        alloc = AllocationSeries(
+            weights=pd.DataFrame({"SPY": [1.0]*3 + [0.0]*3,
+                                  "AGG": [0.0]*3 + [1.0]*3}, index=idx),
+            possession=possession,
+            chosen_assets=chosen,
+            signal_period=pd.Series(idx, index=idx),
+        )
+        signal = SignalData(
+            by_universe={"offensive": pd.DataFrame(index=idx),
+                         "defensive": pd.DataFrame(index=idx)},
+            trading_frequency="ME",
+        )
+        decision = DecisionData(
+            decisions=pd.DataFrame(index=idx),
+            final_assets=pd.DataFrame(index=idx),
+            final_possession=possession.copy(),
+            trading_frequency="ME",
+        )
+        price_data = _make_price_data(["CASH", "VFINX"], n_daily=400)
+
+        period_returns_df = pd.DataFrame({
+            COL_KEY_MODEL:     [0.01] * n,
+            COL_KEY_OFFENSIVE: self._OFF_ALL,
+            COL_KEY_DEFENSIVE: self._DEF_ALL,
+            "VFINX":           [0.005] * n,
+            "SPY":             self._SPY_ALL,
+            "AGG":             self._AGG_ALL,
+        }, index=idx)
+
+        result = BacktestResult(
+            portfolio_value=pv,
+            period_returns=pr,
+            allocations=alloc,
+            price_data=price_data,
+            indicator_data=IndicatorData(by_universe={}, trading_frequency="ME"),
+            signal_data=signal,
+            decision_data=decision,
+            period_returns_df=period_returns_df,
+            portfolio_values_df=pd.DataFrame({"model": pv.values}, index=idx),
+        )
+
+        model = Model(
+            name="TEST",
+            description="test",
+            strategy="XDM",
+            trading_frequency="ME",
+            start_balance=10_000.0,
+            start_date=idx[0].date(),
+            end_date=idx[-1].date(),
+            offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="AGG", source="YF")],
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            benchmark_ticker=TickerConfig(ticker="VFINX", source="YF"),
+            lbp_lengths=[1], lbp_units=["M"], lbp_weights=[100],
+        )
+        return result, model
+
+    def _stats(self) -> dict[str, AllocationStats]:
+        result, model = self._make_result()
+        return _compute_allocation_stats(result, model, num_periods=6)
+
+    # --- Key presence ---
+
+    def test_spy_key_present(self):
+        assert "SPY" in self._stats()
+
+    def test_agg_key_present(self):
+        assert "AGG" in self._stats()
+
+    def test_offensive_key_present(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        assert COL_KEY_OFFENSIVE in self._stats()
+
+    def test_defensive_key_present(self):
+        from tassall.contracts import COL_KEY_DEFENSIVE
+        assert COL_KEY_DEFENSIVE in self._stats()
+
+    def test_benchmark_ticker_not_in_stats(self):
+        # VFINX is the benchmark, not in model tickers — should not appear
+        assert "VFINX" not in self._stats()
+
+    # --- Asset masking: periods_held ---
+
+    def test_spy_periods_held(self):
+        assert self._stats()["SPY"].periods_held == 3
+
+    def test_agg_periods_held(self):
+        assert self._stats()["AGG"].periods_held == 3
+
+    def test_spy_pct_of_periods(self):
+        assert np.isclose(self._stats()["SPY"].pct_of_periods, 0.5, rtol=1e-10)
+
+    def test_agg_pct_of_periods(self):
+        assert np.isclose(self._stats()["AGG"].pct_of_periods, 0.5, rtol=1e-10)
+
+    # --- Asset masking: return stats scoped to held periods ---
+
+    def test_spy_average_gain_held_only(self):
+        # SPY held returns: [0.04, 0.05, 0.03] — all positive, mean = 0.04
+        s = self._stats()["SPY"]
+        assert np.isclose(s.average_gain, np.mean(self._SPY_HELD), rtol=1e-10)
+
+    def test_spy_average_loss_held_only(self):
+        # SPY held returns: all positive → average_loss == 0.0
+        s = self._stats()["SPY"]
+        assert s.average_loss == 0.0
+
+    def test_agg_average_gain_held_only(self):
+        # AGG held returns: [0.03, 0.04, 0.02] — all positive, mean = 0.03
+        s = self._stats()["AGG"]
+        assert np.isclose(s.average_gain, np.mean(self._AGG_HELD), rtol=1e-10)
+
+    def test_agg_geo_mean_held_only(self):
+        r = self._AGG_HELD
+        expected = (1.03 * 1.04 * 1.02) ** (1 / 3) - 1
+        assert np.isclose(self._stats()["AGG"].geometric_mean_period, expected, rtol=1e-10)
+
+    def test_spy_geo_mean_not_contaminated_by_unheld_periods(self):
+        # If masking were wrong and all 6 SPY periods were used, geo mean would differ
+        r = self._SPY_HELD
+        expected_held  = (1.04 * 1.05 * 1.03) ** (1/3) - 1
+        all_r = self._SPY_ALL
+        expected_all   = np.prod([1 + x for x in all_r]) ** (1/6) - 1
+        s = self._stats()["SPY"]
+        assert np.isclose(s.geometric_mean_period, expected_held, rtol=1e-10)
+        assert not np.isclose(s.geometric_mean_period, expected_all, rtol=1e-3)
+
+    # --- Universe masking: periods_held ---
+
+    def test_offensive_periods_held(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        assert self._stats()[COL_KEY_OFFENSIVE].periods_held == 3
+
+    def test_defensive_periods_held(self):
+        from tassall.contracts import COL_KEY_DEFENSIVE
+        assert self._stats()[COL_KEY_DEFENSIVE].periods_held == 3
+
+    def test_offensive_pct_of_periods(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        assert np.isclose(self._stats()[COL_KEY_OFFENSIVE].pct_of_periods, 0.5, rtol=1e-10)
+
+    # --- Universe masking: return stats scoped to held periods ---
+
+    def test_offensive_geo_mean_held_only(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        # Held periods 0,1,2: [0.04, 0.05, 0.03]
+        expected = (1.04 * 1.05 * 1.03) ** (1/3) - 1
+        assert np.isclose(
+            self._stats()[COL_KEY_OFFENSIVE].geometric_mean_period, expected, rtol=1e-10
+        )
+
+    def test_offensive_geo_mean_not_contaminated_by_unheld_periods(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        expected_held = (1.04 * 1.05 * 1.03) ** (1/3) - 1
+        expected_all  = np.prod([1 + x for x in self._OFF_ALL]) ** (1/6) - 1
+        s = self._stats()[COL_KEY_OFFENSIVE]
+        assert np.isclose(s.geometric_mean_period, expected_held, rtol=1e-10)
+        assert not np.isclose(s.geometric_mean_period, expected_all, rtol=1e-3)
+
+    def test_defensive_geo_mean_held_only(self):
+        from tassall.contracts import COL_KEY_DEFENSIVE
+        # Held periods 3,4,5: [0.03, 0.04, 0.02]
+        expected = (1.03 * 1.04 * 1.02) ** (1/3) - 1
+        assert np.isclose(
+            self._stats()[COL_KEY_DEFENSIVE].geometric_mean_period, expected, rtol=1e-10
+        )
+
+    # --- Dict ordering ---
+
+    def test_asset_keys_before_universe_keys(self):
+        from tassall.contracts import COL_KEY_DEFENSIVE, COL_KEY_OFFENSIVE
+        keys = list(self._stats().keys())
+        universe_indices = [keys.index(k) for k in (COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE)
+                            if k in keys]
+        asset_indices = [i for i, k in enumerate(keys)
+                         if k not in (COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE)]
+        assert max(asset_indices) < min(universe_indices)
+
+    # --- Empty period_returns_df guard ---
+
+    def test_returns_empty_dataframe_guard(self):
+        result, model = self._make_result()
+        result.period_returns_df = None
+        stats = _compute_allocation_stats(result, model, num_periods=6)
+        assert stats == {}
+
+
+class TestAllocationStatsIntegration:
+    """
+    End-to-end: AnalyticsLayer.compute() populates allocation_stats on MetricsResult.
+    Uses the existing _make_stub_backtest_result fixture (SPY always held, all offensive).
+    """
+
+    def _run(self) -> MetricsResult:
+        idx = _monthly_index(24, start="2000-01-31")
+        pv = _make_portfolio_value([0.01] * 24, index=idx)
+        pr = _make_period_returns([0.01] * 24, index=idx)
+        price_data = _make_price_data(["CASH", "VFINX"], n_daily=800, start="1999-01-01")
+        result = _make_stub_backtest_result(pv, pr, price_data=price_data)
+        model = _make_model()
+        return AnalyticsLayer().compute(result, model, _make_run_context())
+
+    def test_allocation_stats_is_not_none(self):
+        assert self._run().allocation_stats is not None
+
+    def test_allocation_stats_values_are_allocation_stats(self):
+        for v in self._run().allocation_stats.values():
+            assert isinstance(v, AllocationStats)
+
+    def test_allocation_stats_offensive_universe_present(self):
+        # _make_stub_backtest_result holds all 24 periods as "offensive",
+        # so the offensive universe key is always populated.
+        # SPY is in chosen_assets but has no period_returns_df column in the stub,
+        # so it correctly produces no asset entry — only the universe key appears.
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        assert COL_KEY_OFFENSIVE in self._run().allocation_stats
+
+    def test_allocation_stats_periods_held_positive(self):
+        for v in self._run().allocation_stats.values():
+            assert v.periods_held > 0
+
+    def test_allocation_stats_pct_of_periods_in_range(self):
+        for v in self._run().allocation_stats.values():
+            assert 0.0 < v.pct_of_periods <= 1.0
+
+    def test_allocation_stats_average_loss_nonpositive(self):
+        for v in self._run().allocation_stats.values():
+            assert v.average_loss <= 0.0

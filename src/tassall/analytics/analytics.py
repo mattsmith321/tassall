@@ -52,6 +52,7 @@ import numpy as np
 import pandas as pd
 
 from tassall.contracts import (
+    AllocationStats,
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
@@ -207,14 +208,22 @@ class AnalyticsLayer:
             run_context=run_context,
         )
 
+        # --- Held-period allocation stats (assets + universes) ---
+        metrics.allocation_stats = _compute_allocation_stats(
+            result=result,
+            model=model,
+            num_periods=metrics.num_periods,
+        )
+
         logger.debug(
             "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f, "
-            "universe_metrics=%s, asset_metrics=%s",
+            "universe_metrics=%s, asset_metrics=%s, allocation_stats=%s",
             metrics.cagr,
             metrics.sharpe,
             metrics.max_drawdown,
             list(metrics.universe_metrics.keys()) if metrics.universe_metrics else [],
             list(metrics.asset_metrics.keys()) if metrics.asset_metrics else [],
+            list(metrics.allocation_stats.keys()) if metrics.allocation_stats else [],
         )
         return metrics
 
@@ -1036,3 +1045,136 @@ def _compute_asset_metrics(
         )
 
     return asset_metrics
+
+def _compute_allocation_stats(
+    result: BacktestResult,
+    model: Model,
+    num_periods: int,
+) -> dict[str, AllocationStats]:
+    """
+    Compute held-period AllocationStats for every asset and universe.
+
+    All return statistics are scoped exclusively to periods when the asset or
+    universe was actually held, derived from the allocation record rather than
+    from the full buy-and-hold return series.
+
+    Asset masking
+    -------------
+    For each ticker, retain only periods where that ticker appears in any slot
+    of allocations.chosen_assets on the same date. chosen_assets is already
+    shift(1)-corrected — chosen_assets[t] is what was held during period t,
+    aligning directly with period_returns_df[ticker][t].
+
+    Universe masking
+    ----------------
+    For COL_KEY_OFFENSIVE, retain only periods where allocations.possession == "offensive".
+    For COL_KEY_DEFENSIVE, retain only periods where allocations.possession == "defensive".
+    The possession Series uses lowercase values matching the universe labels.
+
+    Dict ordering
+    -------------
+    Possession tickers → offensive tickers → defensive tickers → universe keys.
+    Duplicate tickers (same ticker in multiple universes) appear once at their
+    first occurrence.
+
+    Parameters
+    ----------
+    result : BacktestResult
+    model : Model
+    num_periods : int
+        Total live periods — denominator for pct_of_periods.
+
+    Returns
+    -------
+    dict[str, AllocationStats]
+    """
+    if result.period_returns_df is None:
+        return {}
+
+    stats: dict[str, AllocationStats] = {}
+    safe_denom = num_periods if num_periods > 0 else 1
+
+    chosen    = result.allocations.chosen_assets   # date × slot, NaN = not held / warmup
+    possession = result.allocations.possession      # date → "offensive"|"defensive"|NaN
+
+    # --- Asset rows: possession → offensive → defensive, model order, deduplicated ---
+    seen: set[str] = set()
+    all_tickers = (
+        model.possession_tickers
+        + model.offensive_tickers
+        + model.defensive_tickers
+    )
+    for tc in all_tickers:
+        ticker = tc.ticker
+        if ticker in seen:
+            continue
+        seen.add(ticker)
+
+        if ticker not in result.period_returns_df.columns:
+            continue
+
+        # Boolean mask: True for dates where ticker appears in any chosen_assets slot
+        held_mask    = chosen.isin([ticker]).any(axis=1)
+        raw_returns  = result.period_returns_df[ticker]
+        held_returns = raw_returns[held_mask].dropna()
+
+        if held_returns.empty:
+            continue
+
+        stats[ticker] = _compute_single_allocation_stats(held_returns, safe_denom)
+
+    # --- Universe rows: offensive then defensive ---
+    for col_key, poss_label in (
+        (COL_KEY_OFFENSIVE, "offensive"),
+        (COL_KEY_DEFENSIVE, "defensive"),
+    ):
+        if col_key not in result.period_returns_df.columns:
+            continue
+
+        held_mask    = possession == poss_label
+        raw_returns  = result.period_returns_df[col_key]
+        held_returns = raw_returns[held_mask].dropna()
+
+        if held_returns.empty:
+            continue
+
+        stats[col_key] = _compute_single_allocation_stats(held_returns, safe_denom)
+
+    return stats
+
+
+def _compute_single_allocation_stats(
+    held_returns: pd.Series,
+    safe_denom: int,
+) -> AllocationStats:
+    """
+    Compute AllocationStats from a Series of held-period returns.
+
+    Parameters
+    ----------
+    held_returns : pd.Series
+        Period returns scoped to held periods only. Must be non-empty.
+    safe_denom : int
+        Total live periods — denominator for pct_of_periods. Caller guarantees > 0.
+
+    Returns
+    -------
+    AllocationStats
+    """
+    n = len(held_returns)
+    pos = held_returns[held_returns > 0]
+    neg = held_returns[held_returns < 0]
+
+    avg_gain = float(pos.mean()) if not pos.empty else 0.0
+    avg_loss = -float(neg.abs().mean()) if not neg.empty else 0.0  # stored negative
+
+    # Geometric mean per period: prod(1+r)^(1/n) - 1
+    geo_mean = float((1 + held_returns).prod() ** (1.0 / n) - 1) if n > 0 else 0.0
+
+    return AllocationStats(
+        periods_held=n,
+        pct_of_periods=n / safe_denom,
+        average_gain=avg_gain,
+        average_loss=avg_loss,
+        geometric_mean_period=geo_mean,
+    )
