@@ -26,7 +26,7 @@ from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.yfinance_source import YFinanceSource
 from tassall.market_data.sources.fredapi_source import FredApiSource
 from tassall.market_data.fetcher import Fetcher
-from tassall.market_data.market_data import MarketData
+from tassall.market_data.market_data import DataCoverageError, MarketData
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ def build_fetcher(
 
 __all__ = [
     "MarketData",
+    "DataCoverageError",
     "build_registry",
     "build_fetcher",
     "BaseSource",

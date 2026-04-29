@@ -1,0 +1,436 @@
+"""
+tests/market_data/test_coverage.py
+
+Unit tests for tassall.market_data.market_data._check_coverage and
+tassall.market_data.DataCoverageError.
+
+All tests use synthetic monthly price DataFrames — no network calls, no disk I/O.
+
+Coverage rules under test:
+  - Clean data (no gaps) → empty list returned
+  - Trailing gap  → CoverageGap(gap_type="trailing") appended
+  - Leading gap   → CoverageGap(gap_type="leading") appended
+  - Both gaps on same ticker → two CoverageGap entries
+  - Small internal gap (≤ threshold) → no raise, not in gap list
+  - Large internal gap (> threshold) → DataCoverageError raised
+  - Benchmark / risk-free tickers → excluded from check
+  - ME frequency-aware month comparison: model.start_date on the 1st,
+    price index at month-end → no false-positive leading gap
+  - Ticker absent from price matrix → skipped silently
+  - All-NaN ticker within window → trailing gap reported
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from tassall.contracts import CoverageGap, Model, TickerConfig
+from tassall.market_data import DataCoverageError
+from tassall.market_data.market_data import _check_coverage
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _tc(ticker: str) -> TickerConfig:
+    return TickerConfig(ticker=ticker, source="YF")
+
+
+def _model(
+    start: date,
+    end: date,
+    offensive: list[str] | None = None,
+    defensive: list[str] | None = None,
+    possession: list[str] | None = None,
+    freq: str = "ME",
+) -> Model:
+    return Model(
+        name="cov_test",
+        description="",
+        strategy="XDM",
+        start_date=start,
+        end_date=end,
+        trading_frequency=freq,
+        lbp_lengths=[12],
+        lbp_units=["M"],
+        lbp_weights=[100],
+        offensive_tickers=[_tc(t) for t in (offensive or ["SPY"])],
+        defensive_tickers=[_tc(t) for t in (defensive or ["IEF"])],
+        possession_tickers=[_tc(t) for t in (possession or [])],
+        risk_free_ticker=_tc("CASH"),
+        benchmark_ticker=_tc("BENCH"),
+    )
+
+
+def _monthly_prices(
+    tickers: list[str],
+    start: str,
+    periods: int,
+    nan_ranges: dict[str, list[tuple[int, int]]] | None = None,
+) -> pd.DataFrame:
+    """
+    Build a date × ticker DataFrame with monthly (ME) index.
+
+    nan_ranges: {ticker: [(start_idx, end_idx), ...]} — 0-based, inclusive.
+    Values in valid rows are 100.0 + row_index (strictly positive, no NaN by default).
+    """
+    idx = pd.date_range(start, periods=periods, freq="ME")
+    data = {t: [100.0 + i for i in range(periods)] for t in tickers}
+    df = pd.DataFrame(data, index=idx)
+
+    for ticker, ranges in (nan_ranges or {}).items():
+        for lo, hi in ranges:
+            df.iloc[lo : hi + 1][ticker] = float("nan")
+            # DataFrame .iloc assignment needs explicit column reference
+            df[ticker].iloc[lo : hi + 1] = float("nan")
+
+    return df
+
+
+# ---------------------------------------------------------------------------
+# Clean data — no gaps
+# ---------------------------------------------------------------------------
+
+class TestCleanData:
+
+    def test_no_gaps_returns_empty_list(self):
+        """Full coverage for all universe tickers → no CoverageGap returned."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame({"SPY": range(24), "IEF": range(24),
+                               "CASH": range(24), "BENCH": range(24)}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31))
+        gaps = _check_coverage(prices, model)
+        assert gaps == []
+
+    def test_me_convention_no_false_positive_leading(self):
+        """
+        model.start_date=1998-01-01 but ME index starts at 1998-01-31.
+        Month-aware comparison must NOT flag this as a leading gap.
+        """
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame({"SPY": range(24), "IEF": range(24)}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31))
+        gaps = _check_coverage(prices, model)
+        assert gaps == []
+
+    def test_me_convention_no_false_positive_trailing(self):
+        """
+        model.end_date=1999-12-31 and ME index ends at 1999-12-31.
+        Must NOT flag as trailing gap.
+        """
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame({"SPY": range(24), "IEF": range(24)}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31))
+        gaps = _check_coverage(prices, model)
+        assert gaps == []
+
+
+# ---------------------------------------------------------------------------
+# Trailing gaps
+# ---------------------------------------------------------------------------
+
+class TestTrailingGap:
+
+    def test_trailing_gap_detected(self):
+        """Ticker data ends before model.end_date → CoverageGap(trailing)."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        # SPY: full 24 months; IEF: only 12 months, NaN for remaining 12
+        spy = list(range(24))
+        ief = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({"SPY": spy, "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        trailing = [g for g in gaps if g.gap_type == "trailing"]
+        assert len(trailing) == 1
+        assert trailing[0].ticker == "IEF"
+
+    def test_trailing_gap_data_end_is_correct(self):
+        """CoverageGap.data_end should be the last non-NaN date."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        trailing = [g for g in gaps if g.gap_type == "trailing" and g.ticker == "IEF"]
+        assert len(trailing) == 1
+        assert trailing[0].data_end == date(1998, 12, 31)
+        assert trailing[0].window_end == date(1999, 12, 31)
+
+    def test_trailing_gap_does_not_raise(self):
+        """Trailing gaps are warnings, not errors — must not raise."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        # Should not raise — just return gaps list
+        gaps = _check_coverage(prices, model)
+        assert any(g.gap_type == "trailing" for g in gaps)
+
+    def test_multiple_tickers_trailing(self):
+        """Two tickers with trailing gaps → two CoverageGap entries."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        short = list(range(10)) + [float("nan")] * 14
+        prices = pd.DataFrame({"SPY": short, "IEF": short}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       offensive=["SPY"], defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        trailing = [g for g in gaps if g.gap_type == "trailing"]
+        tickers = {g.ticker for g in trailing}
+        assert "SPY" in tickers
+        assert "IEF" in tickers
+
+
+# ---------------------------------------------------------------------------
+# Leading gaps
+# ---------------------------------------------------------------------------
+
+class TestLeadingGap:
+
+    def test_leading_gap_detected(self):
+        """Ticker data starts after model.start_date → CoverageGap(leading)."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        # SPY: full; IEF: first 6 months NaN, data starts at month 7
+        ief = [float("nan")] * 6 + list(range(18))
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        leading = [g for g in gaps if g.gap_type == "leading"]
+        assert len(leading) == 1
+        assert leading[0].ticker == "IEF"
+
+    def test_leading_gap_data_start_is_correct(self):
+        """CoverageGap.data_start should be the first non-NaN date."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = [float("nan")] * 6 + list(range(18))
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        leading = [g for g in gaps if g.gap_type == "leading" and g.ticker == "IEF"]
+        assert len(leading) == 1
+        assert leading[0].data_start == date(1998, 7, 31)
+        assert leading[0].window_start == date(1998, 1, 1)
+
+    def test_leading_gap_does_not_raise(self):
+        """Leading gaps are warnings, not errors — must not raise."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = [float("nan")] * 6 + list(range(18))
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        assert any(g.gap_type == "leading" for g in gaps)
+
+
+# ---------------------------------------------------------------------------
+# Both leading and trailing on same ticker
+# ---------------------------------------------------------------------------
+
+class TestBothGaps:
+
+    def test_ticker_with_both_gaps(self):
+        """Ticker with NaN at start and end → one leading + one trailing gap."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        # IEF: NaN first 3 months, valid middle 18, NaN last 3
+        ief = [float("nan")] * 3 + list(range(18)) + [float("nan")] * 3
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        ief_gaps = [g for g in gaps if g.ticker == "IEF"]
+        gap_types = {g.gap_type for g in ief_gaps}
+        assert "leading" in gap_types
+        assert "trailing" in gap_types
+
+
+# ---------------------------------------------------------------------------
+# Internal gaps
+# ---------------------------------------------------------------------------
+
+class TestInternalGaps:
+
+    def test_small_internal_gap_does_not_raise(self):
+        """
+        One missing month in an ME model = ~31 calendar days.
+        Threshold = ceil(31 * 1.5) = 47 days. Should not raise.
+        """
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(24))
+        ief[10] = float("nan")   # single missing month
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        # Must not raise
+        gaps = _check_coverage(prices, model)
+        # Small internal gap is not reported as a CoverageGap either
+        assert all(g.gap_type != "internal" for g in gaps)
+
+    def test_two_month_internal_gap_does_not_raise(self):
+        """
+        Two consecutive missing months = ~31 calendar days (month-end to month-end).
+        Still under the 47-day threshold for ME — must not raise.
+        """
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(24))
+        ief[10] = float("nan")
+        ief[11] = float("nan")
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        _check_coverage(prices, model)   # must not raise
+
+    def test_three_month_internal_gap_raises(self):
+        """
+        Three consecutive missing months = ~61 calendar days > 47-day threshold.
+        Must raise DataCoverageError.
+        """
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(24))
+        ief[9]  = float("nan")
+        ief[10] = float("nan")
+        ief[11] = float("nan")
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        with pytest.raises(DataCoverageError, match="IEF"):
+            _check_coverage(prices, model)
+
+    def test_error_message_contains_gap_dates(self):
+        """DataCoverageError message should identify the ticker and gap bounds."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(24))
+        ief[9] = ief[10] = ief[11] = float("nan")
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        with pytest.raises(DataCoverageError) as exc_info:
+            _check_coverage(prices, model)
+        msg = str(exc_info.value)
+        assert "IEF" in msg
+        assert "1998" in msg   # gap is in 1998
+
+
+# ---------------------------------------------------------------------------
+# Benchmark / risk-free exclusion
+# ---------------------------------------------------------------------------
+
+class TestExcludedTickers:
+
+    def test_benchmark_gap_not_flagged(self):
+        """BENCH is the benchmark ticker — gaps in it must be silently ignored."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        # BENCH has no data at all; SPY and IEF are complete
+        prices = pd.DataFrame({
+            "SPY":   range(24),
+            "IEF":   range(24),
+            "BENCH": [float("nan")] * 24,
+        }, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31))
+        gaps = _check_coverage(prices, model)
+        assert all(g.ticker != "BENCH" for g in gaps)
+
+    def test_risk_free_gap_not_flagged(self):
+        """CASH is the risk-free ticker — gaps in it must be silently ignored."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame({
+            "SPY":  range(24),
+            "IEF":  range(24),
+            "CASH": [float("nan")] * 24,
+        }, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31))
+        gaps = _check_coverage(prices, model)
+        assert all(g.ticker != "CASH" for g in gaps)
+
+    def test_universe_ticker_gap_still_flagged_with_benchmark_present(self):
+        """Even when benchmark is present, universe ticker gaps are still detected."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({
+            "SPY":   range(24),
+            "IEF":   ief,
+            "BENCH": range(24),
+            "CASH":  range(24),
+        }, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        assert any(g.ticker == "IEF" for g in gaps)
+
+
+# ---------------------------------------------------------------------------
+# Edge cases
+# ---------------------------------------------------------------------------
+
+class TestEdgeCases:
+
+    def test_ticker_not_in_price_matrix_skipped(self):
+        """
+        A universe ticker absent from the price matrix entirely is skipped
+        without raising — the availability mask handles it downstream.
+        """
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        # Only SPY in the price matrix; IEF is in the model but not in prices
+        prices = pd.DataFrame({"SPY": range(24)}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        # Should not raise; IEF simply produces no gap entry
+        gaps = _check_coverage(prices, model)
+        assert all(g.ticker != "IEF" for g in gaps)
+
+    def test_all_nan_ticker_within_window_reports_trailing(self):
+        """A ticker that is entirely NaN within the simulation window → trailing gap."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame({
+            "SPY": range(24),
+            "IEF": [float("nan")] * 24,
+        }, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        assert any(g.ticker == "IEF" for g in gaps)
+
+    def test_possession_universe_tickers_checked(self):
+        """Tickers in the possession universe are also checked."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        poss = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({
+            "POSS": poss,
+            "SPY":  range(24),
+            "IEF":  range(24),
+        }, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       possession=["POSS"])
+        gaps = _check_coverage(prices, model)
+        assert any(g.ticker == "POSS" for g in gaps)
+
+    def test_gap_type_field_values(self):
+        """CoverageGap.gap_type is one of the documented string literals."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        valid_types = {"leading", "trailing", "internal"}
+        for g in gaps:
+            assert g.gap_type in valid_types
+
+    def test_coverage_gap_window_fields_match_model(self):
+        """CoverageGap.window_start and window_end must match model start/end dates."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        ief = list(range(12)) + [float("nan")] * 12
+        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["IEF"])
+        gaps = _check_coverage(prices, model)
+        for g in gaps:
+            assert g.window_start == date(1998, 1, 1)
+            assert g.window_end   == date(1999, 12, 31)

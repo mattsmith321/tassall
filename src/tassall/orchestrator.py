@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import dataclasses
 import logging
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, RunContext, SignalData
-from tassall.market_data import build_registry, build_fetcher, MarketData
+from tassall.contracts import AllocationSeries, CoverageGap, DecisionData, IndicatorData, Model, PriceData, RunContext, RunSpec, RunSummaryRecord, SignalData
+from tassall.market_data import build_registry, build_fetcher, DataCoverageError, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.indicators.indicators import IndicatorLayer
@@ -70,17 +72,80 @@ class Orchestrator:
         dump_excel: bool = False,
         generate_excel: bool = False,
         output_dir: Path = Path("outputs"),
-    ) -> None:
-        for model_name in model_names:
+    ) -> list[RunSummaryRecord]:
+        """
+        Run one or more models by name with no parameter overrides.
+
+        Thin wrapper over run_batch(). Constructs one RunSpec per model name
+        with empty overrides and variant, delegates to run_batch(), and returns
+        the summary records.
+
+        Args:
+            model_names:    List of model names to run.
+            config_dir:     Optional config directory override.
+            dump_excel:     Write debug Excel for each model.
+            generate_excel: Write presentation Excel for each model.
+            output_dir:     Output directory for Excel files.
+
+        Returns:
+            list[RunSummaryRecord] — one record per model (success or failure).
+        """
+        specs = [RunSpec(model_name=name) for name in model_names]
+        return self.run_batch(
+            runs=specs,
+            config_dir=config_dir,
+            dump_excel=dump_excel,
+            generate_excel=generate_excel,
+            output_dir=output_dir,
+        )
+
+    def run_batch(
+        self,
+        runs: list[RunSpec],
+        config_dir: Path | None = None,
+        dump_excel: bool = False,
+        generate_excel: bool = False,
+        output_dir: Path = Path("outputs"),
+    ) -> list[RunSummaryRecord]:
+        """
+        Run a batch of model runs described by RunSpec objects.
+
+        Each RunSpec may carry parameter overrides (for sweep runs) and a
+        variant label (for the summary line). The Orchestrator processes each
+        spec independently — it never knows whether the batch is a sweep or a
+        normal multi-model run.
+
+        Args:
+            runs:           List of RunSpec objects. One run per spec.
+            config_dir:     Optional config directory override.
+            dump_excel:     Write debug Excel for each run.
+            generate_excel: Write presentation Excel for each run.
+            output_dir:     Output directory for Excel files.
+
+        Returns:
+            list[RunSummaryRecord] — one record per run (success or failure).
+        """
+        # Generate a single batch-level run_id for the log header.
+        batch_timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        batch_run_id = f"batch_Results_{batch_timestamp}"
+        logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
+
+        summary_records: list[RunSummaryRecord] = []
+
+        for spec in runs:
+            model_name = spec.model_name
+            variant    = spec.variant
+            label      = f"{model_name}" + (f" [{variant}]" if variant else "")
+
             try:
-                # --- Generate run_id once per model run ---
-                # Format: {ModelName}_Results_{YYYYMMDDTHHMMSS}
-                # Used for both the presentation Excel and debug Excel filenames.
                 timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-                run_id = f"{model_name}_Results_{timestamp}"
-                logger.info("[%s] run_id=%s", model_name, run_id)
+                run_id    = f"{model_name}_Results_{timestamp}"
+                logger.info("[%s] run_id=%s", label, run_id)
 
                 config = self.model_store.load(model_name, config_dir=config_dir)
+
+                if spec.overrides:
+                    config = _apply_overrides(config, spec.overrides)
 
                 strategy_class = STRATEGY_REGISTRY.get(config.strategy)
                 if strategy_class is None:
@@ -90,6 +155,29 @@ class Orchestrator:
                     )
 
                 prices = self.market_data.fetch(config)
+
+                # Log coverage warnings immediately after fetch, before any downstream layer.
+                for gap in prices.coverage_gaps:
+                    if gap.gap_type == "trailing":
+                        months_short = (
+                            (gap.window_end.year - gap.data_end.year) * 12
+                            + gap.window_end.month - gap.data_end.month
+                        )
+                        logger.warning(
+                            "[%s] ⚠  DATA GAP (trailing): %s data ends %s, "
+                            "model end_date %s (%d month(s) short)",
+                            label, gap.ticker, gap.data_end, gap.window_end, months_short,
+                        )
+                    elif gap.gap_type == "leading":
+                        months_late = (
+                            (gap.data_start.year - gap.window_start.year) * 12
+                            + gap.data_start.month - gap.window_start.month
+                        )
+                        logger.warning(
+                            "[%s] ⚠  DATA GAP (leading): %s data starts %s, "
+                            "model start_date %s (%d month(s) late)",
+                            label, gap.ticker, gap.data_start, gap.window_start, months_late,
+                        )
 
                 Orchestrator.validate_frequency_compatibility(prices, config)
 
@@ -117,25 +205,25 @@ class Orchestrator:
 
                 metrics = self.analytics_layer.compute(result, config, run_context)
 
-                print(f"[{model_name}] PriceData:    {len(prices.tickers)} tickers, "
+                print(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} -> {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
                 for universe, df in indicators.by_universe.items():
                     n_valid = df.dropna().shape[0] if not df.empty else 0
-                    print(f"[{model_name}] Indicators [{universe}]: "
+                    print(f"[{label}] Indicators [{universe}]: "
                           f"{df.shape[1]} columns, {n_valid} non-warmup rows")
                 poss_df = signals.by_universe["possession"]
                 off_df  = signals.by_universe["offensive"]
                 def_df  = signals.by_universe["defensive"]
-                print(f"[{model_name}] Signals [possession]: "
-                      f"offensive={( poss_df['next_possession'] == 'offensive').sum()}, "
+                print(f"[{label}] Signals [possession]: "
+                      f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
                       f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
-                print(f"[{model_name}] Signals [offensive]:  "
+                print(f"[{label}] Signals [offensive]:  "
                       f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-                print(f"[{model_name}] Signals [defensive]:  "
+                print(f"[{label}] Signals [defensive]:  "
                       f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
                 n_overrides = decisions.decisions["overridden"].eq(True).sum()
-                print(f"[{model_name}] Decisions:    "
+                print(f"[{label}] Decisions:    "
                       f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
                       f"overrides={n_overrides} periods")
 
@@ -143,25 +231,16 @@ class Orchestrator:
                 n_offensive  = (allocation.possession == "offensive").sum()
                 n_defensive  = (allocation.possession == "defensive").sum()
                 first_weight_date = live_weights.index[0].date() if not live_weights.empty else "n/a"
-                print(f"[{model_name}] Allocation:   "
+                print(f"[{label}] Allocation:   "
                       f"offensive={n_offensive}, defensive={n_defensive} periods, "
                       f"first weight date={first_weight_date}")
 
-                print(f"[{model_name}] Simulation:   "
+                print(f"[{label}] Simulation:   "
                       f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
                       f"periods={len(result.portfolio_value)}")
-                print(f"[{model_name}] Analytics:    "
+                print(f"[{label}] Analytics:    "
                       f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
                       f"MaxDD={metrics.max_drawdown:.4f}")
-                print(f"[{model_name}] Analytics:    "
-                      f"{config.start_date},{config.end_date},"
-                      f"{config.start_balance:.0f},{result.portfolio_value.iloc[-1]:.0f},"
-                      f"{metrics.cagr:.4f},{metrics.annualised_volatility:.4f},"
-                      f"{metrics.best_year_return:.4f},{metrics.worst_year_return:.4f},"
-                      f"{metrics.max_drawdown:.4f},"
-                      f"{metrics.sharpe:.4f},{metrics.sortino:.4f},"
-                      f"{metrics.market_correlation:.4f}")
-
 
                 if dump_excel:
                     _dump_debug_excel(
@@ -180,10 +259,28 @@ class Orchestrator:
                     output_dir.mkdir(parents=True, exist_ok=True)
                     self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
 
+                summary_records.append(
+                    _build_summary_record(config, result, metrics, prices.coverage_gaps, variant)
+                )
+
             except Exception as e:
-                logger.exception(f"[{model_name}] failed")
-                print(f"ERROR [{model_name}]: {e}")
+                logger.exception("[%s] failed", label)
+                print(f"ERROR [{label}]: {e}")
+                summary_records.append(RunSummaryRecord(
+                    model_name=model_name,
+                    variant=variant,
+                    start_date="",
+                    end_date="",
+                    start_balance=0.0,
+                    end_balance=0.0,
+                    cagr=0.0, stdev=0.0, best_year=0.0, worst_year=0.0,
+                    max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
+                    failed=True,
+                    error_msg=str(e),
+                ))
                 continue
+
+        return summary_records
 
     @staticmethod
     def validate_frequency_compatibility(prices: PriceData, model: Model) -> None:
@@ -223,6 +320,127 @@ class Orchestrator:
                 f"which require sub-monthly data resolution, but the following "
                 f"tickers are from monthly-native sources: {sorted(monthly_tickers)}. "
                 f"Use only 'M' (monthly) LBP units with monthly-native sources."
+            )
+
+
+
+# ---------------------------------------------------------------------------
+# Orchestrator helper functions
+# ---------------------------------------------------------------------------
+
+def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
+    """
+    Return a new Model with the given field overrides applied via dataclasses.replace().
+
+    Validates all keys against Model field names before applying. Unknown keys
+    raise ValueError immediately with the full list of valid field names so the
+    caller gets a clear diagnostic rather than a silent no-op.
+
+    Args:
+        model:     The loaded Model to override.
+        overrides: Dict of {field_name: new_value}. Must all be valid Model fields.
+
+    Returns:
+        New Model instance with overrides applied.
+
+    Raises:
+        ValueError: if any key in overrides is not a valid Model field name.
+    """
+    valid_fields = {f.name for f in dataclasses.fields(model)}
+    unknown = set(overrides) - valid_fields
+    if unknown:
+        raise ValueError(
+            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
+            f"Valid fields: {sorted(valid_fields)}"
+        )
+    return dataclasses.replace(model, **overrides)
+
+
+def _build_summary_record(
+    config: "Model",
+    result: "Any",          # BacktestResult — avoid circular import at module level
+    metrics: "Any",         # MetricsResult
+    coverage_gaps: "list[CoverageGap]",
+    variant: str,
+) -> "RunSummaryRecord":
+    """
+    Build a RunSummaryRecord from a successful model run.
+
+    Applies asterisk decoration to start_date / end_date strings when coverage
+    gaps are present:
+      - leading gap  → "*" prepended to start_date  (e.g. "*1998-01-01")
+      - trailing gap → "*" appended  to end_date    (e.g. "2026-03-31*")
+
+    Args:
+        config:         The (possibly overridden) Model config for this run.
+        result:         BacktestResult from SimulationLayer.
+        metrics:        MetricsResult from AnalyticsLayer.
+        coverage_gaps:  prices.coverage_gaps from MarketData.
+        variant:        Sweep variant label (empty string for non-sweep runs).
+
+    Returns:
+        RunSummaryRecord ready for _print_summary_block().
+    """
+    has_leading  = any(g.gap_type == "leading"  for g in coverage_gaps)
+    has_trailing = any(g.gap_type == "trailing" for g in coverage_gaps)
+
+    start_str = ("*" if has_leading  else "") + str(config.start_date)
+    end_str   = str(config.end_date) + ("*" if has_trailing else "")
+
+    return RunSummaryRecord(
+        model_name=config.name,
+        variant=variant,
+        start_date=start_str,
+        end_date=end_str,
+        start_balance=config.start_balance,
+        end_balance=result.portfolio_value.iloc[-1],
+        cagr=metrics.cagr,
+        stdev=metrics.annualised_volatility,
+        best_year=metrics.best_year_return,
+        worst_year=metrics.worst_year_return,
+        max_drawdown=metrics.max_drawdown,
+        sharpe=metrics.sharpe,
+        sortino=metrics.sortino,
+        market_corr=metrics.market_correlation,
+    )
+
+
+_SUMMARY_HEADER = (
+    "Model,Variant,Start Date,End Date,Initial Balance,Final Balance,"
+    "CAGR,Stdev,Best Year,Worst Year,Max. Drawdown,Sharpe Ratio,Sortino Ratio,"
+    "US Mkt Correlation"
+)
+
+
+def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
+    """
+    Print the end-of-batch summary block to stdout.
+
+    Format:
+        === Run Summary ===
+        <header CSV line>
+        <one CSV row per record>
+
+    Successful records: all fields populated.
+    Failed records: model_name, variant, then ERROR: <message>, remaining fields blank.
+
+    The block is always printed even for a single-model run.
+    """
+    print()
+    print("=== Run Summary ===")
+    print(_SUMMARY_HEADER)
+    for r in records:
+        if r.failed:
+            print(f"{r.model_name},{r.variant},ERROR: {r.error_msg}")
+        else:
+            print(
+                f"{r.model_name},{r.variant},{r.start_date},{r.end_date},"
+                f"{r.start_balance:.0f},{r.end_balance:.0f},"
+                f"{r.cagr:.4f},{r.stdev:.4f},"
+                f"{r.best_year:.4f},{r.worst_year:.4f},"
+                f"{r.max_drawdown:.4f},"
+                f"{r.sharpe:.4f},{r.sortino:.4f},"
+                f"{r.market_corr:.4f}"
             )
 
 

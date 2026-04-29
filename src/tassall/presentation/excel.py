@@ -70,6 +70,7 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
     BacktestResult,
+    CoverageGap,
     IndicatorData,
     MetricsResult,
     Model,
@@ -192,8 +193,10 @@ class ExcelPresenter:
         hub_sheet_names: set[str] = {_SHEET_MODEL, _SHEET_OFFENSIVE, _SHEET_DEFENSIVE} | asset_sheet_names
 
         # Tab order: Model | Parameters | Metrics | Possession | Offensive | Defensive | assets
+        coverage_gaps = result.price_data.coverage_gaps if result.price_data else []
         write_hub_sheet(wb, _SHEET_MODEL, COL_KEY_MODEL, metrics, result, model,
-                        styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
+                        styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names,
+                        coverage_gaps=coverage_gaps)
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, result, styles)
         write_possession_sheet(wb, result, model, styles)
@@ -281,6 +284,10 @@ def _make_styles(wb) -> dict[str, Any]:
         "font_name": "Arial", "font_size": 10,
     })
     s["alt_row"]  = _fmt(bg_color="#F2F2F2")
+
+    # Coverage gap warning — yellow background, used on Start/End Date cells
+    # when PriceData.coverage_gaps is non-empty.
+    s["warn_bg"] = _fmt(bg_color="#FFEB9C")
 
     return s
 
@@ -876,12 +883,22 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
 
 def _write_summary_section(ws, tab_metrics: MetricsResult,
                             bm_metrics: MetricsResult | None,
-                            model: Model, styles: dict) -> int:
+                            model: Model, styles: dict,
+                            coverage_gaps: "list[CoverageGap] | None" = None) -> int:
     """
     Write 'Performance Summary' heading + table starting at row 0.
 
     Returns the row index immediately after the last table row.
+
+    When coverage_gaps is non-empty:
+      - Start Date cells receive a yellow (warn_bg) background for leading gaps.
+      - End Date cells receive a yellow (warn_bg) background for trailing gaps.
+      Only the strategy row (row_offset 0) is highlighted; the benchmark row
+      uses the same model dates and so reflects the same condition automatically.
     """
+    has_leading  = any(g.gap_type == "leading"  for g in (coverage_gaps or []))
+    has_trailing = any(g.gap_type == "trailing" for g in (coverage_gaps or []))
+
     ws.write(_SUMMARY_TITLE_ROW, 0, "Performance Summary", styles["heading1"])
 
     hdr_row = _SUMMARY_HDR_ROW  # = 1
@@ -896,8 +913,16 @@ def _write_summary_section(ws, tab_metrics: MetricsResult,
         excel_row = hdr_row + 1 + row_offset
         for col_idx, col_name in enumerate(_SUMMARY_COLS):
             val = row_dict.get(col_name)
+            # Determine if this date cell needs the coverage-gap warning background.
+            # Applied to all rows (strategy + benchmark) since both share the same dates.
+            date_warn_fmt = None
+            if col_name == "Start Date" and has_leading:
+                date_warn_fmt = styles["warn_bg"]
+            elif col_name == "End Date" and has_trailing:
+                date_warn_fmt = styles["warn_bg"]
+
             if val is None:
-                ws.write_blank(excel_row, col_idx, None, styles["default"])
+                ws.write_blank(excel_row, col_idx, None, date_warn_fmt or styles["default"])
             elif col_name in _SUMMARY_PCT_COLS:
                 _write_pct(ws, excel_row, col_idx, val,
                            styles["percent"], styles["pct_pos"], styles["pct_neg"])
@@ -906,7 +931,8 @@ def _write_summary_section(ws, tab_metrics: MetricsResult,
             elif col_name in _SUMMARY_RATIO_COLS:
                 ws.write_number(excel_row, col_idx, val, styles["ratio"])
             elif col_name in ("Start Date", "End Date"):
-                ws.write_string(excel_row, col_idx, str(val), styles["default"])
+                ws.write_string(excel_row, col_idx, str(val),
+                                date_warn_fmt or styles["default"])
             else:
                 ws.write(excel_row, col_idx, val if val is not None else "",
                          styles["default"])
@@ -1141,6 +1167,7 @@ def write_hub_sheet(
     styles: dict,
     bm_metrics: MetricsResult | None = None,
     hub_sheet_names: set[str] | None = None,
+    coverage_gaps: "list[CoverageGap] | None" = None,
 ) -> None:
     """
     Write a hub tab (Model, Offensive, Defensive, or asset ticker).
@@ -1167,7 +1194,7 @@ def write_hub_sheet(
         return
 
     # 1. Performance Summary
-    next_row = _write_summary_section(ws, tab_metrics, bm_metrics, model, styles)
+    next_row = _write_summary_section(ws, tab_metrics, bm_metrics, model, styles, coverage_gaps=coverage_gaps)
 
     # 2. Annual Returns table  (blank row separator, then heading inside writer)
     annual_start = next_row + 1   # +1 blank row

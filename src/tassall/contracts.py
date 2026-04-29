@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
+from typing import Any
 
 import pandas as pd
 
@@ -61,6 +62,94 @@ class TickerConfig:
 
 
 @dataclass
+class CoverageGap:
+    """
+    Describes a data coverage gap for a single model-universe ticker within the
+    simulation window [window_start, window_end].
+
+    gap_type values:
+      "leading"  — ticker's first non-NaN row is after window_start
+      "trailing" — ticker's last non-NaN row is before window_end
+      "internal" — a contiguous NaN run exists between the first and last
+                   non-NaN rows; gap_start / gap_end / gap_days are populated.
+                   Internal gaps of significant length raise DataCoverageError
+                   before a CoverageGap is ever constructed — this type is
+                   retained for future diagnostic use.
+
+    data_start / data_end: actual first / last non-NaN dates within the
+    simulation window (not the full history).
+    window_start / window_end: model.start_date / model.end_date.
+    """
+    ticker:       str
+    gap_type:     str             # "leading" | "trailing" | "internal"
+    data_start:   date            # first non-NaN date within simulation window
+    data_end:     date            # last non-NaN date within simulation window
+    window_start: date            # model.start_date
+    window_end:   date            # model.end_date
+    gap_start:    date | None = None   # internal gaps only: first NaN date
+    gap_end:      date | None = None   # internal gaps only: last NaN date
+    gap_days:     int  = 0             # internal gaps only: calendar days in gap
+
+
+@dataclass
+class RunSpec:
+    """
+    Specifies a single model run for Orchestrator.run_batch().
+
+    The CLI constructs one RunSpec per model name for normal runs, and one
+    RunSpec per sweep combination for parameter sweeps. The Orchestrator loop
+    processes each RunSpec independently — it never knows whether it is part
+    of a sweep or a normal batch.
+
+    Fields
+    ------
+    model_name : str
+        INI model name to load from the ModelStore.
+    overrides : dict[str, Any]
+        Model field overrides applied after loading. Keys must be valid
+        Model field names (validated by _apply_overrides). Empty dict = no
+        overrides (normal run).
+    variant : str
+        Human-readable label for the sweep combination, e.g.
+        "lbp_lengths=3" or "lbp_lengths=3;lbp_weights=2".
+        Empty string for non-sweep runs.
+    """
+    model_name: str
+    overrides:  dict[str, Any] = field(default_factory=dict)
+    variant:    str = ""
+
+
+@dataclass
+class RunSummaryRecord:
+    """
+    One row in the end-of-batch summary block printed by _print_summary_block().
+
+    Date fields are pre-formatted strings so asterisk decoration (coverage gap
+    flag) can be applied before storage. All numeric fields are bare floats —
+    formatting is deferred to the print function.
+
+    For failed runs: failed=True, error_msg carries the exception string,
+    all numeric fields are 0.0.
+    """
+    model_name:    str
+    variant:       str    # empty string for non-sweep runs
+    start_date:    str    # "YYYY-MM-DD", may have leading "*" for leading gap
+    end_date:      str    # "YYYY-MM-DD", may have trailing "*" for trailing gap
+    start_balance: float
+    end_balance:   float
+    cagr:          float
+    stdev:         float
+    best_year:     float
+    worst_year:    float
+    max_drawdown:  float
+    sharpe:        float
+    sortino:       float
+    market_corr:   float
+    failed:        bool = False
+    error_msg:     str  = ""
+
+
+@dataclass
 class PriceData:
     prices:            pd.DataFrame        # date × ticker, daily adj_close
     returns:           pd.DataFrame        # date × ticker, daily period returns (pct_change of adj_close)
@@ -71,6 +160,9 @@ class PriceData:
     source_frequencies: dict[str, str]     # ticker → native frequency of its source
                                            # "D" = daily, "ME" = monthly
                                            # populated by MarketData from source registry
+    coverage_gaps:     list["CoverageGap"] = field(default_factory=list)
+                                           # leading/trailing gaps for model-universe tickers
+                                           # empty = all tickers have full simulation window coverage
 
 
 # ---------------------------------------------------------------------------
