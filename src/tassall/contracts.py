@@ -347,7 +347,7 @@ class MetricsResult:
     negative_periods:            int
     win_rate:                    float           # positive_periods / num_periods
     average_gain:                float           # mean of positive returns
-    average_loss:                float           # mean of abs(negative returns)
+    average_loss:                float           # mean of negative returns (negative value; gain_loss_ratio uses abs internally)
     best_period_return:          float
     worst_period_return:         float
     best_period_date:            date

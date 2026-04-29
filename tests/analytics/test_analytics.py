@@ -641,8 +641,23 @@ class TestPVVerification:
     def test_information_ratio(self):
         assert np.isclose(self._get().information_ratio, 0.11308833371706481, rtol=1e-6)
 
+    def test_average_gain(self):
+        assert np.isclose(self._get().average_gain, 0.028069294566104047, rtol=1e-7)
+
+    def test_average_loss(self):
+        # average_loss is stored as a negative value
+        assert np.isclose(self._get().average_loss, -0.029301106748370137, rtol=1e-7)
+
+    def test_average_loss_is_negative(self):
+        assert self._get().average_loss < 0
+
     def test_gain_loss_ratio(self):
         assert np.isclose(self._get().gain_loss_ratio, 0.9579602165595812, rtol=1e-6)
+
+    def test_gain_loss_ratio_consistent_with_components(self):
+        # gain_loss_ratio must equal average_gain / abs(average_loss)
+        m = self._get()
+        assert np.isclose(m.gain_loss_ratio, m.average_gain / abs(m.average_loss), rtol=1e-10)
 
     # ---- PV Period stats ----
 
@@ -1175,12 +1190,51 @@ class TestTier1Tier2:
         m, _, _, _ = self._run([0.05] * 12)
         assert m.downside_deviation_period == 0.0
 
+    def test_average_gain_known_value(self):
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        m, pr, _, _ = self._run(returns)
+        expected = pr[pr > 0].mean()
+        assert np.isclose(m.average_gain, expected, rtol=1e-10)
+
+    def test_average_loss_known_value(self):
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        m, pr, _, _ = self._run(returns)
+        expected = -pr[pr < 0].abs().mean()
+        assert np.isclose(m.average_loss, expected, rtol=1e-10)
+
+    def test_average_loss_is_negative(self):
+        # Any series with at least one loss must produce a negative average_loss
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        m, _, _, _ = self._run(returns)
+        assert m.average_loss < 0
+
+    def test_average_gain_all_positive_returns(self):
+        # No losses → average_loss is zero, average_gain is the mean
+        returns = [0.01, 0.02, 0.03]
+        m, pr, _, _ = self._run(returns)
+        assert np.isclose(m.average_gain, pr.mean(), rtol=1e-10)
+        assert m.average_loss == 0.0
+
+    def test_average_loss_all_negative_returns(self):
+        # No gains → average_gain is zero, average_loss is the mean of the negatives
+        returns = [-0.01, -0.02, -0.03]
+        m, pr, _, _ = self._run(returns)
+        assert m.average_gain == 0.0
+        expected = -pr.abs().mean()
+        assert np.isclose(m.average_loss, expected, rtol=1e-10)
+
     def test_gain_loss_ratio(self):
         returns = [0.04, -0.02, 0.06, -0.03, 0.05]
         m, pr, _, _ = self._run(returns)
         pos_mean = pr[pr > 0].mean()
         neg_mean = pr[pr < 0].abs().mean()
         assert np.isclose(m.gain_loss_ratio, pos_mean / neg_mean, rtol=1e-10)
+
+    def test_gain_loss_ratio_consistent_with_components(self):
+        # gain_loss_ratio must equal average_gain / abs(average_loss)
+        returns = [0.04, -0.02, 0.06, -0.03, 0.05]
+        m, _, _, _ = self._run(returns)
+        assert np.isclose(m.gain_loss_ratio, m.average_gain / abs(m.average_loss), rtol=1e-10)
 
     def test_gain_loss_ratio_no_losses_is_inf(self):
         m, _, _, _ = self._run([0.01] * 12)

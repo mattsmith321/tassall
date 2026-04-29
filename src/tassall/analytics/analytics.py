@@ -888,7 +888,7 @@ def _compute_metrics(
         negative_periods=neg,
         win_rate=win,
         average_gain=avg_gain,
-        average_loss=avg_loss,
+        average_loss=-avg_loss,
         best_period_return=best_ret,
         worst_period_return=worst_ret,
         best_period_date=best_date,
