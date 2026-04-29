@@ -10,6 +10,7 @@ from tassall.contracts import AllocationSeries, CoverageGap, DecisionData, Indic
 from tassall.market_data import build_registry, build_fetcher, DataCoverageError, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
+from tassall.strategies.base_strategy import BaseStrategy
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.signals.signals import SignalLayer
 from tassall.decisions.decisions import DecisionLayer
@@ -181,22 +182,14 @@ class Orchestrator:
 
                 Orchestrator.validate_frequency_compatibility(prices, config)
 
-                indicators = self.indicator_layer.compute(prices, config)
+                strategy = self._build_strategy(strategy_class)
+                result   = strategy.run(prices=prices, model=config)
 
-                signals = self.signal_layer.compute(indicators, config)
-
-                decisions = self.decision_layer.compute(signals, config)
-
-                allocation = self.allocation_layer.compute(decisions, config)
-
-                result = self.simulation_layer.run(
-                    allocation=allocation,
-                    prices=prices,
-                    indicators=indicators,
-                    signals=signals,
-                    decisions=decisions,
-                    model=config,
-                )
+                # Read layer outputs from result for logging and debug Excel.
+                indicators = result.indicator_data
+                signals    = result.signal_data
+                decisions  = result.decision_data
+                allocation = result.allocations
 
                 run_context = RunContext(
                     run_id=run_id,
@@ -281,6 +274,22 @@ class Orchestrator:
                 continue
 
         return summary_records
+
+    def _build_strategy(self, strategy_class: type) -> "BaseStrategy":
+        """
+        Instantiate a strategy with injected layer references.
+
+        All layers are passed; each strategy constructor accepts only what it needs.
+        TAA strategies (TAABaseStrategy subclasses) accept all five pipeline layers.
+        Future B&H strategies will accept only simulation_layer.
+        """
+        return strategy_class(
+            indicator_layer=self.indicator_layer,
+            signal_layer=self.signal_layer,
+            decision_layer=self.decision_layer,
+            allocation_layer=self.allocation_layer,
+            simulation_layer=self.simulation_layer,
+        )
 
     @staticmethod
     def validate_frequency_compatibility(prices: PriceData, model: Model) -> None:

@@ -12,7 +12,8 @@
       "Bash(.venv/Scripts/tassall models:*)",
       "Bash(python -m pytest tests/ -q)",
       "Bash(tassall models:*)",
-      "Bash(python -m pytest tests/ -v --tb=no -q)"
+      "Bash(python -m pytest tests/ -v --tb=no -q)",
+      "Bash(python -m pytest tests/ -v --tb=short -q)"
     ]
   }
 }

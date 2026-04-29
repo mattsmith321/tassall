@@ -248,6 +248,12 @@ Summary of decisions an agent must respect:
 - CAGR = geometric mean annual — do not use elapsed days formula
 - Analytics `n < 2` guards — all dispersion/regression functions must guard against single-period input
 - `indicator_data` omitted from `BacktestResult` — deferred; do not add without explicit instruction
+- `strategy.run()` owns the pipeline — the Orchestrator calls `strategy.run(prices, model)`
+  and receives `BacktestResult`; it does not call individual layers directly
+- `TAABaseStrategy` is the base for full-pipeline TAA strategies; `BaseStrategy` is the
+  root ABC for all strategy families including future B&H
+- Layers are injected into strategy constructors by the Orchestrator — do not instantiate
+  layers inside strategy classes
 
 ---
 
