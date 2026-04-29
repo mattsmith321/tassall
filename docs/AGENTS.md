@@ -196,6 +196,25 @@ These are non-negotiable. Do not introduce exceptions.
 - Never reference specific private model names in committed code or docs
 - Never attempt to add, commit, or push anything from this folder
 
+### configs/test/
+- Committed (not gitignored) — test model INI files used in tests
+- Naming convention: `{STRATEGY}-TEST.ini` (e.g. `TDM-TEST.ini`, `ADM-TEST.ini`)
+- These are realistic model shapes but NOT real backtest configs:
+  - Use the same tickers and source as the reference model (PV source for PV-verified models)
+  - Use a shorter, closed date window (e.g. 2003-01-01 to 2022-12-31) to avoid data edge cases
+- Load via `tests/fixtures.py` — do not construct Model objects inline when a named
+  fixture exists and the test needs a realistic model shape
+- Add a new entry here and in `tests/fixtures.py` whenever a new strategy test config
+  is created
+
+### tests/fixtures.py
+- Single source of truth for named test model constants (`TDM_TEST`, etc.)
+- Import pattern: `from tests.fixtures import TDM_TEST`
+- Add a new constant here whenever a new `configs/test/` INI file is created
+- Do NOT put anonymous/minimal model helpers here — those stay local to each test file
+- The pre-loaded constants at module level are intentional — they catch INI parse errors
+  at import time rather than mid-test
+
 ### data/ and outputs/
 - Both are gitignored entirely
 - Never attempt to commit files from these folders

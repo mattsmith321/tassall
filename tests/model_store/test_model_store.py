@@ -90,6 +90,54 @@ class TestTDMLoad:
 
 
 # ---------------------------------------------------------------------------
+# Test config loading — TDM-TEST
+# ---------------------------------------------------------------------------
+
+class TestTDMTestLoad:
+    """Verifies that the TDM-TEST fixture config loads and has expected fields."""
+
+    def test_loads_without_error(self):
+        from tests.fixtures import TDM_TEST
+        assert isinstance(TDM_TEST, Model)
+
+    def test_identity_fields(self):
+        from tests.fixtures import TDM_TEST
+        assert TDM_TEST.name == "TDM-TEST"
+        assert TDM_TEST.strategy == "XDM"
+
+    def test_universe_tickers(self):
+        from tests.fixtures import TDM_TEST
+        assert [t.ticker for t in TDM_TEST.offensive_tickers] == ["VFINX", "VGTSX"]
+        assert [t.ticker for t in TDM_TEST.defensive_tickers] == ["VBMFX"]
+        assert TDM_TEST.possession_tickers == []
+
+    def test_pv_sources(self):
+        from tests.fixtures import TDM_TEST
+        # source = PV at model level flows through to all TickerConfig.source fields
+        assert all(t.source == "PV" for t in TDM_TEST.offensive_tickers)
+        assert all(t.source == "PV" for t in TDM_TEST.defensive_tickers)
+        assert TDM_TEST.risk_free_ticker.source == "PV"
+        assert TDM_TEST.benchmark_ticker.source == "PV"
+
+    def test_lbp_fields(self):
+        from tests.fixtures import TDM_TEST
+        assert TDM_TEST.lbp_lengths == [12]
+        assert TDM_TEST.lbp_units == ["M"]
+        assert TDM_TEST.lbp_weights == [100]
+        assert TDM_TEST.lbp_weighting == "PERF"
+
+    def test_date_window(self):
+        from tests.fixtures import TDM_TEST
+        from datetime import date
+        assert TDM_TEST.start_date == date(2003, 1, 1)
+        assert TDM_TEST.end_date == date(2022, 12, 31)
+
+    def test_warmup_periods_derived(self):
+        from tests.fixtures import TDM_TEST
+        assert TDM_TEST.warmup_periods == 12
+
+
+# ---------------------------------------------------------------------------
 # Reference model loading — ADM
 # ---------------------------------------------------------------------------
 
