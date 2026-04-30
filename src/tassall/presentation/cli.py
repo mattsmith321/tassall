@@ -49,16 +49,49 @@ def _model_field_types() -> dict[str, Any]:
     return _MODEL_FIELD_TYPES
 
 
+def _parse_ticker_token(token: str, default_source: str) -> "TickerConfig":
+    """
+    Parse a single ticker token into a TickerConfig.
+
+    Token grammar: [SOURCE|]TICKER
+
+    The SOURCE| prefix is not a documented CLI feature — the model INI source
+    field is the authoritative source declaration. default_source is always
+    model.source, resolved in _apply_overrides() after the model is loaded.
+
+    Date bounds (valid_from / valid_to) are not supported in CLI tokens —
+    those are an INI-only concern.
+    """
+    from tassall.contracts import TickerConfig
+    if "|" in token:
+        source_part, ticker = token.split("|", 1)
+        source = source_part.strip() or default_source
+        ticker = ticker.strip()
+    else:
+        source = default_source
+        ticker = token.strip()
+    if not ticker:
+        raise ValueError(f"Ticker token {token!r}: ticker symbol is empty")
+    return TickerConfig(ticker=ticker, source=source)
+
+
 def _coerce_value(param: str, raw: str) -> Any:
     """
     Coerce a raw string value to the correct Python type for Model field `param`.
 
     Supported field types and their --set syntax:
-      date       — "YYYY-MM-DD"           → date(YYYY, MM, DD)
-      float      — "50000" or "50000.0"   → float
-      int        — "2"                    → int
-      str        — "ME"                   → str (no coercion needed)
-      list[int]  — "3,6,12"              → [3, 6, 12]
+      date             — "YYYY-MM-DD"           → date(YYYY, MM, DD)
+      float            — "50000" or "50000.0"   → float
+      int              — "2"                    → int
+      str              — "ME"                   → str (no coercion needed)
+      list[int]        — "3,6,12"              → [3, 6, 12]
+      list[TickerConfig] — "VBMFX" or "VFINX VGTSX" or "VFINX,VGTSX"
+                           Returns list[str] at parse time.
+                           Resolved to list[TickerConfig] in _apply_overrides()
+                           using model.source as the default source.
+      TickerConfig     — "CASH" or "VFINX"
+                         Returns str at parse time.
+                         Resolved to TickerConfig in _apply_overrides().
 
     Args:
         param: Model field name (already underscore-normalised).
@@ -91,7 +124,19 @@ def _coerce_value(param: str, raw: str) -> Any:
         origin = getattr(hint, "__origin__", None)
         args   = getattr(hint, "__args__", ())
 
-    # list[int]
+    # list[TickerConfig] — return raw strings; resolved to TickerConfig
+    # in _apply_overrides() using model.source (not available at parse time)
+    from tassall.contracts import TickerConfig
+    if origin is list and args and args[0] is TickerConfig:
+        tokens = [t.strip() for t in raw.replace(",", " ").split() if t.strip()]
+        return tokens   # list[str] intentionally — not list[TickerConfig] yet
+
+    # Single TickerConfig (risk_free_ticker, benchmark_ticker)
+    # Return raw string; resolved in _apply_overrides()
+    if hint is TickerConfig:
+        return raw.strip()
+
+    # list[int] and other list types
     if origin is list:
         item_type = args[0] if args else str
         return [item_type(v.strip()) for v in raw.split(",")]
@@ -216,24 +261,37 @@ def _parse_glob(s: str) -> list[int]:
     )
 
 
-def _parse_sweep_arg(arg: str) -> tuple[str, list[list[int]]]:
+_TICKER_LIST_FIELD_NAMES = frozenset({
+    "offensive_tickers", "defensive_tickers", "possession_tickers"
+})
+
+
+def _is_ticker_list_field(param: str) -> bool:
+    return param in _TICKER_LIST_FIELD_NAMES
+
+
+def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     """
-    Parse a --sweep argument into a (param_name, list_of_value_groups) tuple.
+    Parse a --sweep argument into a (param_name, values) tuple.
 
-    Format: param_name=<glob> [<glob> ...]
-    where each <glob> is a curl-style range or explicit list.
+    For numeric fields: param_name=<glob> [<glob> ...]
+      Each <glob> is a curl-style range or explicit list. Multiple globs produce
+      groups whose Cartesian product generates list values.
+        lbp_lengths=[1-3]         → [[1,2,3]]           (one group)
+        lbp_lengths=[1-3] [1-3]  → [[1,2,3],[1,2,3]]   (9 combinations)
 
-    Multiple globs produce multiple groups whose Cartesian product is used to
-    generate list values:
-      lbp_lengths=[1-3]         → groups=[[1,2,3]]
-      lbp_lengths=[1-3] [1-3]  → groups=[[1,2,3],[1,2,3]] → 9 combinations
+    For ticker list fields (offensive_tickers, defensive_tickers, possession_tickers):
+      param_name=TOKEN TOKEN ...
+      Space-separated bare ticker tokens. Each token becomes one sweep variant.
+      The entire argument must be quoted to prevent shell expansion.
+        offensive_tickers=VFINX VGTSX VBMFX → ["VFINX", "VGTSX", "VBMFX"]
 
     Args:
-        arg: Full --sweep argument string, e.g. "lbp_lengths=[1-12]" or
-             "lbp_lengths=[1-12] [1-12]".
+        arg: Full --sweep argument string.
 
     Returns:
-        (param_name, groups) where groups is a list of value lists.
+        (param_name, values) where values is list[str] for ticker fields or
+        list[list[int]] for numeric fields.
 
     Raises:
         ValueError: if the argument cannot be parsed.
@@ -241,21 +299,26 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[list[int]]]:
     Examples:
         >>> _parse_sweep_arg("lbp_lengths=[1-3]")
         ('lbp_lengths', [[1, 2, 3]])
-        >>> _parse_sweep_arg("lbp_lengths=[1-3] {2,4}")
-        ('lbp_lengths', [[1, 2, 3], [2, 4]])
+        >>> _parse_sweep_arg("offensive_tickers=SPY EFA IEF")
+        ('offensive_tickers', ['SPY', 'EFA', 'IEF'])
     """
     eq = arg.index("=")
     param = arg[:eq].strip().replace("-", "_")
-    globs_str = arg[eq + 1:].strip()
+    raw = arg[eq + 1:].strip()
 
-    tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
-    if not tokens:
+    if _is_ticker_list_field(param):
+        tokens = [t.strip() for t in raw.split() if t.strip()]
+        return param, tokens   # list[str] — one value per variant
+
+    globs_str = raw
+    glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
+    if not glob_tokens:
         raise ValueError(
             f"No glob tokens found in --sweep argument: {arg!r}. "
             "Expected at least one [lo-hi] or {a,b,...} token after '='."
         )
 
-    groups = [_parse_glob(t) for t in tokens]
+    groups = [_parse_glob(t) for t in glob_tokens]
     return param, groups
 
 
@@ -302,15 +365,20 @@ def _expand_sweeps(
     if not sweep_args:
         return [RunSpec(model_name=model_name, overrides=base)]
 
-    parsed: list[tuple[str, list[list[int]]]] = []
+    parsed: list[tuple[str, list[Any]]] = []
     for arg in sweep_args:
         param, groups = _parse_sweep_arg(arg)
         parsed.append((param, groups))
 
-    per_param_combos: list[tuple[str, list[list[int]]]] = []
+    per_param_combos: list[tuple[str, list[Any]]] = []
     for param, groups in parsed:
-        combos = [list(combo) for combo in itertools.product(*groups)]
-        per_param_combos.append((param, combos))
+        if groups and isinstance(groups[0], str):
+            # Ticker sweep — each string is one combo value directly
+            per_param_combos.append((param, groups))
+        else:
+            # Numeric sweep — cross-product of glob groups
+            combos = [list(combo) for combo in itertools.product(*groups)]
+            per_param_combos.append((param, combos))
 
     param_names       = [p for p, _ in per_param_combos]
     param_combo_lists = [combos for _, combos in per_param_combos]
@@ -321,9 +389,15 @@ def _expand_sweeps(
         overrides: dict[str, Any] = dict(base)
         variant_parts: list[str] = []
         for param, value_list in zip(param_names, cross_combo):
-            overrides[param] = value_list
-            label = (f"{param}={value_list[0]}" if len(value_list) == 1
-                     else f"{param}={value_list}")
+            if isinstance(value_list, str):
+                # Ticker sweep value — wrap in list[str] for _apply_overrides()
+                overrides[param] = [value_list]
+                label = f"{param}={value_list}"
+            else:
+                # Numeric sweep — existing behaviour (list[int])
+                overrides[param] = value_list
+                label = (f"{param}={value_list[0]}" if len(value_list) == 1
+                         else f"{param}={value_list}")
             variant_parts.append(label)
 
         specs.append(RunSpec(

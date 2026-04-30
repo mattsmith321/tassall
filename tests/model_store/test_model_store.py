@@ -138,6 +138,36 @@ class TestTDMTestLoad:
 
 
 # ---------------------------------------------------------------------------
+# Test config loading — VFINX-TEST
+# ---------------------------------------------------------------------------
+
+class TestVFINXTestLoad:
+    """Verifies that the VFINX-TEST fixture config loads and has expected fields."""
+
+    def test_loads_without_error(self):
+        from tests.fixtures import VFINX_TEST
+        assert isinstance(VFINX_TEST, Model)
+
+    def test_identity_fields(self):
+        from tests.fixtures import VFINX_TEST
+        assert VFINX_TEST.name == "VFINX-TEST"
+        assert VFINX_TEST.strategy == "ASSET"
+
+    def test_offensive_ticker(self):
+        from tests.fixtures import VFINX_TEST
+        assert VFINX_TEST.offensive_tickers[0].ticker == "VFINX"
+
+    def test_warmup_periods_zero(self):
+        from tests.fixtures import VFINX_TEST
+        assert VFINX_TEST.warmup_periods == 0
+
+    def test_pv_source(self):
+        from tests.fixtures import VFINX_TEST
+        assert VFINX_TEST.risk_free_ticker.source == "PV"
+        assert VFINX_TEST.offensive_tickers[0].source == "PV"
+
+
+# ---------------------------------------------------------------------------
 # Reference model loading — ADM
 # ---------------------------------------------------------------------------
 

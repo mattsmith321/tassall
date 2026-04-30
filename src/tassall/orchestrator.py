@@ -201,24 +201,32 @@ class Orchestrator:
                 print(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
                       f"{prices.date_range[0]} -> {prices.date_range[1]}, "
                       f"{len(prices.prices)} rows")
-                for universe, df in indicators.by_universe.items():
-                    n_valid = df.dropna().shape[0] if not df.empty else 0
-                    print(f"[{label}] Indicators [{universe}]: "
-                          f"{df.shape[1]} columns, {n_valid} non-warmup rows")
-                poss_df = signals.by_universe["possession"]
-                off_df  = signals.by_universe["offensive"]
-                def_df  = signals.by_universe["defensive"]
-                print(f"[{label}] Signals [possession]: "
-                      f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
-                      f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
-                print(f"[{label}] Signals [offensive]:  "
-                      f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-                print(f"[{label}] Signals [defensive]:  "
-                      f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-                n_overrides = decisions.decisions["overridden"].eq(True).sum()
-                print(f"[{label}] Decisions:    "
-                      f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
-                      f"overrides={n_overrides} periods")
+                if indicators.by_universe:
+                    for universe, df in indicators.by_universe.items():
+                        n_valid = df.dropna().shape[0] if not df.empty else 0
+                        print(f"[{label}] Indicators [{universe}]: "
+                              f"{df.shape[1]} columns, {n_valid} non-warmup rows")
+                else:
+                    print(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
+                _off = signals.by_universe.get("offensive")
+                if _off is not None and "next_asset_1" in _off.columns:
+                    poss_df = signals.by_universe["possession"]
+                    off_df  = signals.by_universe["offensive"]
+                    def_df  = signals.by_universe["defensive"]
+                    print(f"[{label}] Signals [possession]: "
+                          f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
+                          f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
+                    print(f"[{label}] Signals [offensive]:  "
+                          f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+                    print(f"[{label}] Signals [defensive]:  "
+                          f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+                    n_overrides = decisions.decisions["overridden"].eq(True).sum()
+                    print(f"[{label}] Decisions:    "
+                          f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
+                          f"overrides={n_overrides} periods")
+                else:
+                    print(f"[{label}] Signals:   N/A (buy-and-hold strategy)")
+                    print(f"[{label}] Decisions: N/A (buy-and-hold strategy)")
 
                 live_weights = allocation.weights.dropna(how="all")
                 n_offensive  = (allocation.possession == "offensive").sum()
@@ -337,6 +345,14 @@ class Orchestrator:
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
 
+_TICKER_LIST_FIELDS = frozenset({
+    "offensive_tickers", "defensive_tickers", "possession_tickers"
+})
+_TICKER_SINGLE_FIELDS = frozenset({
+    "risk_free_ticker", "benchmark_ticker"
+})
+
+
 def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
     """
     Return a new Model with the given field overrides applied via dataclasses.replace().
@@ -344,6 +360,11 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
     Validates all keys against Model field names before applying. Unknown keys
     raise ValueError immediately with the full list of valid field names so the
     caller gets a clear diagnostic rather than a silent no-op.
+
+    Ticker fields (offensive_tickers, defensive_tickers, possession_tickers,
+    risk_free_ticker, benchmark_ticker) may arrive as raw strings or list[str]
+    from _coerce_value(). These are resolved to TickerConfig using model.source
+    before the dataclass is updated.
 
     Args:
         model:     The loaded Model to override.
@@ -355,6 +376,9 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
     Raises:
         ValueError: if any key in overrides is not a valid Model field name.
     """
+    # Local import to avoid circular dependency (cli imports orchestrator).
+    from tassall.presentation.cli import _parse_ticker_token
+
     valid_fields = {f.name for f in dataclasses.fields(model)}
     unknown = set(overrides) - valid_fields
     if unknown:
@@ -362,7 +386,16 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
             f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
             f"Valid fields: {sorted(valid_fields)}"
         )
-    return dataclasses.replace(model, **overrides)
+
+    resolved: dict[str, Any] = {}
+    for key, value in overrides.items():
+        if key in _TICKER_LIST_FIELDS and isinstance(value, list) and value and isinstance(value[0], str):
+            value = [_parse_ticker_token(t, default_source=model.source) for t in value]
+        elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
+            value = _parse_ticker_token(value, default_source=model.source)
+        resolved[key] = value
+
+    return dataclasses.replace(model, **resolved)
 
 
 def _build_summary_record(

@@ -25,6 +25,7 @@ from tassall.presentation.cli import (
     _parse_glob,
     _parse_set_arg,
     _parse_sweep_arg,
+    _parse_ticker_token,
 )
 from tassall.contracts import RunSpec
 
@@ -331,3 +332,141 @@ class TestParseSetArg:
         param, val = _parse_set_arg("trading_frequency=ME")
         assert param == "trading_frequency"
         assert val == "ME"
+
+# ---------------------------------------------------------------------------
+# _coerce_value — ticker fields
+# ---------------------------------------------------------------------------
+
+class TestCoerceValueTickerFields:
+
+    def test_single_ticker_returns_str_list(self):
+        """list[TickerConfig] fields return list[str] at coerce time."""
+        val = _coerce_value("offensive_tickers", "VBMFX")
+        assert val == ["VBMFX"]
+        assert isinstance(val[0], str)
+
+    def test_multiple_tickers_comma_separated(self):
+        val = _coerce_value("offensive_tickers", "VFINX,VGTSX")
+        assert val == ["VFINX", "VGTSX"]
+
+    def test_multiple_tickers_space_separated(self):
+        val = _coerce_value("offensive_tickers", "VFINX VGTSX")
+        assert val == ["VFINX", "VGTSX"]
+
+    def test_defensive_tickers_field(self):
+        val = _coerce_value("defensive_tickers", "IEF")
+        assert val == ["IEF"]
+
+    def test_possession_tickers_field(self):
+        val = _coerce_value("possession_tickers", "BIL")
+        assert val == ["BIL"]
+
+    def test_single_tickerconfig_field_returns_str(self):
+        """Single TickerConfig fields return str at coerce time."""
+        val = _coerce_value("risk_free_ticker", "CASH")
+        assert val == "CASH"
+        assert isinstance(val, str)
+
+    def test_benchmark_ticker_returns_str(self):
+        val = _coerce_value("benchmark_ticker", "SPY")
+        assert val == "SPY"
+        assert isinstance(val, str)
+
+    def test_numeric_fields_unaffected(self):
+        assert _coerce_value("lbp_lengths", "3,6,12") == [3, 6, 12]
+        assert _coerce_value("num_assets", "2") == 2
+        assert _coerce_value("start_balance", "10000") == 10000.0
+
+
+# ---------------------------------------------------------------------------
+# _parse_ticker_token
+# ---------------------------------------------------------------------------
+
+class TestParseTickerToken:
+
+    def test_bare_ticker_uses_default_source(self):
+        tc = _parse_ticker_token("VBMFX", default_source="PV")
+        assert tc.ticker == "VBMFX"
+        assert tc.source == "PV"
+
+    def test_bare_ticker_yf_default(self):
+        tc = _parse_ticker_token("SPY", default_source="YF")
+        assert tc.ticker == "SPY"
+        assert tc.source == "YF"
+
+    def test_pipe_prefix_overrides_default(self):
+        tc = _parse_ticker_token("YF|SPY", default_source="PV")
+        assert tc.ticker == "SPY"
+        assert tc.source == "YF"
+
+    def test_empty_ticker_raises(self):
+        with pytest.raises(ValueError, match="empty"):
+            _parse_ticker_token("|", default_source="YF")
+
+
+# ---------------------------------------------------------------------------
+# Ticker sweep — _expand_sweeps with ticker list fields
+# ---------------------------------------------------------------------------
+
+class TestTickerSweep:
+
+    def test_three_tickers_produce_three_specs(self):
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX VGTSX VBMFX"])
+        assert len(specs) == 3
+
+    def test_each_spec_has_single_element_raw_list(self):
+        """Each override is list[str] with one element at expansion time."""
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX VGTSX"])
+        for spec in specs:
+            assert "offensive_tickers" in spec.overrides
+            val = spec.overrides["offensive_tickers"]
+            assert isinstance(val, list)
+            assert len(val) == 1
+            assert isinstance(val[0], str)
+
+    def test_ticker_values_correct(self):
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
+        raw_tickers = [s.overrides["offensive_tickers"][0] for s in specs]
+        assert raw_tickers == ["SPY", "EFA"]
+
+    def test_variant_label_contains_ticker(self):
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
+        assert "SPY" in specs[0].variant
+        assert "EFA" in specs[1].variant
+
+    def test_cross_product_ticker_and_numeric(self):
+        """2 tickers x 2 lbp values = 4 specs."""
+        specs = _expand_sweeps(
+            "TDM",
+            ["offensive_tickers=SPY EFA", "lbp_lengths=[6-12:6]"]
+        )
+        assert len(specs) == 4
+        raw_tickers = [s.overrides["offensive_tickers"][0] for s in specs]
+        lbps        = [s.overrides["lbp_lengths"] for s in specs]
+        assert "SPY" in raw_tickers
+        assert "EFA" in raw_tickers
+        assert [6]  in lbps
+        assert [12] in lbps
+
+    def test_single_ticker_produces_one_spec(self):
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX"])
+        assert len(specs) == 1
+        assert specs[0].overrides["offensive_tickers"] == ["VFINX"]
+
+    def test_model_name_preserved(self):
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
+        assert all(s.model_name == "ASSET-PV" for s in specs)
+
+    def test_base_overrides_present_in_all_specs(self):
+        base  = {"start_balance": 50000.0}
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"],
+                               base_overrides=base)
+        for spec in specs:
+            assert spec.overrides["start_balance"] == 50000.0
+
+    def test_existing_numeric_sweep_unaffected(self):
+        """Numeric sweeps still work correctly after ticker support added."""
+        specs = _expand_sweeps("TDM", ["lbp_lengths=[1-3]"])
+        assert len(specs) == 3
+        lbps = [s.overrides["lbp_lengths"] for s in specs]
+        assert [1] in lbps and [2] in lbps and [3] in lbps

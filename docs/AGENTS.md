@@ -43,6 +43,7 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 | Allocation | ✅ Complete | `allocation/allocation.py` |
 | Simulation | ✅ Complete — PV-verified | `simulation/simulation.py` |
 | Analytics | ✅ Complete — PV-verified | `analytics/analytics.py` |
+| Buy & Hold Asset | ✅ Complete | `strategies/buy_and_hold.py` |
 | Presentation | 🔲 Stub only | `presentation/` |
 
 ---
@@ -254,6 +255,13 @@ Summary of decisions an agent must respect:
   root ABC for all strategy families including future B&H
 - Layers are injected into strategy constructors by the Orchestrator — do not instantiate
   layers inside strategy classes
+- `BuyAndHoldAsset` extends `BaseStrategy` directly — bypasses Indicator, Signal,
+  Decision, and Allocation layers; calls SimulationLayer.run() with constant weights
+- B&H stub contracts: `IndicatorData(by_universe={})`, minimal empty SignalData /
+  DecisionData — required by BacktestResult contract, unused by Analytics
+- No shift(1) in B&H strategies — look-ahead bias prevention is only relevant when
+  a signal drives the allocation decision
+- Orchestrator logging block is guarded for strategies without a full signal pipeline
 
 ---
 

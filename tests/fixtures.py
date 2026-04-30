@@ -34,8 +34,10 @@ def load_test_model(name: str) -> Model:
 # ---------------------------------------------------------------------------
 
 TDM_TEST: Model = load_test_model("TDM-TEST")
+VFINX_TEST: Model = load_test_model("VFINX-TEST")
 
 __all__ = [
     "load_test_model",
     "TDM_TEST",
+    "VFINX_TEST",
 ]
