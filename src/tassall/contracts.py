@@ -187,6 +187,10 @@ class Model:
     num_assets:         int = 1
     warmup_periods:     int = 0       # derived from max indicator lookback
 
+    # Portfolio parameters (PORTFOLIO strategy only — empty for all other strategies)
+    portfolio_weights:   list[int] = field(default_factory=list)
+    rebalance_frequency: str       = "ME"
+
     # Indicator parameters
     indicators:         list[str] = field(default_factory=list)  # e.g. ["LBP", "DD"]
 

@@ -44,6 +44,7 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 | Simulation | ✅ Complete — PV-verified | `simulation/simulation.py` |
 | Analytics | ✅ Complete — PV-verified | `analytics/analytics.py` |
 | Buy & Hold Asset | ✅ Complete | `strategies/buy_and_hold.py` |
+| Buy & Hold Portfolio | ✅ Complete | `strategies/buy_and_hold.py` |
 | Presentation | 🔲 Stub only | `presentation/` |
 
 ---
@@ -257,6 +258,23 @@ Summary of decisions an agent must respect:
   layers inside strategy classes
 - `BuyAndHoldAsset` extends `BaseStrategy` directly — bypasses Indicator, Signal,
   Decision, and Allocation layers; calls SimulationLayer.run() with constant weights
+- `BuyAndHoldPortfolio` extends `BaseStrategy` directly — same bypass pattern;
+  `weights[t]` = beginning-of-period weights (append-before-update pattern).
+  Rebalance dates use `.first()` (first trading date of each new rebalance period),
+  which with append-before-update means January resets to target and December carries
+  full-year drift — matching PV exactly. `index[0]` always included. Drift uses
+  `pct_change(1)` on the same ME-resampled prices as `SimulationLayer` to avoid
+  double-counting. `rebalance_frequency = "none"` starts at target and drifts forever.
+  Weights always renormalize to sum to 1.0 each period.
+- `BuyAndHoldPortfolio` uses `offensive_tickers` as the portfolio asset list and
+  `portfolio_weights` (list[int], sums to 100) for target weights — naming tension
+  with TAA use of offensive_tickers is tracked for future model config cleanup
+- `rebalance_frequency` is a new Model field (default "ME") used only by PORTFOLIO
+  strategy; TAA strategies use `trading_frequency` for rebalancing
+- `AllocationLayer` is bypassed by all B&H strategies — it computes equal weights
+  only and has no target-weight concept
+- `portfolio_weights` and `rebalance_frequency` added to `Model` with defaults;
+  no existing strategy or test is affected
 - B&H stub contracts: `IndicatorData(by_universe={})`, minimal empty SignalData /
   DecisionData — required by BacktestResult contract, unused by Analytics
 - No shift(1) in B&H strategies — look-ahead bias prevention is only relevant when

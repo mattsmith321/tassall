@@ -7,7 +7,7 @@ BuyAndHoldAsset: single-ticker, 100% weight, no rebalancing.
 
 BuyAndHoldPortfolio: multi-ticker fixed weights, periodic rebalance.
   Registry key: "PORTFOLIO"
-  Status: deferred — not implemented in this feature.
+  Config: offensive_tickers = <tickers>, portfolio_weights = <int list summing to 100>
 """
 from __future__ import annotations
 
@@ -79,9 +79,56 @@ class BuyAndHoldAsset(BaseStrategy):
         )
 
 
-# ---------------------------------------------------------------------------
-# PORTFOLIO: deferred — not implemented in this feature.
-# ---------------------------------------------------------------------------
+class BuyAndHoldPortfolio(BaseStrategy):
+    """
+    Buy & Hold — Fixed-Weight Portfolio strategy (PORTFOLIO).
+
+    Holds N assets at fixed target weights (model.portfolio_weights) and
+    rebalances to those targets at model.rebalance_frequency intervals.
+
+    Config convention:
+        offensive_tickers   = VTSMX VGTSX VBMFX
+        portfolio_weights   = 50 30 20
+        rebalance_frequency = ME
+
+    Bypasses Indicator, Signal, Decision, and Allocation layers entirely.
+    Calls SimulationLayer.run() directly with target-weight allocation.
+
+    Note on field naming: offensive_tickers doubles as the portfolio asset
+    list for PORTFOLIO models. This naming tension is tracked for the future
+    model config cleanup.
+    """
+
+    def __init__(
+        self,
+        simulation_layer: SimulationLayer,
+        indicator_layer=None,
+        signal_layer=None,
+        decision_layer=None,
+        allocation_layer=None,
+    ) -> None:
+        self.simulation_layer = simulation_layer
+
+    def run(self, prices: PriceData, model: Model) -> BacktestResult:
+        tickers      = [tc.ticker for tc in model.offensive_tickers]
+        weights_frac = [w / 100.0 for w in model.portfolio_weights]
+        logger.debug("BuyAndHoldPortfolio.run(): tickers=%s, model=%s", tickers, model.name)
+
+        index = _build_trading_index(prices, model)
+
+        allocation    = _build_portfolio_allocation(tickers, weights_frac, index, model, prices)
+        indicator_data = _build_indicator_stub(model)
+        signal_data    = _build_signal_stub(index, model)
+        decision_data  = _build_portfolio_decision_stub(tickers, index, model)
+
+        return self.simulation_layer.run(
+            allocation=allocation,
+            prices=prices,
+            indicators=indicator_data,
+            signals=signal_data,
+            decisions=decision_data,
+            model=model,
+        )
 
 
 def _build_trading_index(prices: PriceData, model: Model) -> pd.DatetimeIndex:
@@ -124,6 +171,97 @@ def _build_decision_stub(
     return DecisionData(
         decisions=pd.DataFrame(index=index),
         final_assets=pd.DataFrame({"final_asset_1": ticker}, index=index),
+        final_possession=pd.Series("offensive", index=index, dtype=object),
+        trading_frequency=model.trading_frequency,
+    )
+
+
+def _build_portfolio_allocation(
+    tickers: list[str],
+    weights_frac: list[float],
+    index: pd.DatetimeIndex,
+    model: Model,
+    prices: PriceData,
+) -> AllocationSeries:
+    """
+    Build an AllocationSeries for a B&H portfolio with periodic rebalancing.
+
+    weights[t] = beginning-of-period weights for period t (state after any
+    rebalancing and drift through period t-1). SimulationLayer dots weights[t]
+    against asset_return[t] = price[t]/price[t-1]-1, so weights must reflect
+    the pre-period state to avoid double-counting drift.
+
+    Drift is computed using the same pct_change(1) on ME-resampled prices that
+    SimulationLayer uses — guaranteeing consistency between weight drift and
+    the return calculation.
+
+    rebalance dates use period-end convention (.last()), matching PV.
+    rebalance_frequency == "none" starts at target and drifts forever.
+
+    No shift(1) — B&H has no look-ahead bias concern.
+    """
+    period_prices = prices.prices[tickers].resample(model.trading_frequency).last()
+    asset_returns = period_prices.pct_change(1).reindex(index, method="ffill")
+
+    if model.rebalance_frequency.lower() == "none":
+        rebal_dates = {index[0]}
+    else:
+        rebal_dates = set(
+            index.to_series()
+            .resample(model.rebalance_frequency)
+            .first()
+            .dropna()
+            .values
+        )
+        rebal_dates.add(index[0])   # always start at target weights
+
+    # Append-before-update: weights[t] = beginning-of-period weights.
+    # Reset to target on rebalance dates, then append, then drift using
+    # this period's return to prepare weights for the next period.
+    weights_rows    = []
+    current_weights = weights_frac.copy()
+
+    for i, (date, ret_row) in enumerate(asset_returns.iterrows()):
+        if date in rebal_dates:
+            current_weights = weights_frac.copy()
+        # current_weights is beginning-of-period state — record it now
+        weights_rows.append(current_weights.copy())
+        # Update for next period using this period's return
+        if not ret_row.isna().any():
+            grown = [w * (1 + ret_row[t]) for w, t in zip(current_weights, tickers)]
+            total = sum(grown)
+            if total > 0:
+                current_weights = [g / total for g in grown]
+
+    weights       = pd.DataFrame(weights_rows, index=index, columns=tickers)
+    possession    = pd.Series("offensive", index=index, dtype=object)
+    chosen_assets = pd.DataFrame(
+        {f"final_asset_{i+1}": ticker for i, ticker in enumerate(tickers)},
+        index=index,
+    )
+    signal_period = pd.Series(index, index=index)
+
+    return AllocationSeries(
+        weights=weights,
+        possession=possession,
+        chosen_assets=chosen_assets,
+        signal_period=signal_period,
+    )
+
+
+def _build_portfolio_decision_stub(
+    tickers: list[str],
+    index: pd.DatetimeIndex,
+    model: Model,
+) -> DecisionData:
+    """Minimal DecisionData stub for B&H portfolio — all assets held always."""
+    final_assets = pd.DataFrame(
+        {f"final_asset_{i+1}": ticker for i, ticker in enumerate(tickers)},
+        index=index,
+    )
+    return DecisionData(
+        decisions=pd.DataFrame(index=index),
+        final_assets=final_assets,
         final_possession=pd.Series("offensive", index=index, dtype=object),
         trading_frequency=model.trading_frequency,
     )

@@ -171,6 +171,32 @@ class ModelStore:
             # Derive warmup_periods from max lbp_length
             warmup_periods = max(lbp_lengths) if lbp_lengths else 0
 
+            # Parse tickers into named variables so Portfolio validation can reference counts
+            offensive_tickers_parsed = self._parse_ticker_list(raw, "offensive_tickers", source)
+
+            # Portfolio-specific fields
+            portfolio_weights   = self._parse_int_list(raw, "portfolio_weights", model_name)
+            rebalance_frequency = raw.get("rebalance_frequency", "ME").strip()
+
+            # Portfolio validation
+            if strategy == "PORTFOLIO":
+                if not portfolio_weights:
+                    raise ModelError(
+                        f"Model '{model_name}': 'portfolio_weights' is required for "
+                        f"PORTFOLIO strategy"
+                    )
+                if len(portfolio_weights) != len(offensive_tickers_parsed):
+                    raise ModelError(
+                        f"Model '{model_name}': 'portfolio_weights' has "
+                        f"{len(portfolio_weights)} values but 'offensive_tickers' has "
+                        f"{len(offensive_tickers_parsed)} — counts must match"
+                    )
+                if sum(portfolio_weights) != 100:
+                    raise ModelError(
+                        f"Model '{model_name}': 'portfolio_weights' must sum to 100, "
+                        f"got {sum(portfolio_weights)}"
+                    )
+
             return Model(
                 # Identity
                 name=model_name,
@@ -180,13 +206,17 @@ class ModelStore:
 
                 # Universe definitions — tickers resolved with model source as default
                 possession_tickers=self._parse_ticker_list(raw, "possession_tickers", source),
-                offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
+                offensive_tickers=offensive_tickers_parsed,
                 defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),
 
                 # Execution parameters
                 trading_frequency=raw.get("trading_frequency", "ME").strip(),
                 num_assets=int(raw.get("num_assets", 1)),
                 warmup_periods=warmup_periods,
+
+                # Portfolio parameters
+                portfolio_weights=portfolio_weights,
+                rebalance_frequency=rebalance_frequency,
 
                 # Indicator parameters
                 indicators=self._parse_str_list(raw, "indicators"),

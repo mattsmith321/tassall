@@ -368,3 +368,72 @@ class TestErrorCases:
         )
         with pytest.raises(ModelError, match="start_date"):
             make_model_store().load("BAD", tmp_path)
+
+    def test_portfolio_missing_weights_raises(self, tmp_path):
+        ini = tmp_path / "bad.ini"
+        ini.write_text(
+            "[BAD]\n"
+            "description: Missing portfolio weights\n"
+            "strategy: PORTFOLIO\n"
+            "offensive_tickers: VTSMX VGTSX VBMFX\n"
+            # portfolio_weights absent
+        )
+        with pytest.raises(ModelError, match="portfolio_weights"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_portfolio_weight_count_mismatch_raises(self, tmp_path):
+        ini = tmp_path / "bad.ini"
+        ini.write_text(
+            "[BAD]\n"
+            "description: Weight count mismatch\n"
+            "strategy: PORTFOLIO\n"
+            "offensive_tickers: VTSMX VGTSX VBMFX\n"
+            "portfolio_weights: 50 50\n"
+        )
+        with pytest.raises(ModelError, match="counts must match"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_portfolio_weight_sum_not_100_raises(self, tmp_path):
+        ini = tmp_path / "bad.ini"
+        ini.write_text(
+            "[BAD]\n"
+            "description: Weights don't sum to 100\n"
+            "strategy: PORTFOLIO\n"
+            "offensive_tickers: VTSMX VGTSX VBMFX\n"
+            "portfolio_weights: 50 30 19\n"
+        )
+        with pytest.raises(ModelError, match="sum to 100"):
+            make_model_store().load("BAD", tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Portfolio test fixture
+# ---------------------------------------------------------------------------
+
+class TestPortfolioTestLoad:
+    """Verifies that the PORTFOLIO-TEST fixture config loads and has expected fields."""
+
+    def test_loads_without_error(self):
+        from tests.fixtures import PORTFOLIO_TEST
+        assert isinstance(PORTFOLIO_TEST, Model)
+
+    def test_identity_fields(self):
+        from tests.fixtures import PORTFOLIO_TEST
+        assert PORTFOLIO_TEST.name == "PORTFOLIO-TEST"
+        assert PORTFOLIO_TEST.strategy == "PORTFOLIO"
+
+    def test_portfolio_weights(self):
+        from tests.fixtures import PORTFOLIO_TEST
+        assert PORTFOLIO_TEST.portfolio_weights == [50, 30, 20]
+
+    def test_weights_count_matches_tickers(self):
+        from tests.fixtures import PORTFOLIO_TEST
+        assert len(PORTFOLIO_TEST.portfolio_weights) == len(PORTFOLIO_TEST.offensive_tickers)
+
+    def test_weights_sum_to_100(self):
+        from tests.fixtures import PORTFOLIO_TEST
+        assert sum(PORTFOLIO_TEST.portfolio_weights) == 100
+
+    def test_rebalance_frequency(self):
+        from tests.fixtures import PORTFOLIO_TEST
+        assert PORTFOLIO_TEST.rebalance_frequency == "ME"

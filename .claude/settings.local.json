@@ -16,7 +16,8 @@
       "Bash(python -m pytest tests/ -v --tb=short -q)",
       "Bash(python -m pytest tests/ --tb=no -q)",
       "Bash(python -m pytest tests/ -v --tb=short)",
-      "Bash(python -m pytest tests/ --tb=short -q)"
+      "Bash(python -m pytest tests/ --tb=short -q)",
+      "Bash(python -m pytest tests/ -x -q)"
     ]
   }
 }

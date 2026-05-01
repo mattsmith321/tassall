@@ -25,7 +25,7 @@ from tassall.contracts import (
 )
 from tassall.simulation.simulation import SimulationLayer
 from tassall.strategies import STRATEGY_REGISTRY
-from tassall.strategies.buy_and_hold import BuyAndHoldAsset
+from tassall.strategies.buy_and_hold import BuyAndHoldAsset, BuyAndHoldPortfolio
 
 
 # ===========================================================================
@@ -205,6 +205,255 @@ class TestBehavior:
     def test_unused_layers_accepted(self):
         # _build_strategy() passes all five layers; BuyAndHoldAsset must accept them
         strategy = BuyAndHoldAsset(
+            simulation_layer=SimulationLayer(),
+            indicator_layer=object(),
+            signal_layer=object(),
+            decision_layer=object(),
+            allocation_layer=object(),
+        )
+        assert strategy.simulation_layer is not None
+
+
+# ===========================================================================
+# Portfolio helpers
+# ===========================================================================
+
+
+def _make_portfolio_model(
+    tickers: list[str] | None = None,
+    weights: list[int] | None = None,
+    trading_frequency: str = "ME",
+    rebalance_frequency: str = "ME",
+    start_date: date = date(2003, 1, 1),
+    end_date: date = date(2003, 12, 31),
+    start_balance: float = 10_000.0,
+) -> Model:
+    tickers = tickers or ["A", "B", "CASH"]
+    weights = weights or [50, 30, 20]
+    return Model(
+        name="PORTFOLIO-TEST",
+        description="test",
+        strategy="PORTFOLIO",
+        start_date=start_date,
+        end_date=end_date,
+        start_balance=start_balance,
+        trading_frequency=trading_frequency,
+        rebalance_frequency=rebalance_frequency,
+        offensive_tickers=[TickerConfig(t, source="PV") for t in tickers],
+        defensive_tickers=[],
+        risk_free_ticker=TickerConfig("CASH", source="PV"),
+        benchmark_ticker=TickerConfig("A", source="PV"),
+        num_assets=len(tickers),
+        portfolio_weights=weights,
+    )
+
+
+def _make_portfolio_strategy() -> BuyAndHoldPortfolio:
+    return BuyAndHoldPortfolio(simulation_layer=SimulationLayer())
+
+
+# ===========================================================================
+# TestPortfolioRegistry
+# ===========================================================================
+
+
+class TestPortfolioRegistry:
+    def test_portfolio_in_registry(self):
+        assert "PORTFOLIO" in STRATEGY_REGISTRY
+
+    def test_portfolio_maps_to_buy_and_hold_portfolio(self):
+        assert STRATEGY_REGISTRY["PORTFOLIO"] is BuyAndHoldPortfolio
+
+
+# ===========================================================================
+# TestPortfolioStructure
+# ===========================================================================
+
+
+class TestPortfolioStructure:
+    def setup_method(self):
+        self.model    = _make_portfolio_model()
+        self.prices   = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        self.strategy = _make_portfolio_strategy()
+        self.result   = self.strategy.run(prices=self.prices, model=self.model)
+
+    def test_returns_backtest_result(self):
+        assert isinstance(self.result, BacktestResult)
+
+    def test_weights_has_three_columns(self):
+        assert self.result.allocations.weights.shape[1] == 3
+
+    def test_weight_values_match_target_fractions(self):
+        w = self.result.allocations.weights
+        assert np.allclose(w["A"].values, 0.5)
+        assert np.allclose(w["B"].values, 0.3)
+        assert np.allclose(w["CASH"].values, 0.2)
+
+    def test_weights_sum_to_one_per_row(self):
+        row_sums = self.result.allocations.weights.sum(axis=1)
+        assert np.allclose(row_sums.values, 1.0)
+
+    def test_weights_no_nan(self):
+        assert not self.result.allocations.weights.isna().any().any()
+
+    def test_possession_all_offensive(self):
+        assert (self.result.allocations.possession == "offensive").all()
+
+    def test_indicator_data_empty(self):
+        assert self.result.indicator_data.by_universe == {}
+
+
+# ===========================================================================
+# TestPortfolioBehavior
+# ===========================================================================
+
+
+class TestPortfolioBehavior:
+    def test_flat_prices_portfolio_stays_at_start_balance(self):
+        model    = _make_portfolio_model(start_balance=10_000.0)
+        prices   = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        result   = _make_portfolio_strategy().run(prices=prices, model=model)
+        assert np.allclose(result.portfolio_value.values, 10_000.0, atol=1e-6)
+
+    def test_equal_weight_flat_equivalent_to_any_weight(self):
+        """With identical flat prices, weights don't affect the outcome."""
+        model_a = _make_portfolio_model(weights=[50, 30, 20])
+        model_b = _make_portfolio_model(weights=[33, 33, 34])
+        prices  = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        result_a = _make_portfolio_strategy().run(prices=prices, model=model_a)
+        result_b = _make_portfolio_strategy().run(prices=prices, model=model_b)
+        assert np.allclose(result_a.portfolio_value.values, result_b.portfolio_value.values)
+
+    def test_weights_sum_to_one_every_period(self):
+        model  = _make_portfolio_model()
+        prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
+        row_sums = result.allocations.weights.sum(axis=1)
+        assert np.allclose(row_sums.values, 1.0)
+
+    def test_monthly_rebalance_resets_weights_each_period(self):
+        model  = _make_portfolio_model(rebalance_frequency="ME")
+        prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
+        assert np.allclose(result.allocations.weights.iloc[0].values, [0.5, 0.3, 0.2])
+        assert np.allclose(result.allocations.weights.iloc[-1].values, [0.5, 0.3, 0.2])
+
+    def test_quarterly_rebalance_carries_weights_forward(self):
+        model  = _make_portfolio_model(
+            trading_frequency="ME",
+            rebalance_frequency="QE",
+        )
+        prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=400)
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
+        assert not result.allocations.weights.isna().any().any()
+        row_sums = result.allocations.weights.sum(axis=1)
+        assert np.allclose(row_sums.values, 1.0)
+
+    def test_annual_rebalance_differs_from_monthly(self):
+        """Annual rebalance produces different weights mid-year than monthly."""
+        n = 730
+        daily_index = pd.date_range(start="2003-01-01", periods=n, freq="D")
+        prices_a = [100.0 * (1.002 ** i) for i in range(n)]
+        prices_b = [100.0 * (1.0003 ** i) for i in range(n)]
+        prices_df = pd.DataFrame(
+            {"A": prices_a, "B": prices_b, "CASH": [100.0] * n},
+            index=daily_index,
+        )
+        prices = PriceData(
+            prices=prices_df,
+            returns=prices_df.pct_change(1),
+            availability=pd.DataFrame(True, index=daily_index, columns=["A", "B", "CASH"]),
+            date_range=(daily_index[0].date(), daily_index[-1].date()),
+            tickers=["A", "B", "CASH"],
+            source_frequencies={"A": "D", "B": "D", "CASH": "D"},
+        )
+        model_monthly = _make_portfolio_model(
+            tickers=["A", "B"], weights=[50, 50],
+            trading_frequency="ME", rebalance_frequency="ME",
+            start_date=date(2003, 1, 1), end_date=date(2004, 12, 31),
+        )
+        model_annual = _make_portfolio_model(
+            tickers=["A", "B"], weights=[50, 50],
+            trading_frequency="ME", rebalance_frequency="YE",
+            start_date=date(2003, 1, 1), end_date=date(2004, 12, 31),
+        )
+        strat = _make_portfolio_strategy()
+        result_monthly = strat.run(prices=prices, model=model_monthly)
+        result_annual  = strat.run(prices=prices, model=model_annual)
+
+        assert np.allclose(result_monthly.allocations.weights["A"].values, 0.5)
+
+        mid_year_weights_a = result_annual.allocations.weights["A"].iloc[6]
+        assert mid_year_weights_a > 0.5, (
+            f"Expected A weight > 0.5 mid-year with annual rebalance, "
+            f"got {mid_year_weights_a:.4f}"
+        )
+
+    def test_no_rebalance_weights_drift_monotonically(self):
+        """With rebalance_frequency='none', weights drift throughout."""
+        n = 730
+        daily_index = pd.date_range(start="2003-01-01", periods=n, freq="D")
+        prices_a = [100.0 * (1.001 ** i) for i in range(n)]
+        prices_b = [100.0] * n
+        prices_df = pd.DataFrame(
+            {"A": prices_a, "B": prices_b, "CASH": [100.0] * n},
+            index=daily_index,
+        )
+        prices = PriceData(
+            prices=prices_df,
+            returns=prices_df.pct_change(1),
+            availability=pd.DataFrame(True, index=daily_index, columns=["A", "B", "CASH"]),
+            date_range=(daily_index[0].date(), daily_index[-1].date()),
+            tickers=["A", "B", "CASH"],
+            source_frequencies={"A": "D", "B": "D", "CASH": "D"},
+        )
+        model = _make_portfolio_model(
+            tickers=["A", "B"], weights=[50, 50],
+            trading_frequency="ME", rebalance_frequency="none",
+            start_date=date(2003, 1, 1), end_date=date(2004, 12, 31),
+        )
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
+
+        weights_a = result.allocations.weights["A"].values
+        assert weights_a[-1] > weights_a[0], (
+            f"Expected A weight to grow with no rebalancing, "
+            f"got start={weights_a[0]:.4f}, end={weights_a[-1]:.4f}"
+        )
+
+    def test_weights_sum_to_one_all_rebalance_frequencies(self):
+        """Weights must sum to 1.0 every period regardless of rebalance frequency."""
+        n = 1100
+        daily_index = pd.date_range(start="2003-01-01", periods=n, freq="D")
+        prices_df = pd.DataFrame(
+            {
+                "A":    [100.0 * (1.001 ** i) for i in range(n)],
+                "B":    [100.0 * (1.0005 ** i) for i in range(n)],
+                "CASH": [100.0] * n,
+            },
+            index=daily_index,
+        )
+        prices = PriceData(
+            prices=prices_df,
+            returns=prices_df.pct_change(1),
+            availability=pd.DataFrame(True, index=daily_index, columns=["A", "B", "CASH"]),
+            date_range=(daily_index[0].date(), daily_index[-1].date()),
+            tickers=["A", "B", "CASH"],
+            source_frequencies={"A": "D", "B": "D", "CASH": "D"},
+        )
+        for rebal_freq in ["ME", "QE", "YE", "none"]:
+            model = _make_portfolio_model(
+                tickers=["A", "B"], weights=[60, 40],
+                trading_frequency="ME", rebalance_frequency=rebal_freq,
+                start_date=date(2003, 1, 1), end_date=date(2005, 12, 31),
+            )
+            result = _make_portfolio_strategy().run(prices=prices, model=model)
+            row_sums = result.allocations.weights.sum(axis=1)
+            assert np.allclose(row_sums.values, 1.0, atol=1e-10), (
+                f"Weights don't sum to 1.0 for rebalance_frequency={rebal_freq!r}"
+            )
+
+    def test_unused_layers_accepted(self):
+        strategy = BuyAndHoldPortfolio(
             simulation_layer=SimulationLayer(),
             indicator_layer=object(),
             signal_layer=object(),
