@@ -276,6 +276,7 @@ class Orchestrator:
                     end_balance=0.0,
                     cagr=0.0, stdev=0.0, best_year=0.0, worst_year=0.0,
                     max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
+                    ulcer_index=0.0, upi=0.0,
                     failed=True,
                     error_msg=str(e),
                 ))
@@ -444,13 +445,15 @@ def _build_summary_record(
         sharpe=metrics.sharpe,
         sortino=metrics.sortino,
         market_corr=metrics.market_correlation,
+        ulcer_index=metrics.ulcer_index,
+        upi=metrics.ulcer_performance_index,
     )
 
 
 _SUMMARY_HEADER = (
     "Model,Variant,Start Date,End Date,Initial Balance,Final Balance,"
     "CAGR,Stdev,Best Year,Worst Year,Max. Drawdown,Sharpe Ratio,Sortino Ratio,"
-    "US Mkt Correlation"
+    "US Mkt Correlation,Ulcer Index,UPI"
 )
 
 
@@ -482,7 +485,8 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
                 f"{r.best_year:.4f},{r.worst_year:.4f},"
                 f"{r.max_drawdown:.4f},"
                 f"{r.sharpe:.4f},{r.sortino:.4f},"
-                f"{r.market_corr:.4f}"
+                f"{r.market_corr:.4f},"
+                f"{r.ulcer_index:.4f},{r.upi:.4f}"
             )
 
 

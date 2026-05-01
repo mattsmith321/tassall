@@ -598,7 +598,7 @@ def _compute_calmar(
     pv_window = (1 + window).cumprod()
     dd_val = _compute_max_drawdown(pv_window)
     if dd_val == 0.0:
-        return float("inf")
+        return 0.0
     return cagr_val / abs(dd_val)
 
 
@@ -811,7 +811,7 @@ def _compute_metrics(
     sortino = _compute_sortino(period_returns, rf_returns, periods_per_year)
     calmar = _compute_calmar(period_returns, periods_per_year)
     ui = _compute_ulcer_index(portfolio_value)
-    upi = cagr / ui if ui != 0.0 else float("inf")
+    upi = cagr / ui if ui != 0.0 else 0.0
 
     # --- Volatility ---
     ann_vol = (float(period_returns.std(ddof=1)) * np.sqrt(periods_per_year)
@@ -847,7 +847,7 @@ def _compute_metrics(
     vol_period = float(period_returns.std(ddof=1)) if n >= 2 else 0.0
     L_i = np.minimum(0.0, period_returns.values)
     dd_period = float(np.sqrt(np.mean(L_i ** 2))) if n > 0 else 0.0
-    gl_ratio = avg_gain / avg_loss if avg_loss > 0.0 else float("inf")
+    gl_ratio = avg_gain / avg_loss if avg_loss > 0.0 else 0.0
 
     # --- Benchmark-relative (Tier 2) ---
     if is_benchmark:

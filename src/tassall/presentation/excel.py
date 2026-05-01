@@ -119,12 +119,12 @@ _CHART_Y_SCALE        = 1.5
 _SUMMARY_COLS      = [
     "Name", "Start Date", "End Date", "Initial Balance", "Final Balance",
     "CAGR", "Std Dev", "Best Year", "Worst Year", "Max Drawdown",
-    "Sharpe", "Sortino", "Market Correlation",
+    "Sharpe", "Sortino", "Market Correlation", "Ulcer Index", "UPI",
 ]
 _SUMMARY_PCT_COLS  = frozenset({"CAGR", "Std Dev", "Best Year", "Worst Year",
                                  "Max Drawdown", "Market Correlation"})
 _SUMMARY_CURR_COLS = frozenset({"Initial Balance", "Final Balance"})
-_SUMMARY_RATIO_COLS = frozenset({"Sharpe", "Sortino"})
+_SUMMARY_RATIO_COLS = frozenset({"Sharpe", "Sortino", "Ulcer Index", "UPI"})
 
 # Annual table columns (Drawdown removed — not meaningful at annual level)
 _ANNUAL_COLS = ["Year", "Return", "Cumulative Return", "Compound Return", "Balance"]
@@ -444,6 +444,8 @@ def build_summary_row(m: MetricsResult, model: Model) -> dict:
         "Sharpe":             m.sharpe,
         "Sortino":            m.sortino,
         "Market Correlation": m.market_correlation,
+        "Ulcer Index":        m.ulcer_index,
+        "UPI":                m.ulcer_performance_index,
     }
 
 

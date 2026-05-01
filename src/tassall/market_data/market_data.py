@@ -109,10 +109,13 @@ class MarketData:
         # Build the adj_close price matrix, windowed
         prices = self._build_price_matrix(raw_by_ticker, window_start, window_end)
 
-        # Build availability mask
+        # Build availability mask BEFORE ffill — NaNs are meaningful here
         availability = self._build_availability_mask(prices, all_configs)
 
-        # Compute daily returns
+        # Now ffill for calendar-mismatch gaps (safe after mask is captured)
+        prices = prices.ffill()
+
+        # Compute daily returns from ffilled prices
         returns = prices.pct_change()
 
         tickers = list(prices.columns)
@@ -208,39 +211,42 @@ class MarketData:
 
         return model.start_date - delta
 
-    def _build_price_matrix(
-        self,
-        raw_by_ticker: dict[str, pd.DataFrame],
-        window_start: date,
-        window_end: date,
-    ) -> pd.DataFrame:
-        """
-        Build a date × ticker adj_close DataFrame, windowed to [window_start, window_end].
+    def _build_price_matrix(self, raw_by_ticker, window_start, window_end):
+        adj_close_series = {}
+        native_indices = {}   # ticker → its own date index, pre-join
 
-        Rows with all-NaN (dates where nothing traded) are dropped.
-        Individual NaN cells within the window are preserved — the
-        availability mask downstream handles per-ticker eligibility.
-        """
-        adj_close_series: dict[str, pd.Series] = {}
         for ticker, df in raw_by_ticker.items():
             if "adj_close" not in df.columns:
-                logger.warning(
-                    "MarketData: ticker %s has no adj_close column — skipping",
-                    ticker,
-                )
+                logger.warning(...)
                 continue
             series = df["adj_close"]
-            # Window to the requested range
             series = series[
                 (series.index >= pd.Timestamp(window_start))
                 & (series.index <= pd.Timestamp(window_end))
             ]
             adj_close_series[ticker] = series
+            native_indices[ticker] = series.index   # capture before join
 
         prices = pd.DataFrame(adj_close_series)
         prices.index.name = "date"
-        prices = prices.dropna(how="all")  # drop rows where every ticker is NaN
-        prices = prices.ffill()            # fill any calendar-mismatch NaNs
+        prices = prices.dropna(how="all")
+
+        # Forward-fill calendar-mismatch NaNs only.
+        # After the outer join, some rows exist solely because a source like
+        # FRED|DTB3 publishes on holidays that equity sources omit. On those
+        # rows, equity tickers have NaN — not because data is missing but because
+        # they don't trade on that date. Fill only those foreign-row NaNs; leave
+        # genuine gaps on native trading days intact for the availability mask.
+        for ticker, native_idx in native_indices.items():
+            if ticker not in prices.columns:
+                continue
+            # Rows that are NOT in this ticker's native index are calendar-mismatch rows
+            foreign_mask = ~prices.index.isin(native_idx)
+            if foreign_mask.any():
+                prices.loc[foreign_mask, ticker] = (
+                    prices[ticker].ffill()[foreign_mask]
+                )
+
         return prices
 
     def _build_source_frequencies(

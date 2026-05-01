@@ -149,6 +149,8 @@ class RunSummaryRecord:
     sharpe:        float
     sortino:       float
     market_corr:   float
+    ulcer_index:   float
+    upi:           float
     failed:        bool = False
     error_msg:     str  = ""
 

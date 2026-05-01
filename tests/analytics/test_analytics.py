@@ -952,10 +952,10 @@ class TestCalmar:
         result = _compute_calmar(r, 12.0)
         assert np.isclose(result, expected, rtol=1e-6)
 
-    def test_zero_drawdown_returns_inf(self):
+    def test_zero_drawdown_returns_zero(self):
         r = _make_period_returns([0.01] * 36)
         result = _compute_calmar(r, 12.0)
-        assert result == float("inf")
+        assert result == 0.0
 
     def test_uses_last_36_periods(self):
         # 48 periods; first 12 have a huge drawdown, last 36 have a small one.
@@ -1185,9 +1185,9 @@ class TestTier1Tier2:
         neg_mean = pr[pr < 0].abs().mean()
         assert np.isclose(m.gain_loss_ratio, pos_mean / neg_mean, rtol=1e-10)
 
-    def test_gain_loss_ratio_no_losses_is_inf(self):
+    def test_gain_loss_ratio_no_losses_is_zero(self):
         m, _, _, _ = self._run([0.01] * 12)
-        assert m.gain_loss_ratio == float("inf")
+        assert m.gain_loss_ratio == 0.0
 
     # --- Tier 2 ---
 

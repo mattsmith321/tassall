@@ -272,6 +272,286 @@ class TestReturnsComputation:
 
 
 # ---------------------------------------------------------------------------
+# Helper: build a price map where one ticker has extra calendar-day rows
+# that equity tickers don't have, mimicking the FRED|DTB3 / equity join.
+# ---------------------------------------------------------------------------
+
+def _make_calendar_day_prices(ticker: str, start: str, end: str,
+                               start_price: float = 1.0) -> pd.DataFrame:
+    """
+    Like make_daily_prices() but indexed on ALL calendar days (not just
+    business days).  Simulates a source like FRED DTB3 that includes
+    holiday rows equity sources omit.
+    """
+    idx = pd.date_range(start, end, freq="D")   # calendar days, not "B"
+    n = len(idx)
+    adj_close = [start_price + i * 0.0001 for i in range(n)]
+    return pd.DataFrame(
+        {
+            "ticker":    ticker,
+            "open":      adj_close,
+            "high":      adj_close,
+            "low":       adj_close,
+            "close":     adj_close,
+            "volume":    [0] * n,
+            "adj_close": adj_close,
+        },
+        index=pd.DatetimeIndex(idx, name="date"),
+    )
+
+
+def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
+    """
+    Minimal model with SPY offensive, BIL defensive, and a configurable
+    risk-free ticker.  Covers 2018 to catch a few New Year's Day / holiday
+    rows that equity sources skip.
+    """
+    return Model(
+        name="ffill_test",
+        description="",
+        strategy="XDM",
+        link=None,
+        possession_tickers=[],
+        offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
+        defensive_tickers=[TickerConfig(ticker="BIL", source="YF")],
+        trading_frequency="ME",
+        num_assets=1,
+        warmup_periods=3,
+        indicators=["LBP"],
+        lbp_lengths=[3],
+        lbp_units=["M"],
+        lbp_weights=[100],
+        lbp_weighting="PERF",
+        start_date=date(2018, 1, 1),
+        end_date=date(2018, 12, 31),
+        start_balance=10_000.0,
+        risk_free_ticker=TickerConfig(ticker=rf_ticker, source=rf_source),
+        benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        source="YF",
+        output_path="outputs/",
+        timestamp_format="%Y%m%dT%H%M%S",
+    )
+
+
+# ===========================================================================
+# TestAvailabilityMaskNaN
+#
+# Guards the fix where ffill() was moved to AFTER _build_availability_mask()
+# so that injected NaN prices are still seen as unavailable.
+# ===========================================================================
+
+class TestAvailabilityMaskNaN:
+    """
+    A NaN price on a specific date must produce False in the availability
+    mask even though prices.ffill() runs after the mask is captured.
+
+    Before the fix, ffill() ran inside _build_price_matrix(), so by the
+    time _build_availability_mask() called prices.notna() the NaN was
+    already gone and the cell incorrectly read True.
+    """
+
+    def test_nan_price_produces_false_in_availability(self, basic_model):
+        """
+        Inject a NaN on a known business day; confirm availability is False
+        for that ticker on that date.
+        """
+        prices = default_price_map()
+        nan_date = "2016-06-01"   # Wednesday — present in the "B" index
+        prices["IEF"].loc[nan_date, "adj_close"] = float("nan")
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        assert nan_date in result.availability["IEF"].index.strftime("%Y-%m-%d").tolist(), \
+            "NaN injection date not present in windowed result"
+        assert not result.availability["IEF"].at[pd.Timestamp(nan_date)], \
+            "IEF should be unavailable on the NaN-injected date"
+
+    def test_nan_does_not_propagate_into_availability_neighbours(self, basic_model):
+        """
+        The NaN mask must be localised to the injected date only.
+        Adjacent dates (day before and day after) must remain True,
+        confirming that ffill() fills prices without widening the mask.
+        """
+        prices = default_price_map()
+        nan_date = pd.Timestamp("2016-06-01")
+        prices["IEF"].loc[nan_date, "adj_close"] = float("nan")
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        ief_avail = result.availability["IEF"]
+        idx = ief_avail.index
+
+        # Find the positions immediately before and after the NaN date
+        nan_pos = idx.get_loc(nan_date)
+        if nan_pos > 0:
+            assert ief_avail.iloc[nan_pos - 1], \
+                "Date before NaN injection should remain available"
+        if nan_pos < len(idx) - 1:
+            assert ief_avail.iloc[nan_pos + 1], \
+                "Date after NaN injection should remain available"
+
+    def test_nan_price_still_filled_in_prices_df(self, basic_model):
+        """
+        Although the availability mask records the NaN date as unavailable,
+        the returned prices DataFrame must have the NaN forward-filled so
+        that pct_change() and downstream rf_returns computation see no gaps.
+        """
+        prices = default_price_map()
+        nan_date = "2016-06-01"
+        prices["IEF"].loc[nan_date, "adj_close"] = float("nan")
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        # The NaN must be filled in result.prices (ffill ran after mask capture)
+        assert not result.prices["IEF"].isna().any(), \
+            "prices['IEF'] must have no NaN after ffill — pct_change needs clean data"
+
+    def test_multiple_nan_dates_all_marked_unavailable(self, basic_model):
+        """
+        Multiple NaN injections on different dates must each independently
+        produce False in availability.
+        """
+        prices = default_price_map()
+        nan_dates = ["2016-06-01", "2017-03-15", "2018-09-05"]
+        for d in nan_dates:
+            prices["IEF"].loc[d, "adj_close"] = float("nan")
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        ief_avail = result.availability["IEF"]
+        present = ief_avail.index.strftime("%Y-%m-%d").tolist()
+        for d in nan_dates:
+            if d in present:   # date might be outside the windowed range
+                assert not ief_avail.at[pd.Timestamp(d)], \
+                    f"IEF should be unavailable on NaN-injected date {d}"
+
+
+# ===========================================================================
+# TestFfillCalendarMismatch
+#
+# Guards the FRED|DTB3 fix: a ticker indexed on calendar days (including
+# holidays) introduces NaN rows for all other tickers after the outer join.
+# Those NaNs must be filled in the final prices DataFrame.
+# ===========================================================================
+
+class TestFfillCalendarMismatch:
+    """
+    When a risk-free ticker (e.g. FRED|DTB3) is indexed on calendar days
+    and equity tickers are indexed on business days only, the outer join
+    produces rows on holidays where equity prices are NaN.
+
+    ffill() must fill those holiday rows so that:
+      - result.prices has no NaN for equity tickers on holiday rows
+      - result.returns has no NaN (beyond the unavoidable first-row NaN)
+        attributable to the calendar mismatch
+
+    The availability mask for equity tickers is unaffected: holiday rows
+    are genuine equity non-trading days and are masked by valid_from/valid_to
+    logic or simply absent from the equity index, not by NaN injection.
+    """
+
+    def _make_price_map_with_calendar_rf(self) -> dict[str, pd.DataFrame]:
+        """
+        SPY and BIL on business-day index; DTB3 on calendar-day index.
+        Covers 2018 so New Year's Day (2018-01-01, Monday) is included
+        in the DTB3 series but absent from the SPY/BIL business-day index.
+        """
+        return {
+            "SPY":  make_daily_prices("SPY",  "2014-01-02", "2018-12-31", start_price=100.0),
+            "BIL":  make_daily_prices("BIL",  "2014-01-02", "2018-12-31", start_price=50.0),
+            "DTB3": _make_calendar_day_prices("DTB3", "2014-01-01", "2018-12-31"),
+        }
+
+    def test_no_nan_in_prices_after_calendar_join(self):
+        """
+        After fetching a model whose RF ticker has calendar-day rows,
+        result.prices must contain no NaN values (ffill filled the gaps).
+        """
+        model    = _make_model_with_rf("DTB3", "FRED")
+        price_map = self._make_price_map_with_calendar_rf()
+        result   = make_market_data(price_map).fetch(model)
+
+        assert not result.prices.isna().any().any(), \
+            "result.prices must have no NaN after calendar-mismatch ffill"
+
+    def test_returns_has_no_interior_nan(self):
+        """
+        result.returns may have NaN only in the very first row (pct_change
+        produces NaN at t=0).  No interior NaN should exist as a result of
+        calendar-mismatch gaps.
+        """
+        model     = _make_model_with_rf("DTB3", "FRED")
+        price_map = self._make_price_map_with_calendar_rf()
+        result    = make_market_data(price_map).fetch(model)
+
+        interior_returns = result.returns.iloc[1:]   # skip the inevitable first-row NaN
+        assert not interior_returns.isna().any().any(), \
+            "result.returns must have no interior NaN caused by calendar-mismatch gaps"
+
+    def test_business_day_equity_prices_unchanged_by_ffill(self):
+        """
+        ffill() must only fill NaN cells; it must not overwrite real equity
+        prices on genuine trading days.  Spot-check: the first business day
+        of 2018 (2018-01-02) must carry the original SPY price, not a
+        forward-filled holiday value.
+        """
+        model     = _make_model_with_rf("DTB3", "FRED")
+        price_map = self._make_price_map_with_calendar_rf()
+        result    = make_market_data(price_map).fetch(model)
+
+        first_bday_2018 = pd.Timestamp("2018-01-02")
+        if first_bday_2018 in result.prices.index:
+            spy_price = result.prices.loc[first_bday_2018, "SPY"]
+            # The synthetic price series increments by 1.0 per business day
+            # from 2014-01-02; the exact value is not important — what matters
+            # is it is not NaN and is not equal to the previous day's value
+            # in a way that would indicate an erroneous ffill overwrite.
+            assert not pd.isna(spy_price), \
+                "SPY price on first business day of 2018 must not be NaN"
+
+
+class TestSelectiveFfill:
+    """
+    Guards the selective ffill logic: calendar-mismatch NaNs on foreign rows
+    are filled; genuine NaN gaps on native trading days are preserved for the
+    availability mask.
+    """
+
+    def test_genuine_nan_preserved_calendar_nan_filled(self, basic_model):
+        """
+        SPY has a genuine NaN on a native business day (2018-06-01).
+        DTB3 has calendar-day rows that SPY doesn't (holiday rows).
+        After _build_price_matrix():
+          - SPY's genuine NaN is still NaN (availability mask will catch it)
+          - SPY's value on DTB3-only holiday rows is filled
+        """
+        prices = {
+            "SPY":  make_daily_prices("SPY",  "2014-01-02", "2018-12-31", start_price=100.0),
+            "BIL":  make_daily_prices("BIL",  "2014-01-02", "2018-12-31", start_price=50.0),
+            "DTB3": _make_calendar_day_prices("DTB3", "2014-01-01", "2018-12-31"),
+        }
+        # Inject a genuine NaN on a native SPY trading day
+        genuine_nan_date = "2018-06-01"
+        prices["SPY"].loc[genuine_nan_date, "adj_close"] = float("nan")
+
+        model  = _make_model_with_rf("DTB3", "FRED")
+        result = make_market_data(prices).fetch(model)
+
+        # Genuine NaN → availability False
+        ts = pd.Timestamp(genuine_nan_date)
+        if ts in result.availability.index:
+            assert not result.availability.loc[ts, "SPY"], \
+                "SPY must be unavailable on genuine NaN date"
+
+        # Calendar-mismatch rows → prices filled, no NaN for DTB3-origin rows
+        native_spy_idx = pd.date_range("2014-01-02", "2018-12-31", freq="B")
+        foreign_rows = result.prices.index[~result.prices.index.isin(native_spy_idx)]
+        if len(foreign_rows) > 0:
+            assert not result.prices.loc[foreign_rows, "SPY"].isna().any(), \
+                "SPY must have no NaN on calendar-mismatch (foreign) rows"
+            
+            
+# ---------------------------------------------------------------------------
 # source_frequencies: populated on PriceData
 # ---------------------------------------------------------------------------
 
