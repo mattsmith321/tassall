@@ -29,6 +29,7 @@ from tassall.signals.signals import (
     _compute_asset_signal,
     _compute_possession_signal,
     _extract_scores,
+    _possession_breadth_comparison,
     _possession_comparison,
     _select_top_n,
 )
@@ -101,6 +102,8 @@ def _make_model(
     rf_ticker="CASHX",
     lbp_weighting="PERF",
     num_assets=1,
+    possession_mode="ABSOLUTE",
+    possession_breadth_threshold=1,
 ):
     """
     Build a minimal Model-like namespace for signal tests.
@@ -129,6 +132,8 @@ def _make_model(
         lbp_weighting=lbp_weighting,
         num_assets=num_assets,
         start_date=date(1900, 1, 1),
+        possession_mode=possession_mode,
+        possession_breadth_threshold=possession_breadth_threshold,
     )
 
 
@@ -745,3 +750,146 @@ class TestEdgeCases:
         assert result.loc[dates[0], "next_asset_2"] == "EFA"
         for slot in ["next_asset_3", "next_asset_4", "next_asset_5"]:
             assert pd.isna(result.loc[dates[0], slot])
+
+
+# ===========================================================================
+# TestPossessionBreadthMode
+# ===========================================================================
+
+
+class TestPossessionBreadthMode:
+    """Tests for BREADTH possession mode (BAA/VAA-style canary logic)."""
+
+    def _make_breadth_model(self, possession_tickers, threshold=1):
+        return _make_model(
+            possession_tickers=possession_tickers,
+            offensive_tickers=["SPY", "EFA", "IEF", "GLD"],
+            defensive_tickers=["BIL"],
+            rf_ticker="CASH",
+            lbp_weighting="PERF",
+            num_assets=1,
+            possession_mode="BREADTH",
+            possession_breadth_threshold=threshold,
+        )
+
+    def test_single_canary_positive_goes_offensive(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [0.05], "BND": [-0.02], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=1)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "offensive"
+
+    def test_both_canaries_negative_goes_defensive(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [-0.03], "BND": [-0.01], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=1)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "defensive"
+
+    def test_threshold_2_requires_both_canaries_positive(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [0.05], "BND": [-0.02], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=2)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "defensive"
+
+    def test_threshold_2_both_positive_goes_offensive(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [0.05], "BND": [0.02], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=2)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "offensive"
+
+    def test_zero_score_does_not_count_as_positive(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [0.0], "BND": [0.0], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=1)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "defensive"
+
+    def test_nan_canary_not_counted_as_positive(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [float("nan")], "BND": [0.02], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=2)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "defensive"
+
+    def test_rf_ticker_not_used_in_breadth_comparison(self):
+        dates = _ME_DATES[:1]
+        # rf score is very high (0.99) — irrelevant in BREADTH mode
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [0.01], "CASH": [0.99]},
+            offensive_scores={"SPY": [0.10]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO"], threshold=1)
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "offensive"
+
+    def test_absolute_mode_unchanged(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.05], "CASHX": [0.02]},
+            offensive_scores={"SPY": [0.05]},
+            defensive_scores={"AGG": [0.01]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=[],
+            offensive_tickers=["SPY"],
+            rf_ticker="CASHX",
+            lbp_weighting="PERF",
+            possession_mode="ABSOLUTE",
+        )
+        result = SignalLayer().compute(indicators, model)
+        assert result.by_universe["possession"].loc[dates[0], "next_possession"] == "offensive"
+
+    def test_multi_period_breadth_alternates(self):
+        dates = _ME_DATES[:3]
+        indicators = _make_indicator_data(
+            possession_scores={
+                "VWO": [0.05, -0.03, 0.02],
+                "BND": [-0.01, -0.02, 0.03],
+                "CASH": [0.01, 0.01, 0.01],
+            },
+            offensive_scores={"SPY": [0.10, 0.05, 0.08]},
+            defensive_scores={"BIL": [0.01, 0.01, 0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "BND"], threshold=1)
+        result = SignalLayer().compute(indicators, model)
+        poss = result.by_universe["possession"]["next_possession"]
+        assert poss.iloc[0] == "offensive"   # VWO positive
+        assert poss.iloc[1] == "defensive"   # both negative
+        assert poss.iloc[2] == "offensive"   # both positive

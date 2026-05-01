@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, TickerConfig, Universe
+from tassall.contracts import Model, PriceData, TickerConfig, Universe
+from tassall.indicators.indicators import IndicatorLayer
 from tassall.indicators.lbp import (
     LBP_SCORE_COL,
     _break_ranking_ties,
@@ -52,6 +53,24 @@ def make_monthly_prices(
         for j, t in enumerate(tickers)
     }
     return pd.DataFrame(data, index=idx)
+
+
+def make_monthly_price_data(
+    tickers: list[str],
+    n_months: int = 36,
+    start: str = "2015-01-31",
+) -> PriceData:
+    """Synthetic month-end PriceData — wraps make_monthly_prices."""
+    from datetime import date as date_type
+    prices = make_monthly_prices(tickers, n_months=n_months, start=start)
+    return PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=pd.DataFrame(True, index=prices.index, columns=tickers),
+        date_range=(prices.index[0].date(), prices.index[-1].date()),
+        tickers=tickers,
+        source_frequencies={t: "ME" for t in tickers},
+    )
 
 
 def make_daily_prices(
@@ -745,3 +764,145 @@ class TestEdgeCases:
         )
         result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert isinstance(result.index, pd.DatetimeIndex)
+
+
+# ---------------------------------------------------------------------------
+# TestPerUniverseLBPOverrides
+# ---------------------------------------------------------------------------
+
+class TestPerUniverseLBPOverrides:
+    """Verify that per-universe LBP parameters are used when specified."""
+
+    def _make_model_with_overrides(self) -> Model:
+        """Model where possession uses 13612W and offensive uses 12M only."""
+        def tcs(tickers):
+            return [TickerConfig(ticker=t, source="YF") for t in tickers]
+        return Model(
+            name="test-overrides",
+            description="",
+            strategy="BAA",
+            offensive_tickers=tcs(["SPY", "EFA", "IEF", "GLD", "QQQ"]),
+            defensive_tickers=tcs(["IEF", "BIL"]),
+            possession_tickers=tcs(["VWO", "BND"]),
+            risk_free_ticker=TickerConfig(ticker="CASH", source="YF"),
+            benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+            trading_frequency="ME",
+            indicators=["LBP"],
+            # Model-level defaults (used by defensive, fallback for others)
+            lbp_lengths=[12],
+            lbp_units=["M"],
+            lbp_weights=[100],
+            lbp_weighting="PERF",
+            # Possession override: 13612W
+            possession_lbp_lengths=[1, 3, 6, 12],
+            possession_lbp_units=["M", "M", "M", "M"],
+            possession_lbp_weights=[63, 21, 11, 5],
+            possession_lbp_weighting="PERF",
+            # Offensive override: 12M only (same as default — explicit for clarity)
+            offensive_lbp_lengths=[12],
+            offensive_lbp_units=["M"],
+            offensive_lbp_weights=[100],
+            offensive_lbp_weighting="PERF",
+            # Defensive: inherits model-level default (no override)
+        )
+
+    def test_possession_uses_override_parameters(self):
+        """Possession universe uses 13612W, not model-level 12M default."""
+        tickers = ["VWO", "BND", "SPY", "EFA", "IEF", "GLD", "QQQ", "BIL", "CASH"]
+        prices = make_monthly_prices(tickers, n_months=36)
+        model = self._make_model_with_overrides()
+
+        result = compute_lbp(prices, model, Universe.POSSESSION, source_frequency="ME")
+
+        # With 13612W, the score is a weighted blend — it will differ from
+        # the simple 12M return. Verify score is computed (non-NaN after warmup)
+        # and that it differs from a pure 12M computation.
+        pure_12m = prices[["VWO", "BND", "CASH"]].pct_change(12).resample("ME").last()
+        valid_idx = result.dropna().index
+
+        # The 13612W score includes 1M, 3M, 6M, 12M components —
+        # it must differ from pure 12M (given non-flat prices)
+        assert not np.allclose(
+            result.loc[valid_idx].values,
+            pure_12m.reindex(valid_idx).values,
+            rtol=1e-6,
+        ), "Possession scores should use 13612W, not pure 12M"
+
+    def test_offensive_uses_override_parameters(self):
+        """Offensive universe uses its own override when specified."""
+        tickers = ["SPY", "EFA", "IEF", "GLD", "QQQ", "BIL", "CASH"]
+        prices = make_monthly_prices(tickers, n_months=36)
+        model = self._make_model_with_overrides()
+
+        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+
+        # Offensive uses 12M only — should match pure 12M pct_change
+        offensive_tickers = ["SPY", "EFA", "IEF", "GLD", "QQQ"]
+        pure_12m = prices[offensive_tickers].pct_change(12).resample("ME").last()
+        valid_idx = result.dropna().index
+        common_idx = valid_idx.intersection(pure_12m.dropna().index)
+
+        assert np.allclose(
+            result.loc[common_idx].values,
+            pure_12m.loc[common_idx].values,
+            rtol=1e-5,
+        ), "Offensive scores should use 12M (override matches default here)"
+
+    def test_defensive_inherits_model_default(self):
+        """Defensive universe inherits model-level default when no override set."""
+        tickers = ["IEF", "BIL", "CASH"]
+        prices = make_monthly_prices(tickers, n_months=36)
+        model = self._make_model_with_overrides()
+
+        result_defensive = compute_lbp(
+            prices, model, Universe.DEFENSIVE, source_frequency="ME"
+        )
+        # Defensive has no override — must use model-level 12M default
+        pure_12m = prices[["IEF", "BIL"]].pct_change(12).resample("ME").last()
+        valid_idx = result_defensive.dropna().index
+        common_idx = valid_idx.intersection(pure_12m.dropna().index)
+
+        assert np.allclose(
+            result_defensive.loc[common_idx].values,
+            pure_12m.loc[common_idx].values,
+            rtol=1e-5,
+        )
+
+    def test_no_override_falls_back_to_model_default(self):
+        """When no per-universe overrides are set, all universes use model default."""
+        model = make_model(
+            offensive=["SPY", "EFA"],
+            defensive=["IEF"],
+            risk_free="CASH",
+            lbp_lengths=[12],
+            lbp_units=["M"],
+            lbp_weights=[100],
+        )
+        for universe in Universe:
+            lengths, units, weights, weighting = model.lbp(universe)
+            assert lengths   == [12]
+            assert units     == ["M"]
+            assert weights   == [100]
+            assert weighting == "PERF"
+
+    def test_end_to_end_indicator_layer_uses_overrides(self):
+        """IndicatorLayer.compute() respects per-universe overrides end-to-end."""
+        tickers = ["VWO", "BND", "SPY", "EFA", "IEF", "GLD", "QQQ", "BIL", "CASH"]
+        prices_df = make_monthly_prices(tickers, n_months=36)
+        prices = make_monthly_price_data(tickers, n_months=36)
+
+        model = self._make_model_with_overrides()
+        layer = IndicatorLayer()
+        indicators = layer.compute(prices, model)
+
+        # Possession scores exist and are non-trivially different from 12M return
+        poss_df = indicators.by_universe[Universe.POSSESSION.value]
+        poss_scores = poss_df.xs("lbp_score", axis=1, level=1)
+        pure_12m = prices_df[["VWO", "BND", "CASH"]].pct_change(12).resample("ME").last()
+        valid = poss_scores.dropna()
+        assert not valid.empty
+        assert not np.allclose(
+            valid.values,
+            pure_12m.reindex(valid.index).values,
+            rtol=1e-6,
+        )

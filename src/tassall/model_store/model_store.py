@@ -174,6 +174,22 @@ class ModelStore:
             # Parse tickers into named variables so Portfolio validation can reference counts
             offensive_tickers_parsed = self._parse_ticker_list(raw, "offensive_tickers", source)
 
+            # Possession mode fields
+            possession_mode = raw.get("possession_mode", "ABSOLUTE").strip().upper()
+            if possession_mode not in ("ABSOLUTE", "BREADTH"):
+                raise ModelError(
+                    f"Model '{model_name}': 'possession_mode' must be 'ABSOLUTE' or "
+                    f"'BREADTH', got {possession_mode!r}"
+                )
+            possession_breadth_threshold = int(
+                raw.get("possession_breadth_threshold", 1)
+            )
+            if possession_breadth_threshold < 1:
+                raise ModelError(
+                    f"Model '{model_name}': 'possession_breadth_threshold' must be "
+                    f">= 1, got {possession_breadth_threshold}"
+                )
+
             # Portfolio-specific fields
             portfolio_weights   = self._parse_int_list(raw, "portfolio_weights", model_name)
             rebalance_frequency = raw.get("rebalance_frequency", "ME").strip()
@@ -213,6 +229,10 @@ class ModelStore:
                 trading_frequency=raw.get("trading_frequency", "ME").strip(),
                 num_assets=int(raw.get("num_assets", 1)),
                 warmup_periods=warmup_periods,
+
+                # Possession mode
+                possession_mode=possession_mode,
+                possession_breadth_threshold=possession_breadth_threshold,
 
                 # Portfolio parameters
                 portfolio_weights=portfolio_weights,

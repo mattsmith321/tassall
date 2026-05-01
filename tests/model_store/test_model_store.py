@@ -72,7 +72,7 @@ class TestTDMLoad:
         assert model.end_date == date(2026, 3, 31)
         assert model.start_balance == 10000.0
         # risk_free_ticker and benchmark_ticker are now TickerConfig objects
-        assert model.risk_free_ticker.ticker == "CASH"
+        assert model.risk_free_ticker.ticker == "DTB3"
         # assert model.risk_free_ticker.source == "PV"
         assert model.benchmark_ticker.ticker == "VFINX"
         # assert model.benchmark_ticker.source == "YF"
@@ -116,7 +116,7 @@ class TestTDMTestLoad:
         # source = PV at model level flows through to all TickerConfig.source fields
         assert all(t.source == "PV" for t in TDM_TEST.offensive_tickers)
         assert all(t.source == "PV" for t in TDM_TEST.defensive_tickers)
-        assert TDM_TEST.risk_free_ticker.source == "PV"
+        assert TDM_TEST.risk_free_ticker.source == "FRED"  # RF uses explicit FRED source, not model-level PV default
         assert TDM_TEST.benchmark_ticker.source == "PV"
 
     def test_lbp_fields(self):
@@ -405,6 +405,41 @@ class TestErrorCases:
         with pytest.raises(ModelError, match="sum to 100"):
             make_model_store().load("BAD", tmp_path)
 
+    def test_invalid_possession_mode_raises(self, tmp_path):
+        ini = tmp_path / "bad.ini"
+        ini.write_text(
+            "[BAD]\n"
+            "description: Bad possession mode\n"
+            "strategy: XDM\n"
+            "offensive_tickers: SPY EFA\n"
+            "defensive_tickers: IEF\n"
+            "possession_tickers: VWO BND\n"
+            "possession_mode: CANARY\n"
+            "lbp_lengths: 12\n"
+            "lbp_units: M\n"
+            "lbp_weights: 100\n"
+        )
+        with pytest.raises(ModelError, match="possession_mode"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_possession_breadth_threshold_zero_raises(self, tmp_path):
+        ini = tmp_path / "bad.ini"
+        ini.write_text(
+            "[BAD]\n"
+            "description: Bad threshold\n"
+            "strategy: XDM\n"
+            "offensive_tickers: SPY EFA\n"
+            "defensive_tickers: IEF\n"
+            "possession_tickers: VWO BND\n"
+            "possession_mode: BREADTH\n"
+            "possession_breadth_threshold: 0\n"
+            "lbp_lengths: 12\n"
+            "lbp_units: M\n"
+            "lbp_weights: 100\n"
+        )
+        with pytest.raises(ModelError, match="possession_breadth_threshold"):
+            make_model_store().load("BAD", tmp_path)
+
 
 # ---------------------------------------------------------------------------
 # Portfolio test fixture
@@ -437,3 +472,39 @@ class TestPortfolioTestLoad:
     def test_rebalance_frequency(self):
         from tests.fixtures import PORTFOLIO_TEST
         assert PORTFOLIO_TEST.rebalance_frequency == "ME"
+
+
+# ---------------------------------------------------------------------------
+# BAA test fixture
+# ---------------------------------------------------------------------------
+
+class TestBAATestLoad:
+    """Verifies that the BAA-TEST fixture config loads and has expected fields."""
+
+    def test_loads_without_error(self):
+        from tests.fixtures import BAA_TEST
+        assert isinstance(BAA_TEST, Model)
+
+    def test_identity_fields(self):
+        from tests.fixtures import BAA_TEST
+        assert BAA_TEST.name == "BAA-TEST"
+        assert BAA_TEST.strategy == "BAA"
+
+    def test_possession_mode(self):
+        from tests.fixtures import BAA_TEST
+        assert BAA_TEST.possession_mode == "BREADTH"
+        assert BAA_TEST.possession_breadth_threshold == 1
+
+    def test_13612w_scoring(self):
+        from tests.fixtures import BAA_TEST
+        assert BAA_TEST.lbp_lengths == [1, 3, 6, 12]
+        assert BAA_TEST.lbp_weights == [63, 21, 11, 5]
+
+    def test_canary_tickers(self):
+        from tests.fixtures import BAA_TEST
+        tickers = [t.ticker for t in BAA_TEST.possession_tickers]
+        assert tickers == ["VWO", "BND"]
+
+    def test_warmup_periods(self):
+        from tests.fixtures import BAA_TEST
+        assert BAA_TEST.warmup_periods == 12

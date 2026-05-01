@@ -240,6 +240,7 @@ class MarketData:
         prices = pd.DataFrame(adj_close_series)
         prices.index.name = "date"
         prices = prices.dropna(how="all")  # drop rows where every ticker is NaN
+        prices = prices.ffill()            # fill any calendar-mismatch NaNs
         return prices
 
     def _build_source_frequencies(

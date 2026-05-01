@@ -32,6 +32,10 @@ class Universe(Enum):
     DEFENSIVE  = "defensive"
 
 
+POSSESSION_MODE_ABSOLUTE = "ABSOLUTE"
+POSSESSION_MODE_BREADTH  = "BREADTH"
+
+
 class DecisionReason(Enum):
     """
     Reason codes produced by the Signal and Decision layers.
@@ -187,6 +191,10 @@ class Model:
     num_assets:         int = 1
     warmup_periods:     int = 0       # derived from max indicator lookback
 
+    # Possession mode — controls Gate 1 behavior
+    possession_mode:              str = "ABSOLUTE"  # "ABSOLUTE" | "BREADTH"
+    possession_breadth_threshold: int = 1           # min positive canaries for offensive
+
     # Portfolio parameters (PORTFOLIO strategy only — empty for all other strategies)
     portfolio_weights:   list[int] = field(default_factory=list)
     rebalance_frequency: str       = "ME"
@@ -225,9 +233,9 @@ class Model:
     start_balance:      float = 10_000.0
 
     # risk_free_ticker and benchmark_ticker are always TickerConfig with source resolved.
-    # Defaults point to PV:CASH and YF:VFINX — overridable in defaults.ini or model INI.
+    # Defaults point to FRED:DTB3 and YF:VFINX — overridable in defaults.ini or model INI.
     risk_free_ticker:   TickerConfig = field(
-        default_factory=lambda: TickerConfig(ticker="CASH", source="PV")
+        default_factory=lambda: TickerConfig(ticker="DTB3", source="FRED")
     )
     benchmark_ticker:   TickerConfig = field(
         default_factory=lambda: TickerConfig(ticker="VFINX", source="YF")

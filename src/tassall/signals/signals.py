@@ -122,12 +122,17 @@ def _compute_possession_signal(
     """
     Gate 1: determine offensive vs. defensive stance for each rebalance period.
 
-    Logic:
+    ABSOLUTE mode (default):
       - Compare each possession asset's lbp_score against the risk-free lbp_score.
-      - PERF mode: any asset_score > rf_score  → "offensive"
-      - RANK mode: any asset_score < rf_score  → "offensive"  (lower rank = better)
-      - All assets fail the check             → "defensive"
-      - All-NaN row (no data at all)          → NaN, warning logged
+      - PERF: any asset_score > rf_score → "offensive"
+      - RANK: any asset_score < rf_score → "offensive"  (lower rank = better)
+
+    BREADTH mode (BAA/VAA):
+      - Count possession assets with score > 0 (positive momentum).
+      - If count >= possession_breadth_threshold → "offensive", else → "defensive".
+      - Risk-free score is NOT used in this comparison.
+
+    All assets fail check → "defensive". All-NaN row → NaN, warning logged.
 
     The possession assets are model.possession_tickers if non-empty,
     otherwise model.offensive_tickers (derived-possession case).
@@ -140,32 +145,39 @@ def _compute_possession_signal(
 
     rf_ticker = model.risk_free_ticker.ticker
 
-    # Resolve the possession asset tickers — may be explicit or derived
     if model.possession_tickers:
         asset_tickers = [tc.ticker for tc in model.possession_tickers]
     else:
         asset_tickers = [tc.ticker for tc in model.offensive_tickers]
 
-    # Validate that expected columns are present
-    missing = [t for t in asset_tickers + [rf_ticker] if t not in scores.columns]
-    if missing:
-        raise ValueError(
-            f"Possession signal: expected tickers missing from IndicatorData: {missing}"
+    if model.possession_mode == "BREADTH":
+        missing = [t for t in asset_tickers if t not in scores.columns]
+        if missing:
+            raise ValueError(
+                f"Possession signal (BREADTH): tickers missing from "
+                f"IndicatorData: {missing}"
+            )
+        asset_scores = scores[asset_tickers]
+        result_series = _possession_breadth_comparison(
+            asset_scores,
+            threshold=model.possession_breadth_threshold,
+            index=scores.index,
+            start_date=model.start_date,
+        )
+    else:
+        # ABSOLUTE mode — existing behavior
+        missing = [t for t in asset_tickers + [rf_ticker] if t not in scores.columns]
+        if missing:
+            raise ValueError(
+                f"Possession signal: expected tickers missing from IndicatorData: {missing}"
+            )
+        asset_scores = scores[asset_tickers]
+        rf_scores    = scores[[rf_ticker]]
+        result_series = _possession_comparison(
+            asset_scores, rf_scores, model.lbp_weighting, scores.index, model.start_date
         )
 
-    asset_scores = scores[asset_tickers]  # date × possession assets
-    rf_scores = scores[[rf_ticker]]       # date × 1 (broadcast-ready)
-
-    weighting = model.lbp_weighting
-
-    result_series = _possession_comparison(
-        asset_scores, rf_scores, weighting, scores.index, model.start_date
-    )
-
-    out = pd.DataFrame(
-        {"next_possession": result_series}, index=scores.index
-    )
-    return out
+    return pd.DataFrame({"next_possession": result_series}, index=scores.index)
 
 
 def _possession_comparison(
@@ -232,6 +244,48 @@ def _possession_comparison(
             )
 
     return result
+
+
+def _possession_breadth_comparison(
+    asset_scores: pd.DataFrame,
+    threshold: int,
+    index: pd.Index,
+    start_date: date = date.min,
+) -> pd.Series:
+    """
+    BREADTH mode possession comparison.
+
+    Counts how many possession assets have score > 0 (positive momentum).
+    If count >= threshold → "offensive", else → "defensive".
+
+    NaN scores do not count as positive (excluded from count).
+    All-NaN row → NaN (conservative; warmup vs live-period gap logged).
+    """
+    def _row_to_possession(row: pd.Series, row_date) -> str | float:
+        valid = row.dropna()
+        if valid.empty:
+            if pd.Timestamp(row_date).date() >= start_date:
+                logger.warning(
+                    "Possession (BREADTH): all-NaN row at %s — defaulting to defensive",
+                    row_date,
+                )
+            else:
+                logger.debug(
+                    "Possession (BREADTH): warmup NaN row at %s", row_date
+                )
+            return float("nan")
+
+        n_positive = int((valid > 0).sum())
+        return (
+            _POSSESSION_OFFENSIVE if n_positive >= threshold
+            else _POSSESSION_DEFENSIVE
+        )
+
+    return pd.Series(
+        [_row_to_possession(row, dt) for dt, row in asset_scores.iterrows()],
+        index=index,
+        dtype=object,
+    )
 
 
 def _compute_asset_signal(

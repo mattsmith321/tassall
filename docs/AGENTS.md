@@ -45,6 +45,7 @@ The registry in `src/tassall/strategies/__init__.py` maps keys to classes.
 | Analytics | ✅ Complete — PV-verified | `analytics/analytics.py` |
 | Buy & Hold Asset | ✅ Complete | `strategies/buy_and_hold.py` |
 | Buy & Hold Portfolio | ✅ Complete | `strategies/buy_and_hold.py` |
+| BAA Strategy | ✅ Complete | `strategies/bold_asset_allocation.py` |
 | Presentation | 🔲 Stub only | `presentation/` |
 
 ---
@@ -175,13 +176,21 @@ These are non-negotiable. Do not introduce exceptions.
   inside `compute_lbp()` before use as fractions.
 - `basic_model` in `conftest.py` uses `lbp_units=["M"]` and `lbp_weights=[100]` — not
   `"months"` or `1`. If you see legacy values, update them.
+- All TAA strategy INI configs MUST include `indicators: LBP` — absence causes
+  `IndicatorData.by_universe` to contain flat empty DataFrames, which crashes
+  `_extract_scores()` in the Signal layer with `TypeError: Index must be a MultiIndex`.
+  B&H strategy configs (ASSET, PORTFOLIO) do NOT need `indicators` — they bypass
+  the Indicator layer entirely.
 
 ### Signal Layer
 - Consumes: `IndicatorData`, `Model` → Produces: `SignalData`
 - Entry point: `SignalLayer.compute(indicators, model)` in `signals/signals.py`
 - **Gate 1 (Possession):** `possession_tickers` if non-empty, else `offensive_tickers`.
-  PERF: any `asset_score > rf_score` → offensive. RANK: any `asset_score < rf_score` → offensive.
-  All fail → defensive. Strict inequality: equal score goes defensive.
+  - `ABSOLUTE` mode (default — XDM/TDM/ADM): PERF: any `asset_score > rf_score` → offensive.
+    RANK: any `asset_score < rf_score` → offensive. All fail → defensive. Strict inequality.
+  - `BREADTH` mode (BAA/VAA): count assets with `score > 0`; if count >=
+    `possession_breadth_threshold` → offensive, else defensive. rf score is NOT used.
+    NaN scores do not count as positive. Default threshold = 1 (BAA-Balanced style).
 - **Gate 2 is Decision layer's responsibility** — Signal does NOT filter offensive assets by rf.
 - OFFENSIVE/DEFENSIVE: rank-ordered top-N by `lbp_score`. PERF: highest wins. RANK: lowest wins.
 - `num_assets` slots filled in order; unfilled slots are NaN (not an error).
@@ -226,6 +235,14 @@ These are non-negotiable. Do not introduce exceptions.
 - Class names are internal — rename freely
 - A config referencing an unregistered key should fail fast with a clear error
 
+Current registry:
+```
+"XDM"       → ExtendedDualMomentum    (Traditional/Accelerating Dual Momentum)
+"ASSET"     → BuyAndHoldAsset         (Single-asset buy and hold)
+"PORTFOLIO" → BuyAndHoldPortfolio     (Fixed-weight multi-asset portfolio)
+"BAA"       → BoldAssetAllocation     (Bold Asset Allocation — B and A variants)
+```
+
 ---
 
 ## Key Architectural Decisions
@@ -245,8 +262,16 @@ Summary of decisions an agent must respect:
 - `_compute_period_perf` always returns original-indexed DataFrame — do not resample inside it
 - PERF vs RANK: single `lbp_score` column — Signal layer checks `model.lbp_weighting` to sort direction
 - Tie-breaking in Indicator layer (RANK mode) — do not move to Signal layer
+- `possession_mode` is active — `"ABSOLUTE"` (default, XDM/TDM/ADM) or `"BREADTH"` (BAA/VAA).
+  BREADTH compares canary scores against 0 (not rf). `possession_breadth_threshold` (default 1)
+  sets minimum positive canaries required for offensive. Both fields parsed by ModelStore.
 - DD-as-indicator deferred — `drawdown.py` reserved, do not implement without explicit instruction
-- Per-universe LBP params deferred — `Model.lbp(universe)` is wired but all universes use model defaults
+- Per-universe LBP overrides are active — `compute_lbp()` calls `model.lbp(universe)`
+  which resolves universe-specific lengths/units/weights/weighting falling back to
+  model-level defaults. All six per-universe fields are parsed by ModelStore.
+  `warmup_periods` is derived from model-level `max(lbp_lengths)` only — if a
+  per-universe override has a longer lookback than model-level, warmup may be
+  under-computed (known limitation, deferred)
 - CAGR = geometric mean annual — do not use elapsed days formula
 - Analytics `n < 2` guards — all dispersion/regression functions must guard against single-period input
 - `indicator_data` omitted from `BacktestResult` — deferred; do not add without explicit instruction
