@@ -107,7 +107,7 @@ class MarketData:
         )
 
         # Build the adj_close price matrix, windowed
-        prices = self._build_price_matrix(raw_by_ticker, window_start, window_end)
+        prices, source_tickers = self._build_price_matrix(raw_by_ticker, window_start, window_end)
 
         # Build availability mask BEFORE ffill — NaNs are meaningful here
         availability = self._build_availability_mask(prices, all_configs)
@@ -137,6 +137,7 @@ class MarketData:
             tickers=tickers,
             source_frequencies=source_frequencies,
             coverage_gaps=coverage_gaps,
+            source_tickers=source_tickers,
         )
 
     # ------------------------------------------------------------------
@@ -211,9 +212,20 @@ class MarketData:
 
         return model.start_date - delta
 
-    def _build_price_matrix(self, raw_by_ticker, window_start, window_end):
-        adj_close_series = {}
-        native_indices = {}   # ticker → its own date index, pre-join
+    def _build_price_matrix(
+        self,
+        raw_by_ticker: dict[str, pd.DataFrame],
+        window_start,
+        window_end,
+    ) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+        """
+        Returns (prices, source_tickers).
+        source_tickers is None if no backfill was detected
+        (all ticker columns equal their canonical key).
+        """
+        adj_close_series: dict[str, pd.Series] = {}
+        source_ticker_series: dict[str, pd.Series] = {}
+        native_indices: dict[str, pd.Index] = {}   # ticker → windowed date index, pre-join
 
         for ticker, df in raw_by_ticker.items():
             if "adj_close" not in df.columns:
@@ -226,6 +238,11 @@ class MarketData:
             ]
             adj_close_series[ticker] = series
             native_indices[ticker] = series.index   # capture before join
+
+            # Extract ticker column for backfill provenance
+            if "ticker" in df.columns:
+                ticker_col = df["ticker"].reindex(series.index)
+                source_ticker_series[ticker] = ticker_col
 
         prices = pd.DataFrame(adj_close_series)
         prices.index.name = "date"
@@ -247,7 +264,29 @@ class MarketData:
                     prices[ticker].ffill()[foreign_mask]
                 )
 
-        return prices
+        # Build source_tickers only if any ticker has backfill provenance
+        source_tickers_df: pd.DataFrame | None = None
+        if source_ticker_series:
+            st = pd.DataFrame(source_ticker_series)
+            st = st.reindex(prices.index)   # align to combined price index
+
+            # Apply same foreign-row ffill as prices
+            for ticker, native_idx in native_indices.items():
+                if ticker not in st.columns:
+                    continue
+                foreign_mask = ~st.index.isin(native_idx)
+                if foreign_mask.any():
+                    st.loc[foreign_mask, ticker] = st[ticker].ffill()[foreign_mask]
+
+            # Only keep if at least one ticker has rows from a different source ticker
+            has_backfill = any(
+                (st[col] != col).any()
+                for col in st.columns
+            )
+            if has_backfill:
+                source_tickers_df = st
+
+        return prices, source_tickers_df
 
     def _build_source_frequencies(
         self,

@@ -639,3 +639,119 @@ class TestSourceFrequencies:
 
         assert result.source_frequencies["SPY"] == "D"
         assert result.source_frequencies["CASH"] == "ME"
+
+
+# ---------------------------------------------------------------------------
+# source_tickers: backfill provenance threading
+# ---------------------------------------------------------------------------
+
+def _make_spliced_price_df(
+    canonical: str,
+    backfill: str,
+    splice_date: str,
+    start: str,
+    end: str,
+) -> pd.DataFrame:
+    """
+    Build a synthetic spliced DataFrame that mimics what splice() produces.
+    Rows before splice_date have ticker=backfill; rows from splice_date onward
+    have ticker=canonical.
+    """
+    splice_ts = pd.Timestamp(splice_date)
+    pre_idx  = pd.date_range(start, splice_ts - pd.Timedelta(days=1), freq="B")
+    post_idx = pd.date_range(splice_ts, end, freq="B")
+    full_idx = pre_idx.append(post_idx)
+    n = len(full_idx)
+    adj_close  = [100.0 + i for i in range(n)]
+    ticker_col = [backfill] * len(pre_idx) + [canonical] * len(post_idx)
+    return pd.DataFrame(
+        {"ticker": ticker_col, "adj_close": adj_close},
+        index=pd.DatetimeIndex(full_idx, name="date"),
+    )
+
+
+def _make_provenance_model() -> Model:
+    return Model(
+        name="provenance_test",
+        description="",
+        strategy="XDM",
+        link=None,
+        possession_tickers=[],
+        offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
+        defensive_tickers=[TickerConfig(ticker="IEF", source="YF")],
+        trading_frequency="ME",
+        num_assets=1,
+        warmup_periods=3,
+        indicators=["LBP"],
+        lbp_lengths=[3],
+        lbp_units=["M"],
+        lbp_weights=[100],
+        lbp_weighting="PERF",
+        start_date=date(2010, 1, 1),
+        end_date=date(2020, 12, 31),
+        start_balance=10_000.0,
+        risk_free_ticker=TickerConfig(ticker="BIL", source="YF"),
+        benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        source="YF",
+        output_path="outputs/",
+        timestamp_format="%Y%m%d_%H%M%S",
+    )
+
+
+def _make_backfill_price_map() -> dict[str, pd.DataFrame]:
+    """SPY is a spliced series: VFINX rows before 2015, SPY rows from 2015 onward."""
+    spliced_spy = _make_spliced_price_df(
+        canonical="SPY",
+        backfill="VFINX",
+        splice_date="2015-01-01",
+        start="2009-01-02",
+        end="2020-12-31",
+    )
+    return {
+        "SPY": spliced_spy,
+        "IEF": make_daily_prices("IEF", "2009-01-02", "2020-12-31"),
+        "BIL": make_daily_prices("BIL", "2009-01-02", "2020-12-31"),
+    }
+
+
+class TestSourceTickerProvenance:
+
+    def test_source_tickers_none_when_no_backfill(self, basic_model):
+        result = make_market_data(default_price_map()).fetch(basic_model)
+        assert result.source_tickers is None
+
+    def test_source_tickers_populated_when_backfill_present(self):
+        model = _make_provenance_model()
+        result = make_market_data(_make_backfill_price_map()).fetch(model)
+
+        assert result.source_tickers is not None
+        spy_prov = result.source_tickers["SPY"]
+        early = spy_prov[spy_prov.index < pd.Timestamp("2015-01-01")].dropna()
+        late  = spy_prov[spy_prov.index >= pd.Timestamp("2015-01-01")].dropna()
+        assert (early == "VFINX").all()
+        assert (late  == "SPY").all()
+
+    def test_source_tickers_matches_prices_index(self):
+        model = _make_provenance_model()
+        result = make_market_data(_make_backfill_price_map()).fetch(model)
+
+        assert result.source_tickers is not None
+        assert result.source_tickers.index.equals(result.prices.index)
+
+    def test_source_tickers_columns_match_prices_columns(self):
+        model = _make_provenance_model()
+        result = make_market_data(_make_backfill_price_map()).fetch(model)
+
+        assert result.source_tickers is not None
+        assert set(result.source_tickers.columns) == set(result.prices.columns)
+
+    def test_source_tickers_none_when_all_tickers_match_canonical(self):
+        # ticker column exists and equals the canonical key on every row — no backfill
+        price_map = {
+            "SPY": make_daily_prices("SPY", "2009-01-02", "2020-12-31"),
+            "IEF": make_daily_prices("IEF", "2009-01-02", "2020-12-31"),
+            "BIL": make_daily_prices("BIL", "2009-01-02", "2020-12-31"),
+        }
+        model = _make_provenance_model()
+        result = make_market_data(price_map).fetch(model)
+        assert result.source_tickers is None

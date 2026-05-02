@@ -691,11 +691,16 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     return pd.DataFrame(data, index=full_index)
 
 
-def build_monthly_hub_table(col_key: str, result: BacktestResult) -> pd.DataFrame | None:
+def build_monthly_hub_table(
+    col_key: str,
+    result: BacktestResult,
+    ticker_series: pd.Series | None = None,
+) -> pd.DataFrame | None:
     """
     Build the Monthly Returns table for a hub tab (long format, one row per period).
 
-    Columns: Date | Return | Cumulative Return | Compound Return | Balance | Drawdown
+    Columns: [Ticker |] Return | Cumulative Return | Compound Return | Balance | Drawdown
+    The Ticker column is inserted first when ticker_series is non-None.
     Index: DatetimeIndex (monthly periods).
 
     Returns None if required data is missing for col_key.
@@ -715,13 +720,66 @@ def build_monthly_hub_table(col_key: str, result: BacktestResult) -> pd.DataFram
     compound_ret = (1 + period_ret).cumprod() - 1
 
     idx = period_ret.index
-    return pd.DataFrame({
-        "Return":           period_ret.values,
-        "Cumulative Return": cum_ret.values,
-        "Compound Return":  compound_ret.values,
-        "Balance":          port_val.reindex(idx).values,
-        "Drawdown":         drawdown.reindex(idx).values,
-    }, index=idx)
+    data = {}
+    if ticker_series is not None:
+        data["Ticker"] = ticker_series.reindex(idx).values
+
+    data["Return"]             = period_ret.values
+    data["Cumulative Return"]  = cum_ret.values
+    data["Compound Return"]    = compound_ret.values
+    data["Balance"]            = port_val.reindex(idx).values
+    data["Drawdown"]           = drawdown.reindex(idx).values
+
+    return pd.DataFrame(data, index=idx)
+
+
+def _resolve_ticker_series(
+    col_key: str,
+    result: BacktestResult,
+) -> pd.Series | None:
+    """
+    Derive the Ticker column series for the Monthly Returns table.
+
+    Returns None if source_tickers is not available (no backfill chains).
+
+    For Model/Offensive/Defensive tabs (col_key is a universe key):
+        Returns the canonical held asset per period from allocations —
+        always the configured ticker name, never the backfill source.
+
+    For asset tabs (col_key is a bare ticker string):
+        Returns the actual source ticker per row from source_tickers,
+        revealing the backfill splice transition (e.g. VFINX → SPY).
+    """
+    source_tickers = (
+        result.price_data.source_tickers
+        if result.price_data is not None
+        else None
+    )
+
+    universe_keys = {COL_KEY_MODEL, COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}
+
+    if col_key in universe_keys:
+        if source_tickers is None:
+            return None
+        chosen = result.allocations.chosen_assets
+        if "final_asset_1" not in chosen.columns:
+            return None
+        series = chosen["final_asset_1"]
+
+    else:
+        if source_tickers is None:
+            return None
+        if col_key not in source_tickers.columns:
+            return None
+        series = source_tickers[col_key]
+
+    # source_tickers is daily; monthly table index is month-end.
+    # Resample to ME taking the last value in each month so the ticker
+    # in effect at month-end aligns correctly with the return for that period.
+    if isinstance(series.index, pd.DatetimeIndex):
+        series = series.resample("ME").last()
+
+    return series
 
 
 def build_allocation_table(
@@ -1003,24 +1061,36 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
     """
     Write 'Monthly Returns' heading + long-format table starting at start_row.
 
-    Columns: Date | Return | Cumulative Return | Compound Return | Balance | Drawdown
+    Columns: Date | [Ticker |] Return | Cumulative Return | Compound Return | Balance | Drawdown
+    The Ticker column is present when monthly_df has a "Ticker" column (backfill active).
     Returns number of data rows written (0 if empty/None).
 
     winner_cf_formula : str | None
-        If provided, applied as a formula-based CF on the Return column (col 1)
-        to highlight rows where this tab was the selected possession/asset.
-        The formula must use a relative row reference so xlsxwriter can expand
-        it across the range. Example:
-          '=INDIRECT("Possession!$B"&(ROW()-offset))="offensive"'
-        Passed in by write_hub_sheet; None for tabs that need no winner highlight.
+        If provided, applied as a formula-based CF on the Return column to highlight
+        rows where this tab was the selected possession/asset.
     """
     if monthly_df is None or monthly_df.empty:
         return 0
 
+    has_ticker   = "Ticker" in monthly_df.columns
+    ticker_shift = 1 if has_ticker else 0
+
+    col_return   = 1 + ticker_shift
+    col_cum_ret  = 2 + ticker_shift
+    col_comp_ret = 3 + ticker_shift
+    col_balance  = 4 + ticker_shift
+    col_drawdown = 5 + ticker_shift
+
+    col_headers = (
+        ["Date", "Ticker"] + ["Return", "Cumulative Return", "Compound Return",
+                               "Balance", "Drawdown"]
+        if has_ticker else _MONTHLY_COLS
+    )
+
     ws.write(start_row, 0, "Monthly Returns", styles["heading1"])
     hdr_row = start_row + 1
 
-    for col_idx, col_name in enumerate(_MONTHLY_COLS):
+    for col_idx, col_name in enumerate(col_headers):
         ws.write(hdr_row, col_idx, col_name, styles["header"])
 
     n_periods = len(monthly_df)
@@ -1033,9 +1103,16 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
                           dt.to_pydatetime() if hasattr(dt, "to_pydatetime") else dt,
                           styles["date_ym"])
 
-        # Return (1), Cumulative Return (2), Compound Return (3) — percent cols
+        # Ticker (col 1) — only when backfill is active
+        if has_ticker:
+            ticker_val = row.get("Ticker", "")
+            ws.write_string(excel_row, 1,
+                            ticker_val if isinstance(ticker_val, str) else "",
+                            styles["default"])
+
+        # Return, Cumulative Return, Compound Return — percent cols
         for col_idx, col_name in enumerate(
-            ["Return", "Cumulative Return", "Compound Return"], start=1
+            ["Return", "Cumulative Return", "Compound Return"], start=col_return
         ):
             val = row[col_name]
             if pd.notna(val):
@@ -1043,35 +1120,36 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
             else:
                 ws.write_blank(excel_row, col_idx, None, styles["percent"])
 
-        # Balance (col 4)
+        # Balance
         val = row["Balance"]
         if pd.notna(val):
-            ws.write_number(excel_row, 4, val, styles["currency"])
+            ws.write_number(excel_row, col_balance, val, styles["currency"])
         else:
-            ws.write_blank(excel_row, 4, None, styles["currency"])
+            ws.write_blank(excel_row, col_balance, None, styles["currency"])
 
-        # Drawdown (col 5)
+        # Drawdown
         val = row["Drawdown"]
         if pd.notna(val):
-            ws.write_number(excel_row, 5, val, styles["percent"])
+            ws.write_number(excel_row, col_drawdown, val, styles["percent"])
         else:
-            ws.write_blank(excel_row, 5, None, styles["percent"])
+            ws.write_blank(excel_row, col_drawdown, None, styles["percent"])
 
     last_data_row = hdr_row + n_periods
-    _add_table(ws, hdr_row, 0, last_data_row, len(_MONTHLY_COLS) - 1, _MONTHLY_COLS)
+    _add_table(ws, hdr_row, 0, last_data_row, len(col_headers) - 1, col_headers)
 
     if n_periods > 0:
-        # Sign CF on Return (1), Cumulative Return (2), Compound Return (3), Drawdown (5)
-        for col_idx in (1, 2, 3, 5):
+        # Sign CF on Return, Cumulative Return, Compound Return, Drawdown
+        for col_idx in (col_return, col_cum_ret, col_comp_ret, col_drawdown):
             col_range = (f"{_xl_col(col_idx)}{hdr_row + 2}:"
                          f"{_xl_col(col_idx)}{last_data_row + 1}")
             _apply_sign_cf(ws, col_range, styles)
 
-        # Winner highlight on Return (col 1) only — applied after sign CF so it
-        # takes precedence (xlsxwriter applies CF rules in registration order,
-        # last registered wins for conflicting rules; winner bg overrides font color).
+        # Winner highlight on Return column only — applied after sign CF so it takes
+        # precedence (xlsxwriter applies CF rules in registration order; last wins).
         if winner_cf_formula is not None:
-            return_range = (f"B{hdr_row + 2}:B{last_data_row + 1}")
+            return_col_letter = _xl_col(col_return)
+            return_range = (f"{return_col_letter}{hdr_row + 2}:"
+                            f"{return_col_letter}{last_data_row + 1}")
             ws.conditional_format(return_range, {
                 "type":     "formula",
                 "criteria": winner_cf_formula,
@@ -1083,13 +1161,16 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
 
 def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
                       monthly_hdr_row: int, n_periods: int,
-                      has_bm_tab: bool, styles: dict) -> None:
+                      has_bm_tab: bool, styles: dict,
+                      ticker_shift: int = 0) -> None:
     """
     Write 4 stacked line charts to the right of the data tables.
 
     All charts source from the Monthly Returns table on this sheet.
     Charts: Cumulative Return | Compound Return | Balance | Drawdown
 
+    ticker_shift: 1 when a Ticker column precedes Return in the monthly table,
+    0 otherwise. Shifts all dcol references and the chart insertion column.
     Positioning is controlled by the module-level _CHART_* constants.
     """
     if n_periods == 0:
@@ -1101,11 +1182,13 @@ def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
 
     # (monthly_table_col_idx, title, y_format, y_axis_label)
     chart_defs = [
-        (2, "Cumulative Return", "0%",  "Cumulative Return"),
-        (3, "Compound Return",   "0%",  "Compound Return"),
-        (4, "Balance",           "$#,##0", "Portfolio Value ($)"),
-        (5, "Drawdown",          "0%",  "Drawdown"),
+        (2 + ticker_shift, "Cumulative Return", "0%",     "Cumulative Return"),
+        (3 + ticker_shift, "Compound Return",   "0%",     "Compound Return"),
+        (4 + ticker_shift, "Balance",           "$#,##0", "Portfolio Value ($)"),
+        (5 + ticker_shift, "Drawdown",          "0%",     "Drawdown"),
     ]
+
+    chart_start_col = _CHART_START_COL + ticker_shift
 
     for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
         full_title = f"{sheet_name} — {raw_title}"
@@ -1150,7 +1233,7 @@ def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
         chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
 
         chart_row = _CHART_TOP_ROW_OFFSET + chart_idx * _CHART_HEIGHT_ROWS
-        ws.insert_chart(chart_row, _CHART_START_COL, chart)
+        ws.insert_chart(chart_row, chart_start_col, chart)
 
     logger.debug("_write_hub_charts [%s]: 4 charts inserted", sheet_name)
 
@@ -1207,7 +1290,9 @@ def write_hub_sheet(
 
     # 3. Monthly Returns table (blank row separator, then heading inside writer)
     monthly_start = annual_start + (n_years + 2 if n_years > 0 else 0) + 1
-    monthly_df = build_monthly_hub_table(col_key, result)
+    ticker_series = _resolve_ticker_series(col_key, result)
+    ticker_shift  = 1 if ticker_series is not None else 0
+    monthly_df = build_monthly_hub_table(col_key, result, ticker_series=ticker_series)
     n_periods = 0
     if monthly_df is not None and not monthly_df.empty:
         # Compute winner CF formula for the Return column.
@@ -1254,16 +1339,19 @@ def write_hub_sheet(
     has_bm_series   = bm_metrics is not None and bm_sheet_exists and col_key != bm_ticker
     if n_periods > 0:
         _write_hub_charts(wb, ws, sheet_name, col_key, bm_ticker,
-                          monthly_hdr_row, n_periods, has_bm_series, styles)
+                          monthly_hdr_row, n_periods, has_bm_series, styles,
+                          ticker_shift=ticker_shift)
 
     # Column widths (covers summary, annual, and monthly columns)
-    ws.set_column(0, 0, 20)   # Name / Year / Date
-    ws.set_column(1, 1, 14)   # Start Date / Return
-    ws.set_column(2, 2, 18)   # End Date / Cumulative Return
-    ws.set_column(3, 3, 16)   # Initial Balance / Compound Return
-    ws.set_column(4, 4, 14)   # Final Balance / Balance
-    ws.set_column(5, 5, 14)   # CAGR / Drawdown
-    ws.set_column(6, 12, 14)  # Std Dev .. Market Correlation
+    ws.set_column(0, 0, 20)                                          # Name / Year / Date
+    if ticker_shift:
+        ws.set_column(1, 1, 10)                                      # Ticker (new)
+    ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)           # Return
+    ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)           # Cumulative Return
+    ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)           # Compound Return
+    ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)           # Balance
+    ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)           # Drawdown
+    ws.set_column(6 + ticker_shift, 12 + ticker_shift, 14)          # Std Dev .. Market Correlation
 
 
 def write_asset_sheet(wb, ticker: str, result: BacktestResult,

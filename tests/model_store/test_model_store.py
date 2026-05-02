@@ -15,6 +15,7 @@ Covers:
 
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -508,3 +509,74 @@ class TestBAATestLoad:
     def test_warmup_periods(self):
         from tests.fixtures import BAA_TEST
         assert BAA_TEST.warmup_periods == 12
+
+
+# ---------------------------------------------------------------------------
+# Backfill chain parsing
+# ---------------------------------------------------------------------------
+
+class TestParseTickerBackfill:
+    def setup_method(self):
+        self.store = ModelStore()
+
+    def test_inline_chain_two_hops(self):
+        tc = self.store._parse_ticker("SPY>VFINX", "YF")
+        assert tc.ticker == "SPY"
+        assert tc.backfill.ticker == "VFINX"
+        assert tc.backfill.backfill is None
+
+    def test_inline_chain_three_hops(self):
+        tc = self.store._parse_ticker("SPY>VFINX>LZP|SPY", "YF")
+        assert tc.ticker == "SPY"
+        assert tc.backfill.ticker == "VFINX"
+        assert tc.backfill.backfill.ticker == "SPY"
+        assert tc.backfill.backfill.source == "LZP"
+
+    def test_inline_empty_tail_suppresses_backfill(self):
+        tc = self.store._parse_ticker("SPY>", "YF")
+        assert tc.ticker == "SPY"
+        assert tc.backfill is None
+
+    def test_inline_chain_with_date_bounds(self):
+        tc = self.store._parse_ticker("SPY:1993-01-01>VFINX:1988-01-01", "YF")
+        assert tc.ticker == "SPY"
+        assert tc.valid_from == date(1993, 1, 1)
+        assert tc.backfill.ticker == "VFINX"
+        assert tc.backfill.valid_from == date(1988, 1, 1)
+
+    def test_inline_chain_with_source_prefix(self):
+        tc = self.store._parse_ticker("YF|SPY>PV|VFINX", "YF")
+        assert tc.source == "YF"
+        assert tc.ticker == "SPY"
+        assert tc.backfill.source == "PV"
+        assert tc.backfill.ticker == "VFINX"
+
+    def test_registry_applied_when_no_inline_chain(self):
+        self.store._backfill_registry.lookup = MagicMock(
+            side_effect=lambda t: "VFINX" if t.upper() == "SPY" else None
+        )
+        tc = self.store._parse_ticker("SPY", "YF")
+        assert tc.ticker == "SPY"
+        assert tc.backfill.ticker == "VFINX"
+
+    def test_registry_bypassed_when_inline_chain_present(self):
+        # Registry would return "SOMETHING_ELSE" for SPY, but inline > takes priority.
+        self.store._backfill_registry.lookup = MagicMock(
+            side_effect=lambda t: "SOMETHING_ELSE" if t.upper() == "SPY" else None
+        )
+        tc = self.store._parse_ticker("SPY>VFINX", "YF")
+        assert tc.backfill.ticker == "VFINX"
+
+    def test_registry_bypassed_when_empty_tail(self):
+        self.store._backfill_registry.lookup = MagicMock(return_value="VFINX")
+        tc = self.store._parse_ticker("SPY>", "YF")
+        assert tc.backfill is None
+
+    def test_no_backfill_when_not_in_registry(self):
+        tc = self.store._parse_ticker("UNKNOWNXYZ", "YF")
+        assert tc.backfill is None
+
+    def test_default_source_propagates_to_backfill(self):
+        tc = self.store._parse_ticker("SPY>VFINX", "YF")
+        assert tc.source == "YF"
+        assert tc.backfill.source == "YF"

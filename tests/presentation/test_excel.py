@@ -52,6 +52,7 @@ from tassall.presentation.excel import (
     _output_path,
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
+    _resolve_ticker_series,
     build_annual_hub_table,
     build_metrics_table,
     build_monthly_hub_table,
@@ -1237,3 +1238,105 @@ class TestPossessionAssetSignalColLetter:
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
         )
         assert _possession_asset_signal_col_letter(model) == "F"
+
+
+# ===========================================================================
+# TestBuildMonthlyHubTableTicker
+# ===========================================================================
+
+class TestBuildMonthlyHubTableTicker:
+
+    def test_no_ticker_series_returns_standard_columns(self):
+        result = _make_backtest_result(n=24)
+        df = build_monthly_hub_table(COL_KEY_MODEL, result)
+        assert list(df.columns) == [
+            "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"
+        ]
+
+    def test_with_ticker_series_inserts_ticker_column_first(self):
+        n = 24
+        result = _make_backtest_result(n=n)
+        idx = _monthly_index(n)
+        ticker_series = pd.Series(["SPY"] * n, index=idx)
+        df = build_monthly_hub_table(COL_KEY_MODEL, result, ticker_series=ticker_series)
+        assert list(df.columns) == [
+            "Ticker", "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"
+        ]
+
+    def test_ticker_values_aligned_to_period_index(self):
+        n = 24
+        result = _make_backtest_result(n=n)
+        idx = _monthly_index(n)
+        # First 12 months: VFINX (backfill), last 12: SPY (primary)
+        ticker_series = pd.Series(["VFINX"] * 12 + ["SPY"] * 12, index=idx)
+        df = build_monthly_hub_table(COL_KEY_MODEL, result, ticker_series=ticker_series)
+        assert list(df["Ticker"][:12]) == ["VFINX"] * 12
+        assert list(df["Ticker"][12:]) == ["SPY"] * 12
+
+
+# ===========================================================================
+# TestResolveTickerSeries
+# ===========================================================================
+
+def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
+    """
+    BacktestResult where price_data.source_tickers is populated with a
+    two-phase SPY series (VFINX for first half, SPY for second half) and
+    allocations.chosen_assets has a "final_asset_1" column.
+    """
+    result = _make_backtest_result(n=n)
+    idx = _monthly_index(n)
+
+    half = n // 2
+    st = pd.DataFrame({
+        "SPY": ["VFINX"] * half + ["SPY"] * (n - half),
+        "AGG": ["AGG"] * n,
+    }, index=idx)
+
+    result.price_data = PriceData(
+        prices=result.price_data.prices,
+        returns=result.price_data.returns,
+        availability=result.price_data.availability,
+        date_range=result.price_data.date_range,
+        tickers=result.price_data.tickers,
+        source_frequencies=result.price_data.source_frequencies,
+        source_tickers=st,
+    )
+
+    result.allocations = AllocationSeries(
+        weights=result.allocations.weights,
+        possession=result.allocations.possession,
+        chosen_assets=pd.DataFrame({"final_asset_1": ["SPY"] * n}, index=idx),
+        signal_period=result.allocations.signal_period,
+    )
+
+    return result
+
+
+class TestResolveTickerSeries:
+
+    def test_returns_none_when_source_tickers_is_none(self):
+        result = _make_backtest_result(n=12)
+        # source_tickers defaults to None
+        assert _resolve_ticker_series(COL_KEY_MODEL, result) is None
+        assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result) is None
+        assert _resolve_ticker_series("SPY", result) is None
+
+    def test_asset_tab_returns_source_ticker_column(self):
+        result = _make_result_with_source_tickers(n=12)
+        series = _resolve_ticker_series("SPY", result)
+        assert series is not None
+        assert (series.iloc[:6] == "VFINX").all()
+        assert (series.iloc[6:] == "SPY").all()
+
+    def test_universe_tab_returns_chosen_assets(self):
+        result = _make_result_with_source_tickers(n=12)
+        series = _resolve_ticker_series(COL_KEY_OFFENSIVE, result)
+        assert series is not None
+        assert (series == "SPY").all()
+
+    def test_asset_tab_returns_none_when_col_key_not_in_source_tickers(self):
+        result = _make_result_with_source_tickers(n=12)
+        # "EFA" is not a column in source_tickers (only SPY and AGG are)
+        series = _resolve_ticker_series("EFA", result)
+        assert series is None

@@ -169,6 +169,11 @@ class PriceData:
     coverage_gaps:     list["CoverageGap"] = field(default_factory=list)
                                            # leading/trailing gaps for model-universe tickers
                                            # empty = all tickers have full simulation window coverage
+    source_tickers:    pd.DataFrame | None = None
+                                           # date × canonical_ticker DataFrame; values = actual source
+                                           # ticker per row. Same index and columns as prices.
+                                           # None when no backfill chains contributed rows with a
+                                           # different ticker symbol (the common case).
 
 
 # ---------------------------------------------------------------------------

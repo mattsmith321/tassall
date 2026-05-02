@@ -146,7 +146,7 @@ class Orchestrator:
                 config = self.model_store.load(model_name, config_dir=config_dir)
 
                 if spec.overrides:
-                    config = _apply_overrides(config, spec.overrides)
+                    config = _apply_overrides(config, spec.overrides, self.model_store)
 
                 strategy_class = STRATEGY_REGISTRY.get(config.strategy)
                 if strategy_class is None:
@@ -354,7 +354,7 @@ _TICKER_SINGLE_FIELDS = frozenset({
 })
 
 
-def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
+def _apply_overrides(model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore") -> "Model":
     """
     Return a new Model with the given field overrides applied via dataclasses.replace().
 
@@ -377,9 +377,6 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
     Raises:
         ValueError: if any key in overrides is not a valid Model field name.
     """
-    # Local import to avoid circular dependency (cli imports orchestrator).
-    from tassall.presentation.cli import _parse_ticker_token
-
     valid_fields = {f.name for f in dataclasses.fields(model)}
     unknown = set(overrides) - valid_fields
     if unknown:
@@ -391,9 +388,9 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"]) -> "Model":
     resolved: dict[str, Any] = {}
     for key, value in overrides.items():
         if key in _TICKER_LIST_FIELDS and isinstance(value, list) and value and isinstance(value[0], str):
-            value = [_parse_ticker_token(t, default_source=model.source) for t in value]
+            value = [model_store._parse_ticker(t, default_source=model.source) for t in value]
         elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
-            value = _parse_ticker_token(value, default_source=model.source)
+            value = model_store._parse_ticker(value, default_source=model.source)
         resolved[key] = value
 
     return dataclasses.replace(model, **resolved)
@@ -534,6 +531,8 @@ def _dump_debug_excel(
     sheets["prices"]       = prices.prices
     sheets["returns"]      = prices.returns
     sheets["availability"] = prices.availability.astype(int)
+    if prices.source_tickers is not None:
+        sheets["source_tickers"] = prices.source_tickers
 
     # Indicator layer — flatten MultiIndex columns to "ticker|indicator"
     for universe, df in indicators.by_universe.items():

@@ -34,6 +34,7 @@ from datetime import date
 from pathlib import Path
 
 from tassall.contracts import Model, TickerConfig, Universe
+from tassall.model_store.backfill_registry import BackfillRegistry
 
 
 # Pattern that matches a date string YYYY-MM-DD — used in ticker date parsing.
@@ -60,6 +61,9 @@ class ModelStore:
     """
 
     DEFAULTS_PATH = Path("configs/defaults.ini")
+
+    def __init__(self) -> None:
+        self._backfill_registry = BackfillRegistry()
 
     def load(
         self,
@@ -389,35 +393,52 @@ class ModelStore:
 
     def _parse_ticker(self, token: str, default_source: str) -> TickerConfig:
         """
-        Parse a ticker token into a TickerConfig with source always resolved.
+        Parse a ticker token into a TickerConfig with source and backfill resolved.
 
         Token grammar:
-            [SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]
+            [SOURCE|]TICKER[:VALID_FROM[:VALID_TO]][>BACKFILL_TOKEN]
 
-        The pipe character separates an optional source prefix from the ticker.
-        Colons separate the ticker from optional date bounds.
+        The > delimiter introduces an optional backfill chain. BACKFILL_TOKEN is
+        itself a full token and is parsed recursively, supporting arbitrary depth:
+            SPY>VFINX>LZP|SPY
 
-        Examples:
-            VFINX                           → source=default, ticker=VFINX
-            PV|CASH                         → source=PV, ticker=CASH
-            FRED|DTB3                       → source=FRED, ticker=DTB3
-            YF|TSLA:2012-01-01:2023-12-31   → source=YF, ticker=TSLA, both bounds
-            TSLA:2012-01-01:                → source=default, ticker=TSLA, valid_from only
-            VFINX::2005-12-31               → source=default, ticker=VFINX, valid_to only
+        Backfill resolution priority:
+          1. Inline >CHAIN  — use chain as written; registry bypassed.
+          2. Inline > empty — explicit suppression; backfill=None; registry bypassed.
+          3. No > present   — consult BackfillRegistry; parse tail if found.
+
+        The > split is performed before | and : so that date bounds and source
+        prefixes in backfill tokens are parsed correctly.
         """
-        # Split on | to extract optional source prefix
-        if "|" in token:
-            source_part, ticker_part = token.split("|", 1)
+        # --- Step 1: Split backfill chain ---
+        if ">" in token:
+            head, tail = token.split(">", 1)
+            tail = tail.strip()
+            if tail:
+                backfill = self._parse_ticker(tail, default_source)
+            else:
+                backfill = None  # explicit suppression: "SPY>" means no backfill
+        else:
+            head = token
+            # Consult registry only when no inline > was present
+            primary_ticker = head.split("|")[-1].split(":")[0].strip().upper()
+            registered_tail = self._backfill_registry.lookup(primary_ticker)
+            if registered_tail:
+                backfill = self._parse_ticker(registered_tail, default_source)
+            else:
+                backfill = None
+
+        # --- Step 2: Parse head token ---
+        if "|" in head:
+            source_part, ticker_part = head.split("|", 1)
             source = source_part.strip()
             if not source:
                 raise ModelError(f"Ticker token '{token}': source prefix is empty")
         else:
             source = default_source
-            ticker_part = token
+            ticker_part = head
 
-        # Split ticker_part on : for optional date bounds
         parts = ticker_part.split(":")
-
         ticker = parts[0].strip()
         if not ticker:
             raise ModelError(f"Ticker token '{token}': ticker symbol is empty")
@@ -448,6 +469,7 @@ class ModelStore:
             source=source,
             valid_from=valid_from,
             valid_to=valid_to,
+            backfill=backfill,
         )
 
     # ------------------------------------------------------------------
