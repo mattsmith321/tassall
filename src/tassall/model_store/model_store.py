@@ -391,7 +391,12 @@ class ModelStore:
             return []
         return [self._parse_ticker(token, default_source) for token in value.split()]
 
-    def _parse_ticker(self, token: str, default_source: str) -> TickerConfig:
+    def _parse_ticker(
+        self, 
+        token: str, 
+        default_source: str, 
+        _from_registry: bool = False
+    ) -> TickerConfig:
         """
         Parse a ticker token into a TickerConfig with source and backfill resolved.
 
@@ -411,23 +416,30 @@ class ModelStore:
         prefixes in backfill tokens are parsed correctly.
         """
         # --- Step 1: Split backfill chain ---
+# --- Step 1: Split backfill chain ---
         if ">" in token:
             head, tail = token.split(">", 1)
             tail = tail.strip()
             if tail:
-                backfill = self._parse_ticker(tail, default_source)
+                backfill = self._parse_ticker(tail, default_source, _from_registry=True)
             else:
                 backfill = None  # explicit suppression: "SPY>" means no backfill
         else:
             head = token
-            # Consult registry only when no inline > was present
-            primary_ticker = head.split("|")[-1].split(":")[0].strip().upper()
-            registered_tail = self._backfill_registry.lookup(primary_ticker)
-            if registered_tail:
-                backfill = self._parse_ticker(registered_tail, default_source)
+            # Consult registry only when no inline > was present AND we are not
+            # already parsing a registry-supplied tail (prevents infinite recursion
+            # when a registry entry's tail contains a ticker that is itself registered,
+            # e.g. BIL>FRED|DTB3>LZP|BIL where BIL appears in its own tail).
+            if not _from_registry:
+                primary_ticker = head.split("|")[-1].split(":")[0].strip().upper()
+                registered_tail = self._backfill_registry.lookup(primary_ticker)
+                if registered_tail:
+                    backfill = self._parse_ticker(registered_tail, default_source, _from_registry=True)
+                else:
+                    backfill = None
             else:
                 backfill = None
-
+                
         # --- Step 2: Parse head token ---
         if "|" in head:
             source_part, ticker_part = head.split("|", 1)
