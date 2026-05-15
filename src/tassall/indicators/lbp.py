@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from tassall.contracts import Model, Universe
+from tassall.contracts import LbpConfig, Model, Universe
 
 # Trading day approximation for one calendar month.
 # Used only for D/M/W — monthly-unit lookbacks on daily prices
@@ -72,32 +72,35 @@ LBP_SCORE_COL: str = "lbp_score"
 
 def compute_lbp(
     prices: pd.DataFrame,
-    model: Model,
+    config: LbpConfig,
     universe: Universe,
+    model: Model,
     source_frequency: str,
+    trading_frequency: str,
 ) -> pd.DataFrame:
     """
     Compute the LBP indicator scores for a single universe.
 
     Args:
-        prices:           date × ticker adj_close prices (full window, daily or ME).
-                          Must include ALL tickers needed for this universe's
-                          computation scope (see module docstring).
-        model:            Fully hydrated Model.
-        universe:         Which universe to compute for.
-        source_frequency: "D" or "ME" — the native frequency of the price data
-                          as reported by PriceData.source_frequencies.
-                          If tickers have mixed frequencies this should be "D"
-                          (monthly-only models will have all tickers at "ME").
+        prices:            date × ticker adj_close prices (full window, daily or ME).
+                           Must include ALL tickers needed for this universe's
+                           computation scope (see module docstring).
+        config:            LbpConfig with lengths, units, weights, weighting.
+        universe:          Which universe to compute for (used for ticker scope).
+        model:             Model (used for ticker scope resolution only).
+        source_frequency:  "D" or "ME" — the native frequency of the price data.
+        trading_frequency: pandas offset alias (e.g. "ME").
 
     Returns:
         DataFrame with a single-level column index of ticker names,
         indexed at trading_frequency dates.
-        Contains one column per output ticker (see ticker scope rules above).
         Column values are lbp_score floats — higher is better for PERF,
         lower is better for RANK.
     """
-    lengths, units, weights, weighting = model.lbp(universe)
+    lengths  = config.lengths
+    units    = config.units
+    weights  = config.weights
+    weighting = config.weighting
 
     # Resolve ticker scope for this universe
     compute_tickers, output_tickers = _resolve_ticker_scope(model, universe)
@@ -126,7 +129,7 @@ def compute_lbp(
             length=length,
             unit=unit,
             source_frequency=source_frequency,
-            trading_frequency=model.trading_frequency,
+            trading_frequency=trading_frequency,
         )
 
         rank = perf.rank(axis=1, method="average", ascending=False)
@@ -160,7 +163,7 @@ def compute_lbp(
 
     # Resample scores to trading_frequency (may already be at the right frequency
     # if prices were pre-resampled, but resample("ME").last() on ME data is a no-op)
-    scores = scores.resample(model.trading_frequency).last()
+    scores = scores.resample(trading_frequency).last()
 
     # Return only output tickers
     output_cols = [t for t in output_tickers if t in scores.columns]
@@ -204,7 +207,9 @@ def _compute_period_perf(
     is_sub_monthly_trading = _is_sub_monthly(trading_frequency)
 
     if unit == "M":
-        if is_sub_monthly_trading:
+        if source_frequency == "ME":
+            return prices.pct_change(periods=length)  # exact, no round-trip
+        elif is_sub_monthly_trading:
             # D/M/W: convert months to trading days, compute on daily prices.
             # This is the correct and intended approach for sub-monthly rebalance
             # on monthly-unit lookbacks (confirmed with PV author, 2019).
@@ -212,15 +217,54 @@ def _compute_period_perf(
             return prices.pct_change(periods=periods)
         else:
             # ME/M/ME and D/M/ME:
-            # Resample to month-end first so pct_change gives true calendar-month
-            # returns (never approximate). Then reindex back to the original price
-            # index so this period's result aligns with any daily-unit periods in
-            # the same LBP when accumulated in the caller's weighted sum.
-            monthly_prices = prices.resample("ME").last()
+            # Resample to one price per calendar month, compute N-month returns,
+            # then reindex back to the original daily index so this result can be
+            # accumulated with daily-unit periods in the same weighted LBP sum.
+            # The caller's final resample("ME").last() selects the month-end value,
+            # so the output of THIS function is always ultimately indexed at calendar
+            # month-ends regardless of what intermediate dates we use here.
+            #
+            # WHY "BME" (last business day of month) NOT "ME" (last calendar day):
+            #
+            # prices.index contains only trading days. When a calendar month-end
+            # falls on a weekend or holiday — e.g. 2009-10-31 (Saturday) — that
+            # date does not exist in prices.index.
+            #
+            # resample("ME").last() produces output indexed at calendar month-ends,
+            # correctly capturing the last trading day's PRICE VALUE (resample
+            # includes all days up to and including the anchor, so Oct 30 Friday
+            # is the last row in the Oct bucket, and its price is taken). However,
+            # the INDEX DATE is 2009-10-31 — a date that does not exist in
+            # prices.index.
+            #
+            # When pct_change() is applied and the result is reindexed back to
+            # prices.index via ffill, Oct 31 cannot be matched, so the ffill
+            # propagates the PREVIOUS month's (September's) return value across
+            # every trading day in October. The caller's final resample("ME").last()
+            # then reads October's last trading day (Oct 30) — which still holds
+            # September's return. The LBP score for October is one month stale.
+            #
+            # This silent off-by-one affects every month whose calendar month-end
+            # is not a trading day, which is roughly 29% of all months. The wrong
+            # Gate 1 decisions that result can cause large performance divergence
+            # between daily-source and monthly-source models running identical logic.
+            #
+            # resample("BME").last() fixes this by anchoring output dates to the
+            # last BUSINESS day of each month — dates that are guaranteed to exist
+            # in prices.index. The PRICE VALUE captured is identical to the ME
+            # approach (it's the same last trading day's price either way). Only
+            # the index label differs: Oct 30 instead of Oct 31. Because Oct 30
+            # is in prices.index, reindex places the October return precisely on
+            # Oct 30, ffill carries it through... nothing (Oct 30 is the last
+            # trading day, so there are no subsequent days in October to fill).
+            # The caller's resample("ME").last() still produces output at Oct 31.
+            monthly_prices = prices.resample("BME").last()
             monthly_perf = monthly_prices.pct_change(periods=length)
             # Reindex to original index, forward-filling monthly values to daily dates.
-            # The final resample in compute_lbp() will then take .last() per period,
-            # giving the correct month-end (or week-end) score.
+            # Every date in monthly_perf.index is a business day that exists in
+            # prices.index, so ffill carries each month's return value only through
+            # the remaining trading days of that same month — never bleeding into
+            # the next month.
             return monthly_perf.reindex(prices.index, method="ffill")
 
     elif unit == "D":

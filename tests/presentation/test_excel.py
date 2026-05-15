@@ -40,11 +40,13 @@ from tassall.contracts import (
     COL_KEY_OFFENSIVE,
     DecisionData,
     IndicatorData,
+    LbpConfig,
     MetricsResult,
     Model,
     PriceData,
     RunContext,
     SignalData,
+    TaaConfig,
     TickerConfig,
 )
 from tassall.presentation.excel import (
@@ -198,9 +200,7 @@ def _make_model(name: str = "Test Model") -> Model:
         start_balance=_TDM_START_BAL,
         offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
         defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
-        lbp_lengths=[12],
-        lbp_units=["M"],
-        lbp_weights=[100],
+        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])),
     )
 
 

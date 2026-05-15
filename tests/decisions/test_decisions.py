@@ -26,8 +26,10 @@ import pytest
 from tassall.contracts import (
     DecisionData,
     DecisionReason,
+    LbpConfig,
     Model,
     SignalData,
+    TaaConfig,
     TickerConfig,
 )
 from tassall.decisions.decisions import (
@@ -114,9 +116,7 @@ def _make_model(num_assets: int = 1) -> Model:
             TickerConfig(ticker="AGG", source="YF"),
         ],
         indicators=["LBP"],
-        lbp_lengths=[12],
-        lbp_units=["M"],
-        lbp_weights=[100],
+        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])),
         num_assets=num_assets,
     )
 

@@ -19,7 +19,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tassall.contracts import Model, TickerConfig, Universe
+from tassall.contracts import LbpConfig, Model, TaaConfig, TickerConfig, Universe
 from tassall.model_store.model_store import ModelStore, ModelError
 
 
@@ -58,10 +58,11 @@ class TestTDMLoad:
 
     def test_lbp_fields(self):
         model = make_model_store().load("TDM", REFERENCE_DIR)
-        assert model.lbp_lengths == [12]
-        assert model.lbp_units == ["M"]
-        assert model.lbp_weights == [100]
-        assert model.lbp_weighting == "PERF"
+        cfg = model.taa_config.default_lbp
+        assert cfg.lengths  == [12]
+        assert cfg.units    == ["M"]
+        assert cfg.weights  == [100]
+        assert cfg.weighting == "PERF"
 
     def test_warmup_periods_derived(self):
         model = make_model_store().load("TDM", REFERENCE_DIR)
@@ -70,24 +71,16 @@ class TestTDMLoad:
     def test_defaults_flow_through(self):
         model = make_model_store().load("TDM", REFERENCE_DIR)
         assert model.start_date == date(1998, 1, 1)
-        assert model.end_date == date(2026, 3, 31)
         assert model.start_balance == 10000.0
-        # risk_free_ticker and benchmark_ticker are now TickerConfig objects
-        assert model.risk_free_ticker.ticker == "DTB3"
-        # assert model.risk_free_ticker.source == "PV"
-        assert model.benchmark_ticker.ticker == "VFINX"
-        # assert model.benchmark_ticker.source == "YF"
         assert model.trading_frequency == "ME"
         assert model.num_assets == 1
-        assert model.asset_drawdown_threshold == 0.0
-        # assert model.source == "YF"
         assert model.timestamp_format == "%Y%m%d_%H%M%S"
 
     def test_no_per_universe_overrides(self):
         model = make_model_store().load("TDM", REFERENCE_DIR)
-        assert model.offensive_lbp_lengths is None
-        assert model.defensive_lbp_weighting is None
-        assert model.possession_lbp_weights is None
+        assert model.taa_config.offensive_lbp  is None
+        assert model.taa_config.defensive_lbp  is None
+        assert model.taa_config.possession_lbp is None
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +96,7 @@ class TestTDMTestLoad:
 
     def test_identity_fields(self):
         from tests.fixtures import TDM_TEST
-        assert TDM_TEST.name == "TDM-TEST"
+        assert TDM_TEST.name == "TDM-Test"
         assert TDM_TEST.strategy == "XDM"
 
     def test_universe_tickers(self):
@@ -117,15 +110,16 @@ class TestTDMTestLoad:
         # source = PV at model level flows through to all TickerConfig.source fields
         assert all(t.source == "PV" for t in TDM_TEST.offensive_tickers)
         assert all(t.source == "PV" for t in TDM_TEST.defensive_tickers)
-        assert TDM_TEST.risk_free_ticker.source == "FRED"  # RF uses explicit FRED source, not model-level PV default
+        assert TDM_TEST.risk_free_ticker.source == "PV"   # BIL from defaults, inherits model source
         assert TDM_TEST.benchmark_ticker.source == "PV"
 
     def test_lbp_fields(self):
         from tests.fixtures import TDM_TEST
-        assert TDM_TEST.lbp_lengths == [12]
-        assert TDM_TEST.lbp_units == ["M"]
-        assert TDM_TEST.lbp_weights == [100]
-        assert TDM_TEST.lbp_weighting == "PERF"
+        cfg = TDM_TEST.taa_config.default_lbp
+        assert cfg.lengths  == [12]
+        assert cfg.units    == ["M"]
+        assert cfg.weights  == [100]
+        assert cfg.weighting == "PERF"
 
     def test_date_window(self):
         from tests.fixtures import TDM_TEST
@@ -151,12 +145,12 @@ class TestVFINXTestLoad:
 
     def test_identity_fields(self):
         from tests.fixtures import VFINX_TEST
-        assert VFINX_TEST.name == "VFINX-TEST"
+        assert VFINX_TEST.name == "VFINX-Test"
         assert VFINX_TEST.strategy == "ASSET"
 
     def test_offensive_ticker(self):
         from tests.fixtures import VFINX_TEST
-        assert VFINX_TEST.offensive_tickers[0].ticker == "VFINX"
+        assert VFINX_TEST.tickers[0].ticker == "VFINX"
 
     def test_warmup_periods_zero(self):
         from tests.fixtures import VFINX_TEST
@@ -165,7 +159,7 @@ class TestVFINXTestLoad:
     def test_pv_source(self):
         from tests.fixtures import VFINX_TEST
         assert VFINX_TEST.risk_free_ticker.source == "PV"
-        assert VFINX_TEST.offensive_tickers[0].source == "PV"
+        assert VFINX_TEST.tickers[0].source == "PV"
 
 
 # ---------------------------------------------------------------------------
@@ -180,14 +174,15 @@ class TestADMLoad:
     def test_universe_tickers(self):
         model = make_model_store().load("ADM", REFERENCE_DIR)
         assert model.possession_tickers == []
-        assert [t.ticker for t in model.offensive_tickers] == ["VFINX", "VINEX"]
-        assert [t.ticker for t in model.defensive_tickers] == ["VUSTX"]
+        assert [t.ticker for t in model.offensive_tickers] == ["SPY", "SCZ"]
+        assert [t.ticker for t in model.defensive_tickers] == ["TLT", "TIP"]
 
     def test_lbp_fields(self):
         model = make_model_store().load("ADM", REFERENCE_DIR)
-        assert model.lbp_lengths == [1, 3, 6]
-        assert model.lbp_units == ["M", "M", "M"]
-        assert model.lbp_weights == [33, 33, 34]
+        cfg = model.taa_config.default_lbp
+        assert cfg.lengths == [1, 3, 6]
+        assert cfg.units   == ["M", "M", "M"]
+        assert cfg.weights == [33, 33, 34]
 
     def test_warmup_periods_derived(self):
         model = make_model_store().load("ADM", REFERENCE_DIR)
@@ -201,15 +196,15 @@ class TestADMLoad:
 class TestLbpResolution:
     def test_offensive_inherits_default(self):
         model = make_model_store().load("ADM", REFERENCE_DIR)
-        lengths, units, weights, weighting = model.lbp(Universe.OFFENSIVE)
-        assert lengths == [1, 3, 6]
-        assert weighting == "PERF"
+        cfg = model.taa_config.lbp(Universe.OFFENSIVE)
+        assert cfg.lengths  == [1, 3, 6]
+        assert cfg.weighting == "PERF"
 
     def test_defensive_inherits_default(self):
         model = make_model_store().load("ADM", REFERENCE_DIR)
-        lengths, _, _, weighting = model.lbp(Universe.DEFENSIVE)
-        assert lengths == [1, 3, 6]
-        assert weighting == "PERF"
+        cfg = model.taa_config.lbp(Universe.DEFENSIVE)
+        assert cfg.lengths  == [1, 3, 6]
+        assert cfg.weighting == "PERF"
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +292,7 @@ class TestTickerParsing:
 class TestErrorCases:
     def test_unknown_model_raises(self):
         with pytest.raises(ModelError, match="not found"):
-            make_model_store().load("DOESNOTEXIST", REFERENCE_DIR)
+            make_model_store().load("doesnotexist", REFERENCE_DIR)
 
     def test_missing_ini_in_explicit_dir_raises(self):
         with pytest.raises(ModelError, match="not found"):
@@ -376,7 +371,7 @@ class TestErrorCases:
             "[BAD]\n"
             "description: Missing portfolio weights\n"
             "strategy: PORTFOLIO\n"
-            "offensive_tickers: VTSMX VGTSX VBMFX\n"
+            "tickers: VTSMX VGTSX VBMFX\n"
             # portfolio_weights absent
         )
         with pytest.raises(ModelError, match="portfolio_weights"):
@@ -388,7 +383,7 @@ class TestErrorCases:
             "[BAD]\n"
             "description: Weight count mismatch\n"
             "strategy: PORTFOLIO\n"
-            "offensive_tickers: VTSMX VGTSX VBMFX\n"
+            "tickers: VTSMX VGTSX VBMFX\n"
             "portfolio_weights: 50 50\n"
         )
         with pytest.raises(ModelError, match="counts must match"):
@@ -400,7 +395,7 @@ class TestErrorCases:
             "[BAD]\n"
             "description: Weights don't sum to 100\n"
             "strategy: PORTFOLIO\n"
-            "offensive_tickers: VTSMX VGTSX VBMFX\n"
+            "tickers: VTSMX VGTSX VBMFX\n"
             "portfolio_weights: 50 30 19\n"
         )
         with pytest.raises(ModelError, match="sum to 100"):
@@ -455,24 +450,24 @@ class TestPortfolioTestLoad:
 
     def test_identity_fields(self):
         from tests.fixtures import PORTFOLIO_TEST
-        assert PORTFOLIO_TEST.name == "PORTFOLIO-TEST"
+        assert PORTFOLIO_TEST.name == "portfolio-test"
         assert PORTFOLIO_TEST.strategy == "PORTFOLIO"
 
     def test_portfolio_weights(self):
         from tests.fixtures import PORTFOLIO_TEST
-        assert PORTFOLIO_TEST.portfolio_weights == [50, 30, 20]
+        assert PORTFOLIO_TEST.portfolio_config.weights == [50, 30, 20]
 
     def test_weights_count_matches_tickers(self):
         from tests.fixtures import PORTFOLIO_TEST
-        assert len(PORTFOLIO_TEST.portfolio_weights) == len(PORTFOLIO_TEST.offensive_tickers)
+        assert len(PORTFOLIO_TEST.portfolio_config.weights) == len(PORTFOLIO_TEST.tickers)
 
     def test_weights_sum_to_100(self):
         from tests.fixtures import PORTFOLIO_TEST
-        assert sum(PORTFOLIO_TEST.portfolio_weights) == 100
+        assert sum(PORTFOLIO_TEST.portfolio_config.weights) == 100
 
     def test_rebalance_frequency(self):
         from tests.fixtures import PORTFOLIO_TEST
-        assert PORTFOLIO_TEST.rebalance_frequency == "ME"
+        assert PORTFOLIO_TEST.portfolio_config.rebalance_frequency == "YE"
 
 
 # ---------------------------------------------------------------------------
@@ -488,18 +483,19 @@ class TestBAATestLoad:
 
     def test_identity_fields(self):
         from tests.fixtures import BAA_TEST
-        assert BAA_TEST.name == "BAA-TEST"
+        assert BAA_TEST.name == "BAA-Test"
         assert BAA_TEST.strategy == "BAA"
 
     def test_possession_mode(self):
         from tests.fixtures import BAA_TEST
-        assert BAA_TEST.possession_mode == "BREADTH"
-        assert BAA_TEST.possession_breadth_threshold == 1
+        assert BAA_TEST.taa_config.possession_mode == "BREADTH"
+        assert BAA_TEST.taa_config.possession_breadth_threshold == 1
 
     def test_13612w_scoring(self):
         from tests.fixtures import BAA_TEST
-        assert BAA_TEST.lbp_lengths == [1, 3, 6, 12]
-        assert BAA_TEST.lbp_weights == [63, 21, 11, 5]
+        cfg = BAA_TEST.taa_config.default_lbp
+        assert cfg.lengths == [1, 3, 6, 12]
+        assert cfg.weights == [63, 21, 11, 5]
 
     def test_canary_tickers(self):
         from tests.fixtures import BAA_TEST

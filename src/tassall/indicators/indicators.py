@@ -116,11 +116,14 @@ class IndicatorLayer:
             frames: list[pd.DataFrame] = []
 
             if "LBP" in model.indicators:
+                lbp_config = model.indicator_config(universe, "LBP")
                 lbp_scores = compute_lbp(
                     prices=prices.prices,
-                    model=model,
+                    config=lbp_config,
                     universe=universe,
+                    model=model,
                     source_frequency=source_frequency,
+                    trading_frequency=model.trading_frequency,
                 )
                 _debug_df(
                     f"[{model.name}] lbp_scores [{universe.value}] (pre-mask)",

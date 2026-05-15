@@ -48,6 +48,7 @@ def _model(
     possession: list[str] | None = None,
     freq: str = "ME",
 ) -> Model:
+    from tassall.contracts import LbpConfig, TaaConfig
     return Model(
         name="cov_test",
         description="",
@@ -55,9 +56,7 @@ def _model(
         start_date=start,
         end_date=end,
         trading_frequency=freq,
-        lbp_lengths=[12],
-        lbp_units=["M"],
-        lbp_weights=[100],
+        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])),
         offensive_tickers=[_tc(t) for t in (offensive or ["SPY"])],
         defensive_tickers=[_tc(t) for t in (defensive or ["IEF"])],
         possession_tickers=[_tc(t) for t in (possession or [])],

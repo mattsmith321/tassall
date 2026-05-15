@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import IndicatorData, Model, PriceData, TickerConfig, Universe
+from tassall.contracts import IndicatorData, LbpConfig, Model, PriceData, TaaConfig, TickerConfig, Universe
 from tassall.indicators.indicators import IndicatorLayer
 
 
@@ -92,6 +92,12 @@ def make_model(
 ) -> Model:
     def tcs(tickers):
         return [TickerConfig(ticker=t, source="YF") for t in tickers]
+
+    lengths = lbp_lengths or [12]
+    units   = lbp_units   or ["M"]
+    weights = lbp_weights or [100]
+    lbp_cfg = LbpConfig(lengths=lengths, units=units,
+                        weights=weights, weighting=lbp_weighting)
     return Model(
         name="test",
         description="",
@@ -103,10 +109,8 @@ def make_model(
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         trading_frequency=trading_frequency,
         indicators=["LBP"],
-        lbp_lengths=lbp_lengths or [12],
-        lbp_units=lbp_units or ["M"],
-        lbp_weights=lbp_weights or [100],
-        lbp_weighting=lbp_weighting,
+        taa_config=TaaConfig(default_lbp=lbp_cfg),
+        warmup_periods=max(lengths),
     )
 
 

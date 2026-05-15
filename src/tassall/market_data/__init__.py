@@ -3,11 +3,12 @@ tassall/market_data/__init__.py
 
 SOURCE_REGISTRY maps short source key strings to fully-constructed
 BaseDataSource instances. Keys are the stable external contract used in
-INI files as SOURCE:TICKER prefixes (e.g. "YF", "FRED", "PV").
+INI files as SOURCE:TICKER prefixes (e.g. "YF", "TIINGO", "FRED", "PV").
 
 Built-in sources:
-    YF    — Yahoo Finance (yfinance, no API key required)
-    FRED  — Federal Reserve Economic Data (requires FRED_API_KEY env var)
+    YF     — Yahoo Finance (yfinance, no API key required)
+    TIINGO — Tiingo (requires TIINGO_API_KEY env var)
+    FRED   — Federal Reserve Economic Data (requires FRED_API_KEY env var)
 
 Private sources (gitignored) register via:
     src/tassall/market_data/sources/private/__init__.py
@@ -24,6 +25,7 @@ from pathlib import Path
 
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.yfinance_source import YFinanceSource
+from tassall.market_data.sources.tiingo_source import TiingoSource
 from tassall.market_data.sources.fredapi_source import FredApiSource
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import DataCoverageError, MarketData
@@ -36,11 +38,12 @@ def build_registry() -> dict[str, BaseSource]:
     Construct the SOURCE_REGISTRY with fully-instantiated sources.
 
     Registry keys are short uppercase identifiers used as SOURCE: prefixes
-    in INI ticker tokens (e.g. YF:VFINX, FRED:DTB3, PV:CASH).
+    in INI ticker tokens (e.g. YF:VFINX, TIINGO:VFINX, FRED:DTB3, PV:CASH).
 
     Built-in sources:
-        YF    — always included, no API key required
-        FRED  — included only if FRED_API_KEY env var is set
+        YF     — always included, no API key required
+        TIINGO — included only if TIINGO_API_KEY env var is set
+        FRED   — included only if FRED_API_KEY env var is set
 
     Private sources are loaded opportunistically from:
         tassall.market_data.sources.private
@@ -52,6 +55,17 @@ def build_registry() -> dict[str, BaseSource]:
 
     # YF: no API key required
     registry["YF"] = YFinanceSource()
+
+    # TIINGO: API key required
+    tiingo_key = os.environ.get("TIINGO_API_KEY")
+    if tiingo_key:
+        registry["TIINGO"] = TiingoSource(api_key=tiingo_key)
+    else:
+        logger.warning(
+            "TIINGO_API_KEY not set — Tiingo source unavailable. "
+            "Set the environment variable to enable Tiingo data. "
+            "Free keys available at https://www.tiingo.com."
+        )
 
     # FRED: API key required
     fred_key = os.environ.get("FRED_API_KEY")

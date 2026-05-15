@@ -142,6 +142,8 @@ def _make_model(
     bm_ticker: str = "VFINX",
     bm_source: str = "YF",
 ) -> Model:
+    from tassall.contracts import LbpConfig, TaaConfig
+    lbp_cfg = LbpConfig(lengths=[12], units=["M"], weights=[100])
     return Model(
         name=name,
         description="test",
@@ -154,9 +156,7 @@ def _make_model(
         defensive_tickers=[TickerConfig(ticker="AGG", source="YF")],
         risk_free_ticker=TickerConfig(ticker=rf_ticker, source=rf_source),
         benchmark_ticker=TickerConfig(ticker=bm_ticker, source=bm_source),
-        lbp_lengths=[12],
-        lbp_units=["M"],
-        lbp_weights=[100],
+        taa_config=TaaConfig(default_lbp=lbp_cfg),
     )
 
 
@@ -1622,6 +1622,7 @@ class TestComputeAllocationStats:
             portfolio_values_df=pd.DataFrame({"model": pv.values}, index=idx),
         )
 
+        from tassall.contracts import LbpConfig, TaaConfig
         model = Model(
             name="TEST",
             description="test",
@@ -1634,7 +1635,7 @@ class TestComputeAllocationStats:
             defensive_tickers=[TickerConfig(ticker="AGG", source="YF")],
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             benchmark_ticker=TickerConfig(ticker="VFINX", source="YF"),
-            lbp_lengths=[1], lbp_units=["M"], lbp_weights=[100],
+            taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])),
         )
         return result, model
 

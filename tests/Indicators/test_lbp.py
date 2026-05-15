@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, PriceData, TickerConfig, Universe
+from tassall.contracts import LbpConfig, Model, PriceData, TaaConfig, TickerConfig, Universe
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.indicators.lbp import (
     LBP_SCORE_COL,
@@ -103,6 +103,14 @@ def make_model(
     def tcs(tickers: list[str]) -> list[TickerConfig]:
         return [TickerConfig(ticker=t, source="YF") for t in tickers]
 
+    lengths = lbp_lengths or [12]
+    units   = lbp_units   or ["M"]
+    weights = lbp_weights or [100]
+
+    lbp_cfg = LbpConfig(lengths=lengths, units=units,
+                        weights=weights, weighting=lbp_weighting)
+    taa = TaaConfig(default_lbp=lbp_cfg)
+
     return Model(
         name="test",
         description="",
@@ -114,10 +122,18 @@ def make_model(
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         trading_frequency=trading_frequency,
         indicators=["LBP"],
-        lbp_lengths=lbp_lengths or [12],
-        lbp_units=lbp_units or ["M"],
-        lbp_weights=lbp_weights or [100],
-        lbp_weighting=lbp_weighting,
+        taa_config=taa,
+        warmup_periods=max(lengths),
+    )
+
+
+def _lbp(prices, model: Model, universe: Universe, source_frequency: str):
+    """Convenience wrapper: extract LbpConfig from model and call compute_lbp."""
+    config = model.taa_config.lbp(universe)
+    return compute_lbp(
+        prices, config, universe, model,
+        source_frequency=source_frequency,
+        trading_frequency=model.trading_frequency,
     )
 
 
@@ -140,7 +156,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         # Output indexed at month-end
         assert result.index.freqstr in ("ME", "M") or all(
             d == (d + pd.offsets.MonthEnd(0)) for d in result.index
@@ -164,7 +180,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         # Output should be at month-end dates
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
@@ -182,7 +198,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="W-FRI",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         # Output should be at Friday dates
         assert all(d.weekday() == 4 for d in result.index)  # 4 = Friday
         assert set(result.columns) == {"SPY", "EFA"}
@@ -200,7 +216,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -217,7 +233,7 @@ class TestFrequencyMatrix:
             lbp_weighting="PERF",
             trading_frequency="W-FRI",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d.weekday() == 4 for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -295,7 +311,7 @@ class TestTickerScope:
             lbp_units=["M"],
             lbp_weights=[100],
         )
-        result = compute_lbp(prices, model, Universe.POSSESSION, source_frequency="ME")
+        result = _lbp(prices, model, Universe.POSSESSION, source_frequency="ME")
         assert "CASH" in result.columns
 
     def test_offensive_scores_exclude_risk_free_column(self):
@@ -309,7 +325,7 @@ class TestTickerScope:
             lbp_units=["M"],
             lbp_weights=[100],
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert "CASH" not in result.columns
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -332,7 +348,7 @@ class TestWeightedPerf:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         # Expected: monthly pct_change resampled to ME (no-op since input is already ME)
         expected = prices[["SPY", "EFA"]].pct_change(12).resample("ME").last()
         valid = result.dropna()
@@ -356,7 +372,7 @@ class TestWeightedPerf:
             lbp_weights=[50, 50],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
 
         # Manually compute expected
         perf_6  = prices[["SPY", "EFA"]].pct_change(6)
@@ -385,7 +401,7 @@ class TestWeightedPerf:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         valid = result.dropna()
         assert (valid["SPY"] > valid["EFA"]).all()
 
@@ -413,7 +429,7 @@ class TestWeightedRank:
             lbp_weights=[100],
             lbp_weighting="RANK",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         valid = result.dropna()
         # SPY grows fastest → should have lowest (best) rank score
         assert (valid["SPY"] < valid["EFA"]).all()
@@ -455,7 +471,7 @@ class TestWeightedRank:
             lbp_weighting="RANK",
         )
 
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         # Only the last row has all 3 periods valid
         last = result.iloc[-1]
         # A1 should have the lowest rank (best), A2 intermediate, A3 highest (worst)
@@ -478,7 +494,7 @@ class TestWeightedRank:
             lbp_weights=[100],
             lbp_weighting="RANK",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert set(result.columns) == {"SPY", "EFA"}
         assert "CASH" not in result.columns
 
@@ -570,7 +586,7 @@ class TestMultiPeriod:
             lbp_weighting="PERF",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -591,7 +607,7 @@ class TestMultiPeriod:
             lbp_weighting="PERF",
             trading_frequency="W-FRI",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d.weekday() == 4 for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
@@ -612,7 +628,7 @@ class TestMultiPeriod:
             lbp_weighting="RANK",
             trading_frequency="ME",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert set(result.columns) == {"SPY", "EFA", "EEM"}
         # Valid rows should sum to something (not all NaN)
         assert result.dropna().shape[0] > 0
@@ -720,7 +736,7 @@ class TestEdgeCases:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert list(result.columns) == ["SPY"]
         assert result.dropna().shape[0] > 0
 
@@ -735,7 +751,7 @@ class TestEdgeCases:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.DEFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.DEFENSIVE, source_frequency="ME")
         assert list(result.columns) == ["IEF"]
 
     def test_warmup_rows_are_nan(self):
@@ -750,7 +766,7 @@ class TestEdgeCases:
             lbp_weights=[100],
             lbp_weighting="PERF",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert result.iloc[:12].isna().all().all()
         assert result.iloc[12:].notna().all().all()
 
@@ -762,7 +778,7 @@ class TestEdgeCases:
             offensive=["SPY", "EFA"],
             risk_free="CASH",
         )
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert isinstance(result.index, pd.DatetimeIndex)
 
 
@@ -777,6 +793,17 @@ class TestPerUniverseLBPOverrides:
         """Model where possession uses 13612W and offensive uses 12M only."""
         def tcs(tickers):
             return [TickerConfig(ticker=t, source="YF") for t in tickers]
+
+        default_lbp    = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
+        possession_lbp = LbpConfig(lengths=[1, 3, 6, 12], units=["M", "M", "M", "M"],
+                                   weights=[63, 21, 11, 5], weighting="PERF")
+        offensive_lbp  = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
+
+        taa = TaaConfig(
+            default_lbp=default_lbp,
+            possession_lbp=possession_lbp,
+            offensive_lbp=offensive_lbp,
+        )
         return Model(
             name="test-overrides",
             description="",
@@ -788,22 +815,8 @@ class TestPerUniverseLBPOverrides:
             benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
             trading_frequency="ME",
             indicators=["LBP"],
-            # Model-level defaults (used by defensive, fallback for others)
-            lbp_lengths=[12],
-            lbp_units=["M"],
-            lbp_weights=[100],
-            lbp_weighting="PERF",
-            # Possession override: 13612W
-            possession_lbp_lengths=[1, 3, 6, 12],
-            possession_lbp_units=["M", "M", "M", "M"],
-            possession_lbp_weights=[63, 21, 11, 5],
-            possession_lbp_weighting="PERF",
-            # Offensive override: 12M only (same as default — explicit for clarity)
-            offensive_lbp_lengths=[12],
-            offensive_lbp_units=["M"],
-            offensive_lbp_weights=[100],
-            offensive_lbp_weighting="PERF",
-            # Defensive: inherits model-level default (no override)
+            taa_config=taa,
+            warmup_periods=12,
         )
 
     def test_possession_uses_override_parameters(self):
@@ -812,7 +825,7 @@ class TestPerUniverseLBPOverrides:
         prices = make_monthly_prices(tickers, n_months=36)
         model = self._make_model_with_overrides()
 
-        result = compute_lbp(prices, model, Universe.POSSESSION, source_frequency="ME")
+        result = _lbp(prices, model, Universe.POSSESSION, source_frequency="ME")
 
         # With 13612W, the score is a weighted blend — it will differ from
         # the simple 12M return. Verify score is computed (non-NaN after warmup)
@@ -834,7 +847,7 @@ class TestPerUniverseLBPOverrides:
         prices = make_monthly_prices(tickers, n_months=36)
         model = self._make_model_with_overrides()
 
-        result = compute_lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
 
         # Offensive uses 12M only — should match pure 12M pct_change
         offensive_tickers = ["SPY", "EFA", "IEF", "GLD", "QQQ"]
@@ -854,9 +867,7 @@ class TestPerUniverseLBPOverrides:
         prices = make_monthly_prices(tickers, n_months=36)
         model = self._make_model_with_overrides()
 
-        result_defensive = compute_lbp(
-            prices, model, Universe.DEFENSIVE, source_frequency="ME"
-        )
+        result_defensive = _lbp(prices, model, Universe.DEFENSIVE, source_frequency="ME")
         # Defensive has no override — must use model-level 12M default
         pure_12m = prices[["IEF", "BIL"]].pct_change(12).resample("ME").last()
         valid_idx = result_defensive.dropna().index
@@ -879,11 +890,11 @@ class TestPerUniverseLBPOverrides:
             lbp_weights=[100],
         )
         for universe in Universe:
-            lengths, units, weights, weighting = model.lbp(universe)
-            assert lengths   == [12]
-            assert units     == ["M"]
-            assert weights   == [100]
-            assert weighting == "PERF"
+            cfg = model.taa_config.lbp(universe)
+            assert cfg.lengths   == [12]
+            assert cfg.units     == ["M"]
+            assert cfg.weights   == [100]
+            assert cfg.weighting == "PERF"
 
     def test_end_to_end_indicator_layer_uses_overrides(self):
         """IndicatorLayer.compute() respects per-universe overrides end-to-end."""

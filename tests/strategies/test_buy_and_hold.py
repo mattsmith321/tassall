@@ -20,6 +20,7 @@ import pytest
 from tassall.contracts import (
     BacktestResult,
     Model,
+    PortfolioConfig,
     PriceData,
     TickerConfig,
 )
@@ -48,7 +49,7 @@ def _make_model(
         end_date=end_date,
         start_balance=start_balance,
         trading_frequency=trading_frequency,
-        offensive_tickers=[TickerConfig(ticker=ticker, source="PV")],
+        tickers=[TickerConfig(ticker=ticker, source="PV")],
         defensive_tickers=[],
         risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
         benchmark_ticker=TickerConfig(ticker=ticker, source="PV"),
@@ -238,13 +239,12 @@ def _make_portfolio_model(
         end_date=end_date,
         start_balance=start_balance,
         trading_frequency=trading_frequency,
-        rebalance_frequency=rebalance_frequency,
-        offensive_tickers=[TickerConfig(t, source="PV") for t in tickers],
+        tickers=[TickerConfig(t, source="PV") for t in tickers],
         defensive_tickers=[],
         risk_free_ticker=TickerConfig("CASH", source="PV"),
         benchmark_ticker=TickerConfig("A", source="PV"),
         num_assets=len(tickers),
-        portfolio_weights=weights,
+        portfolio_config=PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency),
     )
 
 

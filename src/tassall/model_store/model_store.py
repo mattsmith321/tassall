@@ -33,7 +33,9 @@ import re
 from datetime import date
 from pathlib import Path
 
-from tassall.contracts import Model, TickerConfig, Universe
+from tassall.contracts import (
+    LbpConfig, Model, PortfolioConfig, TaaConfig, TickerConfig, Universe,
+)
 from tassall.model_store.backfill_registry import BackfillRegistry
 
 
@@ -92,17 +94,17 @@ class ModelStore:
         filename = f"{model_name.lower()}.ini"
 
         if config_dir is not None:
-            path = config_dir / filename
-            if not path.exists():
+            matches = list(config_dir.rglob(filename))
+            if not matches:
                 raise ModelError(
-                    f"Model '{model_name}': file not found at '{path}'"
+                    f"Model '{model_name}': '{filename}' not found under '{config_dir}'"
                 )
-            return path
+            return matches[0]
 
         for candidate_dir in (Path("configs/reference"), Path("configs/private")):
-            path = candidate_dir / filename
-            if path.exists():
-                return path
+            matches = list(candidate_dir.rglob(filename))
+            if matches:
+                return matches[0]
 
         raise ModelError(
             f"Model '{model_name}': '{filename}' not found in "
@@ -126,163 +128,42 @@ class ModelStore:
 
     def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> Model:
         try:
-            # Required fields
             description = self._require(raw, "description", model_name)
-            strategy    = self._require(raw, "strategy", model_name)
+            strategy    = self._require(raw, "strategy", model_name).upper()
+            source      = raw.get("source", "YF").strip().upper()
 
-            # source must be resolved before parsing any tickers
-            source = raw.get("source", "YF").strip().upper()
+            core = self._parse_core(model_name, raw, source)
 
-            # LBP defaults — parse first so warmup_periods can be derived
-            lbp_lengths   = self._parse_int_list(raw, "lbp_lengths", model_name)
-            lbp_units     = self._parse_str_list(raw, "lbp_units")
-            lbp_weights   = self._parse_int_list(raw, "lbp_weights", model_name)
-            lbp_weighting = raw.get("lbp_weighting", "PERF").strip()
-
-            self._validate_lbp(lbp_lengths, lbp_units, lbp_weights, model_name, "default")
-
-            # Per-universe LBP overrides
-            possession_lbp_lengths   = self._parse_int_list_optional(raw, "possession_lbp_lengths", model_name)
-            possession_lbp_units     = self._parse_str_list_optional(raw, "possession_lbp_units")
-            possession_lbp_weights   = self._parse_int_list_optional(raw, "possession_lbp_weights", model_name)
-            possession_lbp_weighting = raw.get("possession_lbp_weighting") or None
-
-            offensive_lbp_lengths    = self._parse_int_list_optional(raw, "offensive_lbp_lengths", model_name)
-            offensive_lbp_units      = self._parse_str_list_optional(raw, "offensive_lbp_units")
-            offensive_lbp_weights    = self._parse_int_list_optional(raw, "offensive_lbp_weights", model_name)
-            offensive_lbp_weighting  = raw.get("offensive_lbp_weighting") or None
-
-            defensive_lbp_lengths    = self._parse_int_list_optional(raw, "defensive_lbp_lengths", model_name)
-            defensive_lbp_units      = self._parse_str_list_optional(raw, "defensive_lbp_units")
-            defensive_lbp_weights    = self._parse_int_list_optional(raw, "defensive_lbp_weights", model_name)
-            defensive_lbp_weighting  = raw.get("defensive_lbp_weighting") or None
-
-            # Validate per-universe overrides that are present
-            for universe in (Universe.POSSESSION, Universe.OFFENSIVE, Universe.DEFENSIVE):
-                u = universe.value
-                u_lengths = locals()[f"{u}_lbp_lengths"]
-                u_units   = locals()[f"{u}_lbp_units"]
-                u_weights = locals()[f"{u}_lbp_weights"]
-                if any(x is not None for x in (u_lengths, u_units, u_weights)):
-                    self._validate_lbp(
-                        u_lengths or lbp_lengths,
-                        u_units   or lbp_units,
-                        u_weights or lbp_weights,
-                        model_name,
-                        f"{u} override",
-                    )
-
-            # Derive warmup_periods from max lbp_length
-            warmup_periods = max(lbp_lengths) if lbp_lengths else 0
-
-            # Parse tickers into named variables so Portfolio validation can reference counts
-            offensive_tickers_parsed = self._parse_ticker_list(raw, "offensive_tickers", source)
-
-            # Possession mode fields
-            possession_mode = raw.get("possession_mode", "ABSOLUTE").strip().upper()
-            if possession_mode not in ("ABSOLUTE", "BREADTH"):
-                raise ModelError(
-                    f"Model '{model_name}': 'possession_mode' must be 'ABSOLUTE' or "
-                    f"'BREADTH', got {possession_mode!r}"
+            if strategy in ("XDM", "BAA"):
+                taa_config       = self._parse_taa_config(model_name, raw)
+                portfolio_config = None
+                warmup_periods   = self._derive_warmup(taa_config)
+            elif strategy == "PORTFOLIO":
+                taa_config       = None
+                portfolio_config = self._parse_portfolio_config(
+                    model_name, raw, core["tickers"]
                 )
-            possession_breadth_threshold = int(
-                raw.get("possession_breadth_threshold", 1)
-            )
-            if possession_breadth_threshold < 1:
+                warmup_periods = 0
+            elif strategy == "ASSET":
+                taa_config       = None
+                portfolio_config = None
+                warmup_periods   = 0
+            else:
                 raise ModelError(
-                    f"Model '{model_name}': 'possession_breadth_threshold' must be "
-                    f">= 1, got {possession_breadth_threshold}"
+                    f"Model '{model_name}': unknown strategy '{strategy}'. "
+                    f"Supported: ASSET, PORTFOLIO, XDM, BAA"
                 )
-
-            # Portfolio-specific fields
-            portfolio_weights   = self._parse_int_list(raw, "portfolio_weights", model_name)
-            rebalance_frequency = raw.get("rebalance_frequency", "ME").strip()
-
-            # Portfolio validation
-            if strategy == "PORTFOLIO":
-                if not portfolio_weights:
-                    raise ModelError(
-                        f"Model '{model_name}': 'portfolio_weights' is required for "
-                        f"PORTFOLIO strategy"
-                    )
-                if len(portfolio_weights) != len(offensive_tickers_parsed):
-                    raise ModelError(
-                        f"Model '{model_name}': 'portfolio_weights' has "
-                        f"{len(portfolio_weights)} values but 'offensive_tickers' has "
-                        f"{len(offensive_tickers_parsed)} — counts must match"
-                    )
-                if sum(portfolio_weights) != 100:
-                    raise ModelError(
-                        f"Model '{model_name}': 'portfolio_weights' must sum to 100, "
-                        f"got {sum(portfolio_weights)}"
-                    )
 
             return Model(
-                # Identity
                 name=model_name,
                 description=description,
                 strategy=strategy,
                 link=raw.get("link") or None,
-
-                # Universe definitions — tickers resolved with model source as default
-                possession_tickers=self._parse_ticker_list(raw, "possession_tickers", source),
-                offensive_tickers=offensive_tickers_parsed,
-                defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),
-
-                # Execution parameters
-                trading_frequency=raw.get("trading_frequency", "ME").strip(),
-                num_assets=int(raw.get("num_assets", 1)),
                 warmup_periods=warmup_periods,
-
-                # Possession mode
-                possession_mode=possession_mode,
-                possession_breadth_threshold=possession_breadth_threshold,
-
-                # Portfolio parameters
-                portfolio_weights=portfolio_weights,
-                rebalance_frequency=rebalance_frequency,
-
-                # Indicator parameters
+                taa_config=taa_config,
+                portfolio_config=portfolio_config,
                 indicators=self._parse_str_list(raw, "indicators"),
-                lbp_lengths=lbp_lengths,
-                lbp_units=lbp_units,
-                lbp_weights=lbp_weights,
-                lbp_weighting=lbp_weighting,
-
-                # Per-universe LBP overrides
-                possession_lbp_lengths=possession_lbp_lengths,
-                possession_lbp_units=possession_lbp_units,
-                possession_lbp_weights=possession_lbp_weights,
-                possession_lbp_weighting=possession_lbp_weighting,
-
-                offensive_lbp_lengths=offensive_lbp_lengths,
-                offensive_lbp_units=offensive_lbp_units,
-                offensive_lbp_weights=offensive_lbp_weights,
-                offensive_lbp_weighting=offensive_lbp_weighting,
-
-                defensive_lbp_lengths=defensive_lbp_lengths,
-                defensive_lbp_units=defensive_lbp_units,
-                defensive_lbp_weights=defensive_lbp_weights,
-                defensive_lbp_weighting=defensive_lbp_weighting,
-
-                # Decision parameters
-                asset_drawdown_threshold=float(raw.get("asset_drawdown_threshold", 0.0)),
-
-                # Simulation parameters
-                start_date=self._parse_date(raw, "start_date", model_name),
-                end_date=self._parse_date(raw, "end_date", model_name),
-                start_balance=float(raw.get("start_balance", 10000.0)),
-                risk_free_ticker=self._parse_ticker(
-                    raw.get("risk_free_ticker", "PV:CASH").strip(), source
-                ),
-                benchmark_ticker=self._parse_ticker(
-                    raw.get("benchmark_ticker", "YF:VFINX").strip(), source
-                ),
-
-                # Data / output parameters
-                source=source,
-                output_path=raw.get("output_path", "outputs/").strip(),
-                timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
+                **core,
             )
 
         except ModelError:
@@ -291,6 +172,149 @@ class ModelStore:
             raise ModelError(
                 f"Model '{model_name}': unexpected error during hydration — {exc}"
             ) from exc
+
+    def _parse_core(self, model_name: str, raw: configparser.SectionProxy, source: str) -> dict:
+        """Parse fields common to all strategies."""
+        return dict(
+            source=source,
+            tickers=self._parse_ticker_list(raw, "tickers", source),
+            offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
+            defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),
+            possession_tickers=self._parse_ticker_list(raw, "possession_tickers", source),
+            trading_frequency=raw.get("trading_frequency", "ME").strip(),
+            num_assets=int(raw.get("num_assets", 1)),
+            start_date=self._parse_date(raw, "start_date", model_name),
+            end_date=self._parse_date(raw, "end_date", model_name),
+            start_balance=float(raw.get("start_balance", 10000.0)),
+            risk_free_ticker=self._parse_ticker(
+                raw.get("risk_free_ticker", "FRED|DTB3").strip(), source
+            ),
+            benchmark_ticker=self._parse_ticker(
+                raw.get("benchmark_ticker", "YF|SPY").strip(), source
+            ),
+            output_path=raw.get("output_path", "outputs/").strip(),
+            timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
+        )
+
+    def _parse_lbp_config(
+        self,
+        raw: configparser.SectionProxy,
+        model_name: str,
+        prefix: str,
+    ) -> LbpConfig | None:
+        """
+        Parse LBP config fields for a given prefix.
+        Returns None if no lengths are found (field absent or empty).
+        prefix: "" for model-level default, "possession_" / "offensive_" / "defensive_"
+        """
+        lengths   = self._parse_int_list_optional(raw, f"{prefix}lbp_lengths", model_name)
+        units     = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
+        weights   = self._parse_int_list_optional(raw, f"{prefix}lbp_weights", model_name)
+        weighting = raw.get(f"{prefix}lbp_weighting") or None
+
+        if lengths is None:
+            return None
+
+        units = units or ["M"] * len(lengths)
+        if weights is None:
+            equal = 100 // len(lengths)
+            weights = [equal] * len(lengths)
+            weights[-1] += 100 - sum(weights)
+
+        context = "default" if not prefix else prefix.rstrip("_")
+        self._validate_lbp(lengths, units, weights, model_name, f"{context} LBP")
+
+        return LbpConfig(
+            lengths=lengths,
+            units=units,
+            weights=weights,
+            weighting=(weighting or "PERF").strip().upper(),
+        )
+
+    def _parse_taa_config(self, model_name: str, raw: configparser.SectionProxy) -> TaaConfig:
+        possession_mode = raw.get("possession_mode", "ABSOLUTE").strip().upper()
+        if possession_mode not in ("ABSOLUTE", "BREADTH"):
+            raise ModelError(
+                f"Model '{model_name}': 'possession_mode' must be ABSOLUTE or BREADTH, "
+                f"got {possession_mode!r}"
+            )
+        threshold = int(raw.get("possession_breadth_threshold", 1))
+        if threshold < 1:
+            raise ModelError(
+                f"Model '{model_name}': 'possession_breadth_threshold' must be >= 1, "
+                f"got {threshold}"
+            )
+
+        default_lbp    = self._parse_lbp_config(raw, model_name, prefix="")
+        possession_lbp = self._parse_lbp_config(raw, model_name, prefix="possession_")
+        offensive_lbp  = self._parse_lbp_config(raw, model_name, prefix="offensive_")
+        defensive_lbp  = self._parse_lbp_config(raw, model_name, prefix="defensive_")
+
+        if default_lbp is None and any(
+            x is not None for x in (possession_lbp, offensive_lbp, defensive_lbp)
+        ):
+            missing = [
+                u for u, cfg in [
+                    ("possession", possession_lbp),
+                    ("offensive",  offensive_lbp),
+                    ("defensive",  defensive_lbp),
+                ] if cfg is None
+            ]
+            if missing:
+                raise ModelError(
+                    f"Model '{model_name}': per-universe LBP overrides present but "
+                    f"no default lbp_lengths and missing overrides for: {missing}. "
+                    f"Either set default lbp_lengths or provide all three universe overrides."
+                )
+
+        return TaaConfig(
+            possession_mode=possession_mode,
+            possession_breadth_threshold=threshold,
+            default_lbp=default_lbp,
+            possession_lbp=possession_lbp,
+            offensive_lbp=offensive_lbp,
+            defensive_lbp=defensive_lbp,
+        )
+
+    def _parse_portfolio_config(
+        self,
+        model_name: str,
+        raw: configparser.SectionProxy,
+        tickers: list,
+    ) -> PortfolioConfig:
+        weights             = self._parse_int_list(raw, "portfolio_weights", model_name)
+        rebalance_frequency = raw.get("rebalance_frequency", "YE").strip()
+
+        if not weights:
+            raise ModelError(
+                f"Model '{model_name}': 'portfolio_weights' is required for PORTFOLIO strategy"
+            )
+        if len(weights) != len(tickers):
+            raise ModelError(
+                f"Model '{model_name}': 'portfolio_weights' has {len(weights)} values "
+                f"but 'tickers' has {len(tickers)} — counts must match"
+            )
+        if sum(weights) != 100:
+            raise ModelError(
+                f"Model '{model_name}': 'portfolio_weights' must sum to 100, "
+                f"got {sum(weights)}"
+            )
+        return PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency)
+
+    def _derive_warmup(self, taa_config: TaaConfig) -> int:
+        """Derive warmup_periods from max LBP length across all universe configs."""
+        all_lengths = [
+            length
+            for cfg in (
+                taa_config.default_lbp,
+                taa_config.possession_lbp,
+                taa_config.offensive_lbp,
+                taa_config.defensive_lbp,
+            )
+            if cfg is not None
+            for length in cfg.lengths
+        ]
+        return max(all_lengths) if all_lengths else 0
 
     # ------------------------------------------------------------------
     # Field parsers

@@ -327,9 +327,9 @@ class Orchestrator:
 
         from tassall.contracts import Universe
         all_lbp_units: set[str] = set()
-        for universe in Universe:
-            _, units, _, _ = model.lbp(universe)
-            all_lbp_units.update(units)
+        if model.taa_config is not None:
+            for universe in Universe:
+                all_lbp_units.update(model.taa_config.lbp(universe).units)
 
         bad_units = all_lbp_units & _SUB_MONTHLY_LBP_UNITS
         if bad_units:

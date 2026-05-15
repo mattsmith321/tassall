@@ -33,10 +33,10 @@ def load_test_model(name: str) -> Model:
 # Pre-loaded constants — import these directly in tests
 # ---------------------------------------------------------------------------
 
-TDM_TEST: Model = load_test_model("TDM-TEST")
-VFINX_TEST: Model = load_test_model("VFINX-TEST")
-PORTFOLIO_TEST: Model = load_test_model("PORTFOLIO-TEST")
-BAA_TEST: Model = load_test_model("BAA-TEST")
+TDM_TEST: Model = load_test_model("TDM-Test")
+VFINX_TEST: Model = load_test_model("VFINX-Test")
+PORTFOLIO_TEST: Model = load_test_model("portfolio-test")
+BAA_TEST: Model = load_test_model("BAA-Test")
 
 __all__ = [
     "load_test_model",

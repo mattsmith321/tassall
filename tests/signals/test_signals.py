@@ -116,24 +116,29 @@ def _make_model(
                          is what the Indicator layer actually produces.
     """
     from types import SimpleNamespace
+    from tassall.contracts import LbpConfig, TaaConfig
 
     def _tc(ticker):
         return SimpleNamespace(ticker=ticker)
 
-    # Explicit default keeps tests that don't care about possession off the
-    # derived path, which requires offensive tickers inside possession scores.
     resolved_possession = possession_tickers if possession_tickers is not None else ["SPY"]
+
+    lbp_cfg = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting=lbp_weighting)
+    taa = TaaConfig(
+        possession_mode=possession_mode,
+        possession_breadth_threshold=possession_breadth_threshold,
+        default_lbp=lbp_cfg,
+    )
 
     return SimpleNamespace(
         possession_tickers=[_tc(t) for t in resolved_possession],
         offensive_tickers=[_tc(t) for t in (offensive_tickers or ["SPY"])],
         defensive_tickers=[_tc(t) for t in (defensive_tickers or ["AGG"])],
         risk_free_ticker=_tc(rf_ticker),
-        lbp_weighting=lbp_weighting,
+        taa_config=taa,
         num_assets=num_assets,
         start_date=date(1900, 1, 1),
-        possession_mode=possession_mode,
-        possession_breadth_threshold=possession_breadth_threshold,
+        indicators=["LBP"],
     )
 
 

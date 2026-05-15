@@ -24,7 +24,8 @@ def test_model_defaults():
     assert model.num_assets == 1
     assert model.trading_frequency == "ME"
     assert model.source == "YF"
-    assert model.lbp_weighting == "PERF"
+    assert model.taa_config is None
+    assert model.portfolio_config is None
     assert model.risk_free_ticker.ticker == "DTB3"
     assert model.risk_free_ticker.source == "FRED"
     assert model.benchmark_ticker.ticker == "VFINX"

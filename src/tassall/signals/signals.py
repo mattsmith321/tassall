@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from tassall.contracts import IndicatorData, Model, SignalData
+from tassall.contracts import IndicatorData, Model, SignalData, Universe
 
 if TYPE_CHECKING:
     pass
@@ -150,7 +150,7 @@ def _compute_possession_signal(
     else:
         asset_tickers = [tc.ticker for tc in model.offensive_tickers]
 
-    if model.possession_mode == "BREADTH":
+    if model.taa_config.possession_mode == "BREADTH":
         missing = [t for t in asset_tickers if t not in scores.columns]
         if missing:
             raise ValueError(
@@ -160,7 +160,7 @@ def _compute_possession_signal(
         asset_scores = scores[asset_tickers]
         result_series = _possession_breadth_comparison(
             asset_scores,
-            threshold=model.possession_breadth_threshold,
+            threshold=model.taa_config.possession_breadth_threshold,
             index=scores.index,
             start_date=model.start_date,
         )
@@ -174,7 +174,9 @@ def _compute_possession_signal(
         asset_scores = scores[asset_tickers]
         rf_scores    = scores[[rf_ticker]]
         result_series = _possession_comparison(
-            asset_scores, rf_scores, model.lbp_weighting, scores.index, model.start_date
+            asset_scores, rf_scores,
+            model.taa_config.lbp(Universe.POSSESSION).weighting,
+            scores.index, model.start_date,
         )
 
     return pd.DataFrame({"next_possession": result_series}, index=scores.index)
@@ -308,7 +310,7 @@ def _compute_asset_signal(
     universe_df = indicators.by_universe[universe]
     scores = _extract_scores(universe_df)
 
-    weighting = model.lbp_weighting
+    weighting = model.taa_config.lbp(Universe(universe)).weighting
     n = model.num_assets
 
     # Build column names: next_asset_1, next_asset_2, ...

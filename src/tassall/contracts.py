@@ -181,97 +181,113 @@ class PriceData:
 # ---------------------------------------------------------------------------
 
 @dataclass
-class Model:
-    # Identity
-    name:               str
-    description:        str
-    strategy:           str           # registry key e.g. "XDM" — resolves to a strategy class
-    link:               str | None = None
+class LbpConfig:
+    """
+    Configuration for one LBP (Lookback Period) indicator computation.
 
-    # Universe definitions
-    possession_tickers: list[TickerConfig] = field(default_factory=list)
+    lengths, units, weights must have the same length.
+    weights must sum to 100.
+    """
+    lengths:   list[int]
+    units:     list[str]    # "M" or "D" per entry
+    weights:   list[int]    # must sum to 100
+    weighting: str = "PERF"  # "PERF" or "RANK"
+
+
+@dataclass
+class TaaConfig:
+    """
+    Strategy-specific config for TAA strategies (XDM, BAA).
+
+    Per-universe LBP configs override default_lbp; None falls back to default_lbp.
+    At least default_lbp must be non-None for any indicator computation to work.
+    """
+    possession_mode:              str = "ABSOLUTE"  # "ABSOLUTE" | "BREADTH"
+    possession_breadth_threshold: int = 1
+
+    default_lbp:    LbpConfig | None = None
+    possession_lbp: LbpConfig | None = None  # None → use default_lbp
+    offensive_lbp:  LbpConfig | None = None  # None → use default_lbp
+    defensive_lbp:  LbpConfig | None = None  # None → use default_lbp
+
+    def lbp(self, universe: Universe) -> LbpConfig:
+        """
+        Return the resolved LbpConfig for the given universe.
+        Per-universe config takes precedence over default_lbp.
+        Raises ValueError if neither is set.
+        """
+        u = universe.value
+        override = getattr(self, f"{u}_lbp")
+        resolved = override or self.default_lbp
+        if resolved is None:
+            raise ValueError(
+                f"TaaConfig: no LBP config for universe '{u}' and no default_lbp set"
+            )
+        return resolved
+
+
+@dataclass
+class PortfolioConfig:
+    """
+    Strategy-specific config for PORTFOLIO strategy.
+    len(weights) must equal len(model.tickers); weights must sum to 100.
+    """
+    weights:             list[int]
+    rebalance_frequency: str = "YE"
+
+
+@dataclass
+class Model:
+    # Identity — all strategies
+    name:        str
+    description: str
+    strategy:    str           # registry key e.g. "XDM" — resolves to a strategy class
+    link:        str | None = None
+
+    # Tickers — ASSET and PORTFOLIO use tickers; TAA uses the three universe lists
+    tickers:            list[TickerConfig] = field(default_factory=list)
     offensive_tickers:  list[TickerConfig] = field(default_factory=list)
     defensive_tickers:  list[TickerConfig] = field(default_factory=list)
+    possession_tickers: list[TickerConfig] = field(default_factory=list)
 
-    # Execution parameters
-    trading_frequency:  str = "ME"    # pandas offset alias
-    num_assets:         int = 1
-    warmup_periods:     int = 0       # derived from max indicator lookback
-
-    # Possession mode — controls Gate 1 behavior
-    possession_mode:              str = "ABSOLUTE"  # "ABSOLUTE" | "BREADTH"
-    possession_breadth_threshold: int = 1           # min positive canaries for offensive
-
-    # Portfolio parameters (PORTFOLIO strategy only — empty for all other strategies)
-    portfolio_weights:   list[int] = field(default_factory=list)
-    rebalance_frequency: str       = "ME"
-
-    # Indicator parameters
-    indicators:         list[str] = field(default_factory=list)  # e.g. ["LBP", "DD"]
-
-    # LBP — model-level defaults (apply to all universes unless overridden)
-    lbp_lengths:        list[int] = field(default_factory=list)
-    lbp_units:          list[str] = field(default_factory=list)
-    lbp_weights:        list[int] = field(default_factory=list)
-    lbp_weighting:      str = "PERF"
-
-    # LBP — per-universe overrides (None = use model-level default)
-    possession_lbp_lengths:   list[int] | None = None
-    possession_lbp_units:     list[str] | None = None
-    possession_lbp_weights:   list[int] | None = None
-    possession_lbp_weighting: str | None = None
-
-    offensive_lbp_lengths:    list[int] | None = None
-    offensive_lbp_units:      list[str] | None = None
-    offensive_lbp_weights:    list[int] | None = None
-    offensive_lbp_weighting:  str | None = None
-
-    defensive_lbp_lengths:    list[int] | None = None
-    defensive_lbp_units:      list[str] | None = None
-    defensive_lbp_weights:    list[int] | None = None
-    defensive_lbp_weighting:  str | None = None
-
-    # Decision parameters
-    asset_drawdown_threshold: float = 0.0
-
-    # Simulation parameters
-    start_date:         date = field(default_factory=lambda: date(1998, 1, 1))
-    end_date:           date = field(default_factory=lambda: date(2024, 12, 31))
+    # Execution — all strategies
+    trading_frequency:  str   = "ME"
+    num_assets:         int   = 1
+    warmup_periods:     int   = 0     # derived from max indicator lookback
+    start_date:         date  = field(default_factory=lambda: date(1998, 1, 1))
+    end_date:           date  = field(default_factory=lambda: date(2026, 4, 30))
     start_balance:      float = 10_000.0
+    source:             str   = "YF"
+    output_path:        str   = "outputs/"
+    timestamp_format:   str   = "%Y%m%d_%H%M%S"
 
-    # risk_free_ticker and benchmark_ticker are always TickerConfig with source resolved.
-    # Defaults point to FRED:DTB3 and YF:VFINX — overridable in defaults.ini or model INI.
-    risk_free_ticker:   TickerConfig = field(
+    # Risk-free and benchmark — all strategies
+    risk_free_ticker: TickerConfig = field(
         default_factory=lambda: TickerConfig(ticker="DTB3", source="FRED")
     )
-    benchmark_ticker:   TickerConfig = field(
+    benchmark_ticker: TickerConfig = field(
         default_factory=lambda: TickerConfig(ticker="VFINX", source="YF")
     )
 
-    # source is the model-level default registry key used for all tickers
-    # that do not carry an explicit SOURCE: prefix.
-    source:        str = "YF"
+    # Indicator list — TAA strategies only; empty for ASSET/PORTFOLIO
+    indicators: list[str] = field(default_factory=list)
 
-    # Output parameters
-    output_path:        str = "outputs/"
-    timestamp_format:   str = "%Y%m%d_%H%M%S"
+    # Strategy-specific sub-configs — exactly one is non-None for TAA/PORTFOLIO;
+    # both are None for ASSET
+    taa_config:       TaaConfig       | None = None
+    portfolio_config: PortfolioConfig | None = None
 
-    def lbp(self, universe: Universe) -> tuple[list[int], list[str], list[int], str]:
+    def indicator_config(self, universe: Universe, indicator: str):
         """
-        Return the resolved LBP parameters for the given universe.
-
-        Per-universe overrides take precedence over model-level defaults.
-        Any override field that is None falls back to the model-level default.
-
-        Returns:
-            (lengths, units, weights, weighting)
+        Return the typed indicator config for the given universe and indicator name.
+        Returns None if taa_config is not set or indicator is unrecognised.
+        Raises ValueError if taa_config exists but no config is set for the universe.
         """
-        u = universe.value  # "possession", "offensive", or "defensive"
-        lengths   = getattr(self, f"{u}_lbp_lengths")   or self.lbp_lengths
-        units     = getattr(self, f"{u}_lbp_units")     or self.lbp_units
-        weights   = getattr(self, f"{u}_lbp_weights")   or self.lbp_weights
-        weighting = getattr(self, f"{u}_lbp_weighting") or self.lbp_weighting
-        return lengths, units, weights, weighting
+        if self.taa_config is None:
+            return None
+        if indicator == "LBP":
+            return self.taa_config.lbp(universe)
+        return None
 
 
 # ---------------------------------------------------------------------------

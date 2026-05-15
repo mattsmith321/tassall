@@ -491,15 +491,16 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _row("Offensive Tickers",  _tc_str(model.offensive_tickers))
     _row("Defensive Tickers",  _tc_str(model.defensive_tickers))
 
-    _sec("LBP Settings")
-    _row("LBP Lengths",    model.lbp_lengths)
-    _row("LBP Units",      model.lbp_units)
-    _row("LBP Weights",    model.lbp_weights)
-    _row("LBP Weighting",  model.lbp_weighting)
+    if model.taa_config is not None and model.taa_config.default_lbp is not None:
+        lbp = model.taa_config.default_lbp
+        _sec("LBP Settings")
+        _row("LBP Lengths",   lbp.lengths)
+        _row("LBP Units",     lbp.units)
+        _row("LBP Weights",   lbp.weights)
+        _row("LBP Weighting", lbp.weighting)
 
     _sec("Decision Parameters")
-    _row("Num Assets",               model.num_assets)
-    _row("Asset Drawdown Threshold", model.asset_drawdown_threshold)
+    _row("Num Assets", model.num_assets)
 
     _sec("Reference Tickers")
     bm = model.benchmark_ticker

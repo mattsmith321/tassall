@@ -11,7 +11,7 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, TickerConfig
+from tassall.contracts import LbpConfig, Model, TaaConfig, TickerConfig
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +61,7 @@ def basic_model() -> Model:
     Uses YFinance as the source. Tickers are synthetic — tests that
     need real data should use make_daily_prices() and stub the Fetcher.
     """
+    lbp_cfg = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
     return Model(
         name="test_model",
         description="Minimal test model",
@@ -78,10 +79,7 @@ def basic_model() -> Model:
         num_assets=1,
         warmup_periods=12,
         indicators=["LBP"],
-        lbp_lengths=[12],
-        lbp_units=["M"],
-        lbp_weights=[100],
-        lbp_weighting="PERF",
+        taa_config=TaaConfig(default_lbp=lbp_cfg),
         start_date=date(2015, 1, 1),
         end_date=date(2023, 12, 31),
         start_balance=10_000.0,

@@ -261,21 +261,21 @@ class TestCoerceValue:
         val = _coerce_value("strategy", "XDM")
         assert val == "XDM"
 
-    def test_list_int_field_single(self):
-        val = _coerce_value("lbp_lengths", "12")
-        assert val == [12]
+    def test_list_str_field_single(self):
+        val = _coerce_value("indicators", "LBP")
+        assert val == ["LBP"]
 
-    def test_list_int_field_multiple(self):
-        val = _coerce_value("lbp_lengths", "3,6,12")
-        assert val == [3, 6, 12]
+    def test_list_str_field_multiple(self):
+        val = _coerce_value("indicators", "LBP,DD")
+        assert val == ["LBP", "DD"]
 
-    def test_list_int_field_with_spaces(self):
-        val = _coerce_value("lbp_lengths", "3, 6, 12")
-        assert val == [3, 6, 12]
+    def test_list_str_field_with_spaces(self):
+        val = _coerce_value("indicators", "LBP, DD")
+        assert val == ["LBP", "DD"]
 
-    def test_lbp_weights_field(self):
-        val = _coerce_value("lbp_weights", "50,50")
-        assert val == [50, 50]
+    def test_list_str_field_two_items(self):
+        val = _coerce_value("indicators", "LBP,DD")
+        assert val == ["LBP", "DD"]
 
     def test_unknown_field_raises(self):
         with pytest.raises(ValueError, match="Unknown Model field"):
@@ -310,10 +310,10 @@ class TestParseSetArg:
         assert param == "start_balance"
         assert val == 50000.0
 
-    def test_list_int_arg(self):
-        param, val = _parse_set_arg("lbp_lengths=3,6,12")
-        assert param == "lbp_lengths"
-        assert val == [3, 6, 12]
+    def test_list_str_arg(self):
+        param, val = _parse_set_arg("indicators=LBP,DD")
+        assert param == "indicators"
+        assert val == ["LBP", "DD"]
 
     def test_hyphen_normalised_to_underscore(self):
         param, val = _parse_set_arg("start-date=1872-01-01")
@@ -373,7 +373,7 @@ class TestCoerceValueTickerFields:
         assert isinstance(val, str)
 
     def test_numeric_fields_unaffected(self):
-        assert _coerce_value("lbp_lengths", "3,6,12") == [3, 6, 12]
+        assert _coerce_value("indicators", "LBP,DD") == ["LBP", "DD"]
         assert _coerce_value("num_assets", "2") == 2
         assert _coerce_value("start_balance", "10000") == 10000.0
 

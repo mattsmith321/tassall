@@ -59,7 +59,7 @@ class BuyAndHoldAsset(BaseStrategy):
         for indicator_data, signal_data, and decision_data, then delegates
         to SimulationLayer.run() to produce a standard BacktestResult.
         """
-        ticker = model.offensive_tickers[0].ticker
+        ticker = model.tickers[0].ticker
         logger.debug("BuyAndHoldAsset.run(): ticker=%s, model=%s", ticker, model.name)
 
         index = _build_trading_index(prices, model)
@@ -110,8 +110,8 @@ class BuyAndHoldPortfolio(BaseStrategy):
         self.simulation_layer = simulation_layer
 
     def run(self, prices: PriceData, model: Model) -> BacktestResult:
-        tickers      = [tc.ticker for tc in model.offensive_tickers]
-        weights_frac = [w / 100.0 for w in model.portfolio_weights]
+        tickers      = [tc.ticker for tc in model.tickers]
+        weights_frac = [w / 100.0 for w in model.portfolio_config.weights]
         logger.debug("BuyAndHoldPortfolio.run(): tickers=%s, model=%s", tickers, model.name)
 
         index = _build_trading_index(prices, model)
@@ -203,12 +203,12 @@ def _build_portfolio_allocation(
     period_prices = prices.prices[tickers].resample(model.trading_frequency).last()
     asset_returns = period_prices.pct_change(1).reindex(index, method="ffill")
 
-    if model.rebalance_frequency.lower() == "none":
+    if model.portfolio_config.rebalance_frequency.lower() == "none":
         rebal_dates = {index[0]}
     else:
         rebal_dates = set(
             index.to_series()
-            .resample(model.rebalance_frequency)
+            .resample(model.portfolio_config.rebalance_frequency)
             .first()
             .dropna()
             .values

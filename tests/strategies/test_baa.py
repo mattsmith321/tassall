@@ -36,6 +36,14 @@ _ALL_TICKERS = ["VWO", "BND", "SPY", "IEF", "BIL"]
 
 
 def _make_baa_model(possession_mode: str = "BREADTH") -> Model:
+    from tassall.contracts import LbpConfig, TaaConfig
+    lbp_cfg = LbpConfig(lengths=[1, 3, 6, 12], units=["M", "M", "M", "M"],
+                        weights=[63, 21, 11, 5], weighting="PERF")
+    taa = TaaConfig(
+        possession_mode=possession_mode,
+        possession_breadth_threshold=1,
+        default_lbp=lbp_cfg,
+    )
     return Model(
         name="BAA-SYNTH",
         description="BAA synthetic test",
@@ -54,12 +62,7 @@ def _make_baa_model(possession_mode: str = "BREADTH") -> Model:
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         num_assets=1,
         indicators=["LBP"],
-        lbp_lengths=[1, 3, 6, 12],
-        lbp_units=["M", "M", "M", "M"],
-        lbp_weights=[63, 21, 11, 5],
-        lbp_weighting="PERF",
-        possession_mode=possession_mode,
-        possession_breadth_threshold=1,
+        taa_config=taa,
         warmup_periods=12,
     )
 

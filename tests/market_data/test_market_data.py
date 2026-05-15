@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, PriceData, TickerConfig
+from tassall.contracts import LbpConfig, Model, PriceData, TaaConfig, TickerConfig
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.market_data.sources.base_source import BaseSource
@@ -175,10 +175,7 @@ class TestAvailabilityMask:
             num_assets=1,
             warmup_periods=3,
             indicators=["LBP"],
-            lbp_lengths=[3],
-            lbp_units=["months"],
-            lbp_weights=[1],
-            lbp_weighting="PERF",
+            taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
             start_date=date(2017, 1, 1),
             end_date=date(2020, 12, 31),
             start_balance=10_000.0,
@@ -219,10 +216,7 @@ class TestAvailabilityMask:
             num_assets=1,
             warmup_periods=3,
             indicators=["LBP"],
-            lbp_lengths=[3],
-            lbp_units=["months"],
-            lbp_weights=[1],
-            lbp_weighting="PERF",
+            taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
             start_date=date(2015, 1, 1),
             end_date=date(2020, 12, 31),
             start_balance=10_000.0,
@@ -318,10 +312,7 @@ def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
         num_assets=1,
         warmup_periods=3,
         indicators=["LBP"],
-        lbp_lengths=[3],
-        lbp_units=["M"],
-        lbp_weights=[100],
-        lbp_weighting="PERF",
+        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
         start_date=date(2018, 1, 1),
         end_date=date(2018, 12, 31),
         start_balance=10_000.0,
@@ -683,10 +674,7 @@ def _make_provenance_model() -> Model:
         num_assets=1,
         warmup_periods=3,
         indicators=["LBP"],
-        lbp_lengths=[3],
-        lbp_units=["M"],
-        lbp_weights=[100],
-        lbp_weighting="PERF",
+        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
         start_date=date(2010, 1, 1),
         end_date=date(2020, 12, 31),
         start_balance=10_000.0,

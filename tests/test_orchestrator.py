@@ -17,7 +17,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, PriceData, TickerConfig
+from tassall.contracts import LbpConfig, Model, PriceData, TaaConfig, TickerConfig
 from tassall.orchestrator import Orchestrator, FrequencyCompatibilityError
 from tests.conftest import make_daily_prices
 
@@ -49,14 +49,13 @@ def make_model(
     trading_frequency: str = "ME",
     lbp_units: list[str] | None = None,
 ) -> Model:
+    units = lbp_units or ["M"]
     return Model(
         name="compat_test",
         description="",
         strategy="XDM",
         trading_frequency=trading_frequency,
-        lbp_lengths=[12],
-        lbp_units=lbp_units or ["M"],
-        lbp_weights=[100],
+        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=units, weights=[100])),
         offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
         defensive_tickers=[TickerConfig(ticker="CASH", source="PV")],
         risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
