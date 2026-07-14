@@ -37,12 +37,6 @@ python -m pip freeze > requirements.txt  # snapshot current env
 # Options
 tassall [-h] [--config-dir CONFIG_DIR] [--force-refresh] [--debug] [--dump-excel] [--generate-excel] models [models ...]
 
-# Run orchestrator via module
-python -m tassall.orchestrator models TDM
-
-# Run orchestrator with Excel debug dump
-python -m tassall.orchestrator models TDM --dump-excel
-
 # Run CLI entry point (after editable install)
 tassall TDM
 
@@ -51,6 +45,15 @@ tassall TDM --generate-excel
 
 # Force market data updates (ignore cache)
 tassall TDM --force-refresh
+
+# Run multiple models at once
+tassall TDM-ETF TDM-VMF TDM-PV
+
+# Run orchestrator via module
+python -m tassall.orchestrator models TDM
+
+# Run orchestrator with Excel debug dump
+python -m tassall.orchestrator models TDM --dump-excel
 
 ```
 

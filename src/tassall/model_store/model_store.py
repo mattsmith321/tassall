@@ -134,20 +134,20 @@ class ModelStore:
 
             core = self._parse_core(model_name, raw, source)
 
-            if strategy in ("XDM", "BAA"):
-                taa_config       = self._parse_taa_config(model_name, raw)
+            if strategy == "ASSET":
+                taa_config       = None
                 portfolio_config = None
-                warmup_periods   = self._derive_warmup(taa_config)
+                warmup_periods   = 0
             elif strategy == "PORTFOLIO":
                 taa_config       = None
                 portfolio_config = self._parse_portfolio_config(
                     model_name, raw, core["tickers"]
                 )
                 warmup_periods = 0
-            elif strategy == "ASSET":
-                taa_config       = None
+            elif strategy in ("XDM", "BAA"):
+                taa_config       = self._parse_taa_config(model_name, raw)
                 portfolio_config = None
-                warmup_periods   = 0
+                warmup_periods   = self._derive_warmup(taa_config)
             else:
                 raise ModelError(
                     f"Model '{model_name}': unknown strategy '{strategy}'. "

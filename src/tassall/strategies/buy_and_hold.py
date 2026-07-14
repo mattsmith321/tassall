@@ -87,7 +87,7 @@ class BuyAndHoldPortfolio(BaseStrategy):
     rebalances to those targets at model.rebalance_frequency intervals.
 
     Config convention:
-        offensive_tickers   = VTSMX VGTSX VBMFX
+        tickers   = VTSMX VGTSX VBMFX
         portfolio_weights   = 50 30 20
         rebalance_frequency = ME
 

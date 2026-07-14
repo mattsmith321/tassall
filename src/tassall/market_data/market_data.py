@@ -157,7 +157,8 @@ class MarketData:
         risk_free_ticker and benchmark_ticker.
         """
         all_configs = (
-            model.possession_tickers
+            model.tickers              # ASSET and PORTFOLIO
+            + model.possession_tickers
             + model.offensive_tickers
             + model.defensive_tickers
             + [model.risk_free_ticker, model.benchmark_ticker]
