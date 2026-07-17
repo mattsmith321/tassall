@@ -1,5 +1,12 @@
 # Tassall — PowerShell Command Cheat Sheet
 
+Personal quick reference for commands that aren't used often enough to
+memorize. Project documentation lives elsewhere:
+
+- Running backtests (`tassall` CLI): `docs/USAGE.md`
+- Architecture / layer stack: `docs/ARCHITECTURE.md` + `docs/layers/`
+- Build status and agent guardrails: `docs/AGENTS.md`
+
 ---
 
 ## Virtual Environment
@@ -31,39 +38,14 @@ python -m pip freeze > requirements.txt  # snapshot current env
 
 ---
 
-## Running Tassall
-
-```powershell
-# Options
-tassall [-h] [--config-dir CONFIG_DIR] [--force-refresh] [--debug] [--dump-excel] [--generate-excel] models [models ...]
-
-# Run CLI entry point (after editable install)
-tassall TDM
-
-# Run CLI and generate Excel output
-tassall TDM --generate-excel
-
-# Force market data updates (ignore cache)
-tassall TDM --force-refresh
-
-# Run multiple models at once
-tassall TDM-ETF TDM-VMF TDM-PV
-
-# Run orchestrator via module
-python -m tassall.orchestrator models TDM
-
-# Run orchestrator with Excel debug dump
-python -m tassall.orchestrator models TDM --dump-excel
-
-```
-
----
-
 ## pytest
 
 ```powershell
 # Run all tests
 python -m pytest tests/ -v
+
+# Run one layer's tests (folder mirrors src/tassall/)
+python -m pytest tests/signals/ -v
 
 # Run a specific test file
 python -m pytest tests/signals/test_signals.py -v
@@ -71,22 +53,14 @@ python -m pytest tests/signals/test_signals.py -v
 # Run a specific test by name (substring match)
 python -m pytest tests/ -v -k "test_gate1"
 
-# Run and stop on first failure
+# Stop on first failure
 python -m pytest tests/ -v -x
 
-# Run with short traceback
+# Short traceback
 python -m pytest tests/ --tb=short
 
-# Run and show slowest 10 tests
+# Show slowest 10 tests
 python -m pytest tests/ --durations=10
-
-# Run a specific layer's tests
-python -m pytest tests/indicators/ -v
-python -m pytest tests/signals/ -v
-python -m pytest tests/decisions/ -v
-python -m pytest tests/allocation/ -v
-python -m pytest tests/simulation/ -v
-python -m pytest tests/analytics/ -v
 ```
 
 ---
@@ -162,78 +136,41 @@ Get-ChildItem -Path outputs -Recurse | Sort-Object Length -Descending | Select-O
 
 ## Environment Variables
 
+Which variables TASSALL uses (API keys, debug switch): see
+`docs/USAGE.md`. PowerShell mechanics:
+
 ```powershell
-# set the FRED API key for your current session
+# Set for the current session only
 $env:FRED_API_KEY = "your_api_key_here"
 
-# persist across sessions (so you don't have to set it each time)
+# Persist across sessions (so you don't have to set it each time)
 [System.Environment]::SetEnvironmentVariable("FRED_API_KEY", "your_api_key_here", "User")
 ```
 
 ---
 
-## Project Structure Quick Reference
-
-```
-tassall/
-├── src/tassall/          ← source root
-│   ├── contracts.py      ← ALL dataclasses live here
-│   ├── orchestrator.py
-│   ├── strategies/
-│   ├── market_data/
-│   ├── indicators/
-│   ├── signals/
-│   ├── decisions/
-│   ├── allocation/
-│   ├── simulation/
-│   ├── analytics/
-│   └── presentation/
-├── tests/                ← mirrors src/tassall/
-├── configs/
-│   ├── defaults.ini
-│   └── reference/        ← canonical model INI files
-├── data/                 ← gitignored (cache/, custom/)
-└── outputs/              ← gitignored (Excel dumps etc.)
-```
-
----
-
-## Build Status (current)
-
-| Layer        | Status           |
-|--------------|------------------|
-| Market Data  | ✅ Complete       |
-| Model Store  | ✅ Complete       |
-| Indicator    | ✅ Complete       |
-| Signal       | ✅ Complete       |
-| Decision     | 🔲 Stub only     |
-| Allocation   | 🔲 Stub only     |
-| Simulation   | 🔲 Stub only     |
-| Analytics    | 🔲 Stub only     |
-| Presentation | 🔲 Stub only     |
-
-
 ## Claude Code
 
-1. Move the doc into the repo (I can't write into your actual repo from here):
-```
-Copy the *_FEATURE.md into docs\claude_code\ from your downloads
-```
+Feature-doc workflow (write the spec first, then hand it to Claude Code):
 
-2. Open a standalone (non-admin) PowerShell window, cd into the repo root, and start Claude Code in plan mode:
-```
+1. Put the feature doc in the repo, e.g. `docs\specs\<FEATURE>.md`.
+
+2. In a standalone (non-admin) PowerShell window, start Claude Code in
+   plan mode from the repo root:
+```powershell
 cd C:\Users\matts\Projects\tassall
 claude --permission-mode plan --verbose
 ```
 
-3. Your one-liner, typed into the interactive session:
+3. In the interactive session:
 ```
-Read AGENTS.md first, then execute the doc at docs/claude_code/MULTI_SECTION_MODEL_STORE_FEATURE.md
+Read AGENTS.md first, then execute the doc at docs/specs/<FEATURE>.md
 ```
 
-4. Review the plan it proposes. Since you started in plan mode, it'll show you the intended changes and wait for approval before touching anything — approve (or push back) before it executes.
+4. Review the proposed plan — plan mode waits for approval before touching
+   anything. Approve or push back before it executes.
 
-5. After it finishes, your test run:
-```
-pytest -x
+5. After it finishes:
+```powershell
+python -m pytest tests/ -x
 ```

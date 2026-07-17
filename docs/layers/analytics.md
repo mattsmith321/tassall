@@ -1,18 +1,26 @@
 # Analytics Layer
 
-**Pipeline position:** Eighth — consumes `BacktestResult` + `Model`, produces `MetricsResult`  
-**Status:** Built ✓ — PV-verified for TDM (Jan 1998–Feb 2026, n=338)  
-**Entry point:** `src/tassall/analytics/analytics.py` — `AnalyticsLayer` class  
-**Output contract:** `MetricsResult`
+**Pipeline position:** Consumes `BacktestResult` + `Model`, produces `MetricsResult`
+**Status:** Built ✓ — PV-verified for TDM
+**Entry point:** `src/tassall/analytics/analytics.py` — `AnalyticsLayer` class
+**Output contract:** `MetricsResult` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Compute all performance metrics from simulation results. Zero I/O, zero side effects,
-no mutation of upstream contracts. Produces a fully PV-verified 45-field `MetricsResult`
-including benchmark metrics. Benchmark is computed inside this layer — the Orchestrator
-does not call `compute()` twice.
+"The Scoreboard": compute every performance metric from simulation results —
+the model portfolio, the benchmark, per-universe hypotheticals, per-asset
+buy-and-hold series, and held-period allocation stats. Zero I/O, zero side
+effects, no mutation of upstream contracts. **All** computation the
+Presentation layer needs happens here — if something must be calculated to
+render it, it belongs in this layer.
+
+**Invocation:** called once per run by the Orchestrator
+(`compute(result, config, run_context)`), after `strategy.run()` returns.
+Works identically for every strategy family — it only reads the unified
+frames on `BacktestResult`.
 
 ---
 
@@ -21,177 +29,143 @@ does not call `compute()` twice.
 ```
 src/tassall/analytics/
     __init__.py
-    analytics.py    ← AnalyticsLayer entry point
+    analytics.py    ← AnalyticsLayer.compute() + all metric helpers
 ```
 
 ---
 
-## Entry Point
+## Contracts
 
-```python
-AnalyticsLayer.compute(result: BacktestResult, model: Model) -> MetricsResult
-```
+### Input
+
+All types defined in `contracts.py`; producing behavior in each layer's doc.
+
+- **`BacktestResult`** (behavior: `simulation.md`). Properties relied on:
+  `portfolio_value` / `period_returns` (live index, NaN-free model
+  series); the unified frames' column keys and NaN policy (benchmark
+  column read directly — this layer no longer compounds a benchmark
+  itself); `price_data.prices` for deriving risk-free period returns;
+  `allocations.chosen_assets` / `allocations.possession` for held-period
+  masking.
+- **`Model`** (hydration behavior: `model_store.md`). Fields read:
+  `trading_frequency` (annualisation), `start_balance`,
+  `risk_free_ticker`, `benchmark_ticker`, `name`, and the universe ticker
+  lists (allocation-stats ordering).
+- **`RunContext`** — execution metadata built by the Orchestrator; threaded
+  onto every `MetricsResult` so Presentation can name files and stamp
+  output. `None` (tests) synthesises a minimal fallback.
+
+### Output
+
+This layer produces two types — canonical definitions, full field lists
+(48 fields on `MetricsResult`), and semantics live in their docstrings in
+`src/tassall/contracts.py`:
+
+- **`MetricsResult`** — the complete metrics set, including the nested
+  `universe_metrics` / `asset_metrics` / `allocation_stats` /
+  `benchmark_metrics` results. All return metrics are decimal floats
+  (0.10 = 10%); `max_drawdown` is stored negative.
+- **`AllocationStats`** — held-period selection statistics.
+
+Producer behavior for `allocation_stats` (held-period masking):
+- assets mask on `chosen_assets` containing the ticker in any slot —
+  already shift-corrected, so `chosen_assets[t]` aligns with period-`t`
+  returns; no re-lagging here;
+- universes mask on `possession == "offensive"/"defensive"`;
+- dict ordering: possession → offensive → defensive tickers, then universe
+  keys, deduplicated at first occurrence. Feeds the Metrics sheet's
+  allocation table.
 
 ---
 
-## Output Contract
+## Compute Pipeline — `AnalyticsLayer.compute(result, model, run_context)`
 
-45-field dataclass. Full field list in `src/tassall/contracts.py`.
-
-```python
-@dataclass
-class MetricsResult:
-    # Identity
-    model_name:              str
-    parameters:              dict    # plain dict snapshot — Presentation never sees Model
-
-    # Core returns
-    cagr:                    float
-    total_return:            float   # compound return
-    simple_return:           float   # arithmetic sum
-
-    # Mean returns
-    arithmetic_mean_period:  float
-    arithmetic_mean_annual:  float
-
-    # Risk-adjusted ratios (all annualised)
-    sharpe:                  float
-    sortino:                 float
-    calmar_ratio:            float
-    ulcer_performance_index: float
-    treynor_ratio:           float
-
-    # Volatility
-    annualised_volatility:   float
-    volatility_period:       float
-    downside_deviation_period: float
-    max_drawdown:            float   # negative float, e.g. -0.35 = 35% drawdown
-    gain_loss_ratio:         float
-
-    # Drawdown detail
-    ulcer_index:             float
-    max_drawdown_start:      date
-    max_drawdown_end:        date
-    max_drawdown_duration:   int     # periods
-
-    # Period stats
-    num_periods:             int
-    positive_periods:        int
-    negative_periods:        int
-    win_rate:                float
-    average_gain:            float
-    average_loss:            float
-    best_period_return:      float
-    best_period_date:        date
-    worst_period_return:     float
-    worst_period_date:       date
-
-    # Annual stats
-    best_year_return:        float
-    best_year:               int
-    worst_year_return:       float
-    worst_year:              int
-    geometric_mean_period:   float
-    geometric_mean_annual:   float
-
-    # Benchmark-relative
-    active_return:           float
-    beta:                    float
-    alpha:                   float
-    r_squared:               float
-    market_correlation:      float
-    tracking_error:          float
-    information_ratio:       float
-
-    benchmark_metrics:       MetricsResult | None = None
-```
-
-Notes:
-- All return metrics are decimal floats (0.10 = 10%)
-- `max_drawdown` is a negative float (-0.35 = 35% drawdown)
-- All ratio metrics (Sharpe, Sortino, Calmar, Treynor, UPI) are annualised
-- `market_correlation` = Pearson corr vs model benchmark; will differ from PV's
-  "Stock Market Correlation" when benchmark is not a broad market index
-- Presentation layer never receives `Model` — `parameters` dict carries the snapshot
-- `benchmark_metrics` is computed in parallel inside `AnalyticsLayer.compute()`
-  (not by the Orchestrator calling `compute()` twice)
+1. **Annualisation factor** from `trading_frequency`
+   (ME/MS → 12, W-* → 52, Q/QS → 4, D/B → 252; unknown → `ValueError`).
+2. **Risk-free period returns** — resample the rf ticker's daily prices to
+   trading frequency, `pct_change`, ffill-align to the portfolio index.
+   Any NaN after alignment raises `ValueError` (missing rf data is a data
+   problem, never silently filled).
+3. **Benchmark series** — read straight from the unified frames
+   (`portfolio_values_df[bm]`, `period_returns_df[bm]`); not recompounded
+   here.
+4. **Model metrics** then **benchmark metrics** via the same
+   `_compute_metrics()` helper — the benchmark is compared against itself
+   (`is_benchmark=True`), so its `active_return`/`beta`/`alpha` etc. are
+   zeroed and it carries no nested benchmark.
+5. **`universe_metrics`** — full `MetricsResult` for the
+   offensive/defensive always-invested hypothetical columns: NaN periods
+   dropped (Decision 7), value recompounded from the surviving returns,
+   rf/benchmark realigned; skipped below 2 usable periods.
+6. **`asset_metrics`** — same treatment for every ticker column of
+   `period_returns_df` (everything except the model/offensive/defensive
+   keys). These keys drive the Excel per-asset tabs.
+7. **`allocation_stats`** — held-period stats (see Contracts → Output).
 
 ---
 
 ## Key Formula Decisions
 
-These are binding — do not change without an explicit `DECISIONS.md` entry.
+Binding — do not change without a `DECISIONS.md` entry. All PV-matching
+choices verified against real PortfolioVisualizer output.
 
-### CAGR
-```
-CAGR = (1 + geometric_mean_period)^periods_per_year - 1
-where gm_period = prod(1 + r_i)^(1/N) - 1
-```
-Matches PV exactly. A date-ratio formula (elapsed days / 365.25) does NOT match PV.
+| Metric | Formula | Note |
+|---|---|---|
+| CAGR | `(1 + gm_period)^ppy − 1`, `gm_period = prod(1+r)^(1/N) − 1` | NOT elapsed-calendar-days — that doesn't match PV |
+| Sharpe | `mean(excess) / std(excess, ddof=1) × √ppy` | excess = period − rf |
+| Sortino | `mean(excess) / √(mean(min(0, excess)²)) × √ppy` | denominator over **all N periods**, not just negatives |
+| Alpha | OLS intercept × ppy | arithmetic annualisation, not geometric |
+| R² | OLS regression R² | not `corr²` |
+| Treynor | `mean_period_excess / beta × ppy` | |
+| Calmar | CAGR(36m) / \|max_dd(36m)\| | trailing window |
 
-### Sharpe
-```
-Sharpe = mean(excess) / std(excess, ddof=1) × sqrt(ppy)
-where excess = period_returns - rf_returns
-```
-
-### Sortino
-```
-Sortino = mean(excess) / sqrt(mean(min(0, excess)²)) × sqrt(ppy)
-```
-Denominator divides by N (all periods), not count of negative periods. Matches PV.
-
-### Alpha
-```
-Alpha = OLS intercept × ppy  (arithmetic annualisation)
-```
-Matches PV.
-
-### R²
-OLS regression R². Not `corr²`.
-
-### Treynor
-```
-Treynor = mean_period_excess / beta × ppy
-```
-
----
-
-## Annualisation
-
-Derived from `model.trading_frequency` via `_get_periods_per_year()`:
-
-| Frequency | Periods per Year |
-|-----------|-----------------|
-| ME / MS   | 12              |
-| W*        | 52              |
-| QS / Q    | 4               |
-| D / B     | 252             |
-
-Unknown frequencies raise `ValueError`.
+- `market_correlation` is Pearson correlation vs the **model benchmark** —
+  it will not match PV's "Stock Market Correlation" when the benchmark
+  isn't a broad market index (known, accepted).
 
 ---
 
 ## Guard Conventions
 
-- `n < 2` guard on all functions calling `np.cov`, `std(ddof=1)`, `np.corrcoef`
-- `abs(val) < 1e-14` for near-zero float checks (not `== 0.0`)
-- NaN in risk-free data raises `ValueError` — do not fill silently
+- `n < 2` guard on every function touching `np.cov`, `std(ddof=1)`, or
+  `np.corrcoef` — single-period inputs return 0.0, never raise.
+- `abs(std) < 1e-14` for near-zero dispersion checks (not `== 0.0`).
+- NaN in aligned rf data → `ValueError` with the first NaN date named.
+- Sub-2-period universe/asset columns are skipped, not zero-filled.
 
 ---
 
-## Benchmark
+## Layer Decisions
 
-`MetricsResult.benchmark_metrics` is computed inside `AnalyticsLayer.compute()`
-using the same `_compute_metrics()` helper with `is_benchmark=True`.
-The Orchestrator does NOT call `compute()` twice — the benchmark is an Analytics
-layer concern.
+Condensed from `docs/DECISIONS.md` (full rationale there):
 
-Benchmark portfolio value is anchored at `model.start_balance`.
+- **Benchmark computed inside this layer** — one `compute()` call; the
+  Orchestrator never calls twice. Since the 2026-04 unification the
+  benchmark *series* comes from Simulation's unified frames; this layer
+  computes benchmark *metrics* only.
+- **`RunContext` replaced the `parameters` dict** — execution metadata
+  (run_id, timestamp) instead of a Model-field snapshot; Presentation
+  derives filenames from `run_context.run_id`.
+- **Universe metrics are always-invested hypotheticals (Option A)** — they
+  measure the universe recommendation stream, not held performance;
+  held-scoped numbers live in `allocation_stats`.
+- **Asset-metrics keys = unified-frame ticker columns** — whatever
+  Simulation's `_resolve_asset_tickers()` union produced; this layer adds
+  no tickers of its own.
+- **NaN periods dropped-and-recompounded for universe/asset series** —
+  metrics reflect the asset's actual data span; leading gaps shorten the
+  series rather than polluting it.
+- **No recursive benchmark** — `benchmark_metrics` is None on the benchmark
+  itself and on universe/asset results.
+- **TDM golden values hardcoded in `TestPVVerification`** — changing any
+  formula requires a deliberate re-baseline of
+  `tests/analytics/test_analytics.py`, never a quiet constant update.
 
 ---
 
 ## PV Verification
 
-Fully PV-verified for TDM (Jan 1998–Feb 2026, n=338).
-Golden values live in `tests/analytics/test_analytics.py::TestPVVerification`.
+The layer is verified against real PortfolioVisualizer output for TDM;
+golden values live in `tests/analytics/test_analytics.py::TestPVVerification`
+as hardcoded constants. Treat a golden-value diff as a formula regression
+until proven otherwise.

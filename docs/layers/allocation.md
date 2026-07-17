@@ -1,16 +1,30 @@
 # Allocation Layer
 
-**Pipeline position:** Sixth — consumes `DecisionData` + `Model`, produces `AllocationSeries`  
-**Status:** Built ✓  
-**Entry point:** `src/tassall/allocation/allocation.py` — `AllocationLayer` class  
-**Output contract:** `AllocationSeries`
+**Pipeline position:** Consumes `DecisionData` + `Model`, produces `AllocationSeries`
+**Status:** Built ✓
+**Entry point:** `src/tassall/allocation/allocation.py` — `AllocationLayer` class
+**Output contract:** `AllocationSeries` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Convert final decisions into portfolio weights. This is the layer that owns and applies
-the `shift(1)` look-ahead bias prevention. Weights produced here drive the Simulation layer.
+"Field Execution": convert confirmed decisions into portfolio weights. This
+layer owns and applies the **single `shift(1)`** that prevents look-ahead
+bias for the entire pipeline — `weights[t]` is always and provably driven by
+`decisions[t-1]`. No other layer touches the shift; this ownership is
+absolute.
+
+**Invocation:** TAA strategies (`XDM`, `BAA`) via `TAABaseStrategy`.
+Buy-and-hold strategies **bypass this layer entirely** — it computes equal
+weights only and has no target-weight concept; `buy_and_hold.py` builds its
+own constant/target-weight `AllocationSeries` (with no shift — there is no
+signal-driven decision to lag).
+
+**Not this layer's job:** resampling (input is already at
+`trading_frequency`), touching prices or returns, truncating warmup rows
+(Simulation's single truncation point).
 
 ---
 
@@ -19,45 +33,102 @@ the `shift(1)` look-ahead bias prevention. Weights produced here drive the Simul
 ```
 src/tassall/allocation/
     __init__.py
-    allocation.py    ← AllocationLayer entry point
+    allocation.py    ← AllocationLayer entry point + shift/weight helpers
 ```
 
 ---
 
-## Output Contract
+## Contracts
 
-```python
-@dataclass
-class AllocationSeries:
-    weights:        pd.DataFrame   # date × ticker, sums to 1.0 per row
-    possession:     pd.Series      # date → "offensive"|"defensive"|"cash"
-    chosen_assets:  pd.DataFrame   # date × slot (up to num_assets)
-    signal_period:  pd.Series      # date → date (audit trail: which signal drove this)
-```
+### Input
 
-Notes:
-- `shift(1)` is applied HERE and only here
-- `weights[t]` is always driven by `decisions[t-1]`
-- weights sum to 1.0 per row regardless of `num_assets`
+- **`DecisionData`** — defined in `contracts.py`; producing behavior in
+  `decisions.md`. Properties relied on: `final_assets`
+  (`final_asset_1..N`, object dtype, ticker strings / None / NaN),
+  `final_possession`, and their shared trading-frequency index.
+- **`Model`** — defined in `contracts.py`; hydration behavior in
+  `model_store.md`. Fields read: `offensive_tickers`, `defensive_tickers`,
+  `risk_free_ticker` (they define the weights column set); `num_assets`
+  appears in debug logging only — weights derive from the count of
+  *filled* slots, not from `num_assets`.
 
----
+### Output
 
-## shift(1) — Look-Ahead Bias Prevention
-
-This is the single most important invariant in the pipeline:
-
-- Signal layer output represents end-of-period recommendations for the NEXT period
-- Decision layer confirms or overrides those recommendations (still unshifted)
-- **Allocation layer applies `shift(1)` when converting to weights**
-- `weights[t]` is always driven by `decisions[t-1]`
-- The shift is frequency-relative: monthly data = 1-month lag, weekly = 1-week lag
-- No other layer touches the shift — this ownership is absolute
+**`AllocationSeries`** — canonical definition, the fixed-column-set /
+sums-to-1.0 / equal-weight-across-filled-slots semantics, and the
+shift-vs-no-shift producer distinction live in the class docstring in
+`src/tassall/contracts.py`.
 
 ---
 
-## Weight Distribution
+## Pipeline — `AllocationLayer.compute(decisions, model)`
 
-- Equal weight across `num_assets` slots by default
-- If fewer than `num_assets` eligible assets exist for a period, weight distributes
-  across available slots only; remaining weight goes to cash (risk-free)
-- weights always sum to 1.0 per row
+1. **`shift(1)`** applied to `final_assets` and `final_possession`; the
+   first row becomes NaN (nothing to shift from — a warmup row).
+2. **`signal_period` audit series** — `index.to_series().shift(1)`:
+   for each period, the decision date whose recommendation drove that
+   period's weights (`NaT` on the first row).
+3. **Fixed ticker column set** — offensive tickers (config order), then
+   defensive (config order), then `risk_free_ticker`, deduplicated. The
+   benchmark ticker is excluded — it is never held. The column set is
+   constant across all rows regardless of what's held.
+4. **Weights** from the shifted `chosen_assets`, per row:
+   - all slots empty/NaN (warmup) → whole row NaN;
+   - otherwise each filled slot's ticker gets `1.0 / n_filled`; every other
+     column gets `0.0`; the row sums to exactly 1.0. **Unfilled slots do
+     not redirect weight to cash** — weight concentrates in what was
+     actually selected.
+   - A chosen ticker missing from the column set logs a WARNING and its
+     weight is deliberately dropped (the row will not sum to 1.0) —
+     surfacing the upstream model/decision inconsistency instead of
+     silently renormalizing over it.
+
+---
+
+## shift(1) — The Look-Ahead Invariant
+
+- Signal output is an end-of-period recommendation for the **next** period;
+  Decision confirms it, still unshifted.
+- Allocation applies the one-period lag, once, when converting to weights.
+- The shift is frequency-relative: monthly data → one-month lag, weekly →
+  one-week lag (it's a positional `shift(1)` on the trading-frequency index).
+- Downstream: Simulation dots `weights[t]` against period-`t` returns, so
+  every held return is earned by a decision made with only prior-period
+  information.
+
+---
+
+## Layer Decisions
+
+Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions
+that so far live only in code:
+
+- **`shift(1)` owned exclusively here** — one auditable point of look-ahead
+  prevention for the whole pipeline (core architecture decision).
+- **Equal weight across filled slots only** — no cash remainder for
+  unfilled slots; fewer available assets means more concentration, not a
+  defensive drift. (The old layer doc claimed remainder-to-cash; the code
+  has never done that.)
+- **Fixed weights column set, benchmark excluded** — offensive + defensive
+  + risk-free, stable across every row; downstream consumers never see a
+  ragged column set.
+- **Risk-free is in the column set today, unused today** — reserved for the
+  Decision layer's future TIMEOUT/"cash" output, which will flow through
+  this layer without any translation.
+- **Warmup rows propagate as NaN** — truncation happens once, in
+  Simulation; this layer never drops rows.
+- **Inconsistent ticker = lost weight + WARNING, not renormalization** —
+  a row that doesn't sum to 1.0 is a deliberate tripwire for upstream
+  config/decision bugs.
+- **B&H strategies bypass this layer** — it has no target-weight concept;
+  portfolio target weights and drift live in `buy_and_hold.py`.
+- **List-comprehension construction (NumPy 2.x)** — same
+  `DTypePromotionError` avoidance pattern as Signal/Decision layers.
+
+---
+
+## Debugging
+
+Shifted assets, possession, signal_period, column set, and weights head all
+log at DEBUG via `logging.getLogger("tassall.allocation")` — enable with the
+CLI `--debug` flag.

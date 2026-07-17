@@ -191,7 +191,8 @@ def _build_portfolio_allocation(
     SimulationLayer uses — guaranteeing consistency between weight drift and
     the return calculation.
 
-    rebalance dates use period-end convention (.last()), matching PV.
+    Rebalance dates use .first() — the first trading date of each new
+    rebalance period — which with append-before-update matches PV.
     rebalance_frequency == "none" starts at target and drifts forever.
 
     No shift(1) — B&H has no look-ahead bias concern.

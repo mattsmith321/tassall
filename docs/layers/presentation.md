@@ -1,23 +1,30 @@
 # Presentation Layer
 
-**Pipeline position:** Final — consumes `BacktestResult` + `MetricsResult`, produces output  
-**Status:** Phase 1 (Excel + CLI) — in progress | Phase 2 (Web UI) — deferred  
+**Pipeline position:** Final — consumes `BacktestResult` + `MetricsResult` + `Model`, produces output
+**Status:** Excel + CLI Built ✓ | Web UI — deferred stub
 **Entry points:**
-- `src/tassall/presentation/cli.py` — CLI entry point
-- `src/tassall/presentation/excel.py` — Excel renderer
-- `src/tassall/presentation/web/` — deferred sub-package
+- `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
+- `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Render backtest results for human consumption. **Zero computation.** If something
-must be calculated to render it, it belongs in the Analytics layer.
+Render backtest results for human consumption. **Zero computation** — all
+values come from `MetricsResult` / `BacktestResult`; if something must be
+calculated to render it, it belongs in Analytics. One sanctioned exception:
+resampling period returns to annual rows for a table is presentational
+grouping, not business logic.
 
-This layer is intentionally split into separate concerns with clean internal boundaries:
-- `excel.py` — renders `MetricsResult` / `BacktestResult` → `.xlsx` file. No knowledge of CLI or web.
-- `cli.py` — thin CLI wrapper; orchestrates a run and delegates to `excel.py` or stdout.
-- `web/` — deferred REST API + browser client (see Phase 2 below).
+`excel.py` has no import dependency on `cli.py` — the CLI and any future
+web API call the same renderers.
+
+**Superseded rule:** the original design said this layer "never receives
+`Model`." That rule is dead — `ExcelPresenter.render(result, metrics,
+model, output_dir)` takes it, because the Parameters tab renders model
+config and the risk-free tab gating reads `taa_config` / ticker lists.
+(Older docs claiming otherwise are stale, not authoritative.)
 
 ---
 
@@ -25,72 +32,182 @@ This layer is intentionally split into separate concerns with clean internal bou
 
 ```
 src/tassall/presentation/
-    __init__.py
-    cli.py           ← CLI entry point; thin, delegates to excel.py or stdout
-    excel.py         ← Excel renderer; no knowledge of CLI or web
-    web/             ← deferred sub-package
-        __init__.py
-        api.py       ← REST endpoints (deferred)
-        server.py    ← startup/config (deferred)
+    __init__.py      ← exports ExcelPresenter ONLY — re-exporting cli would
+                        recreate a circular import (cli → orchestrator → excel)
+    cli.py           ← main(): argument grammar, resolution, RunSpec assembly;
+                        CliPresenter stub (NotImplementedError)
+    excel.py         ← ExcelPresenter (hub-and-spoke workbook),
+                        write_batch_summary (batch summary workbook),
+                        styles / CF / table helpers
+    web.py           ← WebPresenter stub (NotImplementedError) — deferred
 ```
 
----
-
-## Hard Rules
-
-- **Zero computation.** Presentation never computes metrics, returns, or ratios.
-  All values come from `MetricsResult` or `BacktestResult`.
-- **Never receives `Model`.** `MetricsResult.parameters` is the dict snapshot.
-- **`excel.py` has no import dependency on `cli.py` or `web/`.**
-  Both CLI and the future web API call the same Excel renderer.
+`xlsxwriter` only — never `openpyxl` in src (tests use openpyxl solely for
+round-trip verification of written files).
 
 ---
 
-## Phase 1 — Excel Output + CLI
+## Contracts
 
-### Excel Renderer (`excel.py`)
+### Input
 
-Input: `MetricsResult`, `BacktestResult`  
-Output: `.xlsx` file in `outputs/`
+All types defined in `contracts.py`; producing behavior in each layer's doc.
 
-Planned sheets:
-- **Summary** — key metrics from `MetricsResult` in formatted table
-- **Annual Returns** — year-by-year return table (portfolio vs benchmark)
-- **Allocations** — `AllocationSeries.chosen_assets` + `possession` per period
-- **Portfolio Value** — `BacktestResult.portfolio_value` series
-- **Drawdown** — drawdown series derived from portfolio value
-- **Benchmark** — benchmark portfolio value and metrics
+- **`BacktestResult`** (behavior: `simulation.md`). The unified frames and
+  their column keys drive every hub tab; `indicator_data` feeds the
+  Possession tab's LBP score columns; `price_data.source_tickers` feeds the
+  per-row Ticker column when backfill provenance exists.
+- **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys
+  decide which per-asset tabs exist; `allocation_stats` fills the Metrics
+  sheet's allocation table; `run_context.run_id` names the output file.
+- **`Model`** (hydration behavior: `model_store.md`). Read for the
+  Parameters tab, `benchmark_ticker`, and risk-free tab gating
+  (`taa_config.possession_mode`, ticker-list membership).
+- **`list[RunSummaryRecord]`** (batch summary only) — produced by
+  `Orchestrator.run_batch()`; one row per run, including failed runs.
 
-Debug sheets (enabled via `--dump-excel`):
-- Prices, Returns, Indicators, Signals, Decisions, Weights (already produced by Orchestrator)
+### Output
 
-### CLI (`cli.py`)
-
-Thin wrapper around the Orchestrator. Responsibilities:
-- Parse CLI arguments
-- Invoke `Orchestrator.run()`
-- Pass `BacktestResult` + `MetricsResult` to `excel.py` if `--generate-excel`
-- Print summary metrics to stdout
-
-CLI flags relevant to Presentation:
-- `--generate-excel` — produce Excel output file
-- `--dump-excel` — produce debug Excel sheets (existing flag)
-- `--output-dir` — override default `outputs/` directory
+None — terminal layer. Output is rendered files (the Products below), not
+a contract type.
 
 ---
 
-## Phase 2 — Web UI (Deferred)
+## Product 1 — Per-Run Workbook (`ExcelPresenter.render`)
 
-The web client is a materially different sub-system from Excel/CLI. It implies:
-- A server process (FastAPI or similar)
-- Model CRUD (create, edit, delete INI-backed models)
-- Async run management (submit a backtest, poll for completion)
-- Result storage and retrieval
-- Browser-based result review
-- Excel download from the browser
+Written when the CLI runs with `--generate-excel`. File:
+`outputs/{run_context.run_id}.xlsx` (run_id is built from the hydrated
+`Model.name` — always filesystem-safe).
 
-**Architectural note:** Phase 2 treats the rest of TASSALL as a library. It may
-live in a separate repo. This decision will be made when Phase 2 is scoped.
+**Tab order:** `Model | Parameters | Metrics | Possession | Offensive |
+Defensive | <asset tabs, sorted>`
 
-Phase 2 will get its own kickoff document. The `web/` sub-package directory is
-reserved but not yet built.
+**Hub tabs** (Model, Offensive, Defensive, each asset) share one layout:
+- Performance Summary table (strategy row + benchmark row; coverage-gap
+  dates get a yellow warning background),
+- Annual Returns table,
+- Monthly Returns table (long format; gains a Ticker column when backfill
+  provenance reveals splice transitions),
+- four stacked line charts (Cumulative Return, Compound Return, Balance,
+  Drawdown) with Model/benchmark cross-series where those sheets exist.
+
+**Possession tab:** row T₀ (last warmup period — indicators fired, nothing
+held yet) then one row per live period. Columns: Date, Possession, Asset,
+one LBP-score column per ticker (rf first, then possession/offensive/
+defensive order), Possession Signal, Asset Signal. Hold columns show what
+was held *this* period; Signal columns show what was decided at its close.
+
+**Conditional formatting conventions:**
+- Possession column: orange background = offensive, blue = defensive.
+- Winner highlight (gold): the score cell whose column matches that row's
+  Asset Signal; on hub tabs, the Return cell of periods where that tab was
+  the held possession/asset — implemented as cross-sheet
+  `INDIRECT("Possession!...")` formulas with a computed row offset.
+- Green/red sign CF on return and score columns.
+
+**Risk-free tab gating:** the rf ticker always has an `asset_metrics`
+entry (Sharpe/Sortino input) but only earns a tab when the signal pipeline
+actually ran (`indicator_data.by_universe` non-empty) **and**
+`possession_mode == "ABSOLUTE"` (BREADTH never consults the rf score).
+Keep-guard: an rf that is also a traded/universe member or the benchmark
+keeps its tab on those grounds. Benchmark tab behavior is unconditional.
+
+---
+
+## Product 2 — Batch Summary Workbook (`write_batch_summary`)
+
+Written once per batch when the CLI runs with `--summary-excel`, after the
+run loop completes. File: `outputs/{batch_run_id}_Summary.xlsx` — the same
+`batch_run_id` as the batch log header, so timestamps match.
+
+One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
+18 columns mirroring the console summary block exactly
+(Model, Strategy, Data Source, Variant, dates, balances, and the metric
+columns). Number formats reuse the per-run workbook's conventions.
+
+**Direction-aware 3-color scales** per metric column, using Excel's default
+palette (`#F8696B` red / `#63BE7B` green — deliberately distinct from the
+`#FF6666`/`#66CC66` pair used for zero-centred sign CF):
+- higher-is-better (green high): Final Balance, CAGR, Best Year, Worst
+  Year, Max. Drawdown (stored negative — closer to zero is better),
+  Sharpe, Sortino, UPI;
+- lower-is-better (green low): Ulcer Index;
+- **deliberately uncolored:** Stdev and US Mkt Correlation
+  (interpretation depends on the viewer's situation), plus all identity/
+  date columns and Initial Balance.
+
+Failed runs write their identity columns plus `ERROR: <msg>` in the Start
+Date cell; metric cells stay blank so color scales aren't polluted.
+
+---
+
+## CLI (`cli.py` — the `tassall` entry point)
+
+Target grammar (resolution by `ModelStore.resolve()` — canonical grammar in
+`model_store.md` § "Resolution"): bare `NAME`, `file.ini`, `file.ini:SECTION`,
+or `--all`. Each resolved match becomes a `RunSpec` whose `model_name` is
+the explicit `file.ini:SECTION` lookup token; when a section name resolves
+in 2+ files, `display_name` folds `"NAME (file.ini)"` for the summary's
+Model column.
+
+| Flag | Effect |
+|---|---|
+| `--generate-excel` | per-run hub-and-spoke workbook |
+| `--summary-excel` | one batch summary workbook (independent of the above) |
+| `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; repeatable |
+| `--set PARAM=VALUE` | fixed override for all runs; values coerced via `Model` type hints; ticker fields resolved post-load |
+| `--all` | every section in every scanned file (mutually exclusive with positional targets) |
+| `--config-dir` | scope resolution to one directory |
+| `--force-refresh` | bypass market-data disk cache reads |
+| `--debug` | DEBUG logging across all layers |
+| `--dump-excel` | raw layer-DataFrame dump — an **Orchestrator debug tool**, not part of this layer |
+
+The console summary block (CSV-style, same 18 columns as the batch
+workbook) is printed by `_print_summary_block` in `orchestrator.py`.
+
+---
+
+## Layer Decisions
+
+Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions
+that so far live only in code/spec docs:
+
+- **Zero computation, one exception** — annual resampling for display is
+  grouping, not calculation; everything else comes precomputed.
+- **`render()` receives `Model`** — supersedes the original "never receives
+  Model" rule; the Parameters tab and rf-tab gating made it unavoidable.
+- **`xlsxwriter` only** — no `openpyxl` in src.
+- **Hub-and-spoke workbook design** — every comparable series (model,
+  universes, benchmark, assets) gets the same tab layout, so navigation is
+  uniform and charts can cross-reference sheets by name.
+- **Winner CF keys on hold-era columns** — hub-tab highlights reference the
+  Possession tab's Possession/Asset (what was held), not the Signal
+  columns (what was decided), so highlighted returns align with holdings.
+- **Risk-free tab: two-part gate + keep-guard** — pipeline-ran AND
+  ABSOLUTE mode; membership/benchmark force-keeps. Metrics computation is
+  never gated, only the tab.
+- **Batch scales use Excel's default palette, min/max-anchored** — distinct
+  from the zero-centred sign-CF pair; Stdev and US Mkt Correlation are
+  deliberately not editorialized.
+- **Output filenames from hydrated names** — `run_context.run_id` /
+  `batch_run_id`; the resolver's `file.ini:SECTION` token must never reach
+  a filename (2026-07-16 bugfix).
+- **Debug Excel is not Presentation** — `--dump-excel` lives in the
+  Orchestrator as a raw audit dump; zero formatting, zero computation.
+- **`__init__.py` does not re-export `CliPresenter`** — cli imports the
+  Orchestrator, which imports this package for `ExcelPresenter`; the eager
+  re-export closed a circular import (fixed 2026-07-16).
+
+---
+
+## Deferred / Future
+
+- **Web UI** — `web.py` is an 11-line `WebPresenter` stub. The original
+  plan (REST API + browser client for model CRUD, async run management,
+  result review) would treat TASSALL as a library and may live in a
+  separate repo; it gets its own kickoff when scoped. (The `web/`
+  sub-package with `api.py`/`server.py` described in older docs was never
+  created.)
+- **`CliPresenter`** — a stub in `cli.py`; rich console rendering beyond
+  the summary block has no design yet.

@@ -1,17 +1,23 @@
 # Model Store Layer
 
-**Pipeline position:** Parallel to Market Data — feeds all layers via `Model`  
-**Status:** Built ✓  
-**Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class  
-**Output contract:** `Model`
+**Pipeline position:** Parallel to Market Data — feeds all layers via `Model`
+**Status:** Built ✓
+**Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
+**Output contract:** `Model` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Load, validate, and hydrate model configuration from INI files into `Model` dataclass
-instances. Resolve all ticker source prefixes at parse time. No downstream layer ever
-reads INI files directly.
+Resolve model names to INI sections, then load, validate, and hydrate those
+sections into `Model` dataclass instances. All ticker-token parsing (source
+prefixes, date bounds, backfill chains) happens here at parse time — no
+downstream layer ever reads an INI file or applies a fallback.
+
+**Consumers:** the Orchestrator calls `load()` per run; the CLI calls
+`resolve()` (+ `load_section()`) directly because it needs multi-match
+behavior; `tests/fixtures.py` loads named test models from `configs/test/`.
 
 ---
 
@@ -20,112 +26,200 @@ reads INI files directly.
 ```
 src/tassall/model_store/
     __init__.py
-    model_store.py    ← ModelStore class (entry point)
+    model_store.py          ← ModelStore: resolution + hydration (entry point)
+    backfill_registry.py    ← BackfillRegistry: configs/backfills.ini lookup
 ```
 
 ---
 
-## Output Contract
+## Contracts
 
-```python
-@dataclass
-class TickerConfig:
-    ticker:     str
-    source:     str                   # source registry key, e.g. "YF", "PV", "FRED"
-                                      # always resolved at parse time — never None downstream
-    valid_from: date | None = None    # None = use full available history
-    valid_to:   date | None = None    # None = use full available history
-    backfill:   TickerConfig | None = None   # recursive backfill chain
+### Input
 
-@dataclass
-class Model:
-    # Identity
-    name:               str
-    description:        str
-    strategy:           str           # registry key e.g. "XDM" — resolves to a strategy class
-    link:               str | None
+This layer sits at the top of the pipeline — no upstream contract object.
+Its inputs are:
 
-    # Universe definitions
-    possession_tickers: list[TickerConfig]   # empty = derive from offensive
-    offensive_tickers:  list[TickerConfig]
-    defensive_tickers:  list[TickerConfig]
+- **A target string** — bare section name, `file.ini`, or `file.ini:SECTION`
+  (grammar in § "Resolution" below), plus an optional `config_dir` scope.
+- **INI files on disk** — `configs/defaults.ini` (global baseline),
+  `configs/backfills.ini` (backfill registry), and the model files under
+  `configs/reference/` and `configs/private/` (layout in
+  § "Config File Layout" below).
 
-    # Execution parameters
-    trading_frequency:  str           # "ME", "W-FRI", "Q", etc. (pandas offset alias)
-    num_assets:         int           # default 1; assets to hold simultaneously
-    warmup_periods:     int           # derived from max indicator lookback
+### Output
 
-    # Indicator parameters
-    indicators:         list[str]     # e.g. ["LBP"]
-    lbp_lengths:        list[int]
-    lbp_units:          list[str]     # "M" (monthly) or "D" (daily) per period
-    lbp_weights:        list[int]     # sum to 100
-    lbp_weighting:      str           # "PERF" or "RANK"
+This layer owns and hydrates five dataclasses — canonical definitions and
+field docs live in their class docstrings in `src/tassall/contracts.py`:
 
-    # LBP per-universe overrides (None = use model-level default)
-    # Fields: {possession|offensive|defensive}_lbp_{lengths|units|weights|weighting}
-    # All default to None — Model.lbp(universe) resolves the effective params.
-
-    # Decision parameters
-    asset_drawdown_threshold: float   # 0.0 = disabled
-
-    # Simulation parameters
-    start_date:         date
-    end_date:           date
-    start_balance:      float
-    risk_free_ticker:   TickerConfig
-    benchmark_ticker:   TickerConfig
-
-    # source is the model-level default registry key for tickers without an explicit prefix
-    source:             str
-```
-
-Notes:
-- Hydrated from INI config by this layer
-- DEFAULT section in `defaults.ini` provides base values; model section overrides
-- Presentation layer never receives `Model` — it receives `MetricsResult` which
-  carries a `parameters` snapshot dict
-- `strategy` field is a registry key, not a class name
-- `risk_free_ticker` and `benchmark_ticker` are `TickerConfig` objects with source resolved
-- `Model.lbp(universe)` returns resolved `(lengths, units, weights, weighting)` for a given
-  universe, applying per-universe overrides over model-level defaults
+- **`Model`** — the hydrated configuration (identity, ticker lists, window,
+  strategy sub-configs).
+- **`TickerConfig`** — one parsed ticker token, source always resolved.
+- **`TaaConfig`** — possession mode/threshold + per-universe `LbpConfig`
+  overrides; `TaaConfig.lbp(universe)` resolves override-over-default.
+- **`PortfolioConfig`** — target weights + rebalance frequency.
+- **`LbpConfig`** — lookback lengths/units/weights + weighting mode.
 
 ---
 
-## INI Config Structure
+## Resolution — Multi-Section Grammar
 
-Models are defined in INI files. `defaults.ini` provides the `[DEFAULT]` section baseline;
-model INI files override selectively.
+Since 2026-07, resolution is scan-and-index, not filename matching. On first
+lookup, `ModelStore` scans every `*.ini` under `configs/reference/` and
+`configs/private/` (skipping `defaults.ini`, `backfills.ini`, and all of
+`configs/test/`), indexes every non-DEFAULT `[SECTION]`, and caches the index
+per `config_dir` for the instance's lifetime.
 
-```ini
-[DEFAULT]
-source = YF
-trading_frequency = ME
-start_balance = 10000
-...
+Target grammar (all case-insensitive):
 
-[TDM]
-description = Tactical Dual Momentum
-strategy = XDM
-offensive_tickers = SPY AGG
-defensive_tickers = SHY
-...
-```
+| Form               | Resolves to |
+|--------------------|-------------|
+| `VFINX`            | every section with that name, across all scanned files — 2+ matches is a supported case (each runs), not an error |
+| `assets.ini`       | every section in that file |
+| `assets.ini:VFINX` | exactly one section — always unambiguous |
 
-Config file locations:
-- `configs/defaults.ini` — committed baseline
-- `configs/reference/*.ini` — canonical published models (committed)
-- `configs/private/*.ini` — proprietary models (gitignored)
+API:
+
+- `resolve(target, config_dir=None) -> list[(Path, section_name)]` — the
+  grammar above. `config_dir` scopes the scan to one directory.
+- `load_section(file_path, section_name) -> Model` — hydrate one section.
+- `load(model_name, config_dir=None) -> Model` — thin wrapper: resolve, then
+  load if exactly one match; zero or multiple matches raise `ModelError`
+  pointing at the explicit forms.
+
+**Critical parsing rule:** every file is parsed with its **own**
+`ConfigParser` instance (`.read([defaults.ini, that_file])`). Sharing one
+parser across files would leak one file's `[DEFAULT]` into another's sections.
+
+**Lookup key vs. display:** the CLI encodes resolved matches into
+`RunSpec.model_name` as the explicit `file.ini:SECTION` token — that token is
+a ModelStore lookup key **only**. Filenames, run_ids, and log labels always
+come from the hydrated `Model.name` (the token contains `/` and `:`, invalid
+in Windows filenames).
 
 ---
 
-## Future-Proofing
+## Hydration Pipeline — `load_section()` / `_hydrate()`
 
-### Per-Universe LBP Parameters (deferred)
-`Model` already has per-universe LBP override fields and `Model.lbp(universe)` resolves them.
-Currently all universes use the same model-level LBP config. When this feature is activated,
-no changes to contracts or the Indicator layer interface are needed.
+1. **Defaults cascade** — section value → file-local `[DEFAULT]` → global
+   `configs/defaults.ini`. (`interpolation=None`; `%` is literal.)
+2. **Required fields** — `description` and `strategy` must be present;
+   `start_date` / `end_date` must parse as `YYYY-MM-DD`.
+3. **Core fields** — tickers lists, trading_frequency (default `ME`),
+   num_assets (1), start_balance (10000), risk_free_ticker (default
+   `FRED|DTB3`), benchmark_ticker (default `YF|SPY`), source (default `YF`,
+   uppercased), output/timestamp settings.
+4. **Strategy dispatch** on the `strategy` key:
+   - `ASSET` — no sub-config; `warmup_periods = 0`.
+   - `PORTFOLIO` — builds `PortfolioConfig` (weights must match `tickers`
+     count and sum to 100; `rebalance_frequency` default `YE`).
+   - `XDM` / `BAA` — builds `TaaConfig` (possession mode + up to four
+     `LbpConfig`s); `warmup_periods = max(lengths)` across **all** LBP
+     configs (default and per-universe).
+   - Anything else → `ModelError`, fail fast.
+5. Return the frozen-shape `Model`.
 
-### DecisionProfile Concept (deferred)
-A forward-looking architectural preference to define decision switches/levers separately
-from model definitions, so one model can be run multiple ways without multiple INI files.
+---
+
+## Ticker Token Grammar (parsed here)
+
+```
+[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]][>BACKFILL_TOKEN]
+```
+
+- `|` separates source from ticker (`:` was taken by date bounds).
+- The `>` split happens **before** `|` and `:` so backfill tokens can carry
+  their own source prefixes and date bounds. Chains recurse to any depth:
+  `SPY>VFINX>LZP|SPY`.
+- Backfill resolution priority:
+  1. inline `>CHAIN` — used as written, registry bypassed;
+  2. inline trailing `>` — explicit suppression (`backfill=None`);
+  3. no `>` — consult `BackfillRegistry` (`configs/backfills.ini`,
+     `[BACKFILLS]` section, `PRIMARY = PRIMARY>TAIL`). Registry-supplied
+     tails are parsed with a recursion guard so a ticker appearing in its
+     own tail cannot loop.
+- Missing source prefix → model-level `source`. Missing `backfills.ini` →
+  empty registry, all lookups None (not an error).
+
+---
+
+## Config File Layout
+
+```
+configs/
+  defaults.ini      ← global [DEFAULT] baseline (committed)
+  backfills.ini     ← backfill chain registry (committed)
+  reference/        ← committed; purpose-scoped multi-section files
+                       (assets.ini, portfolios.ini, tdm-variants.ini,
+                        adm-variants.ini, baa-variants.ini) plus standalone
+                       single-model files
+  private/          ← gitignored; one file per model (kept for future DB-row
+                       migration + gitignore hygiene); included in the scan
+  test/             ← committed {STRATEGY}-TEST.ini; EXCLUDED from default
+                       resolution scope; loaded via tests/fixtures.py
+```
+
+---
+
+## Validation and Errors
+
+Everything raises `ModelError` with the model name and offending field:
+
+- unresolvable / ambiguous target (with pointer to explicit forms)
+- missing `description` / `strategy` / dates; malformed dates
+- unknown strategy key (supported: `ASSET`, `PORTFOLIO`, `XDM`, `BAA`)
+- LBP: lengths/units/weights count mismatch; weights not summing to 100;
+  per-universe overrides present with neither a default LBP nor complete
+  per-universe coverage
+- PORTFOLIO: missing weights; weight/ticker count mismatch; sum ≠ 100
+- possession: mode not `ABSOLUTE`/`BREADTH`; breadth threshold < 1
+- ticker tokens: empty source prefix, empty symbol, malformed dates
+
+Absent `lbp_weights` defaults to an equal split summing to exactly 100
+(remainder added to the last entry); absent `lbp_units` defaults to all-`"M"`.
+
+---
+
+## Layer Decisions
+
+Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions that
+so far live only in code/spec docs:
+
+- **Scan-and-index resolution (2026-07)** — supersedes the strict
+  one-file-per-model mapping for `configs/reference/`; purpose-scoped
+  multi-section files reduce file sprawl. "One giant INI with all models"
+  remains rejected. `configs/private/` keeps one file per model.
+- **One parser instance per file** — file-local `[DEFAULT]` must never leak
+  across files; never batch multiple model files into one `ConfigParser`.
+- **`RunSpec.model_name` is a lookup key only** — display and filesystem
+  identifiers always come from the hydrated `Model.name` (2026-07 bugfix:
+  the raw token produced invalid Windows paths).
+- **`TickerConfig.source` resolved at parse time** — never None downstream;
+  the Fetcher just does `registry[config.source]`.
+- **`SOURCE|TICKER` syntax** — `|` because `:` was taken by date bounds.
+- **Strategy-specific sub-configs (2026-05 unification)** — TAA fields live
+  on `TaaConfig`, portfolio fields on `PortfolioConfig`; at most one is
+  non-None per model. Replaced the earlier flat `Model` with strategy fields
+  mixed together. `Model.tickers` is the dedicated ASSET/PORTFOLIO traded
+  list — distinct from the TAA universe lists.
+- **`strategy` holds a registry key, not a class name** — keys are stable
+  external contracts; unknown keys fail fast at hydration.
+- **Per-universe LBP overrides are active** — all six `{universe}_lbp_*` INI
+  prefixes parse into per-universe `LbpConfig`s; `TaaConfig.lbp(universe)`
+  resolves them over the default.
+- **`warmup_periods` derived at hydration** — `max(lengths)` across default
+  and per-universe LBP configs; 0 for buy-and-hold strategies.
+- **Backfill chains parse here, splice in Market Data** — the grammar,
+  registry lookup, and recursion guard are Model Store concerns; the
+  resulting `TickerConfig.backfill` chain is consumed by the Fetcher.
+- **`ModelConfig` → `Model`; `strategy_store` → `model_store`** — a model is
+  a model; the store stores Models (see DECISIONS.md naming log).
+
+---
+
+## Deferred / Future
+
+- **DecisionProfile** — define decision switches/levers separately from model
+  definitions so one model can run multiple ways without duplicate INI
+  sections. Not started.
+- **Model registry / DB migration** — `configs/private/`'s one-file-per-model
+  shape is deliberately preserved as a future DB-row mapping.

@@ -52,6 +52,21 @@ from the hydrated `config.name` immediately after load. The summary Model
 column folds `"NAME (file.ini)"` (short filename, `Path.name`) only for
 section names that resolved in 2+ files, via `RunSpec.display_name`.
 
+## [2026-07] Per-Universe LBP Parameters — Activated (addendum)
+
+### Per-universe LBP parameters — deferred → active
+**Decision:** Amends the "Per-universe LBP parameters — deferred" entry
+below (2026-03). Per-universe LBP overrides are **active**: `compute_lbp()`
+resolves universe-specific lengths/units/weights/weighting via
+`TaaConfig.lbp(universe)`, with per-universe values winning over
+model-level defaults. All six per-universe fields are parsed by ModelStore.
+Recorded 2026-07-17 — activation happened in an earlier session without a
+supersession addendum; this entry closes that gap. Behavior detail:
+`docs/layers/indicators.md`.
+**Known limitation (deferred):** `warmup_periods` derives from model-level
+`max(lbp_lengths)` only — a per-universe override with a longer lookback
+than model-level may under-compute warmup.
+
 ## [2026-04] BacktestResult Unification + RunContext
 
 ### BacktestResult derived fields unified into keyed DataFrames
@@ -372,7 +387,7 @@ settled.
 
 ### Decision layer signature — SignalData + Model only (for now)
 **Decision:** `DecisionLayer.compute(signals: SignalData, model: Model) -> DecisionData`
-The DECISION_KICKOFF.md proposed also passing `IndicatorData` and `PriceData` for Gate 2
+The Decision kickoff doc (`docs/specs/2026-03-14_DECISION_KICKOFF.md`) proposed also passing `IndicatorData` and `PriceData` for Gate 2
 score lookups and model-level DD computation. Since those features are deferred, those
 parameters are not added yet.
 **When deferred items are implemented:** Add `indicators: IndicatorData` and

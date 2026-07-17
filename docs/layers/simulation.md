@@ -1,17 +1,32 @@
 # Simulation Layer
 
-**Pipeline position:** Seventh — consumes `AllocationSeries` + `PriceData` + `Model`, produces `BacktestResult`  
-**Status:** Built ✓  
-**Entry point:** `src/tassall/simulation/simulation.py` — `SimulationLayer` class  
-**Output contract:** `BacktestResult`
+**Pipeline position:** Consumes `AllocationSeries` + `PriceData` (+ carried
+contracts) + `Model`, produces `BacktestResult`
+**Status:** Built ✓ — PV-verified
+**Entry point:** `src/tassall/simulation/simulation.py` — `SimulationLayer` class
+**Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Apply allocation weights to period returns to produce portfolio performance.
-This is the single truncation point for the warmup window.
-Compound the portfolio value from `start_balance`.
+"The Game Clock": truncate the warmup window (the pipeline's **single
+truncation point**), apply weights to asset period returns, compound
+portfolio value from `start_balance`, and assemble `BacktestResult` —
+including the four unified derived DataFrames the Analytics and Presentation
+layers are built on.
+
+**Invocation:** every strategy family calls `SimulationLayer.run()` directly
+— TAA strategies via `TAABaseStrategy` after the full signal pipeline, and
+buy-and-hold strategies with their own constant/target-weight
+`AllocationSeries` plus stub contracts. This is the one pipeline layer no
+strategy bypasses.
+
+**Not this layer's job:** `shift(1)` (already applied by Allocation),
+transaction costs/slippage (deferred), TIMEOUT/cash special-casing (the dot
+product handles a cash row for free once Decision emits one), resampling
+`PriceData.returns` (never — see Layer Decisions).
 
 ---
 
@@ -20,63 +35,130 @@ Compound the portfolio value from `start_balance`.
 ```
 src/tassall/simulation/
     __init__.py
-    simulation.py    ← SimulationLayer entry point
+    simulation.py    ← SimulationLayer.run() + all helpers
 ```
 
 ---
 
-## Output Contract
+## Contracts
 
-```python
-@dataclass
-class BacktestResult:
-    portfolio_value:  pd.Series         # date → float, starts at start_balance
-    period_returns:   pd.Series         # date → float
-    allocations:      AllocationSeries  # carried forward
-    price_data:       PriceData         # carried forward for presentation
-    signal_data:      SignalData        # carried forward for debug/presentation
-    decision_data:    DecisionData      # carried forward for debug/presentation
-```
+### Input
 
-Notes:
-- Warmup rows are dropped HERE and only here
-- This is the single truncation point in the entire pipeline
-- `indicator_data` intentionally omitted — deferred until Presentation layer is scoped
-- `period_returns`: first value reflects actual first live period return (not zero);
-  the prior period price (last warmup month-end) anchors the `pct_change` computation
+All types defined in `contracts.py`; producing behavior in each layer's doc.
 
----
+- **`AllocationSeries`** (behavior: `allocation.md`, or built directly by
+  `buy_and_hold.py`). Properties relied on: `weights` rows sum to 1.0
+  (non-warmup) or are NaN (warmup); the weights index is the
+  **authoritative** rebalance date sequence.
+- **`PriceData`** (behavior: `market_data.md`). Only `prices` (daily
+  ffilled adj_close) is computed on; the object is carried into
+  `BacktestResult` unchanged.
+- **`IndicatorData` / `SignalData` / `DecisionData`** — carried into
+  `BacktestResult` unchanged for Analytics/Presentation. `SignalData`'s
+  offensive/defensive `next_asset_1` picks are also read to build the
+  universe hypothetical columns.
+- **`Model`** (hydration behavior: `model_store.md`). Fields read:
+  `start_date` (truncation point), `start_balance`, `trading_frequency`,
+  `benchmark_ticker`, and every ticker-list field (via
+  `_resolve_asset_tickers` — the union that decides which per-asset
+  columns exist, including `Model.tickers` for ASSET/PORTFOLIO models).
 
-## Warmup Truncation
+### Output
 
-The warmup window truncation rule is absolute:
-- Market Data, Indicator, Signal, Decision, and Allocation layers all operate on the
-  full window including warmup
-- **Truncation happens ONCE here — in `SimulationLayer.run()`**
-- Analytics and Presentation layers never see warmup data
-- The truncation point is `model.start_date`
+**`BacktestResult`** — canonical definition, the unified-frame column-key /
+NaN-policy table, the always-invested-hypothetical semantics, and the
+per-asset column universe all live in the class docstring in
+`src/tassall/contracts.py` (alongside the `COL_KEY_*` constants).
 
----
-
-## Portfolio Compounding
-
-```
-portfolio_value[0] = start_balance
-portfolio_value[t] = portfolio_value[t-1] × (1 + period_returns[t])
-```
-
-Where:
-```
-period_returns[t] = sum(weights[t, ticker] × asset_returns[t, ticker])
-                   for all tickers in weights
-```
-
-This is a dot product of the weights row against the returns row for each period.
+Producer note: the per-asset column set comes from
+`_resolve_asset_tickers(model)` in this layer — a ticker missing from that
+union never reaches Analytics or the Excel per-asset tabs (the 2026-07-16
+missing-GSG-tab bug).
 
 ---
 
-## Future-Proofing
+## Pipeline — `SimulationLayer.run(...)`
 
-### Transaction Costs and Slippage (deferred)
-Not yet implemented. When added, this layer will deduct costs from returns at each
-rebalance event. Rebalance events are detectable by comparing `weights[t]` vs `weights[t-1]`.
+1. **Truncate warmup** — drop weights rows where `date < model.start_date`.
+   The only truncation in the pipeline; everything downstream aligns to the
+   surviving "live" index.
+2. **Period prices** — `prices.resample(trading_frequency).last()`.
+   Prices are resampled, never returns (daily-return resampling loses
+   compounding).
+3. **Asset returns** — `pct_change(1)` on period prices, reindexed to the
+   live weights index via ffill (absorbs source calendar mismatches, e.g.
+   PV vs YF month-end labels; each ffilled date logs at DEBUG).
+4. **Portfolio period returns** — row-wise dot product
+   `sum(weights[t] × asset_return[t])`. NaN asset returns in live periods
+   are treated as 0.0 ("hold at prior value") with a WARNING per affected
+   period — the model series itself is guaranteed NaN-free.
+5. **Compound** — `portfolio_value = start_balance × cumprod(1 + r)`.
+6. **Unified derived DataFrames** — one column universe shared by all four
+   frames (see Contracts → Output): per-column period returns → compounded
+   values → drawdowns (`(v − cummax) / cummax`) → calendar-year compound
+   returns (integer-year index).
+
+---
+
+## Warmup Truncation — The Invariant
+
+- Market Data, Indicator, Signal, Decision, and Allocation all operate on
+  the full window including warmup.
+- Truncation happens **once**, here, at `model.start_date`.
+- Analytics and Presentation never see warmup data.
+- `period_returns[0]` is a real first-period return, not zero — the last
+  warmup period-end price anchors the first `pct_change`.
+
+---
+
+## Layer Decisions
+
+Condensed from `docs/DECISIONS.md` (full rationale there):
+
+- **Warmup truncation owned exclusively here** — a single auditable
+  truncation point; upstream layers keep warmup rows for valid indicator
+  computation and debugging.
+- **Resample prices, not returns** — period returns come from
+  `pct_change` on period-end prices; resampling daily returns would
+  discard intra-period compounding.
+- **Weights index is authoritative** — asset returns are reindexed to it
+  (ffill) rather than the other way around; calendar authority lives with
+  the rebalance schedule, not any one data source.
+- **Live-window NaN returns → 0.0 with WARNING** (model portfolio only) —
+  a data gap holds the position at prior value rather than poisoning the
+  compounded series.
+- **NaN stays NaN in per-asset/universe columns (Decision 7)** — the
+  unified frames preserve gaps so Analytics/Presentation see honest
+  history; only the model (never-NaN by construction) and benchmark
+  (0.0-filled) columns differ.
+- **Universe columns are always-invested hypotheticals** — the offensive/
+  defensive columns track each period's #1 pick regardless of actual
+  possession stance (Option A decision); they answer "what did the universe
+  recommend," not "what did the model hold."
+- **SimulationLayer assembles `BacktestResult`** — not the Orchestrator;
+  the layer that computes the series owns the contract construction.
+- **`indicator_data` carried on `BacktestResult`** — originally deferred,
+  added when the Presentation Possession tab needed LBP scores.
+- **Dot-product design absorbs future cash rows** — when Decision's
+  TIMEOUT lands, a risk-free-weighted row simulates correctly with no new
+  code here.
+
+---
+
+## Deferred / Future
+
+- **Transaction costs and slippage** — would deduct at rebalance events
+  (detectable as `weights[t] != weights[t-1]`).
+- **Legacy helpers pending removal decision** — `_compute_benchmark_value`
+  and `_compute_annual_asset_returns` predate the unified frames, are
+  covered by tests, but are no longer called by `run()`; the unified
+  benchmark column and `annual_returns_df` superseded them.
+
+---
+
+## Debugging
+
+Truncation counts, period-price row counts, asset-return heads, unified
+frame column lists all log at DEBUG via
+`logging.getLogger("tassall.simulation")` — enable with the CLI `--debug`
+flag.

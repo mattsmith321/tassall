@@ -1,0 +1,34 @@
+# TASSALL
+
+**T**actical **ASS**et **ALL**ocation — a Python backtesting engine for
+Tactical Asset Allocation strategies, specifically Dual Momentum variants.
+
+TASSALL is a single CLI-driven application (not a library). Strategies are
+code; models are INI-configured parameterizations of a strategy. A run
+takes a model through a layered pipeline — market data → indicators →
+signals → decisions → allocation → simulation → analytics — and renders
+the results as Excel workbooks.
+
+## Quick Start
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -e .[dev]
+
+tassall TDM --generate-excel
+```
+
+See [docs/USAGE.md](docs/USAGE.md) for targets, flags, overrides, sweeps,
+and required API keys.
+
+## Documentation
+
+| Document | Contents |
+|----------|----------|
+| [docs/USAGE.md](docs/USAGE.md) | Running backtests: CLI targets, flags, `--set` / `--sweep`, env vars |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Big picture: layer stack, contracts, cross-layer invariants, orchestration |
+| [docs/layers/](docs/layers/) | Per-layer deep dives (one document per pipeline layer) |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Architectural decision log with rationale |
+| [docs/AGENTS.md](docs/AGENTS.md) | Build status and guardrails for AI coding agents |
+| [docs/CHEATSHEET.md](docs/CHEATSHEET.md) | Personal PowerShell / tooling command reference |

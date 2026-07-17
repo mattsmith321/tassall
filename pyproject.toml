@@ -6,11 +6,13 @@ build-backend = "setuptools.build_meta"
 name = "tassall"
 version = "0.1.0"
 description = "Tactical Asset Allocation backtesting engine"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.26",
     "openpyxl>=3.1",
     "pandas>=2.0",
+    "xlsxwriter>=3.1",
     "yfinance>=0.2",
 ]
 

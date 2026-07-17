@@ -1,18 +1,24 @@
 # Indicator Layer
 
-**Pipeline position:** Third — consumes `PriceData` + `Model`, produces `IndicatorData`  
-**Status:** Built ✓  
-**Entry point:** `src/tassall/indicators/indicators.py` — `IndicatorLayer` class  
-**Output contract:** `IndicatorData`
+**Pipeline position:** Consumes `PriceData` + `Model`, produces `IndicatorData`
+**Status:** Built ✓
+**Entry point:** `src/tassall/indicators/indicators.py` — `IndicatorLayer` class
+**Output contract:** `IndicatorData` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Compute all indicators (currently LBP only) for all universes.
-Apply the availability mask from `PriceData`.
-Return results aligned to `trading_frequency`.
-All intermediate work is on the full warmup window — no truncation here.
+Compute all configured indicators (currently LBP only) for all three
+universes, apply the availability mask from `PriceData`, and return results
+aligned to `trading_frequency`. This layer owns **all** resampling —
+downstream layers (Signal, Decision, Allocation) never resample. All work is
+on the full warmup window; truncation happens once, in Simulation.
+
+**Invocation:** TAA strategies (`XDM`, `BAA`) call this layer via
+`TAABaseStrategy`. Buy-and-hold strategies (`ASSET`, `PORTFOLIO`) bypass it
+entirely and construct an empty stub `IndicatorData(by_universe={})`.
 
 ---
 
@@ -21,123 +27,175 @@ All intermediate work is on the full warmup window — no truncation here.
 ```
 src/tassall/indicators/
     __init__.py
-    indicators.py     ← IndicatorLayer entry point
-    lbp.py            ← LBP implementation (compute_lbp, internal helpers)
+    indicators.py     ← IndicatorLayer entry point; mask + MultiIndex assembly
+    lbp.py            ← compute_lbp() + frequency matrix, scope, tie-breaking
+    (drawdown.py)     ← reserved for DD-as-indicator; does not exist yet
 ```
 
 ---
 
-## Output Contract
+## Contracts
 
-```python
-@dataclass
-class IndicatorData:
-    by_universe:       dict[str, pd.DataFrame]
-    # Keys: Universe.value strings — "possession", "offensive", "defensive"
-    # Each DataFrame: date × (ticker, indicator_name) MultiIndex columns
-    #   - ticker level: e.g. "SPY", "CASH"
-    #   - indicator level: e.g. "lbp_score"
-    # Indexed at trading_frequency dates
-    # Includes warmup window — NOT truncated here
-    trading_frequency: str    # carried forward
-```
+### Input
 
-Notes:
-- Availability mask from `PriceData` is applied: unavailable (date, ticker) cells are NaN
-- Signal layer reads scores with: `df.xs("lbp_score", axis=1, level="indicator")`
-- PERF mode: higher `lbp_score` = better → Signal uses `idxmax`
-- RANK mode: lower `lbp_score` = better → Signal uses `idxmin`
-- POSSESSION universe output includes the risk_free ticker as a regular column;
-  Signal layer compares asset scores against risk_free score for absolute momentum check
-- OFFENSIVE universe output excludes risk_free
-- DEFENSIVE universe output is defensive tickers only
-- `lbp_weighting` must be carried forward so Signal layer knows which direction to sort
+- **`PriceData`** — defined in `contracts.py`; producing behavior in
+  `market_data.md`. Properties this layer relies on: full warmup window
+  included; daily (or ME-native) ffilled adj_close; pre-ffill availability
+  semantics; `source_frequencies` has already passed the Orchestrator's
+  compatibility check, so no invalid daily/monthly mix reaches this layer.
+- **`Model`** — defined in `contracts.py`; hydration behavior in
+  `model_store.md`. Fields read: `indicators`, `trading_frequency`,
+  `taa_config` (per-universe `LbpConfig` via
+  `model.indicator_config(universe, "LBP")`), the three universe ticker
+  lists, and `risk_free_ticker` (scope resolution).
+
+### Output
+
+**`IndicatorData`** — canonical definition, frame shapes, access pattern,
+and NaN semantics live in the class docstring in
+`src/tassall/contracts.py`.
+
+Producer notes beyond the class docs:
+- A single `lbp_score` column serves both modes — PERF: higher = better;
+  RANK: lower = better. Signal reads the direction from the model's
+  `LbpConfig.weighting`, never from this contract.
+- **Guardrail:** a TAA config missing `indicators: LBP` produces flat empty
+  DataFrames here, which crash the Signal layer's `_extract_scores()` with
+  `TypeError: Index must be a MultiIndex` — all TAA INI configs must
+  declare `indicators: LBP`.
+
+---
+
+## Compute Pipeline — `IndicatorLayer.compute(prices, model)`
+
+1. **Resolve effective source frequency** from
+   `prices.source_frequencies`: all-`"ME"` → `"ME"`, else `"D"`. (Invalid
+   mixes never reach this layer — the Orchestrator's
+   `validate_frequency_compatibility` runs first.)
+2. **Per universe** (`possession`, `offensive`, `defensive`):
+   a. Resolve the universe's `LbpConfig` via
+      `model.indicator_config(universe, "LBP")` →
+      `TaaConfig.lbp(universe)` — per-universe overrides win over the
+      model-level default (active feature).
+   b. `compute_lbp()` — weighted momentum score per ticker (below).
+   c. **Apply availability mask** — `PriceData.availability` is reindexed to
+      trading dates via ffill; unavailable (date, ticker) cells become NaN.
+      The Signal layer treats NaN as ineligible for ranking.
+   d. Assemble `(ticker, indicator)` MultiIndex columns.
+3. Return `IndicatorData`.
 
 ---
 
 ## LBP (Lookback Period) Indicator
 
-### Overview
-LBP computes weighted momentum scores across one or more lookback periods.
-Each period has a `length`, `unit` (`"M"` monthly or `"D"` daily), and `weight`.
-The final score is the weighted sum across all periods.
+Weighted momentum across one or more lookback periods, each with a `length`,
+`unit` (`"M"` monthly / `"D"` daily — `"W"` is **not** supported and raises),
+and integer `weight` (weights sum to 100; divided by 100 inside
+`compute_lbp()`). There is no fixed cap on the number of periods, and units
+may be mixed within one LBP (e.g. `30D 60D 6M 250D`).
 
-### PERF vs RANK
-`IndicatorData` carries a single `lbp_score` column per ticker. Its meaning depends on
-`lbp_weighting` (carried in `Model`):
-- `PERF`: weighted sum of period returns. Higher = better. Signal uses `idxmax`.
-- `RANK`: weighted sum of per-period ranks + tie-breaking. Lower = better. Signal uses `idxmin`.
+Per period: `pct_change` on the appropriate price series → (RANK mode) rank
+across tickers → accumulate `weighted_perf` and `weighted_rank` running sums.
+After all periods: PERF returns `weighted_perf`; RANK returns
+`weighted_rank` after tie-breaking. One final
+`resample(trading_frequency).last()` happens in `compute_lbp()` — nowhere else.
 
-Tie-breaking lives in `lbp.py` (`_break_ranking_ties`). It is an Indicator layer concern —
-part of producing the correct score, not a selection decision.
+### Tie-breaking (RANK mode)
 
----
-
-## LBP Frequency Handling
-
-The Indicator layer is responsible for aligning all indicator output to `trading_frequency`
-before returning `IndicatorData`. The resample strategy per (native, indicator unit, trading):
-
-| native | indicator | trading | approach |
-|--------|-----------|---------|----------|
-| ME | M | ME | resample ME → pct_change(N months) |
-| D  | M | ME | resample ME → pct_change(N months) → reindex to daily → resample ME |
-| D  | M | W  | pct_change(N × 21 days) on daily → resample W-FRI |
-| D  | D | ME | pct_change(N days) on daily → resample ME |
-| D  | D | W  | pct_change(N days) on daily → resample W-FRI |
-
-Key rules:
-- `_compute_period_perf()` always returns a DataFrame with the **same index as input prices**
-  (never a resampled index). This ensures mixed-unit LBPs can be safely accumulated.
-  For `D/M/ME`, prices are resampled internally then reindexed back via ffill.
-- The `× 21` approximation for `D/M/W` is the correct and intended behavior, confirmed
-  by PortfolioVisualizer author Tuomo Lampinen. It is not a fallback — it is how
-  sub-monthly rebalance on monthly-unit lookbacks must work.
-- Final `resample(trading_frequency).last()` is called once in `compute_lbp()` after all
-  periods are accumulated.
+Lives in `lbp.py::_break_ranking_ties` — an Indicator-layer concern (part of
+producing the correct score), never the Signal layer's. When two or more
+tickers share the same minimum (best) weighted rank on a date, their values
+are replaced by their raw rank from the **first** lookback period × its
+weight. Tie-breaking operates on output tickers only (risk-free is filtered
+out first).
 
 ---
 
-## Mixed-Unit LBP
+## Frequency Matrix
 
-A single LBP may contain up to 5 periods with different units (e.g. `30D 60D 6M 250D`).
-Each period is computed independently on the same daily price series. `M` periods use
-`length × 21`, `D` periods use `length` directly. All results share the same daily index
-and can be safely added. The final resample to `trading_frequency` happens once at the end.
+`_compute_period_perf()` handles every (native, unit, trading) combination.
+**Iron rule: it always returns a DataFrame with the same index as its input
+prices — never resampled** — so mixed-unit periods can be accumulated
+row-by-row without misalignment.
+
+| native | unit | trading | approach |
+|--------|------|---------|----------|
+| ME | M | ME | `pct_change(N)` on ME-indexed prices (exact) |
+| D  | M | ME | resample **BME** → `pct_change(N)` → reindex back to daily via ffill |
+| D  | M | W  | `pct_change(N × 21)` on daily prices |
+| D  | D | ME/W | `pct_change(N)` on daily prices |
+
+- **Why BME, not ME, for the internal D/M/ME resample:** `ME` anchors output
+  at calendar month-ends, which aren't always trading days. Reindexing such a
+  result back to the daily index via ffill silently propagates the *previous*
+  month's return through the whole month — a stale-score off-by-one affecting
+  ~29% of months (every month whose calendar end falls on a non-trading day).
+  `BME` (last business day) anchors on dates guaranteed to exist in the daily
+  index; the captured price value is identical either way. The caller's final
+  `resample("ME").last()` still emits calendar month-end labels.
+- **The ×21 approximation** (D/M/W — monthly-unit lookbacks under sub-monthly
+  trading) is intended behavior, not a fallback — confirmed with the
+  PortfolioVisualizer author (2019).
 
 ---
 
-## LBP Ticker Scope
+## Ticker Scope per Universe
 
-| Universe | Compute set | Output set |
-|----------|-------------|------------|
-| POSSESSION | risk_free + possession + offensive | risk_free + (possession or offensive) |
-| OFFENSIVE | risk_free + possession + offensive | offensive only |
-| DEFENSIVE | defensive | defensive |
+| Universe   | Compute set                          | Output set |
+|------------|--------------------------------------|------------|
+| POSSESSION | risk_free + possession + offensive   | risk_free + (possession if non-empty, else offensive) |
+| OFFENSIVE  | risk_free + possession + offensive   | offensive only |
+| DEFENSIVE  | defensive                            | defensive only |
 
-Risk_free is included in POSSESSION output because the Signal layer uses its `lbp_score`
-as the absolute momentum comparison threshold. It is excluded from OFFENSIVE and DEFENSIVE.
-
----
-
-## Debug Logging
-
-All intermediate DataFrames are logged at `DEBUG` level via `logging.getLogger("tassall.indicators")`.
-Enable with `--debug` flag or `logging.basicConfig(level=logging.DEBUG)`.
+Risk-free appears in POSSESSION output because Gate 1 in `ABSOLUTE` mode
+compares each candidate's score against the risk-free score. It is excluded
+from OFFENSIVE and DEFENSIVE output (not ranked there).
 
 ---
 
-## Future-Proofing
+## Errors and Debugging
 
-### DD as Indicator (deferred)
-Asset-level drawdown as a ranking/threshold indicator. Distinct from the standard max drawdown
-reported in simulation results (which always measures from the start of the backtest period).
-The `drawdown.py` file is reserved for this implementation when needed.
+- Unknown indicator name in `model.indicators` → `ValueError`
+  (supported: `LBP`; `DD` is reserved).
+- Unknown LBP unit → `ValueError` (`M` and `D` only).
+- All intermediate DataFrames (input prices, pre/post-mask scores, assembled
+  output) log head/tail at DEBUG via `logging.getLogger("tassall.indicators")`
+  — enable with the CLI `--debug` flag.
 
-### Per-Universe LBP Parameters (deferred)
-`Model` already has per-universe LBP override fields and `Model.lbp(universe)` resolves them.
-Currently all universes use the same model-level LBP config. When this feature is activated,
-no changes to contracts or the Indicator layer interface are needed.
+---
 
-### Drawdown Rolling Window (deferred)
-Deferred from Indicator layer design. Will be added when DD-as-indicator is activated.
+## Layer Decisions
+
+Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions that
+so far live only in code comments:
+
+- **MultiIndex `(ticker, indicator)` columns** — one DataFrame per universe
+  scales to future indicators without schema changes; do not flatten.
+- **This layer owns all resampling** — output is always at
+  `trading_frequency`; downstream layers never resample.
+- **`_compute_period_perf` returns the input index, always** — the
+  same-index rule is what makes mixed-unit accumulation safe; the single
+  final resample lives in `compute_lbp()`.
+- **BME internal resample for D/M/ME** — fixes the ~29%-of-months stale-score
+  off-by-one described above (documented in a long comment in `lbp.py`).
+- **Single `lbp_score` column for both modes** — Signal doesn't branch on
+  mode internals, it just sorts in the direction `LbpConfig.weighting` says.
+- **Tie-breaking is an Indicator concern (RANK mode)** — producing the
+  correct score includes resolving ties; moved deliberately out of Signal.
+- **×21 trading-days-per-month approximation for D/M/W** — intended,
+  PV-author-confirmed; not a shortcut to revisit.
+- **Availability mask applied after computation** — scores are computed on
+  full data, then masked; keeps `pct_change` windows intact across
+  availability boundaries.
+- **Per-universe LBP overrides are active** — resolution happens via
+  `TaaConfig.lbp(universe)`; this layer just asks for the universe's config.
+
+---
+
+## Deferred / Future
+
+- **DD as indicator** — asset-level drawdown as a ranking/threshold
+  indicator; `drawdown.py` reserved; the `"DD"` registry slot in
+  `_indicator_names_for()` is commented out. Do not implement without
+  explicit instruction.
+- **Drawdown rolling window** — arrives with DD-as-indicator.

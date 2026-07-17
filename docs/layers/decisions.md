@@ -1,21 +1,31 @@
 # Decision Layer
 
-**Pipeline position:** Fifth — consumes `SignalData` + `Model`, produces `DecisionData`  
-**Status:** Pass-through built ✓ — override logic deferred  
-**Entry point:** `src/tassall/decisions/decisions.py` — `DecisionLayer` class  
-**Output contract:** `DecisionData`
+**Pipeline position:** Consumes `SignalData` + `Model`, produces `DecisionData`
+**Status:** Built ✓ — as a deliberate confirmed pass-through; all override logic deferred
+**Entry point:** `src/tassall/decisions/decisions.py` — `DecisionLayer` class
+**Output contract:** `DecisionData` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Check field conditions against the Signal layer's recommended play, then confirm or
-call an audible. The Decision layer is the "sideline coach": it can override Signal
-recommendations based on drawdown thresholds, availability conditions, or other
-guard logic.
+The "sideline coach": check field conditions against the Signal layer's
+recommended play, then confirm it or call an audible. Owns `DecisionReason`
+and the per-period audit trail.
 
-**Current state:** The Decision layer is a confirmed pass-through. All signals are
-confirmed as `BEST_ASSET`. Override logic is explicitly deferred — see below.
+**Current state — confirmed pass-through.** Every non-warmup Signal
+recommendation is confirmed as `BEST_ASSET` with `overridden=False`. This is
+a deliberate first build: it establishes the `DecisionData` contract for
+Allocation/Simulation without blocking end-to-end verification. The override
+logic below is deferred, not missing by accident.
+
+**Invocation:** TAA strategies (`XDM`, `BAA`) via `TAABaseStrategy`.
+Buy-and-hold strategies bypass this layer and construct a minimal stub
+`DecisionData` in `buy_and_hold.py` (all periods held, `offensive`).
+
+**Consumers:** Allocation (drives weights), and Presentation's Possession tab
+(reads `final_possession` / `final_assets` as the "Signal" columns).
 
 ---
 
@@ -24,80 +34,104 @@ confirmed as `BEST_ASSET`. Override logic is explicitly deferred — see below.
 ```
 src/tassall/decisions/
     __init__.py
-    decisions.py    ← DecisionLayer entry point
-    reasons.py      ← DecisionReason enum
+    decisions.py    ← DecisionLayer entry point + pass-through helpers
+    reasons.py      ← re-export shim only; DecisionReason lives in contracts.py
 ```
 
 ---
 
-## Output Contract
+## Contracts
 
-```python
-@dataclass
-class PeriodDecision:
-    signal_reason:  DecisionReason    # what Signal recommended
-    final_reason:   DecisionReason    # what Decision actually chose
-    overridden:     bool              # did Decision override Signal?
-    override_cause: str | None        # "model_dd_threshold", "asset_dd_threshold", etc.
+### Input
 
-@dataclass
-class DecisionData:
-    decisions:         pd.DataFrame   # date × PeriodDecision fields
-    final_assets:      pd.DataFrame   # date × slot (up to num_assets)
-    trading_frequency: str
-```
+- **`SignalData`** — defined in `contracts.py`; producing behavior in
+  `signals.md`. Properties relied on: the `"possession"` frame's
+  `next_possession` column, and the `"offensive"`/`"defensive"` frames'
+  `next_asset_1..N` columns, all on the same trading-frequency index.
+- **`Model`** — defined in `contracts.py`; hydration behavior in
+  `model_store.md`. Fields read today: `num_assets` only. (The signature
+  deliberately takes the whole `Model` so deferred override logic can add
+  threshold fields without a signature change.)
+
+### Output
+
+This layer owns three types — canonical definitions and semantics
+(string-enum storage, pass-through state, schema roles) live in their
+docstrings in `src/tassall/contracts.py`:
+
+- **`DecisionData`** — the output contract.
+- **`DecisionReason`** — the six-value reason enum. Only `BEST_ASSET` is
+  produced today; the other five await the deferred override logic below.
+- **`PeriodDecision`** — schema documentation for the `decisions` frame's
+  rows; nothing constructs instances.
 
 ---
 
-## DecisionReason Enum
+## Pass-Through Pipeline — `DecisionLayer.compute(signals, model)`
 
-```python
-class DecisionReason(Enum):
-    BEST_ASSET   = "best_asset"    # clean case, no fallback needed
-    SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
-    AUDIBLE      = "audible"       # stayed with possession asset
-    PUNT         = "punt"          # fell to defensive/offensive cross
-    TIMEOUT      = "timeout"       # cash
-    TURNOVER     = "turnover"      # defensive → offensive cross
-```
+1. Extract the `next_possession` series from `SignalData`.
+2. **Build the decisions audit frame** — per period: NaN possession (warmup
+   / data gap) → NaN across all columns; otherwise
+   `signal_reason = final_reason = "best_asset"`, `overridden = False`,
+   `override_cause = None`.
+3. **Build `final_assets`** by mirroring Signal selections: offensive stance
+   copies the offensive universe's `next_asset_1..N`, defensive copies
+   defensive; NaN stance → all slots NaN. An unrecognized possession value
+   is treated as NaN with a WARNING (defensive-in-depth; Signal shouldn't
+   produce one).
+4. Carry `next_possession` through unchanged as `final_possession`.
 
-Notes:
-- Decision layer owns `DecisionReason` entirely
-- Signal feeds a recommendation; Decision confirms or overrides
-- Asset-level DD threshold: computed in Indicator layer, evaluated in Decision layer
-- Model-level DD threshold: Decision layer maintains running portfolio state
-  for this purpose independently of Simulation layer
+No shifting here — outputs remain end-of-period recommendations for the
+next period; `shift(1)` is applied once, in Allocation.
 
 ---
 
 ## Deferred Override Logic
 
-The following override logic is explicitly deferred and not yet implemented:
+Explicitly deferred pending a dedicated decision-flags design session
+(see `DECISIONS.md` [2026-03] Decision Layer — Pass-Through):
 
-- **Gate 2** — individual offensive asset vs. risk-free check
-- **Asset drawdown threshold** — `asset_drawdown_threshold` from `Model`; triggers `SUBSTITUTION`
-- **Model drawdown threshold** — running portfolio DD maintained internally by Decision layer
-- **AUDIBLE** — stay with current possession asset
-- **TURNOVER** — defensive → offensive cross
-- **PUNT** — fall to defensive/offensive cross
-- **TIMEOUT** — go to cash
-- **Decision flags** — per-period override trace
-
-These will be implemented in a dedicated session. See `DECISIONS.md` for the deferred
-decision entry.
-
----
-
-## DecisionProfile Concept (deferred)
-
-A forward-looking architectural preference to define decision switches/levers separately
-from model definitions, so one model can be run multiple ways without multiple INI files.
-When implemented, `DecisionProfile` would be passed alongside `Model` to this layer.
-See `DECISIONS.md` for the deferred decision entry.
+- **Gate 2** — each selected offensive asset individually vs. the risk-free
+  score (Signal deliberately does not do this).
+- **Asset drawdown threshold** → `SUBSTITUTION`. (No threshold field exists
+  on `Model` today — `asset_drawdown_threshold` sits commented-out in
+  `defaults.ini`; reintroducing it is part of this work.)
+- **Model drawdown threshold** → `TIMEOUT` — requires this layer to maintain
+  running portfolio state independently of Simulation.
+- **AUDIBLE / TURNOVER / PUNT** — transition-period overrides.
+- **Decision flags** — per-period override trace parameters in config.
+- **DecisionProfile** — decision switches/levers defined separately from the
+  model, so one model can run multiple ways without duplicate INI sections;
+  would be passed alongside `Model` to this layer.
 
 ---
 
-## NumPy 2.x Compatibility Note
+## Layer Decisions
 
-Same `DTypePromotionError` risk applies as in the Signal layer.
-Build columns as Python list comprehensions, then construct `pd.Series(..., dtype=object)`.
+Condensed from `docs/DECISIONS.md` (full rationale there):
+
+- **Confirmed pass-through as the first build** — establishes the contract
+  and unblocks end-to-end TDM/ADM verification; override logic gets its own
+  design session rather than being improvised.
+- **Signature is `(SignalData, Model)` now, by design** — deferred override
+  logic will need model thresholds; taking `Model` from day one avoids a
+  breaking signature change later.
+- **`final_possession` added to the contract** — Allocation and Presentation
+  need the confirmed stance without re-deriving it from Signal output.
+- **String enum values, object dtype in the `decisions` frame** — values
+  like `"best_asset"` rather than enum members; NaN-compatible and
+  serialization-friendly.
+- **`DecisionReason` is entirely this layer's concern** — Signal produces
+  none; the enum lives in `contracts.py` per the single-contracts-file rule,
+  with `reasons.py` kept only as an import convenience.
+- **Object-dtype construction (NumPy 2.x)** — same `DTypePromotionError`
+  avoidance as the Signal layer: build columns as Python lists, construct
+  `pd.Series(..., dtype=object)`.
+
+---
+
+## Debugging
+
+Head of the possession series, decisions frame, and final assets logs at
+DEBUG via `logging.getLogger("tassall.decisions")` — enable with the CLI
+`--debug` flag.

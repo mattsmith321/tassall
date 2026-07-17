@@ -57,6 +57,17 @@ class DecisionReason(Enum):
 
 @dataclass
 class TickerConfig:
+    """
+    One resolved ticker reference, parsed from an INI ticker token by
+    ModelStore._parse_ticker() (token grammar: docs/layers/model_store.md).
+
+    Produced by: Model Store, at parse time — never constructed downstream.
+    Consumed by: Market Data (the Fetcher routes via registry[source]).
+
+    valid_from/valid_to bound the availability mask (asset inception /
+    replacement windows). backfill is a recursive chain the Fetcher
+    traverses and splices into one continuous, ratio-adjusted series.
+    """
     ticker:     str
     source:     str                   # source registry key, e.g. "YF", "PV", "FRED"
                                       # always resolved at parse time — never None downstream
@@ -166,6 +177,22 @@ class RunSummaryRecord:
 
 @dataclass
 class PriceData:
+    """
+    Market data for one model run — the Market Data layer's output contract.
+
+    Produced by: MarketData.fetch()
+    Consumed by: Indicator (prices + availability), Simulation (prices),
+                 Analytics (rf derivation), Orchestrator (source_frequencies
+                 compatibility check), Presentation (source_tickers,
+                 coverage_gaps).
+
+    Covers the full warmup window through end_date — warmup truncation
+    happens once, in the Simulation layer.
+
+    availability is captured BEFORE the general ffill (NaN = genuinely no
+    data that day), then valid_from/valid_to bounds are applied; prices are
+    ffilled afterward and returns are pct_change of the ffilled prices.
+    """
     prices:            pd.DataFrame        # date × ticker, daily adj_close
     returns:           pd.DataFrame        # date × ticker, daily period returns (pct_change of adj_close)
     availability:      pd.DataFrame        # date × ticker, bool mask
@@ -247,6 +274,22 @@ class PortfolioConfig:
 
 @dataclass
 class Model:
+    """
+    A fully hydrated model configuration — a parameterized instance of a
+    strategy (strategy is the class; Model is the constructor arguments).
+
+    Produced by: ModelStore (hydrated from INI). Read-only everywhere else.
+
+    strategy holds a STRATEGY_REGISTRY key ("XDM", "ASSET", "PORTFOLIO",
+    "BAA") — never a class name.
+
+    Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
+    strategies; the three universe lists drive TAA strategies. Both groups
+    feed Market Data fetching and Simulation's per-asset column universe.
+
+    Exactly one of taa_config / portfolio_config is non-None for TAA /
+    PORTFOLIO models respectively; both are None for ASSET.
+    """
     # Identity — all strategies
     name:        str
     description: str
@@ -305,9 +348,24 @@ class Model:
 
 @dataclass
 class IndicatorData:
+    """
+    Indicator scores per universe — the Indicator layer's output contract.
+
+    Produced by: IndicatorLayer.compute() (TAA strategies); buy-and-hold
+                 strategies construct the empty stub by_universe={}.
+    Consumed by: Signal layer; Presentation (Possession tab LBP scores, via
+                 BacktestResult.indicator_data).
+
+    by_universe keys are Universe.value strings ("possession", "offensive",
+    "defensive"). Each DataFrame:
+        index:   trading_frequency dates (warmup included — not truncated)
+        columns: MultiIndex (ticker, indicator), e.g. ("SPY", "lbp_score")
+    Access pattern: df.xs("lbp_score", axis=1, level="indicator").
+
+    NaN score = ticker unavailable that period (availability mask applied);
+    the Signal layer treats NaN as ineligible for ranking.
+    """
     by_universe:       dict[str, pd.DataFrame]
-    # Each DataFrame: date × (ticker, indicator_name) MultiIndex columns
-    # Includes warmup window
     trading_frequency: str    # carried forward
 
 
@@ -317,16 +375,25 @@ class IndicatorData:
 
 @dataclass
 class SignalData:
+    """
+    Asset-selection signals per universe — the Signal layer's output.
+
+    Produced by: SignalLayer.compute() (TAA strategies); buy-and-hold
+                 strategies construct minimal stub frames.
+    Consumed by: Decision layer; Simulation (universe hypothetical columns).
+
+    by_universe frames (all on the trading_frequency index, full window):
+      "possession" → column "next_possession":
+                     "offensive" | "defensive" | NaN (warmup / all-NaN row)
+      "offensive"  → columns "next_asset_1".."next_asset_N":
+                     ticker string | NaN (slot unfilled)
+      "defensive"  → same shape as "offensive"
+
+    All values are END-of-period recommendations for the NEXT period —
+    no shift applied here (Allocation's job). Selections only: scores stay
+    in IndicatorData; DecisionReason is entirely a Decision layer concern.
+    """
     by_universe:       dict[str, pd.DataFrame]
-    # "possession" → DataFrame with column "next_possession"
-    #                values: "offensive" | "defensive" | NaN (warmup / all-NaN row)
-    # "offensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
-    #                values: ticker string | NaN (slot unfilled)
-    # "defensive"  → DataFrame with columns "next_asset_1" .. "next_asset_N"
-    #                values: ticker string | NaN (slot unfilled)
-    # Scores are NOT carried here — they remain in IndicatorData (on BacktestResult)
-    # and are joined at presentation time.
-    # DecisionReason is entirely a Decision layer concern — not produced here.
     trading_frequency: str    # carried forward
 
 
@@ -336,6 +403,11 @@ class SignalData:
 
 @dataclass
 class PeriodDecision:
+    """
+    Documents the per-row schema of DecisionData.decisions. Nothing
+    constructs instances today — the decisions frame stores these fields
+    as columns (string enum values, object dtype).
+    """
     signal_reason:  DecisionReason    # what Signal recommended
     final_reason:   DecisionReason    # what Decision actually chose
     overridden:     bool              # did Decision override Signal?
@@ -344,6 +416,19 @@ class PeriodDecision:
 
 @dataclass
 class DecisionData:
+    """
+    Confirmed decisions + audit trail — the Decision layer's output.
+
+    Produced by: DecisionLayer.compute() (currently a confirmed
+                 pass-through: every non-warmup period is "best_asset",
+                 overridden=False); buy-and-hold strategies construct stubs.
+    Consumed by: Allocation; Presentation (Possession tab Signal columns).
+
+    decisions stores STRING enum values ("best_asset"), object dtype — not
+    DecisionReason members — so NaN warmup rows coexist with values and
+    round-trips stay clean. NaN possession propagates NaN across all
+    decision columns.
+    """
     decisions:         pd.DataFrame   # date × {signal_reason, final_reason,
                                       #          overridden, override_cause}
                                       # one row per rebalance period
@@ -360,9 +445,25 @@ class DecisionData:
 
 @dataclass
 class AllocationSeries:
+    """
+    Portfolio weights per rebalance period — the Allocation layer's output.
+
+    Produced by: AllocationLayer.compute() (TAA — this is where the
+                 pipeline's single shift(1) is applied: row t reflects
+                 decisions[t-1]); buy-and-hold strategies build their own
+                 constant/target-weight series with NO shift.
+    Consumed by: Simulation (weights index is the authoritative rebalance
+                 date sequence); Analytics (held-period allocation stats).
+
+    weights: fixed column set (offensive + defensive + risk_free, benchmark
+    excluded), float64. Non-warmup rows sum to exactly 1.0 — weight spreads
+    equally across FILLED slots only (no cash remainder for unfilled
+    slots). Warmup rows are all-NaN; truncation happens in Simulation.
+    """
     weights:        pd.DataFrame   # date × ticker, sums to 1.0 per row
-    possession:     pd.Series      # date → "offensive"|"defensive"|"cash"
-    chosen_assets:  pd.DataFrame   # date × slot (up to num_assets)
+    possession:     pd.Series      # date → "offensive"|"defensive"|NaN
+                                   # ("cash" arrives when Decision's TIMEOUT lands)
+    chosen_assets:  pd.DataFrame   # date × slot (up to num_assets), shifted
     signal_period:  pd.Series      # date → date (audit trail: which signal drove this)
 
 
@@ -380,6 +481,32 @@ COL_KEY_DEFENSIVE = "defensive"
 
 @dataclass
 class BacktestResult:
+    """
+    Complete simulation output — assembled by SimulationLayer.run(), the
+    pipeline's single warmup-truncation point. Consumed by Analytics and
+    Presentation. Used by every strategy family.
+
+    portfolio_value / period_returns are on the live (post-warmup) index;
+    period_returns is NaN-free by construction (live-window gaps become 0.0
+    with a logged warning).
+
+    The four unified derived DataFrames share one column universe:
+
+        column                 key                            NaN policy
+        COL_KEY_MODEL          "model"                        never NaN
+        COL_KEY_OFFENSIVE /    constants                      NaN when the
+        COL_KEY_DEFENSIVE                                     Signal pick is NaN
+        benchmark              model.benchmark_ticker.ticker  NaN filled 0.0
+        per-asset              bare ticker strings            NaN stays NaN
+
+    The offensive/defensive columns are always-invested hypotheticals of
+    each period's #1 Signal pick — they ignore actual possession stance.
+    Per-asset columns cover simulation._resolve_asset_tickers(model)'s
+    union (Model.tickers + universe lists + rf + benchmark); a ticker
+    absent from that union is invisible to Analytics and Presentation.
+
+    annual_returns_df uses an integer-year index.
+    """
     # Strategy — named fields, load-bearing, touched by every layer
     portfolio_value:      pd.Series           # date → float, model compounded value
     period_returns:       pd.Series           # date → float, model period returns

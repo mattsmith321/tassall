@@ -1,17 +1,26 @@
 # Market Data Layer
 
-**Pipeline position:** First layer — feeds all downstream layers  
-**Status:** Built ✓  
-**Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class  
-**Output contract:** `PriceData`
+**Pipeline position:** First layer — feeds all downstream layers
+**Status:** Built ✓
+**Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
+**Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-07-17
 
 ---
 
 ## Responsibility
 
-Fetch, cache, splice, and validate price data for all tickers in a model.
-Produces a single clean `PriceData` object covering the full warmup window.
-All backfill chains are resolved here — downstream layers see one spliced series.
+Fetch, cache, splice, window, and validate price data for every ticker a model
+touches. Produces a single clean `PriceData` covering the warmup window through
+`end_date`. All backfill chains are resolved here — downstream layers see one
+spliced series per ticker and never know a splice happened.
+
+`MarketData` is the only class other layers interact with. Nothing above this
+layer touches `Fetcher`, `CacheUtil`, `splice()`, or individual sources.
+
+**Not this layer's job:** resampling to `trading_frequency` (Indicator layer),
+warmup truncation (Simulation layer), frequency-compatibility enforcement
+(Orchestrator, but using data this layer provides — see below).
 
 ---
 
@@ -19,124 +28,214 @@ All backfill chains are resolved here — downstream layers see one spliced seri
 
 ```
 src/tassall/market_data/
-    __init__.py
-    market_data.py       ← MarketData class (entry point)
-    fetcher.py           ← routes requests to source adapters
-    cache.py             ← CSV-based cache management
-    splice.py            ← backfill chain resolution
+    __init__.py          ← build_registry() / build_fetcher() factories
+    market_data.py       ← MarketData (entry point) + coverage checking
+    fetcher.py           ← Fetcher: cache-aware, chain-resolving retrieval
+    cache.py             ← CacheUtil: per-ticker CSV disk cache
+    splice.py            ← splice(): ratio-adjusted backfill joining
     sources/
         __init__.py
-        base_source.py        ← BaseSource; source_frequency class variable
-        yfinance_source.py
-        fredapi_source.py
-        private/              ← gitignored; e.g. portfoliovisualizer_source.py
+        base_source.py        ← BaseSource ABC; source_frequency; _normalize()
+        yfinance_source.py    ← YF  (no API key)
+        tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
+        fredapi_source.py     ← FRED (FRED_API_KEY env var)
+        private/              ← gitignored; registers e.g. PV, LZP via
+                                 register_private_sources(registry)
 ```
 
 ---
 
-## Output Contract
+## Contracts
 
-```python
-@dataclass
-class PriceData:
-    prices:             pd.DataFrame        # date × ticker, daily adj_close
-    returns:            pd.DataFrame        # date × ticker, daily period returns
-    availability:       pd.DataFrame        # date × ticker, bool mask
-                                            # False = ticker not eligible this period
-    date_range:         tuple[date, date]
-    tickers:            list[str]
-    source_frequencies: dict[str, str]      # ticker → "D" (daily) or "ME" (monthly)
-                                            # populated by MarketData from source registry
-```
+### Input
 
-Notes:
-- `availability` is derived from non-NaN prices by default
-- Overridden by `valid_from`/`valid_to` in `TickerConfig`
-- Backfill chains are resolved here — downstream sees one clean spliced series
-- Warmup window is included (not truncated here)
-- `source_frequencies` reflects the native frequency of the source adapter for each ticker,
-  not the trading frequency of the model. Used by the Orchestrator for compatibility checks.
+Consumes a hydrated `Model` — canonical definition in
+`src/tassall/contracts.py`; hydration behavior in `model_store.md`.
+Fields this layer reads:
+
+- **Ticker lists** — `tickers` (ASSET/PORTFOLIO), the three TAA universe
+  lists, `risk_free_ticker`, `benchmark_ticker`. Every `TickerConfig` arrives
+  fully parsed: `source` is always resolved (never None — the Fetcher just
+  does `registry[config.source]`) and `backfill` is a ready-to-traverse
+  recursive chain. Token grammar and parsing live in `model_store.md`
+  § "Ticker Token Grammar".
+- **Window fields** — `start_date`, `end_date`, `warmup_periods`,
+  `trading_frequency` (bar→calendar conversion for the warmup window and the
+  coverage-gap thresholds).
+- `name` — logging only.
+
+### Output
+
+**`PriceData`** — canonical definition, field docs, and semantics
+(availability-before-ffill, warmup inclusion, consumers) live in the class
+docstring in `src/tassall/contracts.py`. Supporting type: `CoverageGap`
+(same file).
+
+Downstream touchpoints: the Indicator layer applies `availability`; the
+Orchestrator validates `source_frequencies`; Presentation renders
+`source_tickers` (splice provenance) and `coverage_gaps` (date flags).
 
 ---
 
-## Source Adapters
+## Fetch Pipeline — `MarketData.fetch(model)`
 
-Each source adapter extends `BaseSource` and declares:
-- `source_name` — auto-derived from class name (e.g. `YFinanceSource` → `"YFinance"`)
-- `source_frequency` — `"D"` (daily, default) or `"ME"` (monthly); override in monthly adapters
-- `api_key_required` — bool, default `True`
-- `COLUMN_MAPPINGS` — raw column name → TASSALL standard name
-- `COLUMN_ORDER` — columns in canonical order
+1. **Collect configs** — union of `model.tickers` (ASSET/PORTFOLIO traded
+   list), the three TAA universe lists, `risk_free_ticker`, and
+   `benchmark_ticker`. Deduplicated by `(ticker, source)` pair.
+2. **Fetch each ticker** via `Fetcher` (full available history):
+   session cache → disk cache (if fresh) → live fetch from source adapter.
+3. **Resolve backfill chains** — `Fetcher` recurses through
+   `TickerConfig.backfill` and splices results (see Backfill Chains).
+4. **Window** to `[start_date − (warmup_periods + 1) bars, end_date]`.
+   The +1 exists because `pct_change(N)` needs N+1 price points. Bar→calendar
+   conversion is frequency-aware (`ME` → calendar months, `W-*` → weeks,
+   `D`/`B` → days; unknown → N×31 days, deliberately generous).
+5. **Build the price matrix** (date × ticker, `adj_close`), then forward-fill
+   **calendar-mismatch NaNs only**: after the outer join, rows that exist
+   solely because another source publishes on that date (e.g. FRED holidays)
+   get ffilled; genuine gaps on a ticker's own trading days are left NaN.
+6. **Build the availability mask** — captured **before** the general ffill so
+   NaNs are still meaningful; then apply `valid_from`/`valid_to` bounds.
+7. **General ffill + daily returns** (`pct_change` of ffilled prices).
+8. **Coverage check** (see Coverage Validation) → `coverage_gaps` or raise.
+9. Assemble and return `PriceData`.
 
-Monthly-native adapters (`source_frequency = "ME"`) have their date index snapped to
-true calendar month-end by `BaseSource._normalize()` automatically. No adapter needs
-to implement this logic itself.
+---
+
+## Source Adapters and Registry
+
+`build_registry()` in `__init__.py` constructs the source registry:
+
+| Key      | Adapter                    | Requires                  |
+|----------|----------------------------|---------------------------|
+| `YF`     | `YFinanceSource`           | nothing                   |
+| `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
+| `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
+| `PV`, `LZP`, … | private adapters     | `sources/private/` on machine |
+
+Missing API keys log a warning and omit the source (not an error). Private
+sources register opportunistically via
+`sources/private/__init__.py::register_private_sources(registry)` — absent on
+a machine means silently skipped. Registry keys are **stable external
+contracts** (INI prefixes, cache directory names) — never rename them.
+
+Each adapter extends `BaseSource` and declares:
+- `source_frequency` — `"D"` (default) or `"ME"`; monthly-native adapters
+  override. Monthly adapters get their index snapped to true calendar
+  month-end by `BaseSource._normalize()` automatically — adapters must NOT
+  do this themselves.
+- `api_key_required` — bool, default `True`.
+- `COLUMN_MAPPINGS` / `COLUMN_ORDER` — raw→canonical column normalization.
+- `_fetch_raw(ticker)` — the only method a new adapter must implement.
+- `source_name` — auto-derived from the class name (`YFinanceSource` → `"YFinance"`).
+
+**Adding a source** = one adapter class + one `build_registry()` entry (or a
+`register_private_sources` line for private ones).
+
+---
+
+## Backfill Chains and Splicing
+
+`Fetcher.fetch()` recurses through `TickerConfig.backfill`, then `splice()`
+joins each pair:
+
+- The primary series is authoritative for its own date range; the backfill
+  fills only dates strictly before the primary begins.
+- At the first overlapping date, the backfill's `adj_close` is scaled by
+  `primary/backfill` ratio so the joined series is continuous in
+  ratio-adjusted terms (same technique vendors use for split adjustments).
+- No overlap → plain concatenation with a logged warning (ratio can't anchor).
+- The spliced frame keeps a `ticker` column carrying the actual source ticker
+  per row — this feeds `PriceData.source_tickers`.
 
 ---
 
 ## Caching
 
-- One CSV file per ticker per source
-- Folder structure: `data/cache/{source_key}/{ticker}.csv`
-  (e.g. `data/cache/YF/VFINX.csv`, `data/cache/FRED/DTB3.csv`, `data/cache/PV/CASH.csv`)
-- Cache validity determined by file mtime
-- `--force-refresh` flag bypasses cache only — never touches `data/custom/`
-- OHLCV + Adjusted Close stored per file
-- Indicator data is NOT cached (recalculation is fast enough; caching adds complexity)
+Two levels, both in `Fetcher` / `CacheUtil`:
+
+- **Session cache** — in-memory per `Fetcher` instance, keyed
+  `(source_key, ticker)`. A ticker shared by several models in one batch run
+  is fetched once.
+- **Disk cache** — one CSV per ticker per source:
+  `data/cache/{SOURCE_KEY}/{ticker}.csv` (e.g. `data/cache/TIINGO/VFINX.csv`).
+  Stores the **full available history** (windowing happens later, in
+  `MarketData`). Staleness by file mtime, default 12 hours
+  (`max_cache_age_hours`).
+- `--force-refresh` bypasses disk cache **reads** only — fresh fetches are
+  still written back. Never touches `data/custom/`.
+- Indicator values are never cached — recomputation is cheap; cache
+  invalidation would not be.
 
 ---
 
-## Ticker Token Syntax (INI files)
+## Coverage Validation
 
-```
-[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]
-```
+`_check_coverage()` runs on every fetch, scoped to **model-universe tickers
+only** (possession + offensive + defensive — the benchmark and risk-free are
+exempt), clipped to `[start_date, end_date]`:
 
-Examples:
-```ini
-VFINX                         # source = model default
-PV|CASH                       # PortfolioVisualizer source
-FRED|DTB3                     # FRED source
-YF|TSLA:2012-01-01:2023-12-31 # YF source, both date bounds
-TSLA:2012-01-01:              # model default source, valid_from only
-VFINX::2005-12-31             # model default source, valid_to only
-```
-
-`TickerConfig.source` is always resolved at parse time by `ModelStore`. No fallback
-logic exists downstream — the Fetcher routes directly via `registry[config.source]`.
+- **Leading / trailing gaps** (data starts late / ends early) do not fail the
+  run. They're recorded as `CoverageGap` entries on `PriceData.coverage_gaps`;
+  the Orchestrator logs warnings and the summary output decorates dates with
+  `*` (`*1998-01-01` / `2026-03-31*`). Comparisons are frequency-aware
+  (month-granularity for `ME`, ISO-week for `W-*`) to avoid false positives
+  from index-convention mismatches.
+- **Internal gaps** — a contiguous NaN run longer than 1.5× one trading period
+  in calendar days raises `DataCoverageError`, aborting that model's run.
+  Caught per-model in `Orchestrator.run_batch()` — batch continues.
 
 ---
 
-## Source Frequency and Compatibility
+## Frequency Compatibility (consumed by Orchestrator)
 
-- `BaseSource.source_frequency` is a class variable: `"D"` (daily, default) or `"ME"` (monthly)
-- Monthly-native sources normalize their date index to true calendar month-end in
-  `_normalize()` — not last business day, not whatever day the source used
-- `PriceData.source_frequencies` carries the per-ticker frequency as populated by
-  `MarketData` from the source registry
-- The Orchestrator calls `validate_frequency_compatibility(prices, model)` immediately
-  after `MarketData.fetch()` and before any downstream layer
-- Rule: if any ticker is monthly-native (`"ME"`), the model must use `trading_frequency="ME"`
-  and all LBP units must be `"M"` — sub-monthly trading or lookback units are incompatible
-  with monthly source data and are rejected with `FrequencyCompatibilityError`
-- A `FrequencyCompatibilityError` is caught per-model in the batch loop — one model's
-  incompatibility does not abort the run
+- `PriceData.source_frequencies` maps each ticker to its adapter's native
+  frequency, built from the registry that `MarketData.__init__` receives
+  (the Orchestrator always passes `self._registry`).
+- `Orchestrator.validate_frequency_compatibility(prices, model)` runs
+  immediately post-fetch, before any other layer: any `"ME"`-native ticker
+  forces `trading_frequency="ME"` and all-`"M"` LBP units, else
+  `FrequencyCompatibilityError` (caught per-model; batch continues).
 
 ---
 
-## Future-Proofing
+## Layer Decisions
 
-### Backfill Chains
-Modeled as recursive `TickerConfig.backfill`.
-Resolved entirely within this layer into a single spliced price series.
-Splice point = date where primary ticker data begins.
-Downstream layers see one clean series with no knowledge of the splice.
+Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions that
+so far live only in code/spec docs:
 
-### BYOD / BYOT
-Both are Market Data layer concerns exclusively. Downstream layers are fully insulated.
-Credentials must NOT be stored in INI config files when implemented.
-Custom data files live in `data/custom/` — gitignored, never committed.
+- **`SOURCE|TICKER` token syntax** — `|` separates source from ticker because
+  `:` was taken by date bounds.
+- **`TickerConfig.source` resolved at parse time** — never None downstream;
+  no fallback logic anywhere in this layer.
+- **Short registry keys are stable external contracts** — they name INI
+  prefixes and cache directories; renaming requires migrating both.
+- **`source_frequency` lives on the adapter** — the adapter is the authority
+  on its own data shape; not an INI flag, not runtime inference.
+- **Month-end normalization centralized in `BaseSource._normalize()`** —
+  true calendar month-end (not last business day), automatic for every
+  monthly adapter, never re-implemented per adapter.
+- **`validate_frequency_compatibility` lives on the Orchestrator** — only the
+  Orchestrator holds both the fetched frequencies and the model config; this
+  layer just supplies `source_frequencies`.
+- **Availability mask built before ffill** — NaN meaning must be captured
+  before gap-filling; calendar-mismatch rows are ffilled selectively first,
+  genuine gaps stay NaN for the mask.
+- **Splice = ratio adjustment at first overlap** — backfill tails are scaled,
+  not pasted raw; primary data is never altered.
+- **Backfill defaults via `configs/backfills.ini`** — inline `>` chains
+  override the registry; a bare trailing `>` opts out entirely.
+- **Coverage: warn on edges, fail on holes** — leading/trailing gaps degrade
+  gracefully with flags; significant internal gaps (>1.5× period) are data
+  corruption and abort the model run.
+- **Full-history cache, window later** — the disk cache is window-agnostic so
+  one cached file serves any model date range.
 
-### Dynamic Universe Selection
-A future Universe Selection layer (above Market Data) will support rolling universe
-strategies. The orchestrator loop becomes per-period; this layer's interface is unchanged.
+---
+
+## Deferred / Future
+
+- **BYOD / BYOT** — user-supplied data/tickers; exclusively this layer's
+  concern; credentials never in INI files; files in `data/custom/` (gitignored).
+- **Dynamic Universe Selection** — future layer above Market Data; would call
+  this layer per rebalance period; interface here unchanged.
