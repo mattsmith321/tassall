@@ -410,11 +410,11 @@ class TestAvailabilityMaskNaN:
         result = make_market_data(prices).fetch(basic_model)
 
         ief_avail = result.availability["IEF"]
-        present = ief_avail.index.strftime("%Y-%m-%d").tolist()
         for d in nan_dates:
-            if d in present:   # date might be outside the windowed range
-                assert not ief_avail.at[pd.Timestamp(d)], \
-                    f"IEF should be unavailable on NaN-injected date {d}"
+            assert pd.Timestamp(d) in ief_avail.index, \
+                f"NaN injection date {d} must be inside the windowed result"
+            assert not ief_avail.at[pd.Timestamp(d)], \
+                f"IEF should be unavailable on NaN-injected date {d}"
 
 
 # ===========================================================================
@@ -491,14 +491,17 @@ class TestFfillCalendarMismatch:
         result    = make_market_data(price_map).fetch(model)
 
         first_bday_2018 = pd.Timestamp("2018-01-02")
-        if first_bday_2018 in result.prices.index:
-            spy_price = result.prices.loc[first_bday_2018, "SPY"]
-            # The synthetic price series increments by 1.0 per business day
-            # from 2014-01-02; the exact value is not important — what matters
-            # is it is not NaN and is not equal to the previous day's value
-            # in a way that would indicate an erroneous ffill overwrite.
-            assert not pd.isna(spy_price), \
-                "SPY price on first business day of 2018 must not be NaN"
+        assert first_bday_2018 in result.prices.index, \
+            "First business day of 2018 must be inside the windowed result"
+        spy_price = result.prices.loc[first_bday_2018, "SPY"]
+        # The synthetic series increments 1.0 per business day from
+        # 2014-01-02 at 100.0 — compute the exact expected value and assert
+        # it, proving ffill did not overwrite a genuine trading-day price
+        # with the holiday row's forward-filled value.
+        n_bdays_before = len(pd.date_range("2014-01-02", "2018-01-01", freq="B"))
+        expected = 100.0 + n_bdays_before
+        assert spy_price == pytest.approx(expected), \
+            "SPY price on a genuine trading day must be the original value, not an ffill overwrite"
 
 
 class TestSelectiveFfill:
@@ -530,16 +533,18 @@ class TestSelectiveFfill:
 
         # Genuine NaN → availability False
         ts = pd.Timestamp(genuine_nan_date)
-        if ts in result.availability.index:
-            assert not result.availability.loc[ts, "SPY"], \
-                "SPY must be unavailable on genuine NaN date"
+        assert ts in result.availability.index, \
+            "Genuine NaN date must be inside the windowed result"
+        assert not result.availability.loc[ts, "SPY"], \
+            "SPY must be unavailable on genuine NaN date"
 
         # Calendar-mismatch rows → prices filled, no NaN for DTB3-origin rows
         native_spy_idx = pd.date_range("2014-01-02", "2018-12-31", freq="B")
         foreign_rows = result.prices.index[~result.prices.index.isin(native_spy_idx)]
-        if len(foreign_rows) > 0:
-            assert not result.prices.loc[foreign_rows, "SPY"].isna().any(), \
-                "SPY must have no NaN on calendar-mismatch (foreign) rows"
+        assert len(foreign_rows) > 0, \
+            "The calendar-day RF ticker must contribute holiday rows to the join"
+        assert not result.prices.loc[foreign_rows, "SPY"].isna().any(), \
+            "SPY must have no NaN on calendar-mismatch (foreign) rows"
             
             
 # ---------------------------------------------------------------------------
@@ -743,3 +748,99 @@ class TestSourceTickerProvenance:
         model = _make_provenance_model()
         result = make_market_data(price_map).fetch(model)
         assert result.source_tickers is None
+
+
+# ---------------------------------------------------------------------------
+# _warmup_start(): frequency-aware warmup window computation
+# ---------------------------------------------------------------------------
+
+class TestWarmupStart:
+    """
+    The fetch window must reach back (warmup_periods + 1) bars from
+    model.start_date — the +1 because pct_change(N) needs N+1 price points.
+    The bar→calendar conversion is frequency-aware.
+    """
+
+    def _warmup_start(self, basic_model, freq: str, warmup: int = 12):
+        from dataclasses import replace
+        model = replace(basic_model, trading_frequency=freq, warmup_periods=warmup)
+        md = make_market_data({})
+        return md._warmup_start(model), model
+
+    def test_monthly_uses_exact_calendar_months(self, basic_model):
+        from dateutil.relativedelta import relativedelta
+        result, model = self._warmup_start(basic_model, "ME", warmup=12)
+        assert result == model.start_date - relativedelta(months=13)
+
+    def test_weekly_uses_exact_weeks(self, basic_model):
+        from datetime import timedelta
+        result, model = self._warmup_start(basic_model, "W-FRI", warmup=12)
+        assert result == model.start_date - timedelta(weeks=13)
+
+    def test_daily_uses_exact_days(self, basic_model):
+        from datetime import timedelta
+        result, model = self._warmup_start(basic_model, "D", warmup=12)
+        assert result == model.start_date - timedelta(days=13)
+
+    def test_business_daily_uses_exact_days(self, basic_model):
+        from datetime import timedelta
+        result, model = self._warmup_start(basic_model, "B", warmup=12)
+        assert result == model.start_date - timedelta(days=13)
+
+    def test_unknown_frequency_overfetches_and_warns(self, basic_model, caplog):
+        """Unrecognised frequency → generous n×31-day fallback + WARNING."""
+        import logging
+        from datetime import timedelta
+        with caplog.at_level(logging.WARNING, logger="tassall.market_data.market_data"):
+            result, model = self._warmup_start(basic_model, "QE", warmup=12)
+        assert result == model.start_date - timedelta(days=13 * 31)
+        assert "unrecognised trading_frequency" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Ticker DataFrame missing adj_close: excluded with a warning
+# ---------------------------------------------------------------------------
+
+class TestMissingAdjClose:
+
+    def test_ticker_without_adj_close_excluded_and_warned(self, basic_model, caplog):
+        import logging
+        prices = default_price_map()
+        prices["IEF"] = prices["IEF"].drop(columns=["adj_close"])
+
+        with caplog.at_level(logging.WARNING, logger="tassall.market_data.market_data"):
+            result = make_market_data(prices).fetch(basic_model)
+
+        assert "IEF" not in result.tickers
+        assert "IEF" not in result.prices.columns
+        assert "IEF" in caplog.text and "adj_close" in caplog.text
+
+    def test_remaining_tickers_unaffected(self, basic_model):
+        prices = default_price_map()
+        prices["IEF"] = prices["IEF"].drop(columns=["adj_close"])
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        assert {"SPY", "BIL", "TB3MS"} <= set(result.tickers)
+        assert not result.prices["SPY"].isna().any()
+
+
+# ---------------------------------------------------------------------------
+# DataCoverageError propagates through MarketData.fetch()
+# ---------------------------------------------------------------------------
+
+class TestCoverageErrorThroughFetch:
+
+    def test_significant_internal_gap_aborts_fetch(self, basic_model):
+        """
+        A ~4-month NaN run on a universe ticker inside the simulation window
+        must raise DataCoverageError from fetch() itself (genuine native-day
+        NaNs survive the selective ffill and reach _check_coverage).
+        """
+        from tassall.market_data import DataCoverageError
+
+        prices = default_price_map()
+        prices["IEF"].loc["2016-06-01":"2016-09-30", "adj_close"] = float("nan")
+
+        with pytest.raises(DataCoverageError, match="IEF"):
+            make_market_data(prices).fetch(basic_model)

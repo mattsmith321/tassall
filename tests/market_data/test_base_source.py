@@ -1,7 +1,7 @@
 """
 tests/market_data/test_base_source.py
 
-Unit tests for tassall.market_data.sources.base_source.BaseDataSource.
+Unit tests for tassall.market_data.sources.base_source.BaseSource.
 
 Uses a concrete StubSource defined in this file rather than mocking
 the ABC — testing the real _normalize() implementation is the goal.
@@ -108,6 +108,10 @@ class TestSourceName:
         from tassall.market_data.sources.fredapi_source import FredApiSource
         assert FredApiSource.source_name == "FredApi"
 
+    def test_tiingo_source_name(self):
+        from tassall.market_data.sources.tiingo_source import TiingoSource
+        assert TiingoSource.source_name == "Tiingo"
+
     def test_source_name_is_class_variable(self):
         """source_name is on the class, not the instance."""
         source = StubSource()
@@ -198,6 +202,50 @@ class TestNormalizeIndex:
 
 
 # ---------------------------------------------------------------------------
+# fetch(): public composition of _fetch_raw + _normalize
+# ---------------------------------------------------------------------------
+
+class TestFetch:
+
+    def test_fetch_returns_normalized_frame(self):
+        """fetch() must run _fetch_raw output through _normalize."""
+
+        class FetchStubSource(StubSource):
+            def _fetch_raw(self, ticker: str) -> pd.DataFrame:
+                return make_raw_df()
+
+        result = FetchStubSource().fetch("SPY")
+        assert list(result.columns) == StubSource.COLUMN_ORDER
+        assert result.index.name == "date"
+        assert (result["ticker"] == "SPY").all()
+
+    def test_fetch_empty_raw_returns_empty_normalized(self):
+        """An empty raw frame must flow through fetch() without raising."""
+
+        class EmptyStubSource(StubSource):
+            def _fetch_raw(self, ticker: str) -> pd.DataFrame:
+                return make_raw_df(n=0)
+
+        result = EmptyStubSource().fetch("SPY")
+        assert result.empty
+        assert list(result.columns) == StubSource.COLUMN_ORDER
+
+
+# ---------------------------------------------------------------------------
+# TiingoSource API key resolution (raises before the lazy tiingo import,
+# so no library or network is needed)
+# ---------------------------------------------------------------------------
+
+class TestTiingoKeyResolution:
+
+    def test_no_key_no_env_raises(self, monkeypatch):
+        monkeypatch.delenv("TIINGO_API_KEY", raising=False)
+        from tassall.market_data.sources.tiingo_source import TiingoSource
+        with pytest.raises(ValueError, match="TIINGO_API_KEY"):
+            TiingoSource()
+
+
+# ---------------------------------------------------------------------------
 # api_key_required default
 # ---------------------------------------------------------------------------
 
@@ -228,6 +276,10 @@ class TestNativeFrequency:
     def test_fred_source_frequency_is_daily(self):
         from tassall.market_data.sources.fredapi_source import FredApiSource
         assert FredApiSource.source_frequency == "D"
+
+    def test_tiingo_source_frequency_is_daily(self):
+        from tassall.market_data.sources.tiingo_source import TiingoSource
+        assert TiingoSource.source_frequency == "D"
 
     def test_source_frequency_is_class_variable(self):
         """Accessible on both class and instance."""

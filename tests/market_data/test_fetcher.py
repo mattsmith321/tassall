@@ -10,10 +10,10 @@ mocks or tmp_path so tests are fast and deterministic.
 
 from __future__ import annotations
 
-from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+import os
+from datetime import datetime, timedelta
+from unittest.mock import MagicMock
 
-import pandas as pd
 import pytest
 
 from tassall.contracts import TickerConfig
@@ -111,6 +111,50 @@ class TestCacheHit:
 
 
 # ---------------------------------------------------------------------------
+# Stale cache: older than max_cache_age_hours → re-fetch and rewrite
+# ---------------------------------------------------------------------------
+
+class TestStaleCache:
+
+    def _backdate(self, path, hours: int) -> None:
+        old_time = (datetime.now() - timedelta(hours=hours)).timestamp()
+        os.utime(path, (old_time, old_time))
+
+    def test_stale_cache_refetches_from_source(self, registry, mock_source, tmp_path, spy_df):
+        """A cache file older than max_cache_age_hours must not be served."""
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        CacheUtil.save(cache_path, spy_df)
+        self._backdate(cache_path, hours=25)   # default max age is 12h
+
+        fetcher = make_fetcher(registry, tmp_path)
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        mock_source.fetch.assert_called_once_with("SPY")
+
+    def test_stale_cache_file_rewritten(self, registry, tmp_path, spy_df):
+        """After a stale re-fetch the cache file must be fresh again."""
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        CacheUtil.save(cache_path, spy_df)
+        self._backdate(cache_path, hours=25)
+
+        fetcher = make_fetcher(registry, tmp_path)
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        assert not CacheUtil.is_stale(cache_path, max_age_hours=12)
+
+    def test_custom_max_age_respected(self, registry, mock_source, tmp_path, spy_df):
+        """A 2-hour-old file is stale when max_cache_age_hours=1."""
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        CacheUtil.save(cache_path, spy_df)
+        self._backdate(cache_path, hours=2)
+
+        fetcher = Fetcher(registry=registry, cache_dir=tmp_path, max_cache_age_hours=1)
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        mock_source.fetch.assert_called_once_with("SPY")
+
+
+# ---------------------------------------------------------------------------
 # force_refresh: bypasses cache read but still writes
 # ---------------------------------------------------------------------------
 
@@ -151,6 +195,24 @@ class TestSessionCache:
         fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         fetcher.fetch(TickerConfig(ticker="IEF", source="YF"))
         assert mock_source.fetch.call_count == 2
+
+    def test_same_ticker_different_sources_fetched_separately(self, tmp_path, spy_df):
+        """Session cache keys on (source, ticker) — same symbol from two
+        sources is two distinct fetches."""
+        yf_source = MagicMock(spec=BaseSource)
+        yf_source.source_name = "YF"
+        yf_source.fetch.return_value = spy_df
+
+        pv_source = MagicMock(spec=BaseSource)
+        pv_source.source_name = "PV"
+        pv_source.fetch.return_value = spy_df
+
+        fetcher = Fetcher(registry={"YF": yf_source, "PV": pv_source}, cache_dir=tmp_path)
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        fetcher.fetch(TickerConfig(ticker="SPY", source="PV"))
+
+        yf_source.fetch.assert_called_once_with("SPY")
+        pv_source.fetch.assert_called_once_with("SPY")
 
 
 # ---------------------------------------------------------------------------
@@ -234,3 +296,29 @@ class TestBackfillChain:
         fetcher = make_fetcher(registry, tmp_path)
         result = fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         assert result.index.min() == spy_df.index.min()
+
+    def test_multi_level_chain_resolves_recursively(self, tmp_path, spy_df, vfinx_df):
+        """A three-link chain (SPY ← VFINX ← OLDFUND) fetches all three and
+        extends history to the oldest link."""
+        oldfund_df = make_daily_prices("OLDFUND", "1990-01-02", "2000-06-30",
+                                       start_price=20.0)
+        series = {"SPY": spy_df, "VFINX": vfinx_df, "OLDFUND": oldfund_df}
+
+        source = MagicMock(spec=BaseSource)
+        source.source_name = "YF"
+        source.fetch.side_effect = lambda ticker: series[ticker]
+
+        fetcher = Fetcher(registry={"YF": source}, cache_dir=tmp_path)
+        config = TickerConfig(
+            ticker="SPY", source="YF",
+            backfill=TickerConfig(
+                ticker="VFINX", source="YF",
+                backfill=TickerConfig(ticker="OLDFUND", source="YF"),
+            ),
+        )
+        result = fetcher.fetch(config)
+
+        called = [c.args[0] for c in source.fetch.call_args_list]
+        assert set(called) == {"SPY", "VFINX", "OLDFUND"}
+        assert result.index.min() == oldfund_df.index.min()
+        assert result.index.is_unique

@@ -9,9 +9,11 @@ description = "Tactical Asset Allocation backtesting engine"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fredapi>=0.5",
     "numpy>=1.26",
     "openpyxl>=3.1",
     "pandas>=2.0",
+    "tiingo>=0.16",
     "xlsxwriter>=3.1",
     "yfinance>=0.2",
 ]

@@ -2,8 +2,8 @@
 tassall/market_data/__init__.py
 
 SOURCE_REGISTRY maps short source key strings to fully-constructed
-BaseDataSource instances. Keys are the stable external contract used in
-INI files as SOURCE:TICKER prefixes (e.g. "YF", "TIINGO", "FRED", "PV").
+BaseSource instances. Keys are the stable external contract used in
+INI files as SOURCE|TICKER prefixes (e.g. "YF", "TIINGO", "FRED", "PV").
 
 Built-in sources:
     YF     — Yahoo Finance (yfinance, no API key required)
@@ -37,8 +37,8 @@ def build_registry() -> dict[str, BaseSource]:
     """
     Construct the SOURCE_REGISTRY with fully-instantiated sources.
 
-    Registry keys are short uppercase identifiers used as SOURCE: prefixes
-    in INI ticker tokens (e.g. YF:VFINX, TIINGO:VFINX, FRED:DTB3, PV:CASH).
+    Registry keys are short uppercase identifiers used as SOURCE| prefixes
+    in INI ticker tokens (e.g. YF|VFINX, TIINGO|VFINX, FRED|DTB3, PV|CASH).
 
     Built-in sources:
         YF     — always included, no API key required

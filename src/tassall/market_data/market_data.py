@@ -112,7 +112,14 @@ class MarketData:
         # Build availability mask BEFORE ffill — NaNs are meaningful here
         availability = self._build_availability_mask(prices, all_configs)
 
-        # Now ffill for calendar-mismatch gaps (safe after mask is captured)
+        # Check data coverage BEFORE ffill for the same reason — genuine NaN
+        # runs are the signal. (Calendar-mismatch NaNs were already filled
+        # selectively in _build_price_matrix, so remaining NaNs are real.)
+        # Leading/trailing gaps → CoverageGap entries on PriceData.
+        # Significant internal gaps → DataCoverageError (aborts this model run).
+        coverage_gaps = _check_coverage(prices, model)
+
+        # Now ffill for calendar-mismatch gaps (safe after mask + coverage)
         prices = prices.ffill()
 
         # Compute daily returns from ffilled prices
@@ -121,11 +128,6 @@ class MarketData:
         tickers = list(prices.columns)
         actual_start = prices.index.min().date() if not prices.empty else window_start
         actual_end = prices.index.max().date() if not prices.empty else window_end
-
-        # Check data coverage for model-universe tickers within simulation window.
-        # Leading/trailing gaps → CoverageGap entries on PriceData.
-        # Significant internal gaps → DataCoverageError (aborts this model run).
-        coverage_gaps = _check_coverage(prices, model)
 
         source_frequencies = self._build_source_frequencies(all_configs, tickers)
 
@@ -230,7 +232,11 @@ class MarketData:
 
         for ticker, df in raw_by_ticker.items():
             if "adj_close" not in df.columns:
-                logger.warning(...)
+                logger.warning(
+                    "MarketData: ticker '%s' has no 'adj_close' column — "
+                    "excluded from price matrix",
+                    ticker,
+                )
                 continue
             series = df["adj_close"]
             series = series[

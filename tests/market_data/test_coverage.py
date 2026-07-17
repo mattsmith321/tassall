@@ -65,31 +65,6 @@ def _model(
     )
 
 
-def _monthly_prices(
-    tickers: list[str],
-    start: str,
-    periods: int,
-    nan_ranges: dict[str, list[tuple[int, int]]] | None = None,
-) -> pd.DataFrame:
-    """
-    Build a date × ticker DataFrame with monthly (ME) index.
-
-    nan_ranges: {ticker: [(start_idx, end_idx), ...]} — 0-based, inclusive.
-    Values in valid rows are 100.0 + row_index (strictly positive, no NaN by default).
-    """
-    idx = pd.date_range(start, periods=periods, freq="ME")
-    data = {t: [100.0 + i for i in range(periods)] for t in tickers}
-    df = pd.DataFrame(data, index=idx)
-
-    for ticker, ranges in (nan_ranges or {}).items():
-        for lo, hi in ranges:
-            df.iloc[lo : hi + 1][ticker] = float("nan")
-            # DataFrame .iloc assignment needs explicit column reference
-            df[ticker].iloc[lo : hi + 1] = float("nan")
-
-    return df
-
-
 # ---------------------------------------------------------------------------
 # Clean data — no gaps
 # ---------------------------------------------------------------------------
@@ -315,6 +290,92 @@ class TestInternalGaps:
         msg = str(exc_info.value)
         assert "IEF" in msg
         assert "1998" in msg   # gap is in 1998
+
+
+class TestInternalGapsDailyFrequency:
+    """Daily models: threshold = ceil(1 × 1.5) = 2 calendar days."""
+
+    def _daily_prices(self, nan_dates: list[str]) -> pd.DataFrame:
+        idx = pd.date_range("2018-01-02", "2018-03-29", freq="B")
+        df = pd.DataFrame(
+            {"SPY": [100.0 + i for i in range(len(idx))],
+             "IEF": [100.0 + i for i in range(len(idx))]},
+            index=idx,
+        )
+        for d in nan_dates:
+            df.loc[pd.Timestamp(d), "IEF"] = float("nan")
+        return df
+
+    def test_two_midweek_nan_days_do_not_raise(self):
+        """Tue+Wed NaN run = 2 calendar days — not > 2, no raise."""
+        prices = self._daily_prices(["2018-01-09", "2018-01-10"])
+        model = _model(start=date(2018, 1, 2), end=date(2018, 3, 29),
+                       defensive=["IEF"], freq="D")
+        _check_coverage(prices, model)   # must not raise
+
+    def test_three_midweek_nan_days_raise(self):
+        """Tue–Thu NaN run = 3 calendar days > 2 — must raise."""
+        prices = self._daily_prices(["2018-01-09", "2018-01-10", "2018-01-11"])
+        model = _model(start=date(2018, 1, 2), end=date(2018, 3, 29),
+                       defensive=["IEF"], freq="D")
+        with pytest.raises(DataCoverageError, match="IEF"):
+            _check_coverage(prices, model)
+
+
+class TestInternalGapsWeeklyFrequency:
+    """Weekly models: threshold = ceil(7 × 1.5) = 11 calendar days."""
+
+    def _weekly_prices(self, nan_positions: list[int]) -> pd.DataFrame:
+        idx = pd.date_range("2018-01-05", periods=26, freq="W-FRI")
+        ief = [100.0 + i for i in range(26)]
+        for p in nan_positions:
+            ief[p] = float("nan")
+        return pd.DataFrame(
+            {"SPY": [100.0 + i for i in range(26)], "IEF": ief}, index=idx
+        )
+
+    def test_two_missing_weeks_do_not_raise(self):
+        """Two consecutive NaN Fridays span 8 calendar days ≤ 11 — no raise."""
+        prices = self._weekly_prices([10, 11])
+        model = _model(start=date(2018, 1, 5), end=date(2018, 6, 29),
+                       defensive=["IEF"], freq="W-FRI")
+        _check_coverage(prices, model)   # must not raise
+
+    def test_three_missing_weeks_raise(self):
+        """Three consecutive NaN Fridays span 15 calendar days > 11 — raise."""
+        prices = self._weekly_prices([10, 11, 12])
+        model = _model(start=date(2018, 1, 5), end=date(2018, 6, 29),
+                       defensive=["IEF"], freq="W-FRI")
+        with pytest.raises(DataCoverageError, match="IEF"):
+            _check_coverage(prices, model)
+
+
+class TestWeeklyConventionAwareness:
+    """W-* leading/trailing comparisons work at ISO-week granularity."""
+
+    def test_no_false_leading_gap_same_iso_week(self):
+        """start_date Mon 2018-01-01 (ISO week 1); first data Fri 2018-01-05
+        (same ISO week) — must not flag a leading gap."""
+        idx = pd.date_range("2018-01-05", periods=26, freq="W-FRI")
+        prices = pd.DataFrame(
+            {"SPY": range(26), "IEF": range(26)}, index=idx
+        )
+        model = _model(start=date(2018, 1, 1), end=date(2018, 6, 29),
+                       freq="W-FRI")
+        gaps = _check_coverage(prices, model)
+        assert gaps == []
+
+    def test_no_false_trailing_gap_same_iso_week(self):
+        """end_date Sat 2018-06-30 (ISO week 26); last data Fri 2018-06-29
+        (same ISO week) — must not flag a trailing gap."""
+        idx = pd.date_range("2018-01-05", periods=26, freq="W-FRI")
+        prices = pd.DataFrame(
+            {"SPY": range(26), "IEF": range(26)}, index=idx
+        )
+        model = _model(start=date(2018, 1, 1), end=date(2018, 6, 30),
+                       freq="W-FRI")
+        gaps = _check_coverage(prices, model)
+        assert gaps == []
 
 
 # ---------------------------------------------------------------------------

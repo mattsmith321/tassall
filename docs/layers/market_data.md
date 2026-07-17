@@ -96,8 +96,11 @@ Orchestrator validates `source_frequencies`; Presentation renders
    get ffilled; genuine gaps on a ticker's own trading days are left NaN.
 6. **Build the availability mask** — captured **before** the general ffill so
    NaNs are still meaningful; then apply `valid_from`/`valid_to` bounds.
-7. **General ffill + daily returns** (`pct_change` of ffilled prices).
-8. **Coverage check** (see Coverage Validation) → `coverage_gaps` or raise.
+7. **Coverage check** (see Coverage Validation) → `coverage_gaps` or raise.
+   Also runs **before** the general ffill — genuine NaN runs are the signal
+   (the 2026-07-17 ordering bugfix; ffill-then-check made internal-gap
+   detection unreachable).
+8. **General ffill + daily returns** (`pct_change` of ffilled prices).
 9. Assemble and return `PriceData`.
 
 ---

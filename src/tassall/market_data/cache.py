@@ -40,9 +40,10 @@ class CacheUtil:
         Structure: {cache_dir}/{source}/{ticker}.csv
 
         Args:
-            cache_dir:   Root cache directory (e.g. Path("data/cache"))
-            source: Source name, e.g. "YFinance" (used as subdirectory)
-            ticker:      Ticker symbol, e.g. "SPY" (used as filename stem)
+            cache_dir: Root cache directory (e.g. Path("data/cache"))
+            source:    Source registry key, e.g. "YF" or "FRED" (used as
+                       subdirectory — the Fetcher passes TickerConfig.source)
+            ticker:    Ticker symbol, e.g. "SPY" (used as filename stem)
         """
         # Sanitize ticker for use as a filename (e.g. "BRK-B" → "BRK-B" is fine;
         # forward slashes would not be, but those don't appear in ticker symbols)
