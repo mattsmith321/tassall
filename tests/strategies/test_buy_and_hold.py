@@ -461,3 +461,103 @@ class TestPortfolioBehavior:
             allocation_layer=object(),
         )
         assert strategy.simulation_layer is not None
+
+
+# ===========================================================================
+# TestUnifiedDataFramesIncludeTradedTickers
+#
+# Regression (tassall gsg --generate-excel): the traded ticker(s) live on
+# Model.tickers, which _resolve_asset_tickers() did not include in its
+# union — so a single-asset model whose ticker differed from the benchmark
+# and risk-free tickers was missing entirely from period_returns_df and
+# therefore from metrics.asset_metrics (no Excel tab).
+# ===========================================================================
+
+
+def _make_gap_prices() -> PriceData:
+    """GSG-like setup: traded ticker's data starts partway through the
+    simulation window (leading gap); benchmark and rf have full history.
+    Prices start a month before the model window so the first period's
+    rf pct_change is not NaN (mirrors the real fetch window's slack)."""
+    daily_index = pd.date_range(start="2002-12-01", periods=396, freq="D")
+    n = len(daily_index)
+    gap = 150   # GSG data starts ~4 months into the model window
+    gsg = [np.nan] * gap + [100.0 * (1.001 ** i) for i in range(n - gap)]
+    vfinx = [100.0 * (1.0005 ** i) for i in range(n)]
+    cash = [100.0] * n
+    prices_df = pd.DataFrame(
+        {"GSG": gsg, "VFINX": vfinx, "CASH": cash}, index=daily_index, dtype=float
+    )
+    availability = prices_df.notna()
+    return PriceData(
+        prices=prices_df,
+        returns=prices_df.pct_change(1),
+        availability=availability,
+        date_range=(daily_index[0].date(), daily_index[-1].date()),
+        tickers=["GSG", "VFINX", "CASH"],
+        source_frequencies={"GSG": "D", "VFINX": "D", "CASH": "D"},
+    )
+
+
+class TestUnifiedDataFramesIncludeTradedTickers:
+
+    def _run_asset(self) -> tuple[BacktestResult, Model]:
+        model = Model(
+            name="GSG",
+            description="test",
+            strategy="ASSET",
+            start_date=date(2003, 1, 1),
+            end_date=date(2003, 12, 31),
+            trading_frequency="ME",
+            tickers=[TickerConfig(ticker="GSG", source="YF")],
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            benchmark_ticker=TickerConfig(ticker="VFINX", source="YF"),
+        )
+        result = _make_strategy().run(prices=_make_gap_prices(), model=model)
+        return result, model
+
+    def test_traded_ticker_in_period_returns_df(self):
+        result, _ = self._run_asset()
+        assert "GSG" in result.period_returns_df.columns
+
+    def test_traded_ticker_has_leading_nans_preserved(self):
+        """NaN stays NaN for the leading-gap periods (Decision 7)."""
+        result, _ = self._run_asset()
+        gsg = result.period_returns_df["GSG"]
+        assert gsg.iloc[0:2].isna().all()      # gap months
+        assert gsg.dropna().shape[0] > 0       # real data after the gap
+
+    def test_traded_ticker_gets_asset_metrics_entry(self):
+        from datetime import datetime
+        from tassall.analytics.analytics import AnalyticsLayer
+        from tassall.contracts import RunContext
+
+        result, model = self._run_asset()
+        run_context = RunContext(run_id="GSG_Results_test", timestamp=datetime.now())
+        metrics = AnalyticsLayer().compute(result, model, run_context)
+        assert metrics.asset_metrics is not None
+        assert "GSG" in metrics.asset_metrics
+
+    def test_portfolio_tickers_in_period_returns_df(self):
+        """Same fix path for PORTFOLIO — Model.tickers is the traded list."""
+        daily_index = pd.date_range(start="2003-01-01", periods=365, freq="D")
+        n = len(daily_index)
+        prices_df = pd.DataFrame(
+            {"A": [100.0 * (1.001 ** i) for i in range(n)],
+             "B": [100.0] * n,
+             "CASH": [100.0] * n},
+            index=daily_index, dtype=float,
+        )
+        prices = PriceData(
+            prices=prices_df,
+            returns=prices_df.pct_change(1),
+            availability=pd.DataFrame(True, index=daily_index,
+                                      columns=["A", "B", "CASH"]),
+            date_range=(daily_index[0].date(), daily_index[-1].date()),
+            tickers=["A", "B", "CASH"],
+            source_frequencies={"A": "D", "B": "D", "CASH": "D"},
+        )
+        model = _make_portfolio_model(tickers=["A", "B"], weights=[60, 40])
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
+        assert "A" in result.period_returns_df.columns
+        assert "B" in result.period_returns_df.columns

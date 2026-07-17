@@ -17,7 +17,7 @@ from tassall.decisions.decisions import DecisionLayer
 from tassall.allocation.allocation import AllocationLayer
 from tassall.simulation.simulation import SimulationLayer
 from tassall.analytics.analytics import AnalyticsLayer
-from tassall.presentation.excel import ExcelPresenter
+from tassall.presentation.excel import ExcelPresenter, write_batch_summary
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +106,7 @@ class Orchestrator:
         config_dir: Path | None = None,
         dump_excel: bool = False,
         generate_excel: bool = False,
+        summary_excel: bool = False,
         output_dir: Path = Path("outputs"),
     ) -> list[RunSummaryRecord]:
         """
@@ -121,6 +122,9 @@ class Orchestrator:
             config_dir:     Optional config directory override.
             dump_excel:     Write debug Excel for each run.
             generate_excel: Write presentation Excel for each run.
+            summary_excel:  Write one consolidated summary workbook for the
+                            whole batch after the loop completes
+                            (outputs/{batch_run_id}_Summary.xlsx).
             output_dir:     Output directory for Excel files.
 
         Returns:
@@ -136,14 +140,26 @@ class Orchestrator:
         for spec in runs:
             model_name = spec.model_name
             variant    = spec.variant
-            label      = f"{model_name}" + (f" [{variant}]" if variant else "")
+            # Pre-load label — the hydrated Model.name is not available yet.
+            # Rebuilt from config.name immediately after load; this form is
+            # only ever shown if the load itself fails. summary_name follows
+            # the same rule for the failure record's Model column.
+            summary_name = spec.display_name or model_name
+            label = summary_name + (f" [{variant}]" if variant else "")
 
             try:
-                timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-                run_id    = f"{model_name}_Results_{timestamp}"
-                logger.info("[%s] run_id=%s", label, run_id)
-
                 config = self.model_store.load(model_name, config_dir=config_dir)
+                summary_name = spec.display_name or config.name
+
+                # Filesystem- and log-facing identifiers always come from the
+                # hydrated Model.name. spec.model_name may be a resolved
+                # "file.ini:SECTION" lookup token containing path separators
+                # and colons — it is a ModelStore lookup key only and must
+                # never reach a filename or log label.
+                label     = config.name + (f" [{variant}]" if variant else "")
+                timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+                run_id    = f"{config.name}_Results_{timestamp}"
+                logger.info("[%s] run_id=%s", label, run_id)
 
                 if spec.overrides:
                     config = _apply_overrides(config, spec.overrides, self.model_store)
@@ -246,7 +262,7 @@ class Orchestrator:
                 if dump_excel:
                     _dump_debug_excel(
                         run_id=run_id,
-                        model_name=model_name,
+                        model_name=config.name,
                         prices=prices,
                         indicators=indicators,
                         signals=signals,
@@ -261,14 +277,15 @@ class Orchestrator:
                     self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
 
                 summary_records.append(
-                    _build_summary_record(config, result, metrics, prices.coverage_gaps, variant)
+                    _build_summary_record(config, result, metrics, prices.coverage_gaps,
+                                          variant, display_name=spec.display_name)
                 )
 
             except Exception as e:
                 logger.exception("[%s] failed", label)
                 print(f"ERROR [{label}]: {e}")
                 summary_records.append(RunSummaryRecord(
-                    model_name=model_name,
+                    model_name=summary_name,
                     variant=variant,
                     start_date="",
                     end_date="",
@@ -277,10 +294,15 @@ class Orchestrator:
                     cagr=0.0, stdev=0.0, best_year=0.0, worst_year=0.0,
                     max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
                     ulcer_index=0.0, upi=0.0,
+                    strategy="",
+                    data_source="",
                     failed=True,
                     error_msg=str(e),
                 ))
                 continue
+
+        if summary_excel:
+            write_batch_summary(summary_records, batch_run_id, output_dir)
 
         return summary_records
 
@@ -402,6 +424,7 @@ def _build_summary_record(
     metrics: "Any",         # MetricsResult
     coverage_gaps: "list[CoverageGap]",
     variant: str,
+    display_name: str = "",
 ) -> "RunSummaryRecord":
     """
     Build a RunSummaryRecord from a successful model run.
@@ -417,6 +440,9 @@ def _build_summary_record(
         metrics:        MetricsResult from AnalyticsLayer.
         coverage_gaps:  prices.coverage_gaps from MarketData.
         variant:        Sweep variant label (empty string for non-sweep runs).
+        display_name:   Optional Model-column display override from
+                        RunSpec.display_name (e.g. "VFINX (assets.ini)" for
+                        an ambiguous bare-name resolution). Empty = config.name.
 
     Returns:
         RunSummaryRecord ready for _print_summary_block().
@@ -428,8 +454,10 @@ def _build_summary_record(
     end_str   = str(config.end_date) + ("*" if has_trailing else "")
 
     return RunSummaryRecord(
-        model_name=config.name,
+        model_name=display_name or config.name,
         variant=variant,
+        strategy=config.strategy,
+        data_source=config.source,
         start_date=start_str,
         end_date=end_str,
         start_balance=config.start_balance,
@@ -448,7 +476,8 @@ def _build_summary_record(
 
 
 _SUMMARY_HEADER = (
-    "Model,Variant,Start Date,End Date,Initial Balance,Final Balance,"
+    "Model,Strategy,Data Source,Variant,Start Date,End Date,"
+    "Initial Balance,Final Balance,"
     "CAGR,Stdev,Best Year,Worst Year,Max. Drawdown,Sharpe Ratio,Sortino Ratio,"
     "US Mkt Correlation,Ulcer Index,UPI"
 )
@@ -473,10 +502,12 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     print(_SUMMARY_HEADER)
     for r in records:
         if r.failed:
-            print(f"{r.model_name},{r.variant},ERROR: {r.error_msg}")
+            print(f"{r.model_name},{r.strategy},{r.data_source},{r.variant},"
+                  f"ERROR: {r.error_msg}")
         else:
             print(
-                f"{r.model_name},{r.variant},{r.start_date},{r.end_date},"
+                f"{r.model_name},{r.strategy},{r.data_source},{r.variant},"
+                f"{r.start_date},{r.end_date},"
                 f"{r.start_balance:.0f},{r.end_balance:.0f},"
                 f"{r.cagr:.4f},{r.stdev:.4f},"
                 f"{r.best_year:.4f},{r.worst_year:.4f},"

@@ -15,10 +15,13 @@ All tests are pure unit tests — no network calls, no disk I/O, no Orchestrator
 
 from __future__ import annotations
 
+import sys
 from datetime import date
+from unittest.mock import MagicMock
 
 import pytest
 
+from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
     _coerce_value,
     _expand_sweeps,
@@ -470,3 +473,228 @@ class TestTickerSweep:
         assert len(specs) == 3
         lbps = [s.overrides["lbp_lengths"] for s in specs]
         assert [1] in lbps and [2] in lbps and [3] in lbps
+
+
+# ---------------------------------------------------------------------------
+# --sweep single-model restriction and --dry-run (multi-section resolution)
+#
+# NOTE: there is no pre-existing "multi-model + --sweep expands to N*M runs"
+# test to remove here — that behavior lived only in main()'s per-model loop
+# and was never unit-tested directly. The restriction tests below cover its
+# replacement behavior (--sweep now hard-errors on anything but exactly one
+# resolved model) instead.
+# ---------------------------------------------------------------------------
+
+def _write_ini(path, content: str):
+    path.write_text(content)
+    return path
+
+
+@pytest.fixture()
+def multi_config_dir(tmp_path):
+    """A config_dir with a multi-section file, an ambiguous bare name spread
+    across two files, and one unambiguous solo model."""
+    _write_ini(tmp_path / "multi.ini", (
+        "[A]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n\n"
+        "[B]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
+    ))
+    _write_ini(tmp_path / "file_a.ini", (
+        "[DUPLICATE]\nstrategy: ASSET\ndescription: dup a\ntickers: SPY\n"
+    ))
+    _write_ini(tmp_path / "file_b.ini", (
+        "[DUPLICATE]\nstrategy: ASSET\ndescription: dup b\ntickers: VOO\n"
+    ))
+    _write_ini(tmp_path / "solo.ini", (
+        "[SOLO]\nstrategy: ASSET\ndescription: solo\ntickers: SPY\n"
+    ))
+    return tmp_path
+
+
+def _run_cli(monkeypatch, argv: list[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["tassall"] + argv)
+    cli_module.main()
+
+
+class TestSweepSingleModelRestriction:
+
+    def test_sweep_with_filename_target_errors(self, monkeypatch, multi_config_dir, capsys):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, [
+                "multi.ini", "--config-dir", str(multi_config_dir),
+                "--sweep", "num_assets=[1-2]", "--dry-run",
+            ])
+        assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
+
+    def test_sweep_with_all_errors(self, monkeypatch, multi_config_dir, capsys):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, [
+                "--all", "--config-dir", str(multi_config_dir),
+                "--sweep", "num_assets=[1-2]", "--dry-run",
+            ])
+        assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
+
+    def test_sweep_with_ambiguous_bare_name_errors(self, monkeypatch, multi_config_dir, capsys):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, [
+                "DUPLICATE", "--config-dir", str(multi_config_dir),
+                "--sweep", "num_assets=[1-2]", "--dry-run",
+            ])
+        assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
+
+    def test_sweep_with_file_section_still_works(self, monkeypatch, multi_config_dir, capsys):
+        """file.ini:SECTION disambiguates even when the bare name is
+        ambiguous elsewhere in the same scan scope."""
+        target = f"{(multi_config_dir / 'file_a.ini').as_posix()}:DUPLICATE"
+        _run_cli(monkeypatch, [
+            target, "--config-dir", str(multi_config_dir),
+            "--sweep", "num_assets=[1-2]", "--dry-run",
+        ])
+        out = capsys.readouterr().out
+        assert "2 run(s) would be executed." in out
+
+    def test_sweep_with_single_bare_name_still_works(self, monkeypatch, multi_config_dir, capsys):
+        _run_cli(monkeypatch, [
+            "SOLO", "--config-dir", str(multi_config_dir),
+            "--sweep", "num_assets=[1-2]", "--dry-run",
+        ])
+        out = capsys.readouterr().out
+        assert "2 run(s) would be executed." in out
+
+
+class TestDryRun:
+
+    def test_prints_resolved_list_and_total_count(self, monkeypatch, multi_config_dir, capsys):
+        _run_cli(monkeypatch, ["multi.ini", "--config-dir", str(multi_config_dir), "--dry-run"])
+        out = capsys.readouterr().out
+        assert "A [multi.ini]" in out
+        assert "B [multi.ini]" in out
+        assert "2 run(s) would be executed." in out
+
+    def test_does_not_construct_orchestrator(self, monkeypatch, multi_config_dir):
+        constructed = {"count": 0}
+
+        class BoomOrchestrator:
+            def __init__(self, *args, **kwargs):
+                constructed["count"] += 1
+
+        monkeypatch.setattr(cli_module, "Orchestrator", BoomOrchestrator)
+        _run_cli(monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir), "--dry-run"])
+        assert constructed["count"] == 0
+
+    def test_does_not_call_run_batch(self, monkeypatch, multi_config_dir):
+        mock_orchestrator = MagicMock()
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        _run_cli(monkeypatch, ["--all", "--config-dir", str(multi_config_dir), "--dry-run"])
+        mock_orchestrator.run_batch.assert_not_called()
+
+    def test_works_with_all(self, monkeypatch, multi_config_dir, capsys):
+        _run_cli(monkeypatch, ["--all", "--config-dir", str(multi_config_dir), "--dry-run"])
+        out = capsys.readouterr().out
+        assert "5 run(s) would be executed."  in out
+
+    def test_works_with_ambiguous_bare_name(self, monkeypatch, multi_config_dir, capsys):
+        _run_cli(monkeypatch, ["DUPLICATE", "--config-dir", str(multi_config_dir), "--dry-run"])
+        out = capsys.readouterr().out
+        assert "DUPLICATE [file_a.ini]" in out
+        assert "DUPLICATE [file_b.ini]" in out
+        assert "2 run(s) would be executed." in out
+
+
+class TestRunSpecEncodingThroughOrchestrator:
+    """
+    RunSpec / Orchestrator are unmodified by this feature — cli.py must
+    encode each resolved (file_path, section_name) as an explicit
+    'file.ini:SECTION' RunSpec.model_name so Orchestrator's existing
+    model_store.load(model_name, config_dir) resolves unambiguously.
+    """
+
+    def test_single_target_produces_one_explicit_run_spec(self, monkeypatch, multi_config_dir):
+        mock_orchestrator = MagicMock()
+        mock_orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        _run_cli(monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir)])
+        mock_orchestrator.run_batch.assert_called_once()
+        runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
+        assert len(runs) == 1
+        assert runs[0].model_name.endswith(":SOLO")
+        assert runs[0].model_name.startswith(multi_config_dir.as_posix())
+
+    def test_ambiguous_bare_name_produces_one_spec_per_match_with_display_name(
+        self, monkeypatch, multi_config_dir
+    ):
+        """Disambiguation folds into display_name as "NAME (file.ini)";
+        variant stays empty — it is a sweep-permutation label only."""
+        mock_orchestrator = MagicMock()
+        mock_orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        _run_cli(monkeypatch, ["DUPLICATE", "--config-dir", str(multi_config_dir)])
+        runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
+        assert len(runs) == 2
+        assert all(r.variant == "" for r in runs)
+        display_names = {r.display_name for r in runs}
+        assert display_names == {"DUPLICATE (file_a.ini)", "DUPLICATE (file_b.ini)"}
+        assert all(r.model_name.endswith(":DUPLICATE") for r in runs)
+
+    def test_unambiguous_targets_have_empty_display_name(
+        self, monkeypatch, multi_config_dir
+    ):
+        """Unique section names (filename expansion) get no folded suffix."""
+        mock_orchestrator = MagicMock()
+        mock_orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        _run_cli(monkeypatch, ["multi.ini", "--config-dir", str(multi_config_dir)])
+        runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
+        assert len(runs) == 2
+        assert all(r.display_name == "" for r in runs)
+        assert all(r.variant == "" for r in runs)
+
+
+# ---------------------------------------------------------------------------
+# --summary-excel flag
+# ---------------------------------------------------------------------------
+
+class TestSummaryExcelFlag:
+
+    def _run_and_capture_kwargs(self, monkeypatch, multi_config_dir, argv_extra):
+        mock_orchestrator = MagicMock()
+        mock_orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        _run_cli(monkeypatch,
+                 ["SOLO", "--config-dir", str(multi_config_dir)] + argv_extra)
+        return mock_orchestrator.run_batch.call_args.kwargs
+
+    def test_summary_excel_alone(self, monkeypatch, multi_config_dir):
+        kwargs = self._run_and_capture_kwargs(
+            monkeypatch, multi_config_dir, ["--summary-excel"])
+        assert kwargs["summary_excel"] is True
+        assert kwargs["generate_excel"] is False
+
+    def test_generate_excel_alone(self, monkeypatch, multi_config_dir):
+        kwargs = self._run_and_capture_kwargs(
+            monkeypatch, multi_config_dir, ["--generate-excel"])
+        assert kwargs["summary_excel"] is False
+        assert kwargs["generate_excel"] is True
+
+    def test_both_flags_together(self, monkeypatch, multi_config_dir):
+        kwargs = self._run_and_capture_kwargs(
+            monkeypatch, multi_config_dir, ["--summary-excel", "--generate-excel"])
+        assert kwargs["summary_excel"] is True
+        assert kwargs["generate_excel"] is True
+
+    def test_neither_flag(self, monkeypatch, multi_config_dir):
+        kwargs = self._run_and_capture_kwargs(monkeypatch, multi_config_dir, [])
+        assert kwargs["summary_excel"] is False
+        assert kwargs["generate_excel"] is False
+
+    def test_dry_run_short_circuits_before_any_excel(self, monkeypatch, multi_config_dir):
+        """--dry-run exits before the Orchestrator is even constructed, so no
+        Excel of any kind (summary or per-model) can be written."""
+        class BoomOrchestrator:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("Orchestrator must not be constructed on --dry-run")
+
+        monkeypatch.setattr(cli_module, "Orchestrator", BoomOrchestrator)
+        _run_cli(monkeypatch, [
+            "SOLO", "--config-dir", str(multi_config_dir),
+            "--summary-excel", "--generate-excel", "--dry-run",
+        ])

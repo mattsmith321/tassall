@@ -6,11 +6,13 @@ import itertools
 import logging
 import os
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any, get_type_hints
 
 from tassall.contracts import Model, RunSpec
+from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import Orchestrator, _print_summary_block
 
 
@@ -410,6 +412,83 @@ def _expand_sweeps(
 
 
 # ---------------------------------------------------------------------------
+# Target resolution — bare name / filename / file:section grammar
+# ---------------------------------------------------------------------------
+#
+# RunSpec and Orchestrator are not modified by this feature (see
+# docs/claude_code/2026-07-16_MULTI_SECTION_MODEL_STORE_FEATURE.md). Since
+# Orchestrator.run_batch() loads each RunSpec via the unchanged
+# `model_store.load(spec.model_name, config_dir=...)`, a resolved
+# (file_path, section_name) pair is encoded into RunSpec.model_name as the
+# unambiguous "file.ini:SECTION" explicit form — this guarantees the
+# Orchestrator's own load() resolves to exactly one match. The human-friendly
+# section name and source file are preserved separately for --dry-run display
+# via _file_label(), and — when the same section name resolves more than once
+# in a batch — folded into the summary's Model column via RunSpec.display_name
+# as "NAME (file.ini)". RunSpec.variant is reserved for sweep labels only.
+
+def _resolve_targets(
+    models: list[str],
+    all_flag: bool,
+    store: ModelStore,
+    config_dir: Path | None,
+) -> list[tuple[Path, str]]:
+    """
+    Resolve CLI positional targets (or --all) to (file_path, section_name)
+    pairs via ModelStore's bare-name / filename / file:section grammar.
+    """
+    if all_flag:
+        return store.resolve_all(config_dir=config_dir)
+
+    resolved: list[tuple[Path, str]] = []
+    for target in models:
+        resolved.extend(store.resolve(target, config_dir=config_dir))
+    return resolved
+
+
+def _check_sweep_restriction(sweep_args: list[str], resolved: list[tuple[Path, str]]) -> None:
+    """
+    --sweep requires the resolved target set to contain exactly one model,
+    regardless of *why* there were multiple targets (ambiguous bare name,
+    filename expansion, or --all).
+    """
+    if sweep_args and len(resolved) != 1:
+        raise ValueError(
+            "--sweep requires exactly one resolved model. "
+            "Use file.ini:SECTION to disambiguate or target a single model."
+        )
+
+
+def _encode_target(file_path: Path, section_name: str) -> str:
+    """Encode a resolved (file_path, section_name) pair as an explicit
+    'file.ini:SECTION' token — always unambiguous to ModelStore.resolve()."""
+    return f"{file_path.as_posix()}:{section_name}"
+
+
+def _file_label(file_path: Path) -> str:
+    """Short, human-readable source-file label for disambiguation in output."""
+    parts = file_path.as_posix().split("/")
+    if "private" in parts:
+        return "private/" + file_path.name
+    return file_path.name
+
+
+def _print_dry_run(rows: list[tuple[str, str, str]]) -> None:
+    """
+    Print the resolved run list without executing anything.
+
+    rows: list of (section_name, file_label, variant) tuples.
+    """
+    print("=== Dry Run — Resolved Models ===")
+    for section_name, file_label, variant in rows:
+        label = f"{section_name} [{file_label}]"
+        if variant:
+            label += f" ({variant})"
+        print(label)
+    print(f"\n{len(rows)} run(s) would be executed.")
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -430,13 +509,24 @@ def main() -> None:
             "Examples:\n"
             "  tassall TDM\n"
             "  tassall TDM ADM\n"
+            "  tassall assets.ini\n"
+            "  tassall assets.ini:VFINX\n"
+            "  tassall --all --dry-run\n"
             "  tassall TDM --set start_date=1872-01-01\n"
             "  tassall TDM --set start_date=1872-01-01 --set start_balance=50000\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
-            "  tassall TDM ADM --sweep lbp_lengths=[1-12]           (24 runs)\n"
             "  tassall TDM --sweep lbp_lengths=[1-3] [1-3]          (9 runs)\n"
             "  tassall TDM --sweep lbp_lengths=[1-3] --sweep lbp_weights=[1-3]  (9 runs)\n"
+            "\n"
+            "Target grammar:\n"
+            "  NAME              bare section name — ambiguous matches across\n"
+            "                    files all run, each tagged with its source file\n"
+            "  file.ini          every section in that file\n"
+            "  file.ini:SECTION  exactly one model, unambiguous\n"
+            "\n"
+            "--sweep requires the resolved target set to contain exactly one\n"
+            "model — use file.ini:SECTION to disambiguate if needed.\n"
             "\n"
             "--sweep glob formats:\n"
             "  [lo-hi]       inclusive integer range, step 1\n"
@@ -452,7 +542,14 @@ def main() -> None:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("models", nargs="+", help="Model name(s) to run")
+    parser.add_argument(
+        "models", nargs="*",
+        help="Model target(s): bare NAME, file.ini, or file.ini:SECTION",
+    )
+    parser.add_argument("--all", action="store_true",
+                        help="Run every model in every scanned reference/private file")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Resolve and print the run list without executing")
     parser.add_argument("--config-dir", type=Path, default=None,
                         help="Directory to search for model INI files")
     parser.add_argument("--force-refresh", action="store_true",
@@ -465,13 +562,17 @@ def main() -> None:
     parser.add_argument("--generate-excel", action="store_true",
                         help="Write formatted presentation Excel output "
                              "(outputs/{model}_Results_{timestamp}.xlsx)")
+    parser.add_argument("--summary-excel", action="store_true",
+                        help="Write one consolidated summary workbook for "
+                             "the whole batch, one row per run "
+                             "(outputs/{batch_run_id}_Summary.xlsx)")
     parser.add_argument(
         "--sweep", action="append", default=[], metavar="PARAM=GLOB [GLOB ...]",
         help=(
             "Sweep a model parameter over a range of values. "
             "Format: param_name=<glob> [<glob> ...] where glob is [lo-hi], "
             "[lo-hi:step], or {a,b,c}. Repeatable for multi-param sweeps. "
-            "Applies to ALL model names given. "
+            "Requires the resolved target set to contain exactly one model. "
             "Example: --sweep lbp_lengths=[1-12]"
         ),
     )
@@ -491,6 +592,11 @@ def main() -> None:
     if args.debug:
         logging.getLogger().setLevel(logging.DEBUG)
 
+    if args.all and args.models:
+        parser.error("Cannot combine explicit target(s) with --all.")
+    if not args.all and not args.models:
+        parser.error("Specify at least one model/file/file:section target, or use --all.")
+
     # Parse --set args into base_overrides (applied to every run in the batch).
     base_overrides: dict[str, Any] = {}
     for set_arg in args.set_args:
@@ -500,14 +606,60 @@ def main() -> None:
         except ValueError as e:
             parser.error(str(e))
 
-    # Build RunSpec list: expand sweeps per model, then concatenate.
+    store = ModelStore()
+    try:
+        resolved = _resolve_targets(args.models, args.all, store, args.config_dir)
+    except ModelError as e:
+        parser.error(str(e))
+
+    if not resolved:
+        parser.error("No models resolved for the given target(s).")
+
+    try:
+        _check_sweep_restriction(args.sweep, resolved)
+    except ValueError as e:
+        parser.error(str(e))
+
+    # Build RunSpec list. --sweep is only reachable with exactly one resolved
+    # target (enforced above); otherwise build one RunSpec per resolved
+    # target, tagging variant with the source file when there is more than
+    # one (ambiguous bare name / filename expansion / --all).
     all_specs: list[RunSpec] = []
-    for model_name in args.models:
+    display_rows: list[tuple[str, str, str]] = []
+
+    if args.sweep:
+        file_path, section_name = resolved[0]
+        model_name = _encode_target(file_path, section_name)
         try:
             specs = _expand_sweeps(model_name, args.sweep, base_overrides)
         except ValueError as e:
             parser.error(str(e))
         all_specs.extend(specs)
+        for spec in specs:
+            display_rows.append((section_name, _file_label(file_path), spec.variant))
+    else:
+        # Variant stays empty for non-sweep runs — it is a sweep-permutation
+        # label only. When the same section name appears more than once in
+        # the resolved set (ambiguous bare name, or the same name in multiple
+        # files under --all), the source file is folded into the summary's
+        # Model column via RunSpec.display_name: "NAME (file.ini)".
+        name_counts = Counter(sec.lower() for _, sec in resolved)
+        for file_path, section_name in resolved:
+            model_name = _encode_target(file_path, section_name)
+            # Short filename only (Path.name) — never a path fragment, and
+            # only when the same section name resolved in 2+ files.
+            display_name = (
+                f"{section_name} ({file_path.name})"
+                if name_counts[section_name.lower()] > 1 else ""
+            )
+            spec = RunSpec(model_name=model_name, overrides=dict(base_overrides),
+                           display_name=display_name)
+            all_specs.append(spec)
+            display_rows.append((section_name, _file_label(file_path), ""))
+
+    if args.dry_run:
+        _print_dry_run(display_rows)
+        return
 
     orchestrator = Orchestrator(force_refresh=args.force_refresh)
     records = orchestrator.run_batch(
@@ -515,6 +667,7 @@ def main() -> None:
         config_dir=args.config_dir,
         dump_excel=args.dump_excel,
         generate_excel=args.generate_excel,
+        summary_excel=args.summary_excel,
     )
 
     _print_summary_block(records)

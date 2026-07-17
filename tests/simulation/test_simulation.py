@@ -1161,3 +1161,22 @@ class TestUnifiedDataFrames:
         assert len(tickers) == len(set(tickers))
         assert "SPY" in tickers
         assert "AGG" in tickers
+
+    def test_asset_tickers_include_model_tickers_field(self):
+        """
+        Regression (tassall gsg): Model.tickers — the traded list for
+        ASSET/PORTFOLIO strategies — must be part of the union. It is
+        distinct from the TAA universe fields, and a single-asset model's
+        traded ticker appears nowhere else when the benchmark differs.
+        """
+        import dataclasses
+        model = _make_model(offensive=[], defensive=[], benchmark="VFINX")
+        model = dataclasses.replace(
+            model,
+            tickers=[TickerConfig(ticker="GSG", source="YF"),
+                     TickerConfig(ticker="DBC", source="YF")],
+        )
+        tickers = _resolve_asset_tickers(model)
+        assert "GSG" in tickers
+        assert "DBC" in tickers
+        assert "VFINX" in tickers   # benchmark still included

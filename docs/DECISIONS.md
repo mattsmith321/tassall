@@ -5,6 +5,53 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-07] Multi-Section Model Store Resolution
+
+### One INI file per model — superseded for reference collections (addendum)
+**Decision:** Amends the "One INI file per model" entry below (2026-03,
+Configuration and Data Management). `ModelStore` now resolves models by
+scanning every `*.ini` file under `configs/reference/` and `configs/private/`
+and indexing every `[SECTION]` it finds, instead of requiring filename ==
+section name == model name. This allows purpose-scoped, multi-section
+reference files (`assets.ini`, `portfolios.ini`, `tdm-variants.ini`,
+`adm-variants.ini`, `baa-variants.ini`) to hold many related models in one
+file, each parsed with its own `configparser.ConfigParser` instance (so a
+file's `[DEFAULT]` section never leaks into another file's sections).
+Targets are addressed via `NAME` (bare section name — may be ambiguous
+across files, in which case every match runs), `file.ini` (every section in
+that file), or `file.ini:SECTION` (always unambiguous). `configs/private/`
+keeps the original one-file-per-model convention — the resolution rewrite
+just includes it in the same scan, unchanged in shape.
+**Rationale:** Large families of near-identical configs (individual assets,
+static buy-and-hold portfolios, strategy variants) had produced significant
+file sprawl under the strict 1:1:1 mapping. Purpose-scoped multi-section
+files reduce that sprawl for reference collections while `configs/private/`
+retains one-file-per-model, since that mapping still matters there for a
+future DB-row migration and gitignore hygiene.
+**Rejected:** One giant INI file with all models — still rejected, unchanged
+from the original entry; it does not map to a DB schema and is hard to
+diff/gitignore selectively.
+**Known limitation:** `RunSpec` and `Orchestrator` were deliberately left
+unmodified by this feature. Since `Orchestrator.run_batch()` loads each
+`RunSpec` via the pre-existing `model_store.load(spec.model_name,
+config_dir)`, the CLI encodes each resolved match into `RunSpec.model_name`
+as the explicit `file.ini:SECTION` token so that call always resolves to
+exactly one match. This means the per-run log line printed by the
+Orchestrator during a live run shows that raw `file.ini:SECTION` token
+rather than the friendlier `NAME [file.ini]` form used in `--dry-run`
+output — cosmetic only; `RunSummaryRecord.model_name` (and thus the CSV
+summary block) still shows the hydrated model's real name via `config.name`.
+
+**Update (2026-07-16, qualified-label bugfix):** the "cosmetic only" claim
+above turned out to be wrong — `run_id` (and therefore Excel/debug output
+filenames) was also built from the raw token, producing invalid Windows
+paths (`outputs\configs\reference\assets.ini:VFINX_Results_....xlsx`).
+Fixed: `RunSpec.model_name` is now strictly a ModelStore lookup key;
+`run_id`, output filenames, and per-run `[label]` log lines are all built
+from the hydrated `config.name` immediately after load. The summary Model
+column folds `"NAME (file.ini)"` (short filename, `Path.name`) only for
+section names that resolved in 2+ files, via `RunSpec.display_name`.
+
 ## [2026-04] BacktestResult Unification + RunContext
 
 ### BacktestResult derived fields unified into keyed DataFrames

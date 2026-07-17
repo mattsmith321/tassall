@@ -576,3 +576,183 @@ class TestParseTickerBackfill:
         tc = self.store._parse_ticker("SPY>VFINX", "YF")
         assert tc.source == "YF"
         assert tc.backfill.source == "YF"
+
+
+# ---------------------------------------------------------------------------
+# Multi-section resolution — bare name / filename / file:section grammar
+# ---------------------------------------------------------------------------
+
+def _write_ini(path: Path, content: str) -> Path:
+    path.write_text(content)
+    return path
+
+
+class TestDefaultCascadeIsolation:
+    """
+    [DEFAULT] in one file cascades to its own sections but must not leak
+    into a different file parsed independently in the same resolution call.
+    """
+
+    def test_file_local_default_cascades_within_file(self, tmp_path):
+        _write_ini(tmp_path / "file1.ini", (
+            "[DEFAULT]\n"
+            "description: File1 Default Desc\n"
+            "\n"
+            "[S1]\n"
+            "strategy: ASSET\n"
+            "tickers: SPY\n"
+        ))
+        model = make_model_store().load_section(tmp_path / "file1.ini", "S1")
+        assert model.description == "File1 Default Desc"
+
+    def test_file_local_default_does_not_leak_to_other_file(self, tmp_path):
+        _write_ini(tmp_path / "file1.ini", (
+            "[DEFAULT]\n"
+            "description: File1 Default Desc\n"
+            "\n"
+            "[S1]\n"
+            "strategy: ASSET\n"
+            "tickers: SPY\n"
+        ))
+        _write_ini(tmp_path / "file2.ini", (
+            "[S2]\n"
+            "strategy: ASSET\n"
+            "tickers: VOO\n"
+        ))
+        with pytest.raises(ModelError, match="description"):
+            make_model_store().load_section(tmp_path / "file2.ini", "S2")
+
+    def test_section_wins_over_file_default_wins_over_global_default(self, tmp_path):
+        _write_ini(tmp_path / "cascade.ini", (
+            "[DEFAULT]\n"
+            "output_path: file_default_out/\n"
+            "\n"
+            "[NO_OVERRIDE]\n"
+            "strategy: ASSET\n"
+            "description: no override\n"
+            "tickers: SPY\n"
+            "\n"
+            "[WITH_OVERRIDE]\n"
+            "strategy: ASSET\n"
+            "description: with override\n"
+            "tickers: SPY\n"
+            "output_path: section_out/\n"
+        ))
+        _write_ini(tmp_path / "plain.ini", (
+            "[PLAIN]\n"
+            "strategy: ASSET\n"
+            "description: plain\n"
+            "tickers: SPY\n"
+        ))
+        store = make_model_store()
+        # section wins over file-local [DEFAULT]
+        assert store.load_section(tmp_path / "cascade.ini", "WITH_OVERRIDE").output_path == "section_out/"
+        # file-local [DEFAULT] wins over global defaults.ini
+        assert store.load_section(tmp_path / "cascade.ini", "NO_OVERRIDE").output_path == "file_default_out/"
+        # global defaults.ini wins when neither section nor file-local override it
+        assert store.load_section(tmp_path / "plain.ini", "PLAIN").output_path == "outputs/"
+
+
+class TestBareNameResolution:
+    def test_one_match_resolves(self, tmp_path):
+        _write_ini(tmp_path / "solo.ini", (
+            "[SOLO]\n"
+            "strategy: ASSET\n"
+            "description: solo model\n"
+            "tickers: SPY\n"
+        ))
+        matches = make_model_store().resolve("SOLO", config_dir=tmp_path)
+        assert len(matches) == 1
+        assert matches[0] == (tmp_path / "solo.ini", "SOLO")
+
+    def test_zero_matches_raises(self, tmp_path):
+        with pytest.raises(ModelError, match="not found"):
+            make_model_store().resolve("NOPE", config_dir=tmp_path)
+
+    def test_matches_in_two_files_returns_both_tagged(self, tmp_path):
+        _write_ini(tmp_path / "file_a.ini", (
+            "[SHARED]\n"
+            "strategy: ASSET\n"
+            "description: from file a\n"
+            "tickers: SPY\n"
+        ))
+        _write_ini(tmp_path / "file_b.ini", (
+            "[SHARED]\n"
+            "strategy: ASSET\n"
+            "description: from file b\n"
+            "tickers: VOO\n"
+        ))
+        matches = make_model_store().resolve("SHARED", config_dir=tmp_path)
+        assert len(matches) == 2
+        file_paths = {fp for fp, _ in matches}
+        assert file_paths == {tmp_path / "file_a.ini", tmp_path / "file_b.ini"}
+        assert all(sec == "SHARED" for _, sec in matches)
+
+    def test_load_raises_ambiguous_error_on_two_matches(self, tmp_path):
+        _write_ini(tmp_path / "file_a.ini", (
+            "[SHARED]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"
+        ))
+        _write_ini(tmp_path / "file_b.ini", (
+            "[SHARED]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
+        ))
+        with pytest.raises(ModelError, match="ambiguous"):
+            make_model_store().load("SHARED", config_dir=tmp_path)
+
+
+class TestFilenameResolution:
+    def test_resolves_every_section_in_file(self, tmp_path):
+        _write_ini(tmp_path / "multi.ini", (
+            "[A]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n\n"
+            "[B]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n\n"
+            "[C]\nstrategy: ASSET\ndescription: c\ntickers: VFINX\n"
+        ))
+        matches = make_model_store().resolve("multi.ini", config_dir=tmp_path)
+        assert len(matches) == 3
+        assert {sec for _, sec in matches} == {"A", "B", "C"}
+        assert all(fp == tmp_path / "multi.ini" for fp, _ in matches)
+
+
+class TestFileSectionResolution:
+    def test_resolves_exactly_one_regardless_of_ambiguity_elsewhere(self, tmp_path):
+        _write_ini(tmp_path / "file_a.ini", (
+            "[DUPLICATE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"
+        ))
+        _write_ini(tmp_path / "file_b.ini", (
+            "[DUPLICATE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
+        ))
+        target = f"{(tmp_path / 'file_a.ini').as_posix()}:DUPLICATE"
+        matches = make_model_store().resolve(target)
+        assert matches == [(tmp_path / "file_a.ini", "DUPLICATE")]
+
+    def test_load_via_explicit_form_succeeds_despite_ambiguity(self, tmp_path):
+        _write_ini(tmp_path / "file_a.ini", (
+            "[DUPLICATE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"
+        ))
+        _write_ini(tmp_path / "file_b.ini", (
+            "[DUPLICATE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
+        ))
+        target = f"{(tmp_path / 'file_b.ini').as_posix()}:DUPLICATE"
+        model = make_model_store().load(target)
+        assert model.description == "b"
+
+
+class TestResolutionCaseInsensitivity:
+    def test_bare_name_case_insensitive(self, tmp_path):
+        _write_ini(tmp_path / "tdm.ini", (
+            "[TDM-ETF]\nstrategy: XDM\ndescription: tdm\nindicators: LBP\n"
+            "offensive_tickers: SPY\ndefensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+        ))
+        store = make_model_store()
+        for variant in ("TDM-ETF", "tdm-etf", "Tdm-Etf"):
+            matches = store.resolve(variant, config_dir=tmp_path)
+            assert matches == [(tmp_path / "tdm.ini", "TDM-ETF")]
+
+    def test_filename_case_insensitive(self, tmp_path):
+        _write_ini(tmp_path / "Assets.ini", (
+            "[VFINX]\nstrategy: ASSET\ndescription: v\ntickers: VFINX\n"
+        ))
+        store = make_model_store()
+        for variant in ("Assets.ini", "assets.ini", "ASSETS.INI"):
+            matches = store.resolve(variant, config_dir=tmp_path)
+            assert matches == [(tmp_path / "Assets.ini", "VFINX")]

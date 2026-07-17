@@ -69,11 +69,13 @@ from tassall.contracts import (
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    POSSESSION_MODE_ABSOLUTE,
     BacktestResult,
     CoverageGap,
     IndicatorData,
     MetricsResult,
     Model,
+    RunSummaryRecord,
 )
 
 logger = logging.getLogger("tassall.presentation")
@@ -133,6 +135,40 @@ _ANNUAL_COLS = ["Year", "Return", "Cumulative Return", "Compound Return", "Balan
 _MONTHLY_COLS = ["Date", "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"]
 
 # ---------------------------------------------------------------------------
+# Batch summary workbook (write_batch_summary) layout
+# ---------------------------------------------------------------------------
+# One row per RunSummaryRecord — column order mirrors _print_summary_block.
+_BATCH_SUMMARY_COLS = [
+    "Model", "Strategy", "Data Source", "Variant", "Start Date", "End Date",
+    "Initial Balance", "Final Balance",
+    "CAGR", "Stdev", "Best Year", "Worst Year", "Max. Drawdown",
+    "Sharpe Ratio", "Sortino Ratio", "US Mkt Correlation", "Ulcer Index", "UPI",
+]
+_BATCH_PCT_COLS   = frozenset({"CAGR", "Stdev", "Best Year", "Worst Year",
+                               "Max. Drawdown", "US Mkt Correlation"})
+_BATCH_CURR_COLS  = frozenset({"Initial Balance", "Final Balance"})
+_BATCH_RATIO_COLS = frozenset({"Sharpe Ratio", "Sortino Ratio", "Ulcer Index", "UPI"})
+
+# Direction-aware 3-colour scale per column: True = higher is better.
+# Columns absent from this map get no colour scale: identity/date columns,
+# Initial Balance (constant across most rows), and Stdev / US Mkt Correlation
+# (interpretation depends on the viewer's situation — deliberately not
+# editorialized by the tool).
+# Max. Drawdown is stored as a negative number — higher (closer to zero) is
+# better, so high_is_good=True is numerically correct despite the name.
+_BATCH_CF_DIRECTIONS: dict[str, bool] = {
+    "Final Balance":  True,
+    "CAGR":           True,
+    "Best Year":      True,
+    "Worst Year":     True,    # higher (less negative) worst year is better
+    "Max. Drawdown":  True,
+    "Sharpe Ratio":   True,
+    "Sortino Ratio":  True,
+    "Ulcer Index":    False,   # confirmed: lower = green (drawdown pain metric)
+    "UPI":            True,
+}
+
+# ---------------------------------------------------------------------------
 # Possession tab layout constants (0-based row indices)
 # ---------------------------------------------------------------------------
 # Table header row and first data row (T₀ pre-period row).
@@ -189,7 +225,11 @@ class ExcelPresenter:
         # Pre-compute the complete set of hub sheet names that will be written.
         # _write_hub_charts uses this to gate benchmark cross-sheet series on actual
         # sheet existence — prevents xlsxwriter "Unknown worksheet reference" warnings.
-        asset_sheet_names: set[str] = set(sorted(metrics.asset_metrics or {}))
+        # The risk-free ticker keeps its asset_metrics entry (Sharpe/Sortino input
+        # for every strategy) but only earns a tab per _show_risk_free_tab().
+        asset_sheet_names: set[str] = set(metrics.asset_metrics or {})
+        if not _show_risk_free_tab(result, model, bm_ticker):
+            asset_sheet_names.discard(model.risk_free_ticker.ticker)
         hub_sheet_names: set[str] = {_SHEET_MODEL, _SHEET_OFFENSIVE, _SHEET_DEFENSIVE} | asset_sheet_names
 
         # Tab order: Model | Parameters | Metrics | Possession | Offensive | Defensive | assets
@@ -208,7 +248,7 @@ class ExcelPresenter:
         write_hub_sheet(wb, _SHEET_DEFENSIVE, COL_KEY_DEFENSIVE, def_metrics, result, model,
                         styles, bm_metrics=bm_metrics, hub_sheet_names=hub_sheet_names)
 
-        for ticker in sorted(metrics.asset_metrics or {}):
+        for ticker in sorted(asset_sheet_names):
             write_asset_sheet(wb, ticker, result, metrics, model, styles,
                               hub_sheet_names=hub_sheet_names)
 
@@ -318,6 +358,25 @@ def _apply_3color_scale(ws, cell_range: str) -> None:
     })
 
 
+def _apply_batch_3color_scale(ws, cell_range: str, high_is_good: bool) -> None:
+    """
+    Red -> white -> green (or reversed) 3-colour scale across a column's
+    actual value range in the batch. No fixed midpoint — Excel's default
+    percentile-based midpoint is used.
+
+    Uses Excel's own default colour-scale palette (#F8696B / #63BE7B) —
+    distinct from the #FF6666/#66CC66 pair used by _apply_3color_scale
+    for zero-centred sign colouring.
+    """
+    lo, hi = ("#F8696B", "#63BE7B") if high_is_good else ("#63BE7B", "#F8696B")
+    ws.conditional_format(cell_range, {
+        "type":      "3_color_scale",
+        "min_color": lo,
+        "mid_color": "#FFFFFF",
+        "max_color": hi,
+    })
+
+
 # ===========================================================================
 # Named table helper
 # ===========================================================================
@@ -357,6 +416,45 @@ def _output_path(metrics: MetricsResult, output_dir: Path) -> Path:
     run_id = metrics.run_context.run_id if metrics.run_context.run_id else None
     filename = f"{run_id}.xlsx" if run_id else f"{metrics.model_name}_Results.xlsx"
     return output_dir / filename
+
+
+def _show_risk_free_tab(result: BacktestResult, model: Model, bm_ticker: str) -> bool:
+    """
+    Decide whether the risk-free ticker earns its own hub tab.
+
+    The risk-free ticker is always present in metrics.asset_metrics
+    (Sharpe/Sortino input for every strategy) — this only gates the tab.
+
+    It gets a tab when BOTH hold:
+      1. the signal/decision pipeline actually ran for this result —
+         indicator_data.by_universe is non-empty (buy-and-hold strategies
+         build an empty stub), AND
+      2. Gate 1 ran in ABSOLUTE possession mode, where each candidate's LBP
+         score is compared against the risk-free ticker's own score. In
+         BREADTH mode the risk-free score is not used (signals.py Gate 1),
+         so the tab is noise there.
+
+    Keep-guard: when the risk-free ticker is independently a traded/universe
+    member (e.g. CASH doubling as a defensive ticker) or is the benchmark,
+    its tab is earned on those grounds and is never suppressed — this is a
+    keep-condition layered on the rule above, not the gate itself.
+    """
+    rf = model.risk_free_ticker.ticker
+    if rf == bm_ticker:
+        return True
+    member_tickers = {
+        tc.ticker
+        for tc in (model.tickers + model.possession_tickers
+                   + model.offensive_tickers + model.defensive_tickers)
+    }
+    if rf in member_tickers:
+        return True
+
+    pipeline_ran = (result.indicator_data is not None
+                    and bool(result.indicator_data.by_universe))
+    absolute_mode = (model.taa_config is not None
+                     and model.taa_config.possession_mode == POSSESSION_MODE_ABSOLUTE)
+    return pipeline_ran and absolute_mode
 
 
 def _write_pct(ws, row: int, col: int, val, fmt_pct, fmt_pos, fmt_neg) -> None:
@@ -1735,3 +1833,113 @@ def _write_allocation_table(
             and alloc_df.iloc[i]["Universe"] != "—"),
         sum(1 for i in range(na) if alloc_df.iloc[i]["Universe"] == "—"),
     )
+
+
+def write_batch_summary(
+    records: list[RunSummaryRecord],
+    batch_run_id: str,
+    output_dir: Path | str = Path("outputs"),
+) -> Path:
+    """
+    Write the consolidated batch summary workbook — one worksheet ("Summary"),
+    one Excel Table, one row per RunSummaryRecord.
+
+    Zero computation — every cell comes directly from a RunSummaryRecord field.
+
+    Failed runs get their identity columns (Model / Strategy / Data Source /
+    Variant) plus the error message in the Start Date column; all metric cells
+    stay blank so they do not pollute the column colour scales.
+
+    File name: {batch_run_id}_Summary.xlsx — batch_run_id is the id generated
+    at the top of Orchestrator.run_batch(), so the summary file's timestamp
+    matches the batch's log output exactly.
+
+    Returns the path of the written workbook.
+    """
+    import xlsxwriter
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / f"{batch_run_id}_Summary.xlsx"
+
+    logger.info("write_batch_summary() -> %s", path)
+
+    wb = xlsxwriter.Workbook(str(path))
+    wb.set_properties({"title": batch_run_id})
+    styles = _make_styles(wb)
+    ws = wb.add_worksheet("Summary")
+
+    hdr_row = 0
+    for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
+        ws.write(hdr_row, col_idx, col_name, styles["header"])
+
+    for row_offset, r in enumerate(records):
+        excel_row = hdr_row + 1 + row_offset
+
+        if r.failed:
+            values = {
+                "Model":       r.model_name,
+                "Strategy":    r.strategy,
+                "Data Source": r.data_source,
+                "Variant":     r.variant,
+                "Start Date":  f"ERROR: {r.error_msg}",
+            }
+        else:
+            values = {
+                "Model":              r.model_name,
+                "Strategy":           r.strategy,
+                "Data Source":        r.data_source,
+                "Variant":            r.variant,
+                "Start Date":         r.start_date,
+                "End Date":           r.end_date,
+                "Initial Balance":    r.start_balance,
+                "Final Balance":      r.end_balance,
+                "CAGR":               r.cagr,
+                "Stdev":              r.stdev,
+                "Best Year":          r.best_year,
+                "Worst Year":         r.worst_year,
+                "Max. Drawdown":      r.max_drawdown,
+                "Sharpe Ratio":       r.sharpe,
+                "Sortino Ratio":      r.sortino,
+                "US Mkt Correlation": r.market_corr,
+                "Ulcer Index":        r.ulcer_index,
+                "UPI":                r.upi,
+            }
+
+        for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
+            val = values.get(col_name)
+            if val is None:
+                ws.write_blank(excel_row, col_idx, None, styles["default"])
+            elif col_name in _BATCH_PCT_COLS:
+                _write_pct(ws, excel_row, col_idx, val,
+                           styles["percent"], styles["pct_pos"], styles["pct_neg"])
+            elif col_name in _BATCH_CURR_COLS:
+                ws.write_number(excel_row, col_idx, val, styles["currency"])
+            elif col_name in _BATCH_RATIO_COLS:
+                ws.write_number(excel_row, col_idx, val, styles["ratio"])
+            else:
+                ws.write(excel_row, col_idx, str(val), styles["default"])
+
+    # xlsxwriter tables need at least one data row — pad when records is empty.
+    last_row = hdr_row + max(len(records), 1)
+    _add_table(ws, hdr_row, 0, last_row, len(_BATCH_SUMMARY_COLS) - 1,
+               _BATCH_SUMMARY_COLS, name="tbl_batch_summary")
+
+    if records:
+        first_data = hdr_row + 2            # 1-based first data row
+        last_data  = hdr_row + 1 + len(records)   # 1-based last data row
+        for col_name, high_is_good in _BATCH_CF_DIRECTIONS.items():
+            col_letter = _xl_col(_BATCH_SUMMARY_COLS.index(col_name))
+            cell_range = f"{col_letter}{first_data}:{col_letter}{last_data}"
+            _apply_batch_3color_scale(ws, cell_range, high_is_good)
+
+    ws.set_column(0, 0, 24)   # Model
+    ws.set_column(1, 2, 12)   # Strategy, Data Source
+    ws.set_column(3, 3, 20)   # Variant
+    ws.set_column(4, 5, 12)   # Start Date, End Date
+    ws.set_column(6, len(_BATCH_SUMMARY_COLS) - 1, 14)
+
+    wb.close()
+    logger.info("write_batch_summary() complete -> %s", path)
+    print(f"[batch] Summary Excel written -> {path}")
+    return path

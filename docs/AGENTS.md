@@ -90,8 +90,14 @@ tassall/
 │   └── analytics/
 │       └── test_analytics.py
 ├── configs/
-│   ├── reference/      ← committed; canonical published model INI files
-│   └── private/        ← gitignored; never read, never write, never reference
+│   ├── reference/      ← committed; canonical published models, multi-section files
+│   │   ├── assets.ini         ← one [SECTION] per tracked instrument
+│   │   ├── portfolios.ini     ← one [SECTION] per static portfolio
+│   │   ├── tdm-variants.ini   ← TDM-ETF, TDM-PV, TDM-VMF, etc.
+│   │   ├── adm-variants.ini   ← ADM-ETF, ADM-PV, ADM-VMF, adm-cash
+│   │   ├── baa-variants.ini   ← BAA-Aggressive, BAA-Balanced
+│   │   └── <standalone>.ini   ← single-model files not part of a family
+│   └── private/        ← gitignored; one file per model; never read, never write, never reference
 ├── data/
 │   ├── cache/          ← gitignored; fetched market data CSVs
 │   └── custom/         ← gitignored; user-supplied data
@@ -201,6 +207,41 @@ These are non-negotiable. Do not introduce exceptions.
 - `DecisionReason` is entirely the Decision layer's concern — Signal produces none.
 - Debug logging via `logging.getLogger("tassall.signals")`.
 
+### Model Store — Multi-Section Resolution
+- `ModelStore` resolves models by scanning every `*.ini` file under
+  `configs/reference/` and `configs/private/` (skipping `defaults.ini`,
+  `backfills.ini`, and `configs/test/` entirely) and indexing every
+  non-DEFAULT `[SECTION]` it finds — not by matching filename to model name.
+- Each file is parsed with its own `configparser.ConfigParser()` instance
+  (`.read([DEFAULTS_PATH, that_file])`) — never share one parser instance
+  across files; a file's own `[DEFAULT]` section must never leak into
+  another file's sections.
+- Target grammar (case-insensitive): `NAME` (bare section name — matches in
+  more than one file are not an error, every match runs), `file.ini` (every
+  section in that file), `file.ini:SECTION` (always exactly one match).
+- `ModelStore.load(name, config_dir=None)` is a thin wrapper over
+  `resolve()` — zero or multiple matches raise `ModelError` pointing at the
+  explicit forms. Callers needing multi-match behavior (the CLI) call
+  `resolve()` + `load_section()` directly instead.
+- `--sweep` requires the CLI's resolved target set to contain exactly one
+  model — enforced as a single check after resolving all positional args,
+  regardless of *why* there were multiple targets (ambiguous bare name,
+  filename expansion, or `--all`).
+- The CLI encodes each resolved match into `RunSpec.model_name` as the
+  explicit `file.ini:SECTION` token — but that token is a **ModelStore
+  lookup key only**. All filesystem- and log-facing identifiers (`run_id`,
+  Excel/debug output filenames, per-run `[label]` log lines) are built from
+  the hydrated `config.name` after load; the raw token must never reach a
+  filename (it contains path separators and a colon — invalid on Windows;
+  see the 2026-07-16 qualified-label bugfix). The summary output's `Model`
+  column shows the hydrated `Model.name`, or `RunSpec.display_name` when
+  set — the CLI sets it to `"NAME (file.ini)"` (short filename via
+  `Path.name`, no path fragments) only when the same section name resolves
+  in 2+ files. `RunSpec.variant` is a sweep-permutation label only; it is
+  never used for file disambiguation.
+- `configs/private/` keeps one file per model — the scan includes it, but
+  nothing about the file-per-model convention there changes.
+
 ### configs/private/
 - This folder is gitignored and contains proprietary model configurations
 - Never read files from this folder in code that gets committed
@@ -252,7 +293,10 @@ See `docs/DECISIONS.md` for the full decision log with rationale.
 Summary of decisions an agent must respect:
 - `src/` layout (not flat) — do not suggest flattening
 - `pyproject.toml` only — no `setup.py`, no `requirements.txt`
-- One INI file per model — do not consolidate into a single file
+- One INI file per model — superseded for `configs/reference/` (2026-07 addendum):
+  purpose-scoped multi-section files are now allowed there (`assets.ini`,
+  `portfolios.ini`, `tdm-variants.ini`, etc.); `configs/private/` still keeps
+  one file per model, unchanged
 - Registry dict for strategy resolution — not an enum, not a string switch
 - `contracts.py` is a single flat file — do not split or scatter
 - `source_frequency` on `BaseSource` — `"D"` default, `"ME"` for monthly sources
@@ -291,9 +335,12 @@ Summary of decisions an agent must respect:
   `pct_change(1)` on the same ME-resampled prices as `SimulationLayer` to avoid
   double-counting. `rebalance_frequency = "none"` starts at target and drifts forever.
   Weights always renormalize to sum to 1.0 each period.
-- `BuyAndHoldPortfolio` uses `offensive_tickers` as the portfolio asset list and
-  `portfolio_weights` (list[int], sums to 100) for target weights — naming tension
-  with TAA use of offensive_tickers is tracked for future model config cleanup
+- `BuyAndHoldAsset` and `BuyAndHoldPortfolio` read the traded asset list from
+  `Model.tickers` (the dedicated ASSET/PORTFOLIO field — INI key `tickers:`),
+  NOT from `offensive_tickers`; `portfolio_weights` (list[int], sums to 100)
+  provides PORTFOLIO target weights. `Model.tickers` is also part of
+  `_resolve_asset_tickers()`'s union in the Simulation layer — omitting it
+  was the 2026-07-16 missing-asset-tab bug (`tassall gsg`)
 - `rebalance_frequency` is a new Model field (default "ME") used only by PORTFOLIO
   strategy; TAA strategies use `trading_frequency` for rebalancing
 - `AllocationLayer` is bypassed by all B&H strategies — it computes equal weights

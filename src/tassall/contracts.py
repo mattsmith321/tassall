@@ -117,10 +117,16 @@ class RunSpec:
         Human-readable label for the sweep combination, e.g.
         "lbp_lengths=3" or "lbp_lengths=3;lbp_weights=2".
         Empty string for non-sweep runs.
+    display_name : str
+        Optional display override for the summary output's Model column.
+        Set by the CLI when a bare model name resolved ambiguously across
+        files, folding the source file into the name (e.g.
+        "VFINX (assets.ini)"). Empty string = use the hydrated Model.name.
     """
-    model_name: str
-    overrides:  dict[str, Any] = field(default_factory=dict)
-    variant:    str = ""
+    model_name:   str
+    overrides:    dict[str, Any] = field(default_factory=dict)
+    variant:      str = ""
+    display_name: str = ""
 
 
 @dataclass
@@ -133,10 +139,11 @@ class RunSummaryRecord:
     formatting is deferred to the print function.
 
     For failed runs: failed=True, error_msg carries the exception string,
-    all numeric fields are 0.0.
+    all numeric fields are 0.0, strategy and data_source are empty strings
+    (the model may have failed before either was resolvable).
     """
     model_name:    str
-    variant:       str    # empty string for non-sweep runs
+    variant:       str    # sweep-permutation label only; empty when not a sweep run
     start_date:    str    # "YYYY-MM-DD", may have leading "*" for leading gap
     end_date:      str    # "YYYY-MM-DD", may have trailing "*" for trailing gap
     start_balance: float
@@ -151,6 +158,8 @@ class RunSummaryRecord:
     market_corr:   float
     ulcer_index:   float
     upi:           float
+    strategy:      str  = ""   # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"
+    data_source:   str  = ""   # config.source   — e.g. "YF", "PV", "TIINGO", "LZP"
     failed:        bool = False
     error_msg:     str  = ""
 

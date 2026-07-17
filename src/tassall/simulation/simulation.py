@@ -515,8 +515,9 @@ def _resolve_asset_tickers(model: Model) -> list[str]:
     """
     Return de-duped sorted union of all model ticker categories.
 
-    Includes risk_free_ticker, possession_tickers, offensive_tickers,
-    defensive_tickers, and benchmark_ticker (Decision 4).
+    Includes tickers (the ASSET/PORTFOLIO traded list), risk_free_ticker,
+    possession_tickers, offensive_tickers, defensive_tickers, and
+    benchmark_ticker (Decision 4).
 
     Parameters
     ----------
@@ -527,6 +528,7 @@ def _resolve_asset_tickers(model: Model) -> list[str]:
     list[str] — sorted unique ticker strings.
     """
     tickers: set[str] = set()
+    tickers.update(tc.ticker for tc in model.tickers)
     tickers.add(model.risk_free_ticker.ticker)
     tickers.update(tc.ticker for tc in model.possession_tickers)
     tickers.update(tc.ticker for tc in model.offensive_tickers)

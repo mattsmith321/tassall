@@ -49,8 +49,12 @@ from tassall.contracts import (
     TaaConfig,
     TickerConfig,
 )
+from tassall.contracts import RunSummaryRecord
 from tassall.presentation.excel import (
     ExcelPresenter,
+    _apply_batch_3color_scale,
+    _BATCH_CF_DIRECTIONS,
+    _BATCH_SUMMARY_COLS,
     _output_path,
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
@@ -61,6 +65,7 @@ from tassall.presentation.excel import (
     build_parameters_table,
     build_possession_table,
     build_summary_row,
+    write_batch_summary,
 )
 
 
@@ -1340,3 +1345,303 @@ class TestResolveTickerSeries:
         # "EFA" is not a column in source_tickers (only SPY and AGG are)
         series = _resolve_ticker_series("EFA", result)
         assert series is None
+
+
+# ===========================================================================
+# TestWriteBatchSummary — consolidated batch summary workbook
+# ===========================================================================
+
+def _make_summary_record(
+    model_name: str = "TDM-Test",
+    variant: str = "",
+    strategy: str = "XDM",
+    data_source: str = "PV",
+    failed: bool = False,
+) -> RunSummaryRecord:
+    return RunSummaryRecord(
+        model_name=model_name,
+        variant=variant,
+        start_date="2003-01-01",
+        end_date="2022-12-31",
+        start_balance=10_000.0,
+        end_balance=45_000.0,
+        cagr=0.10, stdev=0.12, best_year=0.30, worst_year=-0.18,
+        max_drawdown=-0.21, sharpe=0.68, sortino=1.02, market_corr=0.74,
+        ulcer_index=0.05, upi=2.0,
+        strategy=strategy,
+        data_source=data_source,
+        failed=failed,
+        error_msg="boom" if failed else "",
+    )
+
+
+class TestWriteBatchSummary:
+
+    _BATCH_RUN_ID = "batch_Results_20260716T135943"
+
+    def test_filename_matches_batch_run_id_pattern(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary(
+                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir))
+            assert path.name == f"{self._BATCH_RUN_ID}_Summary.xlsx"
+            assert path.exists()
+
+    def test_one_worksheet_one_table_correct_row_count(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        records = [_make_summary_record(model_name=f"M{i}") for i in range(5)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            assert wb.sheetnames == ["Summary"]
+            ws = wb["Summary"]
+            assert len(ws.tables) == 1
+            table = next(iter(ws.tables.values()))
+            # Table range: header row + one row per record
+            first, last = table.ref.split(":")
+            n_table_rows = int(last[1:]) - int(first[1:]) + 1
+            assert n_table_rows == 1 + len(records)
+            wb.close()
+
+    def test_column_order_matches_layout(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        expected = [
+            "Model", "Strategy", "Data Source", "Variant",
+            "Start Date", "End Date", "Initial Balance", "Final Balance",
+            "CAGR", "Stdev", "Best Year", "Worst Year", "Max. Drawdown",
+            "Sharpe Ratio", "Sortino Ratio", "US Mkt Correlation",
+            "Ulcer Index", "UPI",
+        ]
+        assert _BATCH_SUMMARY_COLS == expected
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary(
+                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            ws = wb["Summary"]
+            headers = [c.value for c in ws[1][:len(expected)]]
+            assert headers == expected
+            wb.close()
+
+    def test_row_values_come_from_record_fields(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        record = _make_summary_record(model_name="VFINX (assets.ini)",
+                                      strategy="ASSET", data_source="TIINGO")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            row = [c.value for c in wb["Summary"][2][:8]]
+            assert row[0] == "VFINX (assets.ini)"
+            assert row[1] == "ASSET"
+            assert row[2] == "TIINGO"
+            assert row[3] in ("", None)    # variant blank — not a sweep run
+            assert row[4] == "2003-01-01"
+            assert row[5] == "2022-12-31"
+            assert np.isclose(row[6], 10_000.0)
+            assert np.isclose(row[7], 45_000.0)
+            wb.close()
+
+    def test_color_scale_applied_once_per_directional_column(self, monkeypatch):
+        calls: list[tuple[str, bool]] = []
+
+        def spy(ws, cell_range, high_is_good):
+            calls.append((cell_range, high_is_good))
+
+        import tassall.presentation.excel as excel_module
+        monkeypatch.setattr(excel_module, "_apply_batch_3color_scale", spy)
+
+        records = [_make_summary_record(model_name=f"M{i}") for i in range(3)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
+
+        assert len(calls) == len(_BATCH_CF_DIRECTIONS)
+
+        # Map each call's column letter back to its column name and check the
+        # direction against the doc's table (hardcoded, not self-referential).
+        # Stdev and US Mkt Correlation are deliberately absent — no colour
+        # scale on either (interpretation depends on the viewer's situation).
+        expected_directions = {
+            "Final Balance":  True,
+            "CAGR":           True,
+            "Best Year":      True,
+            "Worst Year":     True,
+            "Max. Drawdown":  True,
+            "Sharpe Ratio":   True,
+            "Sortino Ratio":  True,
+            "Ulcer Index":    False,   # confirmed: lower = green
+            "UPI":            True,
+        }
+        from xlsxwriter.utility import xl_col_to_name
+        letter_to_col = {
+            xl_col_to_name(i): name for i, name in enumerate(_BATCH_SUMMARY_COLS)
+        }
+        seen: dict[str, bool] = {}
+        for cell_range, high_is_good in calls:
+            letter = cell_range.split(":")[0].rstrip("0123456789")
+            col_name = letter_to_col[letter]
+            assert col_name not in seen, f"duplicate colour scale on {col_name}"
+            seen[col_name] = high_is_good
+        assert seen == expected_directions
+        assert "Stdev" not in seen
+        assert "US Mkt Correlation" not in seen
+
+    def test_uses_excel_default_palette_colors(self):
+        """The batch helper uses #F8696B/#63BE7B (Excel's default colour-scale
+        palette), swapped by direction — not the #FF6666/#66CC66 pair used by
+        the zero-centred _apply_3color_scale."""
+        from unittest.mock import MagicMock
+
+        ws = MagicMock()
+        _apply_batch_3color_scale(ws, "H2:H4", high_is_good=True)
+        opts = ws.conditional_format.call_args.args[1]
+        assert opts["min_color"] == "#F8696B"
+        assert opts["max_color"] == "#63BE7B"
+        assert opts["mid_color"] == "#FFFFFF"
+        assert "mid_value" not in opts   # no fixed midpoint
+
+        ws.reset_mock()
+        _apply_batch_3color_scale(ws, "Q2:Q4", high_is_good=False)
+        opts = ws.conditional_format.call_args.args[1]
+        assert opts["min_color"] == "#63BE7B"
+        assert opts["max_color"] == "#F8696B"
+
+    def test_no_color_scale_when_records_empty(self, monkeypatch):
+        calls = []
+        import tassall.presentation.excel as excel_module
+        monkeypatch.setattr(excel_module, "_apply_batch_3color_scale",
+                            lambda *a: calls.append(a))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([], self._BATCH_RUN_ID, Path(tmpdir))
+            assert path.exists()
+        assert calls == []
+
+    def test_failed_record_writes_identity_and_error_only(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        record = _make_summary_record(failed=True, strategy="", data_source="")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            row = [c.value for c in wb["Summary"][2]]
+            assert row[0] == "TDM-Test"
+            assert row[4] == "ERROR: boom"          # Start Date column
+            assert all(v is None for v in row[6:])  # metric cells blank
+            wb.close()
+
+
+# ===========================================================================
+# TestRiskFreeTickerTabGating — conditional risk-free ticker hub tab
+#
+# The risk-free ticker's tab appears only when (1) the signal/decision
+# pipeline actually ran AND (2) possession_mode is ABSOLUTE (Gate 1 compares
+# candidate scores against the risk-free score; BREADTH does not use it).
+# metrics.asset_metrics always keeps the risk-free entry — only the tab is
+# gated. Keep-guard: rf that is also a traded/universe member or the
+# benchmark keeps its tab regardless.
+# ===========================================================================
+
+
+class TestRiskFreeTickerTabGating:
+
+    def _render_sheets(self, model, result, metrics):
+        """Render to a temp dir and return the workbook's sheet names."""
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ExcelPresenter().render(result, metrics, model=model,
+                                    output_dir=Path(tmpdir))
+            files = list(Path(tmpdir).glob("*.xlsx"))
+            assert len(files) == 1
+            check_path = Path(tmpdir) / "check.xlsx"
+            shutil.copy2(files[0], check_path)
+            wb = openpyxl.load_workbook(check_path, read_only=True)
+            names = list(wb.sheetnames)
+            wb.close()
+            return names
+
+    def _metrics_with_rf(self, n: int = 24) -> MetricsResult:
+        m = _make_metrics(n=n)
+        m.asset_metrics = {
+            "DTB3":  _make_metrics(model_name="DTB3", n=n, with_benchmark=False),
+            "VFINX": _make_metrics(model_name="VFINX", n=n, with_benchmark=False),
+        }
+        return m
+
+    def test_absolute_mode_pipeline_shows_rf_tab(self):
+        """TDM-style: ABSOLUTE possession mode + live pipeline → rf tab."""
+        model   = _make_model()   # TaaConfig default possession_mode="ABSOLUTE"
+        result  = _make_backtest_result(n=24)
+        metrics = self._metrics_with_rf()
+        sheets  = self._render_sheets(model, result, metrics)
+        assert "DTB3" in sheets
+        assert "DTB3" in metrics.asset_metrics   # metrics untouched
+
+    def test_breadth_mode_hides_rf_tab(self):
+        """BAA/VAA-style: BREADTH mode does not use the rf score → no tab."""
+        import dataclasses
+        model = dataclasses.replace(
+            _make_model(),
+            taa_config=TaaConfig(
+                possession_mode="BREADTH",
+                default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100]),
+            ),
+        )
+        result  = _make_backtest_result(n=24)
+        metrics = self._metrics_with_rf()
+        sheets  = self._render_sheets(model, result, metrics)
+        assert "DTB3" not in sheets
+        assert "VFINX" in sheets                 # other asset tabs unaffected
+        assert "DTB3" in metrics.asset_metrics   # metrics entry retained
+
+    def test_buy_and_hold_hides_rf_tab(self):
+        """ASSET-style: no decision pipeline (empty IndicatorData) → no tab."""
+        import dataclasses
+        model = dataclasses.replace(
+            _make_model(),
+            strategy="ASSET",
+            taa_config=None,
+            offensive_tickers=[],
+            defensive_tickers=[],
+            tickers=[TickerConfig(ticker="GSG", source="YF")],
+        )
+        result = _make_backtest_result(n=24, tickers=["GSG", "VFINX", "CASH"])
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        metrics = self._metrics_with_rf()
+        sheets  = self._render_sheets(model, result, metrics)
+        assert "DTB3" not in sheets
+        assert "DTB3" in metrics.asset_metrics   # Sharpe/Sortino input retained
+
+    def test_rf_that_is_also_traded_keeps_tab_in_breadth_mode(self):
+        """Keep-guard: rf doubling as a universe member is a traded asset —
+        its tab must survive even when the two-part rule says suppress."""
+        import dataclasses
+        model = dataclasses.replace(
+            _make_model(),
+            taa_config=TaaConfig(
+                possession_mode="BREADTH",
+                default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100]),
+            ),
+            defensive_tickers=[TickerConfig(ticker="DTB3", source="FRED")],
+        )
+        result  = _make_backtest_result(n=24)
+        metrics = self._metrics_with_rf()
+        sheets  = self._render_sheets(model, result, metrics)
+        assert "DTB3" in sheets

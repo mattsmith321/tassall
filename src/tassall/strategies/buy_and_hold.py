@@ -3,11 +3,11 @@ buy_and_hold.py — Buy & Hold strategy implementations.
 
 BuyAndHoldAsset: single-ticker, 100% weight, no rebalancing.
   Registry key: "ASSET"
-  Config: offensive_tickers = <single ticker>
+  Config: tickers = <single ticker>
 
 BuyAndHoldPortfolio: multi-ticker fixed weights, periodic rebalance.
   Registry key: "PORTFOLIO"
-  Config: offensive_tickers = <tickers>, portfolio_weights = <int list summing to 100>
+  Config: tickers = <tickers>, portfolio_weights = <int list summing to 100>
 """
 from __future__ import annotations
 
@@ -34,8 +34,8 @@ class BuyAndHoldAsset(BaseStrategy):
     """
     Buy & Hold — Single Asset strategy (ASSET).
 
-    Holds 100% in a single asset (model.offensive_tickers[0]) for the
-    full backtest period with no rebalancing, no indicators, no signals.
+    Holds 100% in a single asset (model.tickers[0]) for the full
+    backtest period with no rebalancing, no indicators, no signals.
 
     Bypasses Indicator, Signal, Decision, and Allocation layers entirely.
     Calls SimulationLayer.run() directly with a constant-weight allocation.
@@ -93,10 +93,6 @@ class BuyAndHoldPortfolio(BaseStrategy):
 
     Bypasses Indicator, Signal, Decision, and Allocation layers entirely.
     Calls SimulationLayer.run() directly with target-weight allocation.
-
-    Note on field naming: offensive_tickers doubles as the portfolio asset
-    list for PORTFOLIO models. This naming tension is tracked for the future
-    model config cleanup.
     """
 
     def __init__(

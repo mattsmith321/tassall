@@ -47,25 +47,48 @@ class ModelError(Exception):
     """Raised when a model config cannot be loaded or parsed."""
 
 
+# INI files that are never part of the scanned model index — they are
+# global support files (shared defaults, backfill registry), not models.
+_INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini"})
+
+# Default scan directories when no explicit config_dir is given.
+# configs/test/ is intentionally excluded from default resolution scope.
+_DEFAULT_SCAN_DIRS = (Path("configs/reference"), Path("configs/private"))
+
+
 class ModelStore:
     """
     Loads Model objects from INI files.
 
     File layout:
         configs/defaults.ini          — shared [DEFAULT] section
-        configs/reference/<n>.ini     — committed reference models
-        configs/private/<n>.ini       — proprietary models (gitignored)
+        configs/reference/<file>.ini  — committed reference models, one or
+                                         more [SECTION]s per file
+        configs/private/<n>.ini       — proprietary models (gitignored),
+                                         one file per model
+
+    Resolution grammar (see resolve()):
+        VFINX                — bare section name, may be ambiguous across files
+        assets.ini            — filename, expands to every section in that file
+        assets.ini:VFINX      — explicit file:section, always unambiguous
 
     Usage:
         store = ModelStore()
         model = store.load("TDM")
         model = store.load("TDM", config_dir=Path("configs/private"))
+
+        matches = store.resolve("assets.ini:VFINX")
+        model = store.load_section(*matches[0])
     """
 
     DEFAULTS_PATH = Path("configs/defaults.ini")
 
     def __init__(self) -> None:
         self._backfill_registry = BackfillRegistry()
+        # Index cache keyed by config_dir (None = default scan dirs).
+        # Built lazily on first resolve() call for a given key and kept
+        # for the lifetime of this ModelStore instance.
+        self._index_cache: dict[Path | None, dict[str, list[tuple[Path, str]]]] = {}
 
     def load(
         self,
@@ -75,52 +98,188 @@ class ModelStore:
         """
         Load and return a fully hydrated Model for the given model name.
 
-        Searches config_dir for <model_name>.ini (case-insensitive filename).
-        If config_dir is not specified, searches configs/reference/ then
-        configs/private/ in that order.
+        Thin wrapper over resolve(): if exactly one match is found, loads it.
+        Zero or multiple matches raise ModelError pointing at the explicit
+        'file.ini' / 'file.ini:SECTION' forms. Callers that need to handle
+        multiple matches themselves (e.g. the CLI) should call resolve() and
+        load_section() directly instead.
 
-        Raises ModelError on missing file, missing required field,
-        unknown strategy key, or any parse failure.
+        Raises ModelError on missing file, ambiguous name, missing required
+        field, unknown strategy key, or any parse failure.
         """
-        ini_path = self._find_ini(model_name, config_dir)
-        raw = self._read_ini(model_name, ini_path)
-        return self._hydrate(model_name, raw)
+        matches = self.resolve(model_name, config_dir=config_dir)
 
-    # ------------------------------------------------------------------
-    # File resolution
-    # ------------------------------------------------------------------
-
-    def _find_ini(self, model_name: str, config_dir: Path | None) -> Path:
-        filename = f"{model_name.lower()}.ini"
-
-        if config_dir is not None:
-            matches = list(config_dir.rglob(filename))
-            if not matches:
-                raise ModelError(
-                    f"Model '{model_name}': '{filename}' not found under '{config_dir}'"
-                )
-            return matches[0]
-
-        for candidate_dir in (Path("configs/reference"), Path("configs/private")):
-            matches = list(candidate_dir.rglob(filename))
-            if matches:
-                return matches[0]
-
-        raise ModelError(
-            f"Model '{model_name}': '{filename}' not found in "
-            f"configs/reference/ or configs/private/"
-        )
-
-    def _read_ini(self, model_name: str, ini_path: Path) -> configparser.SectionProxy:
-        config = configparser.ConfigParser(interpolation=None)
-        config.read([self.DEFAULTS_PATH, ini_path])
-
-        if model_name not in config:
+        if len(matches) > 1:
+            locations = ", ".join(f"{fp.as_posix()}:{sec}" for fp, sec in matches)
             raise ModelError(
-                f"Model '{model_name}': section '[{model_name}]' not found in '{ini_path}'"
+                f"Model '{model_name}' is ambiguous — found in multiple files: "
+                f"{locations}. Use 'file.ini:SECTION' to disambiguate."
             )
 
-        return config[model_name]
+        file_path, section_name = matches[0]
+        return self.load_section(file_path, section_name)
+
+    def load_section(self, file_path: Path, section_name: str) -> Model:
+        """
+        Load and hydrate one specific section from one specific file.
+
+        Parses file_path independently (with the global defaults.ini as
+        baseline) — no cross-file [DEFAULT] leakage.
+        """
+        config = configparser.ConfigParser(interpolation=None)
+        config.read([self.DEFAULTS_PATH, file_path])
+
+        if section_name not in config:
+            raise ModelError(
+                f"Section '[{section_name}]' not found in '{file_path}'"
+            )
+
+        return self._hydrate(section_name, config[section_name])
+
+    # ------------------------------------------------------------------
+    # Resolution — bare name / filename / file:section grammar
+    # ------------------------------------------------------------------
+
+    def resolve(self, target: str, config_dir: Path | None = None) -> list[tuple[Path, str]]:
+        """
+        Resolve a target string to a list of (file_path, section_name) pairs.
+
+        Grammar:
+            VFINX             — bare section name; looked up (case-insensitive)
+                                 across every scanned file. May return more
+                                 than one match if the same name appears in
+                                 more than one file — that is a supported case,
+                                 not an error.
+            assets.ini         — filename (detected by .ini suffix); resolves
+                                 to every section in that file.
+            assets.ini:VFINX   — explicit file:section; always resolves to
+                                 exactly one match.
+
+        config_dir, when given, scopes the scan/search to just that directory
+        (same as the historical config_dir override) instead of the default
+        configs/reference/ + configs/private/ scan.
+
+        Raises ModelError if a bare name matches nothing, or if an explicit
+        file or file:section reference cannot be found.
+        """
+        target = target.strip()
+        lower = target.lower()
+
+        # file:section — split on the ".ini:" delimiter (case-insensitive)
+        # so this works even when file_part is a path containing colons
+        # (e.g. a Windows drive letter).
+        delim_idx = lower.find(".ini:")
+        if delim_idx != -1:
+            split_at = delim_idx + len(".ini")
+            file_part = target[:split_at]
+            section_part = target[split_at + 1:].strip()
+            if not section_part:
+                raise ModelError(
+                    f"Target '{target}': empty section name after ':'"
+                )
+            file_path = self._resolve_file_path(file_part, config_dir)
+            section_name = self._lookup_section_in_file(file_path, section_part)
+            return [(file_path, section_name)]
+
+        # filename — expands to every section in the file
+        if lower.endswith(".ini"):
+            file_path = self._resolve_file_path(target, config_dir)
+            return self._sections_in_file(file_path)
+
+        # bare name — look up in the scanned index
+        index = self._get_index(config_dir)
+        matches = index.get(lower, [])
+        if not matches:
+            scope = f"'{config_dir}'" if config_dir is not None else (
+                "configs/reference/ or configs/private/"
+            )
+            raise ModelError(
+                f"Model '{target}': not found in {scope}. "
+                f"Use 'file.ini' or 'file.ini:SECTION' to reference it explicitly."
+            )
+        return list(matches)
+
+    def resolve_all(self, config_dir: Path | None = None) -> list[tuple[Path, str]]:
+        """
+        Return every (file_path, section_name) pair in scan scope, sorted by
+        file path then section name for deterministic ordering. Used by the
+        CLI's --all flag.
+        """
+        index = self._get_index(config_dir)
+        all_matches = [pair for matches in index.values() for pair in matches]
+        return sorted(all_matches, key=lambda pair: (pair[0].as_posix(), pair[1].lower()))
+
+    # ------------------------------------------------------------------
+    # Index construction (bare-name resolution) and file lookup
+    # (filename / file:section resolution)
+    # ------------------------------------------------------------------
+
+    def _get_index(self, config_dir: Path | None) -> dict[str, list[tuple[Path, str]]]:
+        if config_dir not in self._index_cache:
+            self._index_cache[config_dir] = self._build_index(config_dir)
+        return self._index_cache[config_dir]
+
+    def _build_index(self, config_dir: Path | None) -> dict[str, list[tuple[Path, str]]]:
+        scan_dirs = [config_dir] if config_dir is not None else list(_DEFAULT_SCAN_DIRS)
+
+        index: dict[str, list[tuple[Path, str]]] = {}
+        for scan_dir in scan_dirs:
+            if not scan_dir.exists():
+                continue
+            for ini_path in sorted(scan_dir.rglob("*.ini")):
+                if ini_path.name.lower() in _INDEX_SKIP_FILENAMES:
+                    continue
+                for section_name in self._sections_in_file(ini_path):
+                    _, section = section_name
+                    index.setdefault(section.lower(), []).append((ini_path, section))
+        return index
+
+    def _sections_in_file(self, file_path: Path) -> list[tuple[Path, str]]:
+        """
+        Parse file_path independently — with the global defaults.ini as
+        baseline — and return (file_path, section_name) for every non-DEFAULT
+        section, in file order.
+        """
+        config = configparser.ConfigParser(interpolation=None)
+        config.read([self.DEFAULTS_PATH, file_path])
+        return [(file_path, section) for section in config.sections()]
+
+    def _lookup_section_in_file(self, file_path: Path, section_part: str) -> str:
+        target_lower = section_part.lower()
+        for _, section in self._sections_in_file(file_path):
+            if section.lower() == target_lower:
+                return section
+        raise ModelError(f"Section '{section_part}' not found in '{file_path}'")
+
+    def _resolve_file_path(self, file_part: str, config_dir: Path | None) -> Path:
+        """
+        Resolve a filename or path token (e.g. "assets.ini" or
+        "configs/reference/assets.ini") to a Path.
+
+        A token containing a path separator (or that is absolute) is treated
+        as an explicit path and checked directly. A bare filename is searched
+        for case-insensitively under config_dir, or under the default scan
+        dirs (configs/reference/ then configs/private/) if config_dir is None.
+        """
+        candidate = Path(file_part)
+        if candidate.is_absolute() or len(candidate.parts) > 1:
+            if candidate.exists():
+                return candidate
+            raise ModelError(f"File '{file_part}' not found")
+
+        search_dirs = [config_dir] if config_dir is not None else list(_DEFAULT_SCAN_DIRS)
+        target_lower = file_part.lower()
+        for search_dir in search_dirs:
+            if not search_dir.exists():
+                continue
+            for candidate_path in sorted(search_dir.rglob("*.ini")):
+                if candidate_path.name.lower() == target_lower:
+                    return candidate_path
+
+        scope = f"'{config_dir}'" if config_dir is not None else (
+            "configs/reference/ or configs/private/"
+        )
+        raise ModelError(f"File '{file_part}' not found in {scope}")
 
     # ------------------------------------------------------------------
     # Hydration

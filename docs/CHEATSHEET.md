@@ -211,3 +211,29 @@ tassall/
 | Simulation   | 🔲 Stub only     |
 | Analytics    | 🔲 Stub only     |
 | Presentation | 🔲 Stub only     |
+
+
+## Claude Code
+
+1. Move the doc into the repo (I can't write into your actual repo from here):
+```
+Copy the *_FEATURE.md into docs\claude_code\ from your downloads
+```
+
+2. Open a standalone (non-admin) PowerShell window, cd into the repo root, and start Claude Code in plan mode:
+```
+cd C:\Users\matts\Projects\tassall
+claude --permission-mode plan --verbose
+```
+
+3. Your one-liner, typed into the interactive session:
+```
+Read AGENTS.md first, then execute the doc at docs/claude_code/MULTI_SECTION_MODEL_STORE_FEATURE.md
+```
+
+4. Review the plan it proposes. Since you started in plan mode, it'll show you the intended changes and wait for approval before touching anything — approve (or push back) before it executes.
+
+5. After it finishes, your test run:
+```
+pytest -x
+```

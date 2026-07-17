@@ -101,8 +101,13 @@ tassall/
 │       └── test_indicators.py
 ├── configs/
 │   ├── defaults.ini
-│   ├── reference/          ← committed canonical model INI files
-│   └── private/            ← gitignored, never read or reference
+│   ├── backfills.ini
+│   ├── reference/          ← committed; multi-section files, e.g. assets.ini,
+│   │                          portfolios.ini, tdm-variants.ini, adm-variants.ini,
+│   │                          baa-variants.ini, plus standalone single-model files
+│   ├── private/            ← gitignored, one file per model, never read or reference
+│   └── test/               ← committed test-only configs, excluded from default
+│                              ModelStore resolution scope
 ├── data/
 │   ├── cache/              ← gitignored (YF/, FRED/, PV/ subfolders)
 │   └── custom/             ← gitignored
@@ -159,8 +164,20 @@ tassall/
 - Class names are internal — rename freely
 - An unregistered key must fail fast with a clear error
 
+### Model Store — Multi-Section Resolution
+- `ModelStore` resolves models by scanning `configs/reference/` and
+  `configs/private/` and indexing every `[SECTION]` in every `*.ini` file
+  (skipping `defaults.ini`, `backfills.ini`, `configs/test/`) — not by
+  filename == section name == model name.
+- Target grammar: bare `NAME` (ambiguous matches across files all run),
+  `file.ini` (every section in it), `file.ini:SECTION` (always unambiguous).
+- `--sweep` requires exactly one resolved model — see `docs/AGENTS.md` and
+  the `[2026-07]` addendum in `docs/DECISIONS.md` for full detail.
+
 ### configs/private/
 - Never read, reference, or write files in this folder in committed code
+- Still one file per model — the multi-section resolution above only
+  changes how `configs/reference/` is organized
 
 ### data/ and outputs/
 - Both are fully gitignored — never commit files from these folders

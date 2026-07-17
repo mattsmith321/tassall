@@ -165,10 +165,18 @@ tassall/                          ← repo root
 │
 ├── configs/
 │   ├── defaults.ini              ← shared DEFAULT section baseline (committed)
-│   ├── reference/                ← canonical published model definitions (committed)
-│   │   ├── tdm.ini
-│   │   └── adm.ini
-│   └── private/                  ← proprietary models (gitignored, never committed)
+│   ├── backfills.ini             ← backfill chain registry (committed)
+│   ├── reference/                ← canonical published models (committed)
+│   │   ├── assets.ini            ← multi-section: one [SECTION] per tracked instrument
+│   │   ├── portfolios.ini        ← multi-section: one [SECTION] per static portfolio
+│   │   ├── tdm-variants.ini      ← multi-section: TDM-ETF, TDM-PV, TDM-VMF, etc.
+│   │   ├── adm-variants.ini      ← multi-section: ADM-ETF, ADM-PV, ADM-VMF, adm-cash
+│   │   ├── baa-variants.ini      ← multi-section: BAA-Aggressive, BAA-Balanced
+│   │   └── <standalone>.ini      ← single-model files not part of a family
+│   ├── private/                  ← proprietary models (gitignored, never committed)
+│   │   └── <model-name>.ini      ← one file per model, unchanged
+│   └── test/                     ← committed test-only model configs, excluded
+│       └── {STRATEGY}-TEST.ini      from default ModelStore resolution scope
 │
 ├── data/
 │   ├── cache/                    ← fetched market data CSVs (gitignored)
