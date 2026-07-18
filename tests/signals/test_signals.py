@@ -898,3 +898,130 @@ class TestPossessionBreadthMode:
         assert poss.iloc[0] == "offensive"   # VWO positive
         assert poss.iloc[1] == "defensive"   # both negative
         assert poss.iloc[2] == "offensive"   # both positive
+
+    def test_breadth_all_nan_live_row_is_nan_and_warns(self, caplog):
+        """BREADTH all-NaN row on/after start_date → NaN + WARNING."""
+        import logging
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"VWO": [np.nan], "BND": [np.nan]}, dates=dates)
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            result = _possession_breadth_comparison(
+                scores, threshold=1, index=dates, start_date=date(1900, 1, 1)
+            )
+        assert pd.isna(result.iloc[0])
+        assert "no signal produced" in caplog.text
+
+    def test_breadth_missing_canary_raises(self):
+        """BREADTH canary absent from IndicatorData → its own ValueError."""
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"VWO": [0.05], "CASH": [0.01]},
+            dates=dates,
+        )
+        model = self._make_breadth_model(["VWO", "GONE"], threshold=1)
+        with pytest.raises(ValueError, match="BREADTH.*missing|missing.*GONE"):
+            _compute_possession_signal(indicators, model)
+
+    def test_breadth_derived_possession_uses_offensive_tickers(self):
+        """Empty possession_tickers + BREADTH → offensive tickers are the
+        canaries (the ADM-ETF configuration)."""
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.05], "SCZ": [-0.02], "CASH": [0.01]},
+            offensive_scores={"SPY": [0.05], "SCZ": [-0.02]},
+            defensive_scores={"BIL": [0.01]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=[],           # derived
+            offensive_tickers=["SPY", "SCZ"],
+            defensive_tickers=["BIL"],
+            rf_ticker="CASH",
+            possession_mode="BREADTH",
+            possession_breadth_threshold=1,
+        )
+        result = _compute_possession_signal(indicators, model)
+        assert result["next_possession"].iloc[0] == "offensive"   # SPY > 0
+
+        model2 = _make_model(
+            possession_tickers=[],
+            offensive_tickers=["SPY", "SCZ"],
+            defensive_tickers=["BIL"],
+            rf_ticker="CASH",
+            possession_mode="BREADTH",
+            possession_breadth_threshold=2,
+        )
+        result2 = _compute_possession_signal(indicators, model2)
+        assert result2["next_possession"].iloc[0] == "defensive"  # only 1 of 2 positive
+
+
+# ===========================================================================
+# TestWarmupLogging — NaN rows before start_date are DEBUG, not WARNING
+# ===========================================================================
+
+
+class TestWarmupLogging:
+    """The warmup-vs-live split: all-NaN rows BEFORE model.start_date are
+    expected (DEBUG); only rows on/after start_date warrant a WARNING."""
+
+    _FUTURE_START = date(2021, 1, 1)   # after every _ME_DATES entry (2020)
+
+    def test_possession_warmup_nan_does_not_warn(self, caplog):
+        import logging
+        dates = _ME_DATES[:2]
+        scores = _make_scores_df(
+            {"SPY": [np.nan, np.nan], "CASHX": [np.nan, np.nan]}, dates=dates
+        )
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            result = _possession_comparison(
+                scores[["SPY"]], scores[["CASHX"]], "PERF", dates,
+                start_date=self._FUTURE_START,
+            )
+        assert result.isna().all()
+        assert len(caplog.records) == 0, \
+            "Warmup NaN rows must log at DEBUG, not WARNING"
+
+    def test_breadth_warmup_nan_does_not_warn(self, caplog):
+        import logging
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"VWO": [np.nan], "BND": [np.nan]}, dates=dates)
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            result = _possession_breadth_comparison(
+                scores, threshold=1, index=dates, start_date=self._FUTURE_START
+            )
+        assert pd.isna(result.iloc[0])
+        assert len(caplog.records) == 0
+
+    def test_select_top_n_warmup_nan_does_not_warn(self, caplog):
+        import logging
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [np.nan], "B": [np.nan]}, dates=dates)
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            result = _select_top_n(
+                scores, "PERF", 2, "offensive", start_date=self._FUTURE_START
+            )
+        assert result == [[None, None]]
+        assert len(caplog.records) == 0
+
+
+# ===========================================================================
+# TestMissingTickerValidation
+# ===========================================================================
+
+
+class TestMissingTickerValidation:
+
+    def test_absolute_missing_possession_asset_raises(self):
+        """ABSOLUTE mode: a possession asset (not just rf) absent from
+        IndicatorData raises with the asset named."""
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            possession_scores={"SPY": [0.1], "CASHX": [0.02]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=["GONE"],
+            rf_ticker="CASHX",
+        )
+        with pytest.raises(ValueError, match="GONE"):
+            _compute_possession_signal(indicators, model)

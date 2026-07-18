@@ -780,6 +780,80 @@ class TestHydrationValidation:
         model = make_model_store().load("OK", tmp_path)
         assert model.indicators == []
 
+    def test_breadth_with_rank_weighting_raises(self, tmp_path):
+        """BREADTH counts scores > 0; RANK scores are always positive —
+        the combination would be permanently offensive, so it fails fast."""
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\n"
+            "description: breadth+rank\n"
+            "strategy: BAA\n"
+            "indicators: LBP\n"
+            "possession_mode: BREADTH\n"
+            "possession_tickers: VWO BND\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            "lbp_weighting: RANK\n"
+        ))
+        with pytest.raises(ModelError, match="BREADTH.*RANK"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_breadth_with_rank_possession_override_raises(self, tmp_path):
+        """The guard checks the POSSESSION universe's resolved weighting —
+        a RANK possession override with a PERF default still fails."""
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\n"
+            "description: breadth+rank override\n"
+            "strategy: BAA\n"
+            "indicators: LBP\n"
+            "possession_mode: BREADTH\n"
+            "possession_tickers: VWO BND\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            "possession_lbp_lengths: 1 3 6 12\n"
+            "possession_lbp_units: M M M M\n"
+            "possession_lbp_weights: 63 21 11 5\n"
+            "possession_lbp_weighting: RANK\n"
+        ))
+        with pytest.raises(ModelError, match="BREADTH.*RANK"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_breadth_with_rank_elsewhere_is_allowed(self, tmp_path):
+        """RANK on the offensive universe is fine — only the possession
+        universe's weighting matters to the BREADTH guard."""
+        _write_ini(tmp_path / "ok.ini", (
+            "[OK]\n"
+            "description: breadth, rank offense\n"
+            "strategy: BAA\n"
+            "indicators: LBP\n"
+            "possession_mode: BREADTH\n"
+            "possession_tickers: VWO BND\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            "offensive_lbp_lengths: 12\n"
+            "offensive_lbp_units: M\n"
+            "offensive_lbp_weights: 100\n"
+            "offensive_lbp_weighting: RANK\n"
+        ))
+        model = make_model_store().load("OK", tmp_path)
+        assert model.taa_config.possession_mode == "BREADTH"
+
+    def test_absolute_with_rank_weighting_is_allowed(self, tmp_path):
+        _write_ini(tmp_path / "ok.ini", (
+            "[OK]\n"
+            "description: absolute+rank\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            "lbp_weighting: RANK\n"
+        ))
+        model = make_model_store().load("OK", tmp_path)
+        assert model.taa_config.default_lbp.weighting == "RANK"
+
     def test_non_integer_lbp_lengths_raises(self, tmp_path):
         _write_ini(tmp_path / "bad.ini", (
             "[BAD]\n"

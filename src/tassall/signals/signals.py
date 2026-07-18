@@ -18,15 +18,11 @@ from __future__ import annotations
 
 import logging
 from datetime import date
-from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
 from tassall.contracts import IndicatorData, Model, SignalData, Universe
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger("tassall.signals")
 
@@ -268,7 +264,8 @@ def _possession_breadth_comparison(
         if valid.empty:
             if pd.Timestamp(row_date).date() >= start_date:
                 logger.warning(
-                    "Possession (BREADTH): all-NaN row at %s — defaulting to defensive",
+                    "Possession (BREADTH): all-NaN row at %s — no signal "
+                    "produced for this period (NaN)",
                     row_date,
                 )
             else:

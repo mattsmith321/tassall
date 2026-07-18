@@ -167,15 +167,21 @@ Everything raises `ModelError` with the model name and offending field:
 - unresolvable / ambiguous target (with pointer to explicit forms)
 - missing `description` / `strategy` / dates; malformed dates
 - unknown strategy key (supported: `ASSET`, `PORTFOLIO`, `XDM`, `BAA`)
+- ASSET: missing `tickers` (the single asset to hold)
+- TAA (`XDM`/`BAA`): missing `indicators: LBP` (the Signal-layer crash
+  guardrail, enforced at parse time)
 - LBP: lengths/units/weights count mismatch; weights not summing to 100;
   per-universe overrides present with neither a default LBP nor complete
   per-universe coverage
 - PORTFOLIO: missing weights; weight/ticker count mismatch; sum ≠ 100
-- possession: mode not `ABSOLUTE`/`BREADTH`; breadth threshold < 1
+- possession: mode not `ABSOLUTE`/`BREADTH`; breadth threshold < 1;
+  `BREADTH` combined with `RANK` weighting on the possession universe
+  (rank scores are always positive — the breadth count would always pass)
 - ticker tokens: empty source prefix, empty symbol, malformed dates
 
 Absent `lbp_weights` defaults to an equal split summing to exactly 100
-(remainder added to the last entry); absent `lbp_units` defaults to all-`"M"`.
+(remainder added to the last entry); absent `lbp_units` defaults to all-`"M"`;
+`indicators` values are uppercased at parse time.
 
 ---
 

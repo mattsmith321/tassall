@@ -432,6 +432,23 @@ class ModelStore:
                     f"Either set default lbp_lengths or provide all three universe overrides."
                 )
 
+        # BREADTH counts possession scores > 0; RANK scores are always
+        # positive rank numbers, so a BREADTH+RANK model would be silently
+        # permanently offensive. Reject the combination at parse time.
+        if possession_mode == "BREADTH":
+            possession_weighting_cfg = possession_lbp or default_lbp
+            if (
+                possession_weighting_cfg is not None
+                and possession_weighting_cfg.weighting == "RANK"
+            ):
+                raise ModelError(
+                    f"Model '{model_name}': possession_mode BREADTH cannot be "
+                    f"combined with RANK lbp_weighting for the possession "
+                    f"universe — rank scores are always positive, so the "
+                    f"breadth count (scores > 0) would always pass and the "
+                    f"model would never go defensive"
+                )
+
         return TaaConfig(
             possession_mode=possession_mode,
             possession_breadth_threshold=threshold,
