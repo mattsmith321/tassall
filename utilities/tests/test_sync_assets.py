@@ -51,7 +51,7 @@ def _config_tree(tmp_path: Path) -> tuple[Path, Path]:
     return config_dir, assets_file
 
 
-def test_collects_all_fields_and_backfill_components(tmp_path: Path) -> None:
+def test_collects_all_fields_but_not_backfill_components(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
         config_dir / "reference" / "models.ini",
@@ -77,7 +77,7 @@ def test_collects_all_fields_and_backfill_components(tmp_path: Path) -> None:
     occurrences = sync_assets.collect_occurrences(config_dir, assets_file)
 
     assert sync_assets.ordinary_tickers(occurrences) == {
-        "BIL", "BND", "GLD", "QQQ", "SCZ", "SPY", "VEA", "VINEX", "VTI"
+        "BIL", "BND", "QQQ", "SPY", "VEA", "VTI"
     }
 
 
@@ -116,6 +116,7 @@ def test_resolves_model_source_and_excludes_private_tree(tmp_path: Path) -> None
 
 def test_dry_run_is_read_only_and_comparison_is_case_insensitive(
     tmp_path: Path,
+    capsys,
 ) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
@@ -131,6 +132,12 @@ def test_dry_run_is_read_only_and_comparison_is_case_insensitive(
 
     assert missing == ["AGG"]
     assert assets_file.read_bytes() == before
+    output = capsys.readouterr().out
+    assert "Missing from assets.ini (1):\nAGG\n" in output
+    assert "Only in assets.ini (0):\n(none)\n" in output
+    assert (
+        "Tracked in assets.ini and used in model configs (1):\nSPY\n" in output
+    )
 
 
 def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
@@ -193,6 +200,37 @@ def test_empty_backfill_tail_tolerated(tmp_path: Path) -> None:
         sync_assets.collect_occurrences(config_dir, assets_file)
     )
     assert "AGG" in used
+
+
+def test_inline_backfill_tickers_are_not_inventoried(tmp_path: Path) -> None:
+    config_dir, assets_file = _config_tree(tmp_path)
+    _write(
+        config_dir / "reference" / "models.ini",
+        "[MODEL]\nsource: YF\ntickers: SPY>VFINX>VGTSX\n",
+    )
+
+    used = sync_assets.ordinary_tickers(
+        sync_assets.collect_occurrences(config_dir, assets_file)
+    )
+
+    assert "SPY" in used
+    assert "VFINX" not in used
+    assert "VGTSX" not in used
+
+
+def test_backfills_ini_is_excluded_from_inventory(tmp_path: Path) -> None:
+    config_dir, assets_file = _config_tree(tmp_path)
+    _write(
+        config_dir / "backfills.ini",
+        "[BACKFILLS]\nAGG = AGG>VBMFX\n",
+    )
+
+    used = sync_assets.ordinary_tickers(
+        sync_assets.collect_occurrences(config_dir, assets_file)
+    )
+
+    assert "AGG" not in used
+    assert "VBMFX" not in used
 
 
 def test_global_default_source_governs_unsourced_sections(tmp_path: Path) -> None:

@@ -38,28 +38,23 @@ class TickerOccurrence:
     source: str | None
 
 
-def _parse_token(token: str, default_source: str | None) -> list[TickerOccurrence]:
-    occurrences: list[TickerOccurrence] = []
-    for component in token.split(">"):
-        component = component.strip()
-        if not component:
-            continue
+def _parse_token(token: str, default_source: str | None) -> TickerOccurrence:
+    """Parse only the configured token's primary ticker, not its backfills."""
+    primary = token.split(">", 1)[0].strip()
 
-        if "|" in component:
-            source_part, ticker_part = component.split("|", 1)
-            source = source_part.strip().upper()
-            if not source:
-                raise SyncAssetsError(f"Ticker token {token!r} has an empty source")
-        else:
-            source = default_source.upper() if default_source else None
-            ticker_part = component
+    if "|" in primary:
+        source_part, ticker_part = primary.split("|", 1)
+        source = source_part.strip().upper()
+        if not source:
+            raise SyncAssetsError(f"Ticker token {token!r} has an empty source")
+    else:
+        source = default_source.upper() if default_source else None
+        ticker_part = primary
 
-        ticker = ticker_part.split(":", 1)[0].strip().upper()
-        if not ticker:
-            raise SyncAssetsError(f"Ticker token {token!r} has an empty ticker")
-        occurrences.append(TickerOccurrence(ticker=ticker, source=source))
-
-    return occurrences
+    ticker = ticker_part.split(":", 1)[0].strip().upper()
+    if not ticker:
+        raise SyncAssetsError(f"Ticker token {token!r} has an empty ticker")
+    return TickerOccurrence(ticker=ticker, source=source)
 
 
 def _read_parser(path: Path) -> configparser.ConfigParser:
@@ -71,17 +66,6 @@ def _read_parser(path: Path) -> configparser.ConfigParser:
     except (OSError, configparser.Error) as exc:
         raise SyncAssetsError(f"Could not parse {path}: {exc}") from exc
     return parser
-
-
-def _scan_backfills(path: Path) -> list[TickerOccurrence]:
-    parser = _read_parser(path)
-    if "BACKFILLS" not in parser:
-        return []
-    occurrences: list[TickerOccurrence] = []
-    for chain in parser["BACKFILLS"].values():
-        for token in chain.split():
-            occurrences.extend(_parse_token(token, default_source=None))
-    return occurrences
 
 
 def _scan_model_file(
@@ -105,7 +89,7 @@ def _scan_model_file(
         for field in TICKER_FIELDS:
             value = values.get(field, "").strip()
             for token in value.split():
-                occurrences.extend(_parse_token(token, default_source))
+                occurrences.append(_parse_token(token, default_source))
     return occurrences
 
 
@@ -127,9 +111,8 @@ def collect_occurrences(config_dir: Path, assets_file: Path) -> list[TickerOccur
         if path.resolve() == assets_resolved:
             continue
         if path.name.lower() == "backfills.ini":
-            occurrences.extend(_scan_backfills(path))
-        else:
-            occurrences.extend(_scan_model_file(path, global_defaults))
+            continue
+        occurrences.extend(_scan_model_file(path, global_defaults))
     return occurrences
 
 
@@ -232,14 +215,16 @@ def run(config_dir: Path, assets_file: Path, write: bool = False) -> list[str]:
     used = ordinary_tickers(occurrences)
     existing = read_asset_sections(assets_file)
     missing = sorted(used - existing)
+    only_in_assets = sorted(existing - used)
+    tracked_and_used = sorted(existing & used)
 
     print(f"Config directory: {config_dir}")
     print(f"Assets file: {assets_file}")
-    print(f"Ordinary tickers used: {len(used)}")
-    print(f"Existing asset sections: {len(existing)}")
-    print(f"Missing asset sections: {len(missing)}")
-    for ticker in missing:
-        print(f"  {ticker}")
+    _print_inventory_section("Missing from assets.ini", missing)
+    _print_inventory_section("Only in assets.ini", only_in_assets)
+    _print_inventory_section(
+        "Tracked in assets.ini and used in model configs", tracked_and_used
+    )
 
     if write:
         changed = write_missing_assets(assets_file, missing)
@@ -247,6 +232,11 @@ def run(config_dir: Path, assets_file: Path, write: bool = False) -> list[str]:
     else:
         print("Dry run only; pass --write to update the assets file.")
     return missing
+
+
+def _print_inventory_section(label: str, tickers: list[str]) -> None:
+    print(f"{label} ({len(tickers)}):")
+    print(" ".join(tickers) if tickers else "(none)")
 
 
 def main(argv: list[str] | None = None) -> int:
