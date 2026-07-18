@@ -505,7 +505,9 @@ class BacktestResult:
     union (Model.tickers + universe lists + rf + benchmark); a ticker
     absent from that union is invisible to Analytics and Presentation.
 
-    annual_returns_df uses an integer-year index.
+    annual_returns_df uses an integer-year index. A year with some valid
+    periods in a column compounds over just those periods (partial-year
+    return); a year with no valid periods is NaN, never a fabricated 0.0.
     """
     # Strategy — named fields, load-bearing, touched by every layer
     portfolio_value:      pd.Series           # date → float, model compounded value

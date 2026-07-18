@@ -388,64 +388,6 @@ def _compute_portfolio_value(
     return portfolio_value
 
 
-def _compute_benchmark_value(
-    period_prices: pd.DataFrame,
-    benchmark_ticker: str,
-    live_index: pd.DatetimeIndex,
-    start_balance: float,
-) -> pd.Series:
-    """
-    Construct a benchmark portfolio_value series compounded from start_balance.
-
-    Uses the same pct_change + reindex approach as the main portfolio.
-    The benchmark starts at start_balance * (1 + first_period_return).
-
-    Parameters
-    ----------
-    period_prices : pd.DataFrame
-        Output of _compute_period_prices — period-end prices at trading_frequency.
-        Must contain benchmark_ticker as a column.
-    benchmark_ticker : str
-        Bare ticker string (without source prefix), e.g. "VFINX".
-    live_index : pd.DatetimeIndex
-        The live portfolio_value index — authoritative date sequence.
-    start_balance : float
-        model.start_balance — anchor value.
-
-    Returns
-    -------
-    pd.Series — date → float benchmark portfolio value, same index as live_index.
-                Named "benchmark_value".
-
-    Raises
-    ------
-    KeyError
-        If benchmark_ticker is not present in period_prices.
-    """
-    if benchmark_ticker not in period_prices.columns:
-        raise KeyError(
-            f"Benchmark ticker '{benchmark_ticker}' not found in period_prices. "
-            f"Available: {list(period_prices.columns)}"
-        )
-
-    bm_raw_returns = period_prices[benchmark_ticker].pct_change(1)
-    bm_aligned = bm_raw_returns.reindex(live_index, method="ffill")
-
-    if bm_aligned.isna().any():
-        nan_idx = bm_aligned[bm_aligned.isna()].index
-        logger.debug(
-            "_compute_benchmark_value: %d NaN return(s) after ffill — "
-            "filling with 0.0. Dates: %s",
-            len(nan_idx),
-            [d.date() for d in nan_idx],
-        )
-        bm_aligned = bm_aligned.fillna(0.0)
-
-    bm_value = start_balance * (1 + bm_aligned).cumprod()
-    bm_value.name = "benchmark_value"
-    return bm_value
-
-
 def _compute_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
     """
     Compute the per-period drawdown series from portfolio_value.
@@ -467,43 +409,6 @@ def _compute_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
     dd = (portfolio_value - running_max) / running_max
     dd.name = "drawdown"
     return dd
-
-
-def _compute_annual_asset_returns(
-    period_prices: pd.DataFrame,
-    live_index: pd.DatetimeIndex,
-) -> pd.DataFrame:
-    """
-    Compute calendar-year compound returns for all tickers in period_prices,
-    restricted to the live backtest period.
-
-    Steps:
-      1. Compute period returns from period_prices via pct_change(1).
-      2. Align to live_index (same ffill approach as asset_returns).
-      3. Resample to calendar year via (1 + r).resample("YE").prod() - 1.
-      4. Re-index to integer years for presentation clarity.
-
-    Parameters
-    ----------
-    period_prices : pd.DataFrame
-        date × ticker period-end prices at trading_frequency.
-    live_index : pd.DatetimeIndex
-        Authoritative live period date sequence (post-warmup).
-
-    Returns
-    -------
-    pd.DataFrame — year (int) × ticker compound returns.
-                   Columns = all tickers in period_prices.
-    """
-    raw_returns = period_prices.pct_change(1)
-    aligned = raw_returns.reindex(live_index, method="ffill").fillna(0.0)
-
-    annual = (1 + aligned).resample("YE").prod() - 1
-
-    # Convert DatetimeIndex of year-end timestamps to integer years
-    annual.index = annual.index.year
-
-    return annual
 
 
 # ===========================================================================
@@ -588,8 +493,9 @@ def _compute_all_period_returns(
                         NaN if signal pick is NaN (Decision 7).
     COL_KEY_DEFENSIVE — return of the signal-layer defensive pick each period.
                         NaN if signal pick is NaN (Decision 7).
-    bm_ticker         — raw period return of the benchmark ticker; NaN filled 0.0
-                        (matches _compute_benchmark_value behavior).
+    bm_ticker         — raw period return of the benchmark ticker; NaN filled
+                        0.0 so the benchmark series compounds gap-free (same
+                        hold-at-prior-value treatment as the model column).
     asset_tickers     — raw buy-and-hold period return for each ticker; NaN stays NaN.
 
     Parameters
@@ -632,7 +538,9 @@ def _compute_all_period_returns(
         def_picks = def_univ["next_asset_1"].reindex(weights_index)
         data[COL_KEY_DEFENSIVE] = _lookup_per_period_returns(def_picks, aligned)
 
-    # Benchmark — fill NaN with 0.0 to match existing _compute_benchmark_value behavior
+    # Benchmark — fill NaN with 0.0 (hold at prior value) so it compounds
+    # gap-free. Note: because the benchmark is inserted first, its per-asset
+    # column shows the same filled series, not the raw NaN one.
     if bm_ticker in aligned.columns:
         bm_rets = aligned[bm_ticker].copy()
         if bm_rets.isna().any():
@@ -656,8 +564,10 @@ def _compute_all_portfolio_values(
 
     portfolio_values[t] = start_balance * product(1 + r_i for i in 0..t)
 
-    NaN in a column propagates through cumprod — acceptable; surfaces gaps.
-    The COL_KEY_MODEL column is guaranteed NaN-free (from _compute_period_returns).
+    NaN entries stay NaN in place; compounding resumes at the next valid
+    period (cumprod skips NaN factors). A column whose asset starts
+    mid-window therefore begins compounding from start_balance at its first
+    valid period. The COL_KEY_MODEL column is guaranteed NaN-free.
 
     Parameters
     ----------
@@ -702,10 +612,14 @@ def _compute_all_annual_returns(period_returns_df: pd.DataFrame) -> pd.DataFrame
     """
     Compound period_returns_df into calendar-year returns.
 
-    Formula: (1 + period_returns_df).resample("YE").prod() - 1
+    Formula: (1 + period_returns_df).resample("YE").prod(min_count=1) - 1
     Index is converted to integer years.
 
-    NaN in a column propagates through the product for that year — acceptable.
+    NaN policy: a year with SOME valid periods compounds over just those
+    periods (partial-year return, e.g. mid-year inception). A year with NO
+    valid periods is NaN — min_count=1 is load-bearing here: without it,
+    .prod() returns an empty product of 1.0 and an all-NaN year would be
+    reported as a fabricated 0.0% annual return.
 
     Parameters
     ----------
@@ -715,6 +629,6 @@ def _compute_all_annual_returns(period_returns_df: pd.DataFrame) -> pd.DataFrame
     -------
     pd.DataFrame — year (int) × column key.
     """
-    annual = (1 + period_returns_df).resample("YE").prod() - 1
+    annual = (1 + period_returns_df).resample("YE").prod(min_count=1) - 1
     annual.index = annual.index.year
     return annual

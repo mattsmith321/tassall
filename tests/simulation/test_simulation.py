@@ -11,10 +11,9 @@ Mirrors the structure of tests/allocation/test_allocation.py.
   TestWeightAlignment            — reindex ffill behaviour, ffill DEBUG logging
   TestMultiAsset                 — multi-ticker dot product with equal weights
   TestEdgeCases                  — NaN in live returns, single-period backtest, flat prices
-  TestComputeBenchmarkValue      — benchmark value compounding, KeyError on missing ticker
   TestComputeDrawdownSeries      — always ≤ 0, zero at new peaks, reaches max at trough
-  TestComputeAnnualAssetReturns  — shape, integer year index, spot-check compounding
-  TestDerivedFieldsIntegration   — SimulationLayer.run() populates all four new fields
+  TestUnifiedDataFrames          — SimulationLayer.run() populates the unified frames
+  TestUnifiedNaNBehavior         — annual min_count, drawdown NaN columns, lookup guards
 
 ## Conventions (from DECISIONS.md)
 
@@ -53,13 +52,12 @@ from tassall.simulation.simulation import (
     _compute_all_drawdowns,
     _compute_all_period_returns,
     _compute_all_portfolio_values,
-    _compute_annual_asset_returns,
     _compute_asset_returns,
-    _compute_benchmark_value,
     _compute_drawdown_series,
     _compute_period_prices,
     _compute_period_returns,
     _compute_portfolio_value,
+    _lookup_per_period_returns,
     _resolve_asset_tickers,
     _truncate_weights,
 )
@@ -761,6 +759,7 @@ class TestEdgeCases:
         assert isinstance(result.period_returns, pd.Series)
         assert isinstance(result.allocations, AllocationSeries)
         assert isinstance(result.price_data, PriceData)
+        assert isinstance(result.indicator_data, IndicatorData)
         assert isinstance(result.signal_data, SignalData)
         assert isinstance(result.decision_data, DecisionData)
 
@@ -779,12 +778,14 @@ class TestEdgeCases:
         model = _make_model(start_date=date(1998, 1, 1))
         signals = _make_passthrough_signals(index)
         decisions = _make_passthrough_decisions(index)
+        indicators = _make_passthrough_indicators(allocation.weights.index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = layer.run(allocation, prices, indicators, signals, decisions, model)
 
         assert result.allocations is allocation
         assert result.price_data is prices
+        assert result.indicator_data is indicators
         assert result.signal_data is signals
         assert result.decision_data is decisions
 
@@ -808,73 +809,6 @@ class TestEdgeCases:
 
         assert not result.portfolio_value.isna().any()
         assert not result.period_returns.isna().any()
-
-
-# ===========================================================================
-# TestComputeBenchmarkValue
-# ===========================================================================
-
-
-class TestComputeBenchmarkValue:
-    """Benchmark value compounding, name, index alignment, error handling."""
-
-    def test_starts_compounding_from_start_balance(self):
-        """First benchmark value = start_balance * (1 + first_period_return)."""
-        rets = [0.10, 0.05, -0.03]
-        # Anchor row at 1997-12-31; live_index starts at 1998-01-31 (first return row).
-        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-12-31")
-        idx = _make_monthly_index(len(rets), start="1998-01-31")
-        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
-        assert np.isclose(bm.iloc[0], 10_000.0 * 1.10, rtol=1e-6)
-
-    def test_compounds_correctly_over_multiple_periods(self):
-        """Terminal value matches manual compounding of all period returns."""
-        rets = [0.10, 0.05, -0.03]
-        # Anchor row at 1997-12-31; live_index starts at 1998-01-31 (first return row).
-        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-12-31")
-        idx = _make_monthly_index(len(rets), start="1998-01-31")
-        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
-        expected = 10_000.0 * 1.10 * 1.05 * 0.97
-        assert np.isclose(bm.iloc[-1], expected, rtol=1e-6)
-
-    def test_same_index_as_live_index(self):
-        """Returned series has the same index as live_index."""
-        rets = [0.01, 0.02, 0.03, 0.04]
-        pp = _make_period_prices(["SPY"], {"SPY": rets})
-        idx = _make_monthly_index(len(rets))
-        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
-        assert list(bm.index) == list(idx)
-
-    def test_named_benchmark_value(self):
-        """Returned series must be named 'benchmark_value'."""
-        rets = [0.01, 0.02]
-        pp = _make_period_prices(["SPY"], {"SPY": rets})
-        idx = _make_monthly_index(len(rets))
-        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
-        assert bm.name == "benchmark_value"
-
-    def test_missing_ticker_raises_key_error(self):
-        """KeyError with the missing ticker name when ticker not in period_prices."""
-        pp = _make_period_prices(["SPY"], {"SPY": [0.01, 0.02]})
-        idx = _make_monthly_index(2)
-        with pytest.raises(KeyError, match="MISSING"):
-            _compute_benchmark_value(pp, "MISSING", idx, 10_000.0)
-
-    def test_no_nan_values_in_result(self):
-        """Returned series must contain no NaN values."""
-        rets = [0.05, -0.02, 0.03, 0.01]
-        pp = _make_period_prices(["SPY"], {"SPY": rets})
-        idx = _make_monthly_index(len(rets))
-        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
-        assert not bm.isna().any()
-
-    def test_all_values_positive(self):
-        """Benchmark value must always be positive (cannot go below zero)."""
-        rets = [0.05, -0.90, 0.10]   # extreme loss but not -100%
-        pp = _make_period_prices(["SPY"], {"SPY": rets})
-        idx = _make_monthly_index(len(rets))
-        bm = _compute_benchmark_value(pp, "SPY", idx, 10_000.0)
-        assert (bm > 0).all()
 
 
 # ===========================================================================
@@ -939,73 +873,145 @@ class TestComputeDrawdownSeries:
 
 
 # ===========================================================================
-# TestComputeAnnualAssetReturns
+# TestUnifiedNaNBehavior — annual min_count, drawdown NaN columns, lookup guards
 # ===========================================================================
 
 
-class TestComputeAnnualAssetReturns:
-    """Calendar-year compounding, integer year index, ticker coverage."""
+class TestUnifiedNaNBehavior:
 
-    def test_shape_year_x_ticker(self):
-        """Result has one row per calendar year, one column per ticker."""
-        rets = [0.01] * 36  # 3 full years
-        pp = _make_period_prices(["SPY", "AGG"], {"SPY": rets, "AGG": rets},
-                                  start="1998-01-31")
-        idx = _make_monthly_index(36, start="1998-01-31")
-        annual = _compute_annual_asset_returns(pp, idx)
-        assert annual.shape == (3, 2)
-        assert set(annual.columns) == {"SPY", "AGG"}
+    def test_all_nan_year_is_nan_not_zero(self):
+        """A column with NO valid periods in a year must produce a NaN annual
+        return — not the empty-product 0.0% (min_count=1 regression guard)."""
+        idx = _make_monthly_index(24, start="1998-01-31")   # 1998 + 1999
+        col = [float("nan")] * 12 + [0.01] * 12             # 1998 all-NaN
+        df = pd.DataFrame({"GSG": col, "SPY": [0.02] * 24}, index=idx)
 
-    def test_integer_year_index(self):
-        """Index must contain integer years, not Timestamps."""
-        rets = [0.01] * 24
-        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1998-01-31")
-        idx = _make_monthly_index(24, start="1998-01-31")
-        annual = _compute_annual_asset_returns(pp, idx)
-        for yr in annual.index:
-            assert isinstance(yr, (int, np.integer)), f"Non-integer year: {yr!r}"
+        annual = _compute_all_annual_returns(df)
 
-    def test_annual_compound_correctness(self):
-        """12 identical monthly returns of +1% → annual = 1.01^12 - 1."""
-        rets = [0.01] * 12
-        # Anchor row at 1997-12-31; live_index covers all 12 return rows in 1998.
-        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-12-31")
+        assert pd.isna(annual.loc[1998, "GSG"]), \
+            "All-NaN year must be NaN, not a fabricated 0.0%"
+        assert np.isclose(annual.loc[1999, "GSG"], (1.01 ** 12) - 1, rtol=1e-6)
+        assert np.isclose(annual.loc[1998, "SPY"], (1.02 ** 12) - 1, rtol=1e-6)
+
+    def test_partial_year_compounds_valid_periods_only(self):
+        """Mid-year inception: the inception year compounds over the valid
+        months only (partial-year return), matching prior behavior."""
         idx = _make_monthly_index(12, start="1998-01-31")
-        annual = _compute_annual_asset_returns(pp, idx)
-        expected = (1.01 ** 12) - 1
-        assert np.isclose(annual.loc[1998, "SPY"], expected, rtol=1e-5)
+        col = [float("nan")] * 6 + [0.01] * 6               # starts in July
+        df = pd.DataFrame({"GSG": col}, index=idx)
 
-    def test_multi_year_independence(self):
-        """Annual returns for different years are computed independently."""
-        rets_yr1 = [0.02] * 12
-        rets_yr2 = [-0.01] * 12
-        # Anchor row at 1997-12-31; live_index covers 1998 and 1999.
-        pp = _make_period_prices(["SPY"], {"SPY": rets_yr1 + rets_yr2},
-                                  start="1997-12-31")
-        idx = _make_monthly_index(24, start="1998-01-31")
-        annual = _compute_annual_asset_returns(pp, idx)
-        assert np.isclose(annual.loc[1998, "SPY"], (1.02 ** 12) - 1, rtol=1e-4)
-        assert np.isclose(annual.loc[1999, "SPY"], (0.99 ** 12) - 1, rtol=1e-4)
+        annual = _compute_all_annual_returns(df)
 
-    def test_live_index_restricts_to_covered_years(self):
-        """Only years covered by live_index appear in the result."""
-        rets = [0.01] * 36
-        pp = _make_period_prices(["SPY"], {"SPY": rets}, start="1997-01-31")
-        idx = _make_monthly_index(24, start="1998-01-31")  # 1998–1999 only
-        annual = _compute_annual_asset_returns(pp, idx)
-        assert 1997 not in annual.index
-        assert 1998 in annual.index
-        assert 1999 in annual.index
+        assert np.isclose(annual.loc[1998, "GSG"], (1.01 ** 6) - 1, rtol=1e-6)
 
-    def test_all_tickers_in_period_prices_are_included(self):
-        """Columns match all tickers present in period_prices."""
-        tickers = ["SPY", "AGG", "GLD"]
-        rets = [0.01] * 12
-        pp = _make_period_prices(tickers, {t: rets for t in tickers},
-                                  start="1998-01-31")
-        idx = _make_monthly_index(12, start="1998-01-31")
-        annual = _compute_annual_asset_returns(pp, idx)
-        assert set(annual.columns) == set(tickers)
+    def test_drawdown_all_nan_column_stays_nan(self):
+        """A portfolio-values column with no valid data yields an all-NaN
+        drawdown column (the valid.empty branch)."""
+        idx = _make_monthly_index(4)
+        pv = pd.DataFrame(
+            {"model": [100.0, 110.0, 105.0, 120.0],
+             "GSG":   [float("nan")] * 4},
+            index=idx,
+        )
+        dd = _compute_all_drawdowns(pv)
+        assert dd["GSG"].isna().all()
+        assert not dd["model"].isna().any()
+
+    def test_drawdown_leading_nan_column(self):
+        """Leading NaN (mid-window inception): drawdown is computed on the
+        valid portion and reindexed back — NaN stays NaN, first valid value
+        is a peak (0.0)."""
+        idx = _make_monthly_index(5)
+        pv = pd.DataFrame(
+            {"GSG": [float("nan"), float("nan"), 100.0, 90.0, 110.0]},
+            index=idx,
+        )
+        dd = _compute_all_drawdowns(pv)
+        assert dd["GSG"].iloc[:2].isna().all()
+        assert np.isclose(dd["GSG"].iloc[2], 0.0)          # first valid = peak
+        assert np.isclose(dd["GSG"].iloc[3], -0.10)        # 90 vs 100 peak
+        assert np.isclose(dd["GSG"].iloc[4], 0.0)          # new peak
+
+    def test_benchmark_nan_filled_zero(self):
+        """The benchmark column in period_returns_df fills NaN with 0.0 so it
+        compounds gap-free (hold at prior value)."""
+        # Prices: anchor, +2%, NaN gap, recovery — pct_change gives NaN at
+        # the gap and the period after it.
+        idx = pd.date_range("1997-12-31", periods=4, freq="ME")
+        pp = pd.DataFrame(
+            {"SPY": [100.0, 102.0, float("nan"), 104.0],
+             "AGG": [100.0, 101.0, 102.0, 103.0]},
+            index=idx,
+        )
+        weights_index = idx[1:]
+        model = _make_model(benchmark="SPY", offensive=["SPY"], defensive=["AGG"])
+        signals = _make_passthrough_signals(weights_index)
+        model_rets = pd.Series([0.0] * 3, index=weights_index)
+
+        df = _compute_all_period_returns(
+            period_prices=pp,
+            weights_index=weights_index,
+            signals=signals,
+            model=model,
+            asset_tickers=_resolve_asset_tickers(model),
+            model_period_returns=model_rets,
+        )
+
+        assert not df["SPY"].isna().any(), \
+            "Benchmark column must be gap-free (NaN filled with 0.0)"
+        assert np.isclose(df["SPY"].iloc[0], 0.02)
+        assert np.isclose(df["SPY"].iloc[1], 0.0)   # the filled gap
+
+    def test_empty_signal_universes_omit_hypothetical_columns(self):
+        """Buy-and-hold stub SignalData (no next_asset_1 columns) → the
+        offensive/defensive hypothetical columns are absent, no crash."""
+        idx = _make_monthly_index(3)
+        pp = _make_period_prices(["SPY", "AGG"], {"SPY": [0.01, 0.01], "AGG": [0.0, 0.0]},
+                                 start="1997-12-31")
+        weights_index = pp.index[1:]
+        model = _make_model(benchmark="SPY", offensive=["SPY"], defensive=["AGG"])
+        stub_signals = SignalData(
+            by_universe={
+                "possession": pd.DataFrame(
+                    {"next_possession": pd.Series(dtype=object)}, index=weights_index
+                ),
+                "offensive": pd.DataFrame(index=weights_index),
+                "defensive": pd.DataFrame(index=weights_index),
+            },
+            trading_frequency="ME",
+        )
+        model_rets = pd.Series([0.0] * len(weights_index), index=weights_index)
+
+        df = _compute_all_period_returns(
+            period_prices=pp,
+            weights_index=weights_index,
+            signals=stub_signals,
+            model=model,
+            asset_tickers=_resolve_asset_tickers(model),
+            model_period_returns=model_rets,
+        )
+
+        assert COL_KEY_OFFENSIVE not in df.columns
+        assert COL_KEY_DEFENSIVE not in df.columns
+        assert COL_KEY_MODEL in df.columns
+
+    def test_lookup_per_period_returns_guards(self):
+        """NaN ticker, unknown ticker, and missing date all yield NaN."""
+        idx = _make_monthly_index(3)
+        aligned = pd.DataFrame({"SPY": [0.01, 0.02, 0.03]}, index=idx)
+
+        # Ticker series with one extra date beyond aligned's index
+        extended_idx = _make_monthly_index(4)
+        picks = pd.Series(
+            [float("nan"), "GONE", "SPY", "SPY"], index=extended_idx, dtype=object
+        )
+
+        result = _lookup_per_period_returns(picks, aligned)
+
+        assert pd.isna(result.iloc[0])                     # NaN ticker
+        assert pd.isna(result.iloc[1])                     # unknown ticker
+        assert np.isclose(result.iloc[2], 0.03)            # valid lookup
+        assert pd.isna(result.iloc[3])                     # date not in aligned
 
 
 # ===========================================================================

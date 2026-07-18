@@ -5,7 +5,7 @@ contracts) + `Model`, produces `BacktestResult`
 **Status:** Built ✓ — PV-verified
 **Entry point:** `src/tassall/simulation/simulation.py` — `SimulationLayer` class
 **Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-07-18
 
 ---
 
@@ -149,10 +149,13 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 
 - **Transaction costs and slippage** — would deduct at rebalance events
   (detectable as `weights[t] != weights[t-1]`).
-- **Legacy helpers pending removal decision** — `_compute_benchmark_value`
-  and `_compute_annual_asset_returns` predate the unified frames, are
-  covered by tests, but are no longer called by `run()`; the unified
-  benchmark column and `annual_returns_df` superseded them.
+- ~~Legacy helpers pending removal decision~~ — removed 2026-07-18: the
+  pre-unification `_compute_benchmark_value` and
+  `_compute_annual_asset_returns` (and their tests) are gone; the unified
+  benchmark column and `annual_returns_df` are the only implementations.
+  Same change fixed `annual_returns_df`'s all-NaN-year behavior
+  (`prod(min_count=1)` — a column with no valid periods in a year is now
+  NaN instead of a fabricated 0.0%).
 
 ---
 
