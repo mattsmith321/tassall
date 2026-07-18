@@ -160,16 +160,26 @@ tassall/                          ← repo root
 
 ## Layer Stack
 
-Each layer consumes the contract from the layer above and produces the one
-below. No layer skips a contract or reaches across layer boundaries.
+The stack is ordered by **first use in a run** — read it top to bottom to
+follow how a backtest executes. From Indicator down, each layer consumes
+the contract from the layer above and produces the one below; no layer
+skips a contract or reaches across layer boundaries. Two entries are
+special: Model Store's output (`Model`) is read by every layer below it,
+and Strategies is the dispatcher that owns the pipeline slice beneath it
+rather than a contract-transforming stage.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  MODEL STORE          Resolve, validate, hydrate INI models │
-│                       → Model                               │
+│                       → Model (read by every layer below)   │
 ├─────────────────────────────────────────────────────────────┤
 │  MARKET DATA          Fetch, cache, splice, validate prices │
 │                       → PriceData                           │
+├─────────────────────────────────────────────────────────────┤
+│  STRATEGIES           Dispatch by STRATEGY_REGISTRY key;    │
+│                       run() owns the layers below — TAA     │
+│                       uses all of them, buy-and-hold skips  │
+│                       to Simulation                         │
 ├─────────────────────────────────────────────────────────────┤
 │  INDICATOR            Compute indicator scores per universe │
 │                       (owns all resampling)                 │
@@ -201,11 +211,10 @@ below. No layer skips a contract or reaches across layer boundaries.
 ```
 
 Per-layer deep dives — responsibility, files, contracts, pipeline, layer
-decisions, deferred items, debugging — live in `docs/layers/`:
-`model_store.md`, `market_data.md`, `indicators.md`, `signals.md`,
-`decisions.md`, `allocation.md`, `simulation.md`, `analytics.md`,
-`presentation.md`, plus `strategies.md` for the strategy families that sit
-above the stack.
+decisions, deferred items, debugging — live in `docs/layers/`, one doc per
+box in stack order: `model_store.md`, `market_data.md`, `strategies.md`,
+`indicators.md`, `signals.md`, `decisions.md`, `allocation.md`,
+`simulation.md`, `analytics.md`, `presentation.md`.
 
 ---
 

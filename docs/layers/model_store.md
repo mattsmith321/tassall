@@ -1,6 +1,7 @@
 # Model Store Layer
 
-**Pipeline position:** Parallel to Market Data — feeds all layers via `Model`
+**Pipeline position:** Top of the stack — everything starts here; produces
+`Model`, read by every layer below
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)

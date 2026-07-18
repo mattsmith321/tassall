@@ -1,7 +1,9 @@
 # Strategies
 
-**Pipeline position:** Consumes `PriceData` + `Model`, produces `BacktestResult`
-(via the layers each family invokes) — sits above the layer stack, not in it
+**Pipeline position:** Third in the stack, after Market Data — consumes
+`PriceData` + `Model`, produces `BacktestResult` via the layers it
+dispatches (not a contract-transforming stage itself; `run()` owns the
+pipeline slice below it)
 **Status:** Built ✓ (XDM, BAA, ASSET, PORTFOLIO)
 **Entry point:** `src/tassall/strategies/` — `STRATEGY_REGISTRY` in `__init__.py`
 **Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)

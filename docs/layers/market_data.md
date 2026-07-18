@@ -1,6 +1,7 @@
 # Market Data Layer
 
-**Pipeline position:** First layer — feeds all downstream layers
+**Pipeline position:** Second in the stack, after Model Store — consumes
+`Model`, produces `PriceData` for all downstream layers
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)

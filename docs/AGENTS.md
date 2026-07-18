@@ -62,10 +62,13 @@ in-session with output landing in the conversation.
 
 ## Build Status
 
+In stack order (see `docs/ARCHITECTURE.md` → Layer Stack):
+
 | Component | Status | Detail |
 |-----------|--------|--------|
-| Market Data | ✅ Complete | `docs/layers/market_data.md` |
 | Model Store | ✅ Complete (multi-section resolution, backfill registry) | `docs/layers/model_store.md` |
+| Market Data | ✅ Complete | `docs/layers/market_data.md` |
+| Strategies: XDM, BAA, ASSET, PORTFOLIO | ✅ Complete | `docs/layers/strategies.md` |
 | Indicator | ✅ Complete (LBP; per-universe overrides active) | `docs/layers/indicators.md` |
 | Signal | ✅ Complete (ABSOLUTE + BREADTH possession modes) | `docs/layers/signals.md` |
 | Decision | ✅ Complete as pass-through (override logic deferred) | `docs/layers/decisions.md` |
@@ -73,7 +76,6 @@ in-session with output landing in the conversation.
 | Simulation | ✅ Complete — PV-verified | `docs/layers/simulation.md` |
 | Analytics | ✅ Complete — PV-verified | `docs/layers/analytics.md` |
 | Presentation | ✅ Complete (Excel workbooks + batch summary + CLI; Web UI deferred) | `docs/layers/presentation.md` |
-| Strategies: XDM, BAA, ASSET, PORTFOLIO | ✅ Complete | `docs/layers/strategies.md` |
 
 Deferred work is listed per layer in each layer doc and summarized in
 `docs/ARCHITECTURE.md` → "Deferred / Future".
