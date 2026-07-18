@@ -9,19 +9,18 @@ Tests are organized into classes by logical concern:
   TestFinalAssets       — final_assets mirrors Signal based on possession
   TestDecisionsSchema   — decisions DataFrame has correct columns and types
   TestEdgeCases         — num_assets > 1, single-row, all-offensive, all-defensive
+  TestDefensiveBranches — unknown possession value, missing dates, copy safety
+  TestReasonsReexport   — decisions.reasons convenience module stays wired
 
 All tests build synthetic SignalData directly — no SignalLayer or IndicatorLayer
-calls (unit test boundary).
-
-Fixtures use the conftest.py basic_model where appropriate, with overrides
-for specific test scenarios.
+calls (unit test boundary). Models are built locally via _make_model (real
+Model dataclass, minimal fields).
 """
 
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from tassall.contracts import (
     DecisionData,
@@ -517,3 +516,85 @@ class TestEdgeCases:
         result = DecisionLayer().compute(signals, model)
 
         assert result.trading_frequency == "ME"
+
+
+# ===========================================================================
+# TestDefensiveBranches
+# ===========================================================================
+
+
+class TestDefensiveBranches:
+    """The defensive code paths: unexpected values, missing dates, copies."""
+
+    def test_unknown_possession_value_warns_and_yields_none(self, caplog):
+        """A possession value that is neither offensive/defensive/NaN hits
+        the else branch: WARNING logged, all slots None."""
+        import logging
+        signals = _make_signal_data(
+            possession=["sideways", "offensive"],
+            offensive_assets=["SPY", "SPY"],
+            defensive_assets=["AGG", "AGG"],
+        )
+        model = _make_model()
+        with caplog.at_level(logging.WARNING, logger="tassall.decisions"):
+            result = DecisionLayer().compute(signals, model)
+
+        bad = result.final_assets["final_asset_1"].iloc[0]
+        assert bad is None or pd.isna(bad)
+        assert result.final_assets["final_asset_1"].iloc[1] == "SPY"
+        assert "Unexpected possession value" in caplog.text
+        assert "sideways" in caplog.text
+
+    def test_possession_date_missing_from_asset_frames_yields_none(self):
+        """A possession date absent from the offensive frame falls back to
+        all-None slots instead of raising (the `date in df.index` guard)."""
+        # 1-row signal frames, but a 2-row possession series
+        signals = _make_signal_data(
+            possession=["offensive"],
+            offensive_assets=["SPY"],
+            defensive_assets=["AGG"],
+        )
+        poss_index = _make_monthly_index(2)
+        possession_series = pd.Series(
+            ["offensive", "offensive"], index=poss_index, dtype=object
+        )
+        model = _make_model()
+        result = _build_final_assets(signals, possession_series, model)
+
+        assert result["final_asset_1"].iloc[0] == "SPY"
+        missing = result["final_asset_1"].iloc[1]
+        assert missing is None or pd.isna(missing)
+
+    def test_final_possession_is_independent_copy(self):
+        """Mutating DecisionData.final_possession must not write back into
+        SignalData (guards the .copy() in _extract_possession)."""
+        signals = _make_signal_data(
+            possession=["offensive"],
+            offensive_assets=["SPY"],
+            defensive_assets=["AGG"],
+        )
+        model = _make_model()
+        result = DecisionLayer().compute(signals, model)
+
+        result.final_possession.iloc[0] = "mutated"
+        original = signals.by_universe["possession"]["next_possession"].iloc[0]
+        assert original == "offensive"
+
+
+# ===========================================================================
+# TestReasonsReexport
+# ===========================================================================
+
+
+class TestReasonsReexport:
+    """tassall.decisions.reasons is a documented convenience re-export with
+    no internal consumers yet — keep it wired for the future feature path."""
+
+    def test_reexport_is_the_contracts_enum(self):
+        from tassall.decisions import reasons
+        from tassall import contracts
+        assert reasons.DecisionReason is contracts.DecisionReason
+
+    def test_reexport_in_all(self):
+        from tassall.decisions import reasons
+        assert "DecisionReason" in reasons.__all__
