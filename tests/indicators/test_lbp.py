@@ -5,15 +5,19 @@ Unit tests for tassall.indicators.lbp.
 
 Tests are organised into classes that mirror the decision table:
 
-  TestFrequencyMatrix        — one class per row of the decided frequency matrix
+  TestFrequencyMatrix        — one row per allowed (native, unit, trading) combo,
+                               shape AND value assertions
   TestTickerScope            — POSSESSION / OFFENSIVE / DEFENSIVE ticker filtering
   TestWeightedPerf           — PERF mode accumulation and output
-  TestWeightedRank           — RANK mode accumulation and output
-  TestTieBreaking            — break_ranking_ties() logic
+  TestWeightedRank           — RANK mode accumulation, exact weighted-rank values
+  TestTieBreaking            — break_ranking_ties() unit tests + end-to-end tie
   TestMultiPeriod            — mixed units within one LBP (e.g. 30D + 6M)
-  TestAvailabilityMask       — NaN propagation (tested at IndicatorLayer level, but
-                               lbp scores feed in so checked here too)
-  TestEdgeCases              — single ticker, single period, weight=100
+  TestComputePeriodPerf      — frequency-matrix internals incl. the BME
+                               weekend-month-end regression guard
+  TestEdgeCases              — single ticker, missing ticker, warmup NaN
+
+(Availability-mask behavior is tested at the IndicatorLayer level in
+test_indicators.py.)
 """
 
 from __future__ import annotations
@@ -202,6 +206,15 @@ class TestFrequencyMatrix:
         # Output should be at Friday dates
         assert all(d.weekday() == 4 for d in result.index)  # 4 = Friday
         assert set(result.columns) == {"SPY", "EFA"}
+        # Values: the ×21 approximation end-to-end — 12M → pct_change(252)
+        expected = (
+            prices[["SPY", "EFA"]].pct_change(12 * 21).resample("W-FRI").last()
+        )
+        common = result.dropna().index.intersection(expected.dropna().index)
+        assert len(common) > 0
+        assert np.allclose(
+            result.loc[common].values, expected.loc[common, ["SPY", "EFA"]].values
+        )
 
     def test_D_D_ME_row(self):
         """D/D/ME: pct_change(N days) on daily → resample ME → output at ME dates."""
@@ -219,6 +232,15 @@ class TestFrequencyMatrix:
         result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
+        # Values: 252-trading-day return resampled to month-end
+        expected = (
+            prices[["SPY", "EFA"]].pct_change(252).resample("ME").last()
+        )
+        common = result.dropna().index.intersection(expected.dropna().index)
+        assert len(common) > 0
+        assert np.allclose(
+            result.loc[common].values, expected.loc[common, ["SPY", "EFA"]].values
+        )
 
     def test_D_D_W_row(self):
         """D/D/W: pct_change(N days) on daily → resample W-FRI → output at weekly dates."""
@@ -434,53 +456,44 @@ class TestWeightedRank:
         # SPY grows fastest → should have lowest (best) rank score
         assert (valid["SPY"] < valid["EFA"]).all()
 
-    def test_rank_scores_match_tuomo_example(self):
+    def test_multi_length_weighted_rank_exact_values(self):
         """
-        Verify RANK accumulation against the Tuomo Lampinen example from our
-        design discussions:
+        Two lookback lengths whose rankings DISAGREE, with unequal weights —
+        verify the exact accumulated weighted-rank values.
 
-          T1: A1=14%, A2=8%, A3=-3%   → ranks: A1=1, A2=2, A3=3
-          T2: A2=4%, A3=2%, A1=-1%    → ranks: A1=3, A2=1, A3=2
-          T3: A1=10%, A3=6%, A2=4%    → ranks: A1=1, A2=3, A3=2
+        Prices (monthly): t0 → t1 → t2
+          A1: 100 → 120 → 121     1M @ t2 = +0.833%   2M @ t2 = +21%
+          A2: 100 → 102 → 112     1M @ t2 = +9.804%   2M @ t2 = +12%
+          RF: 100 → 101 → 102     1M @ t2 = +0.990%   2M @ t2 = +2%
 
-          Rank order for A1: W1*1 + W2*3 + W3*1
-          Rank order for A2: W1*2 + W2*1 + W3*3
-          Rank order for A3: W1*3 + W2*2 + W3*2
+        Ranks at t2 (descending, best=1, over the 3-ticker compute set):
+          1M: A2=1, RF=2, A1=3
+          2M: A1=1, A2=2, RF=3
 
-        We use equal weights (33/33/34 %) for this test.
+        Weights 60/40 →
+          A1: 0.6×3 + 0.4×1 = 2.2
+          A2: 0.6×1 + 0.4×2 = 1.4
+        No tie (1.4 is the unique minimum), so tie-breaking must not fire.
         """
-        # Build a price series that produces exactly the returns above for one date
-        # We need prices such that pct_change over the period lengths gives T1, T2, T3.
-        # Strategy: construct prices directly so pct_change(1) gives the desired values.
-        # Use 4 dates so pct_change(1) on the last 3 gives T1, T2, T3 respectively.
-        idx = pd.date_range("2015-01-31", periods=4, freq="ME")
-        # base prices, then each period multiplied to hit the target return
-        p0 = {"A1": 100.0, "A2": 100.0, "A3": 100.0}
-        p1 = {"A1": 114.0, "A2": 108.0, "A3": 97.0}   # T1 returns
-        p2 = {"A1": 112.86, "A2": 112.32, "A3": 98.94}  # T2 returns on p1
-        p3 = {"A1": 124.15, "A2": 116.81, "A3": 104.88}  # T3 returns on p2
-
-        prices = pd.DataFrame([p0, p1, p2, p3], index=idx)
-
+        idx = pd.date_range("2015-01-31", periods=3, freq="ME")
+        prices = pd.DataFrame(
+            {"A1": [100.0, 120.0, 121.0],
+             "A2": [100.0, 102.0, 112.0],
+             "RF": [100.0, 101.0, 102.0]},
+            index=idx,
+        )
         model = make_model(
-            offensive=["A1", "A2", "A3"],
-            risk_free="A3",  # use A3 as risk_free to keep 3 compute tickers
-            lbp_lengths=[1, 1, 1],
-            lbp_units=["M", "M", "M"],
-            lbp_weights=[33, 33, 34],
+            offensive=["A1", "A2"],
+            risk_free="RF",
+            lbp_lengths=[1, 2],
+            lbp_units=["M", "M"],
+            lbp_weights=[60, 40],
             lbp_weighting="RANK",
         )
-
         result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
-        # Only the last row has all 3 periods valid
         last = result.iloc[-1]
-        # A1 should have the lowest rank (best), A2 intermediate, A3 highest (worst)
-        # Based on the Tuomo example with equal weights:
-        # A1: 0.33*1 + 0.33*3 + 0.34*1 = 0.33 + 0.99 + 0.34 = 1.66
-        # A2: 0.33*2 + 0.33*1 + 0.34*3 = 0.66 + 0.33 + 1.02 = 2.01
-        # A3 is risk_free, not in offensive output
-        # So A1 rank < A2 rank
-        assert last["A1"] < last["A2"]
+        assert last["A1"] == pytest.approx(2.2)
+        assert last["A2"] == pytest.approx(1.4)
 
     def test_rank_output_tickers_match_offensive_only(self):
         """RANK mode still only outputs offensive tickers (not risk_free)."""
@@ -561,6 +574,39 @@ class TestTieBreaking:
         assert result.iloc[0]["A"] == pytest.approx(0.5)
         assert result.iloc[0]["B"] == pytest.approx(1.0)
         assert result.iloc[0]["C"] == pytest.approx(1.5)
+
+    def test_tie_broken_end_to_end_through_compute_lbp(self):
+        """
+        A weighted-rank tie constructed through the public compute_lbp path.
+
+        Prices (monthly): t0 → t1 → t2, weights 50/50:
+          A: 100 → 100 → 110     1M: +10%   (rank 1)   2M: +10%    (rank 2)
+          B: 100 → 110 → 115.5   1M: +5%    (rank 2)   2M: +15.5%  (rank 1)
+          RF: 100 → 100.05 → 100.15  (always rank 3)
+
+        Weighted: A = 0.5×1 + 0.5×2 = 1.5, B = 0.5×2 + 0.5×1 = 1.5 → tie.
+        Tie-break replaces both with first-period rank × 0.5:
+          A → 1 × 0.5 = 0.5,  B → 2 × 0.5 = 1.0.
+        """
+        idx = pd.date_range("2015-01-31", periods=3, freq="ME")
+        prices = pd.DataFrame(
+            {"A":  [100.0, 100.0, 110.0],
+             "B":  [100.0, 110.0, 115.5],
+             "RF": [100.0, 100.05, 100.15]},
+            index=idx,
+        )
+        model = make_model(
+            offensive=["A", "B"],
+            risk_free="RF",
+            lbp_lengths=[1, 2],
+            lbp_units=["M", "M"],
+            lbp_weights=[50, 50],
+            lbp_weighting="RANK",
+        )
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        last = result.iloc[-1]
+        assert last["A"] == pytest.approx(0.5)
+        assert last["B"] == pytest.approx(1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -717,6 +763,42 @@ class TestComputePeriodPerf:
         with pytest.raises(ValueError, match="Unknown LBP unit"):
             _compute_period_perf(prices, 5, "W", "D", "ME")
 
+    def test_weekend_month_end_carries_current_month_return(self):
+        """
+        BME regression guard (the 29%-of-months off-by-one bug).
+
+        October 2009 ends on a Saturday, so the calendar month-end
+        (2009-10-31) does not exist in a trading-day index. With the buggy
+        resample("ME"), October's return could never land back on the daily
+        index — ffill propagated SEPTEMBER's return through all of October.
+
+        The fix (resample("BME")) anchors on the last business day. This
+        test asserts the value on Friday 2009-10-30 is October's own
+        one-month return, computed independently from raw prices at the two
+        month-end business days. It fails under resample("ME").
+        """
+        idx = pd.date_range("2009-01-02", "2009-12-31", freq="B")
+        n = len(idx)
+        prices = pd.DataFrame(
+            {"SPY": [100.0 + i for i in range(n)]},
+            index=idx,
+        )
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+
+        sep_end = pd.Timestamp("2009-09-30")   # Wednesday
+        oct_end = pd.Timestamp("2009-10-30")   # Friday — 10-31 is a Saturday
+        aug_end = pd.Timestamp("2009-08-31")   # Monday
+
+        expected_oct = prices.loc[oct_end, "SPY"] / prices.loc[sep_end, "SPY"] - 1
+        stale_sep    = prices.loc[sep_end, "SPY"] / prices.loc[aug_end, "SPY"] - 1
+
+        actual = result.loc[oct_end, "SPY"]
+        assert actual == pytest.approx(expected_oct), (
+            "Value at the last business day of October must be October's "
+            "return — a stale September value means the ME/BME bug is back"
+        )
+        assert actual != pytest.approx(stale_sep)
+
 
 # ---------------------------------------------------------------------------
 # TestEdgeCases
@@ -780,6 +862,19 @@ class TestEdgeCases:
         )
         result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
         assert isinstance(result.index, pd.DatetimeIndex)
+
+    def test_model_ticker_missing_from_prices_is_skipped(self):
+        """An offensive ticker absent from the price matrix produces no
+        column and no crash — availability/coverage handle it upstream."""
+        tickers = ["SPY", "CASH"]   # EFA deliberately missing
+        prices = make_monthly_prices(tickers, n_months=24)
+        model = make_model(
+            offensive=["SPY", "EFA"],
+            risk_free="CASH",
+        )
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
+        assert list(result.columns) == ["SPY"]
+        assert result["SPY"].dropna().shape[0] > 0
 
 
 # ---------------------------------------------------------------------------

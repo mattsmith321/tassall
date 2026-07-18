@@ -184,9 +184,18 @@ class IndicatorLayer:
         scores = scores.copy()
         for ticker in scores.columns:
             if ticker in availability.columns:
-                # Reindex availability to match scores index (trading_frequency dates)
-                avail = availability[ticker].reindex(scores.index, method="ffill")
-                scores.loc[~avail.fillna(False), ticker] = float("nan")
+                # Reindex availability to match scores index (trading_frequency
+                # dates). The astype(bool) is load-bearing: reindex upcasts a
+                # bool series to object dtype when it introduces NaN, and `~`
+                # on object-dtype Python bools yields -1/-2 integers (crashes
+                # .loc, and is removed outright in Python 3.16).
+                avail = (
+                    availability[ticker]
+                    .reindex(scores.index, method="ffill")
+                    .fillna(False)
+                    .astype(bool)
+                )
+                scores.loc[~avail, ticker] = float("nan")
         return scores
 
     @staticmethod

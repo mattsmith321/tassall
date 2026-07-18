@@ -271,20 +271,121 @@ class TestAvailabilityMask:
         """Tickers with no availability restriction have non-NaN scores after warmup."""
         tickers = ["SPY", "EFA", "CASH"]
         prices = make_monthly_price_data(tickers, n_months=36)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
-        # IEF is in model but not in prices — defensive won't find it;
-        # use a model that only uses tickers present in prices
-        model2 = make_model(
+        model = make_model(
             offensive=["SPY", "EFA"],
-            defensive=["SPY"],  # reuse SPY so defensive has a valid ticker
+            defensive=["SPY"],  # reuse SPY so defensive has a ticker present in prices
             risk_free="CASH",
         )
         layer = IndicatorLayer()
-        result = layer.compute(prices, model2)
+        result = layer.compute(prices, model)
         off_df = result.by_universe[Universe.OFFENSIVE.value]
         spy_scores = off_df[("SPY", "lbp_score")]
         valid = spy_scores.iloc[12:]  # skip warmup
         assert valid.notna().all()
+
+    def test_ticker_absent_from_availability_left_untouched(self):
+        """A scored ticker with no availability column is not masked —
+        documented behavior for e.g. risk_free outside the mask scope."""
+        tickers = ["SPY", "EFA", "CASH"]
+        prices = make_monthly_price_data(tickers, n_months=36)
+        # Drop CASH from the availability frame entirely
+        prices.availability.drop(columns=["CASH"], inplace=True)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        poss_df = result.by_universe[Universe.POSSESSION.value]
+        cash_scores = poss_df[("CASH", "lbp_score")]
+        assert cash_scores.iloc[12:].notna().all(), \
+            "CASH has no availability column — its scores must not be masked"
+
+    def test_daily_availability_masks_monthly_scores(self):
+        """Daily availability reindexed (ffill) onto the trading-frequency
+        score index: a month whose month-end falls in an unavailable window
+        must have a NaN score."""
+        tickers = ["SPY", "EFA", "CASH"]
+        prices = make_daily_price_data(tickers, n_days=600)
+        # EFA unavailable for all of June 2016
+        mask_window = (prices.availability.index >= "2016-06-01") & \
+                      (prices.availability.index <= "2016-06-30")
+        prices.availability.loc[mask_window, "EFA"] = False
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH",
+            trading_frequency="ME",
+        )
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        off_df = result.by_universe[Universe.OFFENSIVE.value]
+        efa = off_df[("EFA", "lbp_score")]
+        june_end = pd.Timestamp("2016-06-30")
+        assert june_end in efa.index
+        assert pd.isna(efa.loc[june_end]), \
+            "June 2016 month-end score must be masked (EFA unavailable all June)"
+
+    def test_scores_before_availability_window_are_masked(self):
+        """Score dates preceding the availability frame's start are masked
+        via fillna(False) — no availability data means not available."""
+        tickers = ["SPY", "EFA", "CASH"]
+        prices = make_monthly_price_data(tickers, n_months=36)
+        # Truncate availability: first 18 months have no availability rows
+        prices.availability.drop(prices.availability.index[:18], inplace=True)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH")
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        off_df = result.by_universe[Universe.OFFENSIVE.value]
+        spy = off_df[("SPY", "lbp_score")]
+        # Rows 12-17 are post-warmup but pre-availability-window → masked
+        assert spy.iloc[12:18].isna().all()
+        assert spy.iloc[18:].notna().all()
+
+
+# ---------------------------------------------------------------------------
+# TestIndicatorSelection — unknown / empty indicator lists
+# ---------------------------------------------------------------------------
+
+class TestIndicatorSelection:
+
+    def test_unknown_indicator_alongside_lbp_raises(self):
+        """LBP frames + an unrecognised indicator name → ValueError from
+        _indicator_names_for (frame/name count mismatch is impossible to
+        reach silently)."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model.indicators = ["LBP", "MACD"]
+        layer = IndicatorLayer()
+        with pytest.raises(ValueError, match="Unknown indicator"):
+            layer.compute(prices, model)
+
+    def test_unknown_indicator_alone_yields_empty_frames(self):
+        """An unrecognised indicator with no LBP produces empty universe
+        frames (documented current behavior: unknown names are only
+        validated when frames exist to pair with them)."""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model.indicators = ["MACD"]
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        for df in result.by_universe.values():
+            assert df.empty
+
+    def test_empty_indicator_list_yields_empty_frames(self):
+        """indicators=[] → all three universes carry empty DataFrames.
+        (ModelStore blocks this for TAA configs at parse time; direct Model
+        construction can still reach it.)"""
+        tickers = ["SPY", "EFA", "IEF", "CASH"]
+        prices = make_monthly_price_data(tickers)
+        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model.indicators = []
+        layer = IndicatorLayer()
+        result = layer.compute(prices, model)
+        assert set(result.by_universe.keys()) == {
+            Universe.POSSESSION.value,
+            Universe.OFFENSIVE.value,
+            Universe.DEFENSIVE.value,
+        }
+        for df in result.by_universe.values():
+            assert df.empty
 
 
 # ---------------------------------------------------------------------------

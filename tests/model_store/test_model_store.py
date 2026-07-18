@@ -755,7 +755,10 @@ class TestHydrationValidation:
         with pytest.raises(ModelError, match="indicators: LBP"):
             make_model_store().load("BAD", tmp_path)
 
-    def test_taa_indicators_case_insensitive(self, tmp_path):
+    def test_taa_indicators_case_insensitive_and_normalized(self, tmp_path):
+        """Lowercase 'indicators: lbp' is accepted AND normalized to 'LBP' —
+        the Indicator layer matches indicator keys case-sensitively, so
+        hydration must hand it canonical uppercase values."""
         _write_ini(tmp_path / "ok.ini", (
             "[OK]\n"
             "description: lowercase indicators\n"
@@ -767,6 +770,7 @@ class TestHydrationValidation:
         ))
         model = make_model_store().load("OK", tmp_path)
         assert model.strategy == "XDM"
+        assert model.indicators == ["LBP"]
 
     def test_asset_does_not_require_indicators(self, tmp_path):
         """B&H strategies bypass the Indicator layer — no indicators needed."""

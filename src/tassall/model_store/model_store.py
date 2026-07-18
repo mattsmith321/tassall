@@ -283,7 +283,9 @@ class ModelStore:
             source      = raw.get("source", "YF").strip().upper()
 
             core = self._parse_core(model_name, raw, source)
-            indicators = self._parse_str_list(raw, "indicators")
+            # Uppercased at parse time — indicator keys are stable contracts
+            # and the Indicator layer matches them case-sensitively ("LBP").
+            indicators = [i.upper() for i in self._parse_str_list(raw, "indicators")]
 
             if strategy == "ASSET":
                 if not core["tickers"]:
@@ -301,7 +303,7 @@ class ModelStore:
                 )
                 warmup_periods = 0
             elif strategy in ("XDM", "BAA"):
-                if "LBP" not in (i.upper() for i in indicators):
+                if "LBP" not in indicators:
                     raise ModelError(
                         f"Model '{model_name}': TAA strategy '{strategy}' "
                         f"requires 'indicators: LBP' — without it the "
