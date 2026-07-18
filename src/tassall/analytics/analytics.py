@@ -10,10 +10,12 @@ benchmark, and produces MetricsResult.
   - Compute all performance metrics from BacktestResult.portfolio_value and
     BacktestResult.period_returns.
   - Derive rf period returns from result.price_data for Sharpe/Sortino.
-  - Construct benchmark portfolio_value by compounding benchmark price returns
-    from model.start_balance, then compute parallel MetricsResult for it.
-  - Build a RunContext and pass it through to MetricsResult so the
-    Presentation layer has execution metadata (run_id, timestamp).
+  - Read the benchmark value/returns from the unified frames (they are
+    pre-computed in the Simulation layer — never recompounded here) and
+    compute a parallel MetricsResult for the benchmark.
+  - Thread the Orchestrator-supplied RunContext onto MetricsResult so the
+    Presentation layer has execution metadata; synthesise a minimal
+    fallback only when called without one (tests).
 
 ## What this layer does NOT do
 
@@ -30,9 +32,10 @@ benchmark, and produces MetricsResult.
   - max_drawdown is a negative float (-0.35 = 35% drawdown).
   - Sharpe/Sortino/Calmar/UPI are annualised.
   - annualised_volatility = std(period_returns, ddof=1) * sqrt(periods_per_year).
-  - CAGR uses actual first/last dates from portfolio_value.index.
+  - CAGR is the annualised geometric mean of period returns (PV-matching).
   - active_return and beta are 0.0 on benchmark_metrics (no recursive benchmark).
-  - Ticker strings in model carry source prefix: "YF:VFINX", "PV:CASH".
+  - Model ticker strings are bare symbols; only the benchmark MetricsResult
+    name is decorated as "SOURCE:TICKER" for display.
 
 ## Patterns
 
@@ -581,7 +584,7 @@ def _compute_calmar(
     absolute max drawdown over the same window.
 
     If fewer than 36 periods are available, uses the full series.
-    If max drawdown is zero, returns inf.
+    If max drawdown is zero, returns 0.0.
 
     Parameters
     ----------

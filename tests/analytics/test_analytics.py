@@ -71,6 +71,8 @@ from tassall.analytics.analytics import (
     _compute_yearly_returns,
     _compute_allocation_stats,
     _compute_single_allocation_stats,
+    _compute_universe_metrics,
+    _compute_asset_metrics,
     _get_periods_per_year,
 )
 
@@ -252,7 +254,8 @@ def _make_stub_backtest_result(
 # _TDM_BM_RETURNS      : YF:VFINX monthly returns aligned to same index
 #                        (first period filled from prior price; matches Simulation layer)
 #
-# All PV golden values taken directly from Model_Backtest_20260319202543.xlsx.
+# All PV golden values taken directly from Model_Backtest_20260319202543.xlsx
+# (archived in docs/reference/ alongside the PV PDF export).
 # Do not edit these constants — they are the immutable verification baseline.
 # ===========================================================================
 
@@ -658,6 +661,32 @@ class TestPVVerification:
     def test_win_rate(self):
         assert np.isclose(self._get().win_rate, 224 / 338, rtol=1e-10)
 
+    # ---- PV Drawdowns table (worst-10, rank 1 row) ----
+    # PV: Start=Jan 2022, End(trough)=Oct 2023, Underwater Period=2y6m (30
+    # months, Jan 2022 → Jun 2024 recovery inclusive), Drawdown=-21.07%.
+
+    def test_max_drawdown_start(self):
+        assert self._get().max_drawdown_start == date(2022, 1, 31)
+
+    def test_max_drawdown_end(self):
+        assert self._get().max_drawdown_end == date(2023, 10, 31)
+
+    def test_max_drawdown_duration(self):
+        assert self._get().max_drawdown_duration == 30
+
+    # ---- Frozen regression pins — NOT PV-verified ----
+    # PV's output carries no Ulcer/UPI figures (confirmed 2026-07-18), so
+    # these are self-derived from the golden inputs via the current
+    # implementation and frozen. They guard against formula drift only.
+
+    def test_ulcer_index_pin(self):
+        assert np.isclose(self._get().ulcer_index, 0.08014029758850641, rtol=1e-10)
+
+    def test_ulcer_performance_index_pin(self):
+        assert np.isclose(
+            self._get().ulcer_performance_index, 1.27764500727281, rtol=1e-10
+        )
+
     # ---- Internal consistency: cagr == geometric_mean_annual ----
 
     def test_cagr_equals_geometric_mean_annual(self):
@@ -1034,7 +1063,6 @@ class TestComputeMetrics:
         pr = _make_period_returns(returns, idx)
         rf = _flat_rf(len(returns), rf_rate, idx)
         bm = _flat_rf(len(returns), 0.005, idx)
-        bm_pv = start_balance * (1 + bm).cumprod()
         return _compute_metrics(
             portfolio_value=pv,
             period_returns=pr,
@@ -1221,13 +1249,14 @@ class TestTier1Tier2:
         m, _, _, _ = self._run(port, bm_returns=bm)
         assert np.isclose(m.r_squared, 1.0, atol=1e-6)
 
-    def test_r_squared_zero_correlation(self):
-        # Orthogonal series → R^2 ≈ 0
+    def test_r_squared_perfect_anti_correlation(self):
+        # Opposite-phase series: perfect ANTI-correlation still gives R^2 = 1
+        # (R^2 measures linear fit quality, not direction).
         n = 100
         bm = [(-1)**i * 0.01 for i in range(n)]   # alternating
         port = [(-1)**(i+1) * 0.01 for i in range(n)]  # opposite phase
         m, _, _, _ = self._run(port, bm_returns=bm)
-        assert np.isclose(m.r_squared, 1.0, atol=0.01)  # perfect anti-correlation → R^2 = 1
+        assert np.isclose(m.r_squared, 1.0, atol=0.01)
 
     def test_market_correlation_range(self):
         np.random.seed(3)
@@ -1375,12 +1404,13 @@ class TestEdgeCases:
         assert result == 0.0
 
     def test_rf_nan_raises(self):
-        # NaN in rf data should raise ValueError
+        """NaN rf period returns after alignment must raise ValueError.
+        The NaN here comes from pct_change's first period: the portfolio
+        index starts at the first month-end, whose rf return has no prior
+        price — ffill cannot backfill it."""
         price_data = _make_price_data(["CASH"], n_daily=50, start="2000-01-01")
-        # Inject NaN into prices
-        price_data.prices.iloc[10, 0] = np.nan
         idx = _monthly_index(12, start="2000-01-31")
-        with pytest.raises((ValueError, Exception)):
+        with pytest.raises(ValueError, match="NaN period return"):
             _compute_rf_period_returns(price_data, "CASH", "ME", idx)
 
     def test_rf_ticker_missing_raises(self):
@@ -1810,3 +1840,185 @@ class TestAllocationStatsIntegration:
     def test_allocation_stats_average_loss_nonpositive(self):
         for v in self._run().allocation_stats.values():
             assert v.average_loss <= 0.0
+
+
+# ===========================================================================
+# TestRfHappyPath
+# ===========================================================================
+
+
+class TestRfHappyPath:
+    def test_known_monthly_rf_returns(self):
+        """Flat-per-month prices → exact monthly rf returns after alignment."""
+        daily_idx = pd.date_range("2000-01-03", "2000-03-31", freq="B")
+        levels = []
+        for d in daily_idx:
+            levels.append({1: 100.0, 2: 110.0, 3: 121.0}[d.month])
+        prices_df = pd.DataFrame({"CASH": levels}, index=daily_idx)
+        price_data = PriceData(
+            prices=prices_df,
+            returns=prices_df.pct_change(),
+            availability=pd.DataFrame(True, index=daily_idx, columns=["CASH"]),
+            date_range=(daily_idx[0].date(), daily_idx[-1].date()),
+            tickers=["CASH"],
+            source_frequencies={"CASH": "D"},
+        )
+        # Portfolio index starts at Feb ME (Jan's return is the pct_change NaN)
+        idx = pd.DatetimeIndex(["2000-02-29", "2000-03-31"])
+        rf = _compute_rf_period_returns(price_data, "CASH", "ME", idx)
+
+        assert np.isclose(rf.loc["2000-02-29"], 0.10, rtol=1e-10)
+        assert np.isclose(rf.loc["2000-03-31"], 0.10, rtol=1e-10)
+        assert rf.name == "rf_return"
+
+
+# ===========================================================================
+# TestRunContextFallback
+# ===========================================================================
+
+
+class TestRunContextFallback:
+    def test_none_run_context_synthesises_from_model_name(self):
+        idx = _monthly_index(24, start="2000-01-31")
+        pv = _make_portfolio_value([0.01] * 24, index=idx)
+        pr = _make_period_returns([0.01] * 24, index=idx)
+        price_data = _make_price_data(["CASH", "VFINX"], n_daily=800, start="1999-01-01")
+        result = _make_stub_backtest_result(pv, pr, price_data)
+        model = _make_model(name="FALLBACK")
+
+        metrics = AnalyticsLayer().compute(result, model)   # no run_context
+
+        assert metrics.run_context is not None
+        assert metrics.run_context.run_id == "FALLBACK_Results"
+
+
+# ===========================================================================
+# TestUniverseMetricsNaNBehavior — Decision 7 realignment and skip branches
+# ===========================================================================
+
+
+class TestUniverseMetricsNaNBehavior:
+
+    def _base(self):
+        from tassall.contracts import COL_KEY_OFFENSIVE
+        idx = _monthly_index(24, start="2000-01-31")
+        pv = _make_portfolio_value([0.01] * 24, index=idx)
+        pr = _make_period_returns([0.01] * 24, index=idx)
+        price_data = _make_price_data(["CASH", "VFINX"], n_daily=800, start="1999-01-01")
+        result = _make_stub_backtest_result(pv, pr, price_data)
+        rf = _flat_rf(24, 0.001, idx)
+        bm = result.period_returns_df["VFINX"]
+        return result, rf, bm, COL_KEY_OFFENSIVE
+
+    def test_gapped_column_computed_on_valid_periods_only(self):
+        """Decision 7: NaN periods are dropped; metrics compute over the
+        surviving returns with rf/benchmark realigned to that index."""
+        result, rf, bm, off_key = self._base()
+        col = result.period_returns_df[off_key].copy()
+        col.iloc[5:9] = np.nan          # 4-period gap
+        result.period_returns_df[off_key] = col
+
+        um = _compute_universe_metrics(
+            result=result, rf_returns=rf, bm_period_returns=bm,
+            ppy=12.0, start_balance=10_000.0, run_context=_make_run_context(),
+        )
+
+        m = um[off_key]
+        assert m.num_periods == 20
+        # Stub offensive returns are a constant 0.01 → geometric mean 0.01
+        assert np.isclose(m.geometric_mean_period, 0.01, rtol=1e-10)
+        assert np.isclose(m.cagr, (1.01 ** 12) - 1, rtol=1e-10)
+
+    def test_column_with_fewer_than_two_valid_periods_skipped(self):
+        """Documented behavior: 'skipped below 2 usable periods'."""
+        result, rf, bm, off_key = self._base()
+        col = result.period_returns_df[off_key].copy()
+        col.iloc[:] = np.nan
+        col.iloc[0] = 0.01              # exactly one valid period
+        result.period_returns_df[off_key] = col
+
+        um = _compute_universe_metrics(
+            result=result, rf_returns=rf, bm_period_returns=bm,
+            ppy=12.0, start_balance=10_000.0, run_context=_make_run_context(),
+        )
+
+        assert off_key not in um
+
+    def test_none_period_returns_df_returns_empty_universe_metrics(self):
+        result, rf, bm, _ = self._base()
+        result.period_returns_df = None
+        um = _compute_universe_metrics(
+            result=result, rf_returns=rf, bm_period_returns=bm,
+            ppy=12.0, start_balance=10_000.0, run_context=_make_run_context(),
+        )
+        assert um == {}
+
+    def test_none_period_returns_df_returns_empty_asset_metrics(self):
+        result, rf, bm, _ = self._base()
+        result.period_returns_df = None
+        am = _compute_asset_metrics(
+            result=result, rf_returns=rf, bm_period_returns=bm,
+            ppy=12.0, start_balance=10_000.0, run_context=_make_run_context(),
+        )
+        assert am == {}
+
+
+# ===========================================================================
+# TestAllocationStatsMultiSlot
+# ===========================================================================
+
+
+class TestAllocationStatsMultiSlot:
+    def test_ticker_in_second_slot_counts_as_held(self):
+        """chosen.isin([ticker]).any(axis=1) — a ticker held via slot 2 must
+        contribute to its held-period mask."""
+        from tassall.contracts import COL_KEY_MODEL, LbpConfig, TaaConfig
+
+        n = 4
+        idx = _monthly_index(n)
+        chosen = pd.DataFrame(
+            {"final_asset_1": ["SPY", "SPY", "SPY", "SPY"],
+             "final_asset_2": [None, "AGG", "AGG", None]},
+            index=idx, dtype=object,
+        )
+        alloc = AllocationSeries(
+            weights=pd.DataFrame({"SPY": [1.0] * n}, index=idx),
+            possession=pd.Series(["offensive"] * n, index=idx),
+            chosen_assets=chosen,
+            signal_period=pd.Series(idx, index=idx),
+        )
+        result = BacktestResult(
+            portfolio_value=_make_portfolio_value([0.01] * n, index=idx),
+            period_returns=_make_period_returns([0.01] * n, index=idx),
+            allocations=alloc,
+            price_data=_make_price_data(["CASH", "VFINX"], n_daily=400),
+            indicator_data=IndicatorData(by_universe={}, trading_frequency="ME"),
+            signal_data=SignalData(by_universe={}, trading_frequency="ME"),
+            decision_data=DecisionData(
+                decisions=pd.DataFrame(index=idx),
+                final_assets=pd.DataFrame(index=idx),
+                final_possession=pd.Series(["offensive"] * n, index=idx),
+                trading_frequency="ME",
+            ),
+            period_returns_df=pd.DataFrame(
+                {COL_KEY_MODEL: [0.01] * n,
+                 "SPY": [0.02] * n,
+                 "AGG": [0.01, 0.03, 0.04, 0.02]},
+                index=idx,
+            ),
+        )
+        model = Model(
+            name="TEST", description="t", strategy="XDM",
+            offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="AGG", source="YF")],
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            benchmark_ticker=TickerConfig(ticker="VFINX", source="YF"),
+            taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])),
+        )
+
+        stats = _compute_allocation_stats(result, model, num_periods=n)
+
+        assert stats["AGG"].periods_held == 2
+        # Held returns are rows 1 and 2: [0.03, 0.04]
+        assert np.isclose(stats["AGG"].average_gain, 0.035, rtol=1e-10)
+        assert stats["SPY"].periods_held == 4
