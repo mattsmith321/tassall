@@ -4,7 +4,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/allocation/allocation.py` — `AllocationLayer` class
 **Output contract:** `AllocationSeries` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-07-18
 
 ---
 
@@ -77,7 +77,9 @@ shift-vs-no-shift producer distinction live in the class docstring in
    - otherwise each filled slot's ticker gets `1.0 / n_filled`; every other
      column gets `0.0`; the row sums to exactly 1.0. **Unfilled slots do
      not redirect weight to cash** — weight concentrates in what was
-     actually selected.
+     actually selected. A ticker occupying k slots accumulates `k / n_filled`
+     (slots add rather than overwrite — 2026-07-18 fix; previously a
+     duplicate would have silently produced a row summing below 1.0).
    - A chosen ticker missing from the column set logs a WARNING and its
      weight is deliberately dropped (the row will not sum to 1.0) —
      surfacing the upstream model/decision inconsistency instead of

@@ -708,3 +708,82 @@ class TestEdgeCases:
         result = layer.compute(decisions, model)
 
         assert "CASH" in result.weights.columns
+
+    def test_benchmark_ticker_excluded_from_columns(self):
+        """The benchmark is never held — it must not appear in the weights
+        column set (unless it independently belongs to a universe)."""
+        model = Model(
+            name="test",
+            description="test model",
+            strategy="XDM",
+            offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="AGG", source="YF")],
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            benchmark_ticker=TickerConfig(ticker="BENCH", source="YF"),
+            num_assets=1,
+            trading_frequency="ME",
+        )
+        cols = _build_ticker_columns(model)
+        assert "BENCH" not in cols
+        assert cols == ["SPY", "AGG", "CASH"]
+
+    def test_cash_possession_value_shifts_through(self):
+        """Forward-compat: a 'cash' possession (future TIMEOUT override)
+        shifts through this layer unchanged — no translation."""
+        decisions = _make_decisions(
+            n=4,
+            warmup=1,
+            possession_values=[None, "cash", "offensive", "offensive"],
+        )
+        model = _make_model()
+        result = AllocationLayer().compute(decisions, model)
+
+        # possession[t] = final_possession[t-1]
+        assert result.possession.iloc[2] == "cash"
+
+    def test_live_row_with_no_picks_yields_nan_weights(self):
+        """A live period where possession is set but every asset slot is
+        empty (Signal produced no picks) gets a NaN weights row — same
+        treatment as warmup, NOT a zero row. Simulation's NaN policy owns
+        what happens next."""
+        decisions = _make_decisions(
+            n=4,
+            warmup=1,
+            possession_values=[None, "offensive", "offensive", "offensive"],
+        )
+        decisions.final_assets.iloc[1, 0] = None   # live row, no pick
+
+        model = _make_model()
+        result = AllocationLayer().compute(decisions, model)
+
+        # Shifted: row 2 carries the no-pick decision from row 1
+        assert result.weights.iloc[2].isna().all()
+        assert result.possession.iloc[2] == "offensive"   # possession still live
+
+
+# ===========================================================================
+# TestDuplicateSlots
+# ===========================================================================
+
+
+class TestDuplicateSlots:
+    """A ticker occupying multiple slots accumulates weight (k slots → k/n) —
+    the sums-to-1.0 invariant must not depend on upstream slot uniqueness."""
+
+    def _weights_for(self, slots: list, ticker_columns: list[str]) -> pd.Series:
+        index = _make_monthly_index(1)
+        cols = [f"final_asset_{i + 1}" for i in range(len(slots))]
+        chosen = pd.DataFrame([slots], index=index, columns=cols, dtype=object)
+        # No shift here — _build_weights operates on already-shifted frames
+        return _build_weights(chosen, ticker_columns).iloc[0]
+
+    def test_same_ticker_in_both_slots_gets_full_weight(self):
+        row = self._weights_for(["SPY", "SPY"], ["SPY", "QQQ", "CASH"])
+        assert row["SPY"] == pytest.approx(1.0)
+        assert np.isclose(row.sum(), 1.0)
+
+    def test_ticker_in_two_of_three_slots_gets_two_thirds(self):
+        row = self._weights_for(["SPY", "SPY", "QQQ"], ["SPY", "QQQ", "CASH"])
+        assert row["SPY"] == pytest.approx(2.0 / 3.0)
+        assert row["QQQ"] == pytest.approx(1.0 / 3.0)
+        assert np.isclose(row.sum(), 1.0)

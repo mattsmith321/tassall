@@ -247,6 +247,9 @@ def _build_weights(
       - Otherwise → each filled ticker slot receives equal weight
         (1.0 / number_of_filled_slots). Unfilled slots (None/NaN) receive
         no weight. The row sums to exactly 1.0.
+      - A ticker occupying k slots accumulates k/n weight (slots add, they
+        do not overwrite) — the sums-to-1.0 invariant holds even if a
+        future Decision override produces duplicate slots.
 
     The weights DataFrame has a fixed column set (ticker_columns) regardless
     of which tickers are held in any given period. Tickers not held in a period
@@ -290,12 +293,14 @@ def _build_weights(
 
         for ticker in filled:
             if ticker in col_index:
-                weight_row[col_index[ticker]] = weight
+                # += not = : a ticker in multiple slots accumulates weight,
+                # keeping the row sum at exactly 1.0.
+                weight_row[col_index[ticker]] += weight
             else:
                 # Ticker not in the fixed column set — should not happen if
-                # the Decision layer guards duplicate slots and the model is
-                # self-consistent. Log a warning and skip (weight is lost,
-                # row will not sum to 1.0 — surfacing the upstream issue).
+                # the model is self-consistent. Log a warning and skip
+                # (weight is lost, row will not sum to 1.0 — surfacing the
+                # upstream issue).
                 logger.warning(
                     "Ticker %r in chosen_assets is not in the weights column set. "
                     "Check that model.offensive_tickers and model.defensive_tickers "
