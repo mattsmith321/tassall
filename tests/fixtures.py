@@ -41,8 +41,8 @@ BAA_TEST: Model = load_test_model("BAA-Test")
 
 __all__ = [
     "load_test_model",
-    "ADM-TEST",
-    "TDM-TEST",
+    "ADM_TEST",
+    "TDM_TEST",
     "VFINX_TEST",
     "PORTFOLIO_TEST",
     "BAA_TEST",

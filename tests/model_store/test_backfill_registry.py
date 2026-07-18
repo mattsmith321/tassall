@@ -64,3 +64,8 @@ class TestBackfillRegistry:
         )
         registry = _make_registry(content, tmp_path)
         assert registry.lookup("BIL") is None
+
+    def test_file_without_backfills_section_is_empty(self, tmp_path):
+        """A file that exists but has no [BACKFILLS] section → empty registry."""
+        registry = _make_registry("[OTHER]\nSPY = SPY>VFINX\n", tmp_path)
+        assert registry.lookup("SPY") is None

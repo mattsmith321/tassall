@@ -1,35 +1,30 @@
 """
 model_store.py — ModelStore: loads Model objects from INI files.
 
-Ticker parsing supports SOURCE:TICKER prefix syntax for per-ticker data
-source routing. The prefix must match a key in the SOURCE_REGISTRY.
+Ticker tokens support per-ticker source routing (SOURCE| prefix), validity
+date bounds (colon-separated), and backfill chains (> delimiter):
+
+    [SOURCE|]TICKER[:VALID_FROM[:VALID_TO]][>BACKFILL_TOKEN]
 
 Examples:
-    VFINX              — uses model-level source default
-    PV:CASH            — uses PortfolioVisualizer source
-    FRED:DTB3          — uses FRED source
-    YF:VFINX           — explicitly uses YFinance (same as no prefix if default is YF)
+    VFINX                           — model-level default source
+    PV|CASH                         — PortfolioVisualizer source
+    FRED|DTB3                       — FRED source
+    VFINX:1988-01-01:               — valid_from only
+    PV|CASH::2005-12-31             — PV source, valid_to only
+    YF|VFINX:1988-01-01:1999-12-31  — YF source, both bounds
+    SPY>VFINX>LZP|SPY               — inline backfill chain (arbitrary depth)
+    SPY>                            — explicit backfill suppression
 
-Date constraints use additional colon-separated fields:
-    VFINX:1988-01-01:            — valid_from only (no source prefix)
-    PV:CASH::2005-12-31          — PV source, valid_to only
-    YF:SPY:1994-01-01:           — YF source, valid_from only
-    YF:VFINX:1988-01-01:1999-12-31 — YF source, both bounds
-
-Full token grammar:
-    [SOURCE:]TICKER[:VALID_FROM[:VALID_TO]]
-
-Where SOURCE is any registered source key (YF, FRED, PV, ...).
-Detection: if the first colon-delimited segment is NOT a valid date and
-NOT the ticker itself with no prefix, it is treated as a source key.
-In practice: if the first segment is 1-8 uppercase/digit chars and does
-not look like a date (YYYY-MM-DD), it's a source prefix.
+SOURCE must be a registered source key (YF, TIINGO, FRED, PV, ...). When
+no inline > is present, the BackfillRegistry (configs/backfills.ini) is
+consulted for a default chain. See _parse_ticker() for full semantics and
+docs/layers/model_store.md for the authoritative grammar reference.
 """
 
 from __future__ import annotations
 
 import configparser
-import re
 from datetime import date
 from pathlib import Path
 
@@ -37,10 +32,6 @@ from tassall.contracts import (
     LbpConfig, Model, PortfolioConfig, TaaConfig, TickerConfig, Universe,
 )
 from tassall.model_store.backfill_registry import BackfillRegistry
-
-
-# Pattern that matches a date string YYYY-MM-DD — used in ticker date parsing.
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class ModelError(Exception):
@@ -292,8 +283,14 @@ class ModelStore:
             source      = raw.get("source", "YF").strip().upper()
 
             core = self._parse_core(model_name, raw, source)
+            indicators = self._parse_str_list(raw, "indicators")
 
             if strategy == "ASSET":
+                if not core["tickers"]:
+                    raise ModelError(
+                        f"Model '{model_name}': 'tickers' is required for "
+                        f"ASSET strategy (the single asset to hold)"
+                    )
                 taa_config       = None
                 portfolio_config = None
                 warmup_periods   = 0
@@ -304,6 +301,13 @@ class ModelStore:
                 )
                 warmup_periods = 0
             elif strategy in ("XDM", "BAA"):
+                if "LBP" not in (i.upper() for i in indicators):
+                    raise ModelError(
+                        f"Model '{model_name}': TAA strategy '{strategy}' "
+                        f"requires 'indicators: LBP' — without it the "
+                        f"Indicator layer produces empty frames that crash "
+                        f"the Signal layer"
+                    )
                 taa_config       = self._parse_taa_config(model_name, raw)
                 portfolio_config = None
                 warmup_periods   = self._derive_warmup(taa_config)
@@ -321,7 +325,7 @@ class ModelStore:
                 warmup_periods=warmup_periods,
                 taa_config=taa_config,
                 portfolio_config=portfolio_config,
-                indicators=self._parse_str_list(raw, "indicators"),
+                indicators=indicators,
                 **core,
             )
 
@@ -599,7 +603,6 @@ class ModelStore:
         prefixes in backfill tokens are parsed correctly.
         """
         # --- Step 1: Split backfill chain ---
-# --- Step 1: Split backfill chain ---
         if ">" in token:
             head, tail = token.split(">", 1)
             tail = tail.strip()

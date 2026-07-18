@@ -2,15 +2,18 @@
 Tests for ModelStore.
 
 Covers:
-  - TDM and ADM reference models load correctly end-to-end
-  - defaults.ini values flow through when not overridden
-  - model-level values override defaults
-  - empty possession_tickers becomes empty list
-  - warmup_periods derived from max lbp_length
-  - lbp_weights validation (count mismatch, sum != 100)
-  - unknown / missing required fields raise ModelError
-  - ticker parsing: bare ticker, valid_from only, valid_to only, both dates
-  - per-universe LBP overrides load and resolve correctly
+  - configs/test fixture models (TDM/ADM/VFINX/PORTFOLIO/BAA) load correctly
+  - defaults.ini cascade: section > file-local [DEFAULT] > global defaults
+  - warmup_periods derived from max lbp_length across all universe configs
+  - LBP parsing: unit/weight defaults, validation (count mismatch, sum != 100)
+  - per-universe LBP overrides: hydration, lbp(universe) resolution, and the
+    incomplete-overrides error
+  - hydration validation: required fields, unknown strategy, ASSET tickers,
+    TAA 'indicators: LBP' requirement, portfolio weights
+  - ticker token parsing: source prefix, date bounds, backfill chains,
+    registry consultation and recursion guard
+  - resolution grammar: bare NAME / file.ini / file.ini:SECTION, resolve_all,
+    case-insensitivity, error paths
 """
 
 from datetime import date
@@ -19,7 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tassall.contracts import LbpConfig, Model, TaaConfig, TickerConfig, Universe
+from tassall.contracts import Model, Universe
 from tassall.model_store.model_store import ModelStore, ModelError
 
 
@@ -32,55 +35,6 @@ REFERENCE_DIR = Path("configs/reference")
 
 def make_model_store() -> ModelStore:
     return ModelStore()
-
-
-# ---------------------------------------------------------------------------
-# Reference model loading — TDM
-# ---------------------------------------------------------------------------
-
-# class TestTDMLoad:
-#     def test_loads_without_error(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         assert isinstance(model, Model)
-
-#     def test_identity_fields(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         assert model.name == "TDM"
-#         assert model.description == "Traditional Dual Momentum (TDM)"
-#         assert model.strategy == "XDM"
-#         assert model.link is not None and model.link.startswith("https://")
-
-#     def test_universe_tickers(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         assert model.possession_tickers == []
-#         assert [t.ticker for t in model.offensive_tickers] == ["VFINX", "VGTSX"]
-#         assert [t.ticker for t in model.defensive_tickers] == ["VBMFX"]
-
-#     def test_lbp_fields(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         cfg = model.taa_config.default_lbp
-#         assert cfg.lengths  == [12]
-#         assert cfg.units    == ["M"]
-#         assert cfg.weights  == [100]
-#         assert cfg.weighting == "PERF"
-
-#     def test_warmup_periods_derived(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         assert model.warmup_periods == 12
-
-#     def test_defaults_flow_through(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         assert model.start_date == date(1998, 1, 1)
-#         assert model.start_balance == 10000.0
-#         assert model.trading_frequency == "ME"
-#         assert model.num_assets == 1
-#         assert model.timestamp_format == "%Y%m%d_%H%M%S"
-
-#     def test_no_per_universe_overrides(self):
-#         model = make_model_store().load("TDM", REFERENCE_DIR)
-#         assert model.taa_config.offensive_lbp  is None
-#         assert model.taa_config.defensive_lbp  is None
-#         assert model.taa_config.possession_lbp is None
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +64,8 @@ class TestTDMTestLoad:
         # source = PV at model level flows through to all TickerConfig.source fields
         assert all(t.source == "PV" for t in TDM_TEST.offensive_tickers)
         assert all(t.source == "PV" for t in TDM_TEST.defensive_tickers)
-        assert TDM_TEST.risk_free_ticker.source == "FRED"   # BIL from defaults, inherits model source
+        # risk_free_ticker carries its own FRED| prefix (defaults.ini FRED|DTB3)
+        assert TDM_TEST.risk_free_ticker.source == "FRED"
         assert TDM_TEST.benchmark_ticker.source == "PV"
 
     def test_lbp_fields(self):
@@ -163,10 +118,12 @@ class TestVFINXTestLoad:
 
 
 # ---------------------------------------------------------------------------
-# Reference model loading — ADM
+# Test config loading — ADM-TEST
 # ---------------------------------------------------------------------------
 
-# class TestADMLoad:
+class TestADMTestLoad:
+    """Verifies that the ADM-TEST fixture config loads and has expected fields."""
+
     def test_loads_without_error(self):
         from tests.fixtures import ADM_TEST
         assert isinstance(ADM_TEST, Model)
@@ -294,9 +251,11 @@ class TestErrorCases:
         with pytest.raises(ModelError, match="not found"):
             make_model_store().load("doesnotexist", REFERENCE_DIR)
 
-    def test_missing_ini_in_explicit_dir_raises(self):
+    def test_missing_model_in_explicit_dir_raises(self, tmp_path):
+        """An explicit config_dir that doesn't contain the model raises —
+        uses tmp_path so the result never depends on machine-local configs."""
         with pytest.raises(ModelError, match="not found"):
-            make_model_store().load("TDM", Path("configs/private"))
+            make_model_store().load("TDM", tmp_path)
 
     def test_lbp_weight_sum_not_100(self, tmp_path):
         ini = tmp_path / "bad.ini"
@@ -407,6 +366,7 @@ class TestErrorCases:
             "[BAD]\n"
             "description: Bad possession mode\n"
             "strategy: XDM\n"
+            "indicators: LBP\n"
             "offensive_tickers: SPY EFA\n"
             "defensive_tickers: IEF\n"
             "possession_tickers: VWO BND\n"
@@ -424,6 +384,7 @@ class TestErrorCases:
             "[BAD]\n"
             "description: Bad threshold\n"
             "strategy: XDM\n"
+            "indicators: LBP\n"
             "offensive_tickers: SPY EFA\n"
             "defensive_tickers: IEF\n"
             "possession_tickers: VWO BND\n"
@@ -756,3 +717,318 @@ class TestResolutionCaseInsensitivity:
         for variant in ("Assets.ini", "assets.ini", "ASSETS.INI"):
             matches = store.resolve(variant, config_dir=tmp_path)
             assert matches == [(tmp_path / "Assets.ini", "VFINX")]
+
+
+# ---------------------------------------------------------------------------
+# Hydration validation — strategy-level requirements
+# ---------------------------------------------------------------------------
+
+class TestHydrationValidation:
+
+    def test_unknown_strategy_raises(self, tmp_path):
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\ndescription: bad\nstrategy: FOO\ntickers: SPY\n"
+        ))
+        with pytest.raises(ModelError, match="unknown strategy"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_asset_without_tickers_raises(self, tmp_path):
+        """ASSET must declare its traded asset — fail at hydration, not with
+        an IndexError later in BuyAndHoldAsset."""
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\ndescription: no tickers\nstrategy: ASSET\n"
+        ))
+        with pytest.raises(ModelError, match="'tickers' is required"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_taa_missing_indicators_raises(self, tmp_path):
+        """A TAA config without 'indicators: LBP' must fail at parse time —
+        the documented guardrail (empty frames crash the Signal layer)."""
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\n"
+            "description: no indicators\n"
+            "strategy: XDM\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+        ))
+        with pytest.raises(ModelError, match="indicators: LBP"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_taa_indicators_case_insensitive(self, tmp_path):
+        _write_ini(tmp_path / "ok.ini", (
+            "[OK]\n"
+            "description: lowercase indicators\n"
+            "strategy: XDM\n"
+            "indicators: lbp\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+        ))
+        model = make_model_store().load("OK", tmp_path)
+        assert model.strategy == "XDM"
+
+    def test_asset_does_not_require_indicators(self, tmp_path):
+        """B&H strategies bypass the Indicator layer — no indicators needed."""
+        _write_ini(tmp_path / "ok.ini", (
+            "[OK]\ndescription: asset\nstrategy: ASSET\ntickers: SPY\n"
+        ))
+        model = make_model_store().load("OK", tmp_path)
+        assert model.indicators == []
+
+    def test_non_integer_lbp_lengths_raises(self, tmp_path):
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\n"
+            "description: bad lengths\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 1 three 6\n"
+        ))
+        with pytest.raises(ModelError, match="non-integer"):
+            make_model_store().load("BAD", tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# LBP parsing defaults — units, equal-split weights, weighting case
+# ---------------------------------------------------------------------------
+
+class TestLbpParsingDefaults:
+
+    def _load(self, tmp_path, extra: str) -> Model:
+        _write_ini(tmp_path / "m.ini", (
+            "[M]\n"
+            "description: lbp defaults\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            f"{extra}"
+        ))
+        return make_model_store().load("M", tmp_path)
+
+    def test_units_default_to_monthly(self, tmp_path):
+        model = self._load(tmp_path, "lbp_lengths: 1 3 6\nlbp_weights: 33 33 34\n")
+        assert model.taa_config.default_lbp.units == ["M", "M", "M"]
+
+    def test_weights_default_equal_split_remainder_to_last(self, tmp_path):
+        """100 // 3 = 33 each; the remainder (1) goes to the last slot so the
+        sum is exactly 100."""
+        model = self._load(tmp_path, "lbp_lengths: 1 3 6\nlbp_units: M M M\n")
+        assert model.taa_config.default_lbp.weights == [33, 33, 34]
+        assert sum(model.taa_config.default_lbp.weights) == 100
+
+    def test_weighting_rank_uppercased(self, tmp_path):
+        model = self._load(
+            tmp_path,
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\nlbp_weighting: rank\n",
+        )
+        assert model.taa_config.default_lbp.weighting == "RANK"
+
+    def test_weighting_defaults_to_perf(self, tmp_path):
+        model = self._load(tmp_path, "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n")
+        assert model.taa_config.default_lbp.weighting == "PERF"
+
+
+# ---------------------------------------------------------------------------
+# Per-universe LBP overrides
+# ---------------------------------------------------------------------------
+
+class TestPerUniverseLbpOverrides:
+
+    def test_override_fields_hydrate(self, tmp_path):
+        _write_ini(tmp_path / "m.ini", (
+            "[M]\n"
+            "description: overrides\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            "offensive_lbp_lengths: 1 3 6\n"
+            "offensive_lbp_units: M M M\n"
+            "offensive_lbp_weights: 33 33 34\n"
+        ))
+        model = make_model_store().load("M", tmp_path)
+        assert model.taa_config.offensive_lbp is not None
+        assert model.taa_config.offensive_lbp.lengths == [1, 3, 6]
+        assert model.taa_config.defensive_lbp is None
+        assert model.taa_config.possession_lbp is None
+
+    def test_lbp_resolution_prefers_override(self, tmp_path):
+        _write_ini(tmp_path / "m.ini", (
+            "[M]\n"
+            "description: overrides\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            "offensive_lbp_lengths: 1 3 6\n"
+            "offensive_lbp_units: M M M\n"
+            "offensive_lbp_weights: 33 33 34\n"
+        ))
+        model = make_model_store().load("M", tmp_path)
+        assert model.taa_config.lbp(Universe.OFFENSIVE).lengths == [1, 3, 6]
+        assert model.taa_config.lbp(Universe.DEFENSIVE).lengths == [12]
+
+    def test_override_lengths_raise_warmup(self, tmp_path):
+        """warmup_periods derives from the max length across default AND
+        per-universe configs."""
+        _write_ini(tmp_path / "m.ini", (
+            "[M]\n"
+            "description: overrides\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 6\nlbp_units: M\nlbp_weights: 100\n"
+            "defensive_lbp_lengths: 24\n"
+            "defensive_lbp_units: M\n"
+            "defensive_lbp_weights: 100\n"
+        ))
+        model = make_model_store().load("M", tmp_path)
+        assert model.warmup_periods == 24
+
+    def test_incomplete_overrides_without_default_raises(self, tmp_path):
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\n"
+            "description: incomplete\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "offensive_lbp_lengths: 1 3 6\n"
+            "offensive_lbp_units: M M M\n"
+            "offensive_lbp_weights: 33 33 34\n"
+        ))
+        with pytest.raises(ModelError, match="per-universe LBP overrides"):
+            make_model_store().load("BAD", tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Ticker token errors
+# ---------------------------------------------------------------------------
+
+class TestTickerTokenErrors:
+
+    def test_empty_source_prefix_raises(self):
+        with pytest.raises(ModelError, match="source prefix is empty"):
+            make_model_store()._parse_ticker("|SPY", "YF")
+
+    def test_empty_ticker_raises(self):
+        with pytest.raises(ModelError, match="ticker symbol is empty"):
+            make_model_store()._parse_ticker("YF|", "YF")
+
+
+# ---------------------------------------------------------------------------
+# Backfill registry recursion guard
+# ---------------------------------------------------------------------------
+
+class TestBackfillRegistryRecursionGuard:
+
+    def test_registry_tail_containing_primary_terminates(self):
+        """A registry tail that mentions its own primary (BIL → ...>LZP|BIL)
+        must not loop: registry lookup happens only for the head token."""
+        store = make_model_store()
+        store._backfill_registry.lookup = MagicMock(
+            side_effect=lambda t: "FRED|DTB3>LZP|BIL" if t.upper() == "BIL" else None
+        )
+        tc = store._parse_ticker("BIL", "YF")
+
+        assert tc.ticker == "BIL"
+        assert tc.backfill.ticker == "DTB3"
+        assert tc.backfill.source == "FRED"
+        assert tc.backfill.backfill.ticker == "BIL"
+        assert tc.backfill.backfill.source == "LZP"
+        assert tc.backfill.backfill.backfill is None
+        # The registry was consulted exactly once — for the head token only.
+        store._backfill_registry.lookup.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# resolve_all — the CLI --all backbone
+# ---------------------------------------------------------------------------
+
+class TestResolveAll:
+
+    def test_enumerates_all_sections_sorted(self, tmp_path):
+        _write_ini(tmp_path / "b.ini", (
+            "[ZED]\nstrategy: ASSET\ndescription: z\ntickers: SPY\n\n"
+            "[ALPHA]\nstrategy: ASSET\ndescription: a\ntickers: VOO\n"
+        ))
+        _write_ini(tmp_path / "a.ini", (
+            "[MID]\nstrategy: ASSET\ndescription: m\ntickers: VTI\n"
+        ))
+        matches = make_model_store().resolve_all(config_dir=tmp_path)
+        assert matches == [
+            (tmp_path / "a.ini", "MID"),
+            (tmp_path / "b.ini", "ALPHA"),
+            (tmp_path / "b.ini", "ZED"),
+        ]
+
+    def test_skips_defaults_and_backfills_files(self, tmp_path):
+        _write_ini(tmp_path / "defaults.ini", (
+            "[SNEAKY]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
+        ))
+        _write_ini(tmp_path / "backfills.ini", (
+            "[BACKFILLS]\nSPY = SPY>VFINX\n"
+        ))
+        _write_ini(tmp_path / "real.ini", (
+            "[REAL]\nstrategy: ASSET\ndescription: r\ntickers: SPY\n"
+        ))
+        matches = make_model_store().resolve_all(config_dir=tmp_path)
+        assert matches == [(tmp_path / "real.ini", "REAL")]
+
+    def test_includes_nested_subdirectories(self, tmp_path):
+        sub = tmp_path / "sub"
+        sub.mkdir()
+        _write_ini(sub / "nested.ini", (
+            "[NESTED]\nstrategy: ASSET\ndescription: n\ntickers: SPY\n"
+        ))
+        matches = make_model_store().resolve_all(config_dir=tmp_path)
+        assert matches == [(sub / "nested.ini", "NESTED")]
+
+
+# ---------------------------------------------------------------------------
+# Resolution error paths
+# ---------------------------------------------------------------------------
+
+class TestResolutionErrorPaths:
+
+    def test_empty_section_after_colon_raises(self, tmp_path):
+        _write_ini(tmp_path / "f.ini", (
+            "[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
+        ))
+        with pytest.raises(ModelError, match="empty section name"):
+            make_model_store().resolve("f.ini:", config_dir=tmp_path)
+
+    def test_missing_section_in_file_raises(self, tmp_path):
+        _write_ini(tmp_path / "f.ini", (
+            "[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
+        ))
+        with pytest.raises(ModelError, match="Section 'NOPE' not found"):
+            make_model_store().resolve("f.ini:NOPE", config_dir=tmp_path)
+
+    def test_missing_filename_raises(self, tmp_path):
+        with pytest.raises(ModelError, match="File 'nope.ini' not found"):
+            make_model_store().resolve("nope.ini", config_dir=tmp_path)
+
+    def test_missing_explicit_path_raises(self):
+        with pytest.raises(ModelError, match="not found"):
+            make_model_store().resolve("no/such/dir/file.ini")
+
+    def test_file_section_lookup_case_insensitive(self, tmp_path):
+        _write_ini(tmp_path / "tdm.ini", (
+            "[TDM-ETF]\nstrategy: ASSET\ndescription: t\ntickers: SPY\n"
+        ))
+        matches = make_model_store().resolve("tdm.ini:tdm-etf", config_dir=tmp_path)
+        assert matches == [(tmp_path / "tdm.ini", "TDM-ETF")]
+
+    def test_load_section_missing_section_raises(self, tmp_path):
+        path = _write_ini(tmp_path / "f.ini", (
+            "[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
+        ))
+        with pytest.raises(ModelError, match="not found"):
+            make_model_store().load_section(path, "NOPE")
