@@ -1,7 +1,7 @@
 """
-tests/test_cli_sweep.py
+tests/presentation/test_cli_sweep.py
 
-Unit tests for tassall.cli sweep and set parsing functions.
+Unit tests for tassall.presentation.cli parsing, resolution, and main().
 
 Functions under test:
   _parse_glob        — curl-style glob token → list[int]
@@ -9,14 +9,17 @@ Functions under test:
   _expand_sweeps     — sweep args + base_overrides → list[RunSpec]
   _parse_set_arg     — "param=value" → (param, coerced_value)
   _coerce_value      — raw string → typed Python value for a Model field
+  _file_label        — short source-file label incl. private/ prefix
+  main()             — target resolution, --dry-run, flag wiring, arg errors
 
-All tests are pure unit tests — no network calls, no disk I/O, no Orchestrator.
+Config-dir tests use tmp_path fixtures; no network calls, no real Orchestrator.
 """
 
 from __future__ import annotations
 
 import sys
 from datetime import date
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,10 +28,10 @@ from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
     _coerce_value,
     _expand_sweeps,
+    _file_label,
     _parse_glob,
     _parse_set_arg,
     _parse_sweep_arg,
-    _parse_ticker_token,
 )
 from tassall.contracts import RunSpec
 
@@ -382,29 +385,26 @@ class TestCoerceValueTickerFields:
 
 
 # ---------------------------------------------------------------------------
-# _parse_ticker_token
+# _coerce_value — Optional/Union fields and _file_label
 # ---------------------------------------------------------------------------
 
-class TestParseTickerToken:
+class TestCoerceValueOptionalFields:
 
-    def test_bare_ticker_uses_default_source(self):
-        tc = _parse_ticker_token("VBMFX", default_source="PV")
-        assert tc.ticker == "VBMFX"
-        assert tc.source == "PV"
+    def test_optional_str_field_unwraps_union(self):
+        """`link: str | None` — the Union normalization branch must unwrap
+        to str and pass the value through."""
+        val = _coerce_value("link", "https://example.com/model")
+        assert val == "https://example.com/model"
+        assert isinstance(val, str)
 
-    def test_bare_ticker_yf_default(self):
-        tc = _parse_ticker_token("SPY", default_source="YF")
-        assert tc.ticker == "SPY"
-        assert tc.source == "YF"
 
-    def test_pipe_prefix_overrides_default(self):
-        tc = _parse_ticker_token("YF|SPY", default_source="PV")
-        assert tc.ticker == "SPY"
-        assert tc.source == "YF"
+class TestFileLabel:
 
-    def test_empty_ticker_raises(self):
-        with pytest.raises(ValueError, match="empty"):
-            _parse_ticker_token("|", default_source="YF")
+    def test_plain_reference_file_uses_bare_name(self):
+        assert _file_label(Path("configs/reference/assets.ini")) == "assets.ini"
+
+    def test_private_file_keeps_private_prefix(self):
+        assert _file_label(Path("configs/private/secret.ini")) == "private/secret.ini"
 
 
 # ---------------------------------------------------------------------------
@@ -513,6 +513,28 @@ def multi_config_dir(tmp_path):
 def _run_cli(monkeypatch, argv: list[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["tassall"] + argv)
     cli_module.main()
+
+
+class TestMainArgValidation:
+    """main()'s argparse-level validation errors (exit code 2 + stderr)."""
+
+    def test_all_with_explicit_target_errors(self, monkeypatch, multi_config_dir, capsys):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, ["SOLO", "--all", "--config-dir", str(multi_config_dir)])
+        assert "Cannot combine explicit target(s) with --all" in capsys.readouterr().err
+
+    def test_no_targets_errors(self, monkeypatch, multi_config_dir, capsys):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, ["--config-dir", str(multi_config_dir)])
+        assert "Specify at least one model" in capsys.readouterr().err
+
+    def test_malformed_set_arg_errors(self, monkeypatch, multi_config_dir, capsys):
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, [
+                "SOLO", "--config-dir", str(multi_config_dir),
+                "--set", "start_date1872-01-01",
+            ])
+        assert "Expected format" in capsys.readouterr().err
 
 
 class TestSweepSingleModelRestriction:

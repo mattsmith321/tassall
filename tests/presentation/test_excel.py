@@ -7,10 +7,18 @@ test_excel.py — Presentation layer Excel test suite.
   TestBuildMetricsTable         — all fields present, section markers, N/A for benchmark
   TestBuildAnnualHubTable       — year range, columns, compound correctness, no Drawdown
   TestBuildMonthlyHubTable      — long format, column set, cumulative/compound correctness
+  TestBuildMonthlyHubTableTicker— optional Ticker provenance column
   TestBuildParametersTable      — section headers, key rows, value types
-  TestOutputPath                — filename from run_id, fallback without run_id
+  TestOutputPath                — filename from run_id, exact fallback pattern
   TestExcelFileOutput           — file created, correct name, hub sheet names, valid xlsx
   TestEdgeCases                 — no benchmark, single period, missing col_key
+  TestPossessionTickerOrder     — rf-first ordered, deduplicated ticker layout
+  TestBuildPossessionTable      — T₀ row semantics, trimming, columns, scores
+  TestWritePossessionSheet      — Possession tab presence, position, None guard
+  TestPossessionAssetSignalColLetter — Excel column-letter arithmetic
+  TestResolveTickerSeries       — backfill provenance series per tab type
+  TestWriteBatchSummary         — summary workbook, column order, colour scales
+  TestRiskFreeTickerTabGating   — rf tab shown/hidden by mode + keep-guard
 
 ## Conventions
 
@@ -700,11 +708,12 @@ class TestOutputPath:
         assert path.suffix == ".xlsx"
 
     def test_fallback_without_run_id(self):
-        """When run_id is empty string, filename falls back to model_name."""
+        """When run_id is empty string, filename is exactly
+        {model_name}_Results.xlsx."""
         metrics = _make_metrics()
         metrics.run_context = _make_run_context(run_id="")
         path = _output_path(metrics, Path("/tmp"))
-        assert "Test Model" in path.name or "Results" in path.name
+        assert path.name == "Test Model_Results.xlsx"
 
     def test_output_in_specified_dir(self):
         metrics    = _make_metrics()

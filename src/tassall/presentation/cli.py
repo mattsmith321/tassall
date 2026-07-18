@@ -16,17 +16,6 @@ from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import Orchestrator, _print_summary_block
 
 
-class CliPresenter:
-    """Renders backtest results to the console. Zero computation.
-
-    Receives: BacktestResult, MetricsResult
-    Never receives: Model
-    """
-
-    def render(self, result, metrics) -> None:
-        raise NotImplementedError
-
-
 # ---------------------------------------------------------------------------
 # Type coercion for --set values
 # ---------------------------------------------------------------------------
@@ -49,32 +38,6 @@ def _model_field_types() -> dict[str, Any]:
     if not _MODEL_FIELD_TYPES:
         _MODEL_FIELD_TYPES = get_type_hints(Model)
     return _MODEL_FIELD_TYPES
-
-
-def _parse_ticker_token(token: str, default_source: str) -> "TickerConfig":
-    """
-    Parse a single ticker token into a TickerConfig.
-
-    Token grammar: [SOURCE|]TICKER
-
-    The SOURCE| prefix is not a documented CLI feature — the model INI source
-    field is the authoritative source declaration. default_source is always
-    model.source, resolved in _apply_overrides() after the model is loaded.
-
-    Date bounds (valid_from / valid_to) are not supported in CLI tokens —
-    those are an INI-only concern.
-    """
-    from tassall.contracts import TickerConfig
-    if "|" in token:
-        source_part, ticker = token.split("|", 1)
-        source = source_part.strip() or default_source
-        ticker = ticker.strip()
-    else:
-        source = default_source
-        ticker = token.strip()
-    if not ticker:
-        raise ValueError(f"Ticker token {token!r}: ticker symbol is empty")
-    return TickerConfig(ticker=ticker, source=source)
 
 
 def _coerce_value(param: str, raw: str) -> Any:
