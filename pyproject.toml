@@ -30,4 +30,4 @@ tassall = "tassall.presentation.cli:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "utilities/tests"]
