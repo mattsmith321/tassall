@@ -150,9 +150,8 @@ configs/
   defaults.ini      ← global [DEFAULT] baseline (committed)
   backfills.ini     ← backfill chain registry (committed)
   reference/        ← committed; purpose-scoped multi-section files
-                       (assets.ini, portfolios.ini, tdm-variants.ini,
-                        adm-variants.ini, baa-variants.ini) plus standalone
-                       single-model files
+                       (assets.ini, portfolios.ini, tdm.ini, adm.ini,
+                        baa.ini) plus standalone single-model files
   private/          ← gitignored; one file per model (kept for future DB-row
                        migration + gitignore hygiene); included in the scan
   test/             ← committed {STRATEGY}-TEST.ini; EXCLUDED from default

@@ -61,7 +61,7 @@ tassall --all --dry-run
 tassall TDM --generate-excel
 
 # One consolidated summary workbook for the whole batch (one row per run)
-tassall tdm-variants.ini --summary-excel
+tassall tdm.ini --summary-excel
 
 # Bypass the market data cache (force fresh fetch)
 tassall TDM --force-refresh
