@@ -12,6 +12,7 @@ from pathlib import Path
 
 TICKER_FIELDS = frozenset(
     {
+        "ticker",     # ASSET-only singular alias
         "tickers",
         "possession_tickers",
         "offensive_tickers",
@@ -173,7 +174,7 @@ def write_missing_assets(path: Path, missing: list[str]) -> bool:
     existing_names = {name for name, _ in blocks}
     for ticker in missing:
         if ticker not in existing_names:
-            blocks.append((ticker, f"[{ticker}]{newline}tickers: {ticker}"))
+            blocks.append((ticker, f"[{ticker}]{newline}ticker: {ticker}"))
     blocks.sort(key=lambda item: item[0])
 
     parts = [prefix, *(block for _, block in blocks)]

@@ -347,7 +347,7 @@ def test_write_to_assets_file_without_sections(tmp_path: Path) -> None:
 
     content = assets_file.read_text(encoding="utf-8")
     assert content.index("[DEFAULT]") < content.index("[AGG]")
-    assert "tickers: AGG" in content
+    assert "ticker: AGG" in content
 
 
 def test_bom_preserved_on_write(tmp_path: Path) -> None:
@@ -361,3 +361,32 @@ def test_bom_preserved_on_write(tmp_path: Path) -> None:
 
     assert assets_file.read_bytes().startswith(b"\xef\xbb\xbf")
     assert "AGG" in sync_assets.read_asset_sections(assets_file)
+
+
+# ---------------------------------------------------------------------------
+# Singular 'ticker:' field (ASSET-only INI alias, 2026-07-19)
+# ---------------------------------------------------------------------------
+
+def test_singular_ticker_field_is_inventoried(tmp_path: Path) -> None:
+    """assets.ini sections now use 'ticker:' — the inventory scan must see
+    the singular field wherever it appears in the config tree."""
+    config_dir, assets_file = _config_tree(tmp_path)
+    _write(
+        config_dir / "reference" / "models.ini",
+        "[MODEL]\nsource: YF\nticker: GSG\n",
+    )
+    used = sync_assets.ordinary_tickers(
+        sync_assets.collect_occurrences(config_dir, assets_file)
+    )
+    assert "GSG" in used
+
+
+def test_write_mode_emits_singular_ticker_sections(tmp_path: Path) -> None:
+    """New sections are written with the singular idiom: [SYM] + ticker: SYM."""
+    config_dir, assets_file = _config_tree(tmp_path)
+    _write(config_dir / "reference" / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
+
+    sync_assets.run(config_dir, assets_file, write=True)
+
+    content = assets_file.read_text(encoding="utf-8")
+    assert "[AGG]\nticker: AGG" in content
