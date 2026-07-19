@@ -43,8 +43,8 @@ Its inputs are:
 - **A target string** — bare section name, `file.ini`, or `file.ini:SECTION`
   (grammar in § "Resolution" below), plus an optional `config_dir` scope.
 - **INI files on disk** — `configs/defaults.ini` (global baseline),
-  `configs/backfills.ini` (backfill registry), and the model files under
-  `configs/reference/` and `configs/private/` (layout in
+  `configs/backfills.ini` (backfill registry), and the model files in
+  `configs/` and `configs/private/` (layout in
   § "Config File Layout" below).
 
 ### Output
@@ -65,10 +65,11 @@ field docs live in their class docstrings in `src/tassall/contracts.py`:
 ## Resolution — Multi-Section Grammar
 
 Since 2026-07, resolution is scan-and-index, not filename matching. On first
-lookup, `ModelStore` scans every `*.ini` under `configs/reference/` and
-`configs/private/` (skipping `defaults.ini`, `backfills.ini`, and all of
-`configs/test/`), indexes every non-DEFAULT `[SECTION]`, and caches the index
-per `config_dir` for the instance's lifetime.
+lookup, `ModelStore` scans every top-level `configs/*.ini` plus every `*.ini`
+under `configs/private/` (skipping `defaults.ini`, `backfills.ini`, and all of
+`configs/test/` — the top-level scan is deliberately non-recursive), indexes
+every non-DEFAULT `[SECTION]`, and caches the index per `config_dir` for the
+instance's lifetime.
 
 Target grammar (all case-insensitive):
 
@@ -147,9 +148,11 @@ in Windows filenames).
 
 ```
 configs/
-  defaults.ini      ← global [DEFAULT] baseline (committed)
-  backfills.ini     ← backfill chain registry (committed)
-  reference/        ← committed; purpose-scoped multi-section files
+  defaults.ini      ← global [DEFAULT] baseline (committed; never scanned
+                       as a model file)
+  backfills.ini     ← backfill chain registry (committed; never scanned
+                       as a model file)
+  *.ini             ← committed; purpose-scoped multi-section model files
                        (assets.ini, portfolios.ini, tdm.ini, adm.ini,
                         baa.ini) plus standalone single-model files
   private/          ← gitignored; one file per model (kept for future DB-row
@@ -193,9 +196,14 @@ Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions that
 so far live only in code/spec docs:
 
 - **Scan-and-index resolution (2026-07)** — supersedes the strict
-  one-file-per-model mapping for `configs/reference/`; purpose-scoped
+  one-file-per-model mapping for committed model files; purpose-scoped
   multi-section files reduce file sprawl. "One giant INI with all models"
   remains rejected. `configs/private/` keeps one file per model.
+- **Flat `configs/` layout (2026-07)** — the former `configs/reference/`
+  subfolder was dissolved; committed model files live directly in
+  `configs/`, whose default scan is non-recursive so `configs/test/` (and
+  any future subfolder) stays out of default resolution scope.
+  `configs/private/` is still scanned recursively.
 - **One parser instance per file** — file-local `[DEFAULT]` must never leak
   across files; never batch multiple model files into one `ConfigParser`.
 - **`RunSpec.model_name` is a lookup key only** — display and filesystem

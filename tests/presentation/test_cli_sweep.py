@@ -400,8 +400,8 @@ class TestCoerceValueOptionalFields:
 
 class TestFileLabel:
 
-    def test_plain_reference_file_uses_bare_name(self):
-        assert _file_label(Path("configs/reference/assets.ini")) == "assets.ini"
+    def test_plain_config_file_uses_bare_name(self):
+        assert _file_label(Path("configs/assets.ini")) == "assets.ini"
 
     def test_private_file_keeps_private_prefix(self):
         assert _file_label(Path("configs/private/secret.ini")) == "private/secret.ini"

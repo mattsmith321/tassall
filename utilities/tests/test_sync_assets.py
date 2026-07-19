@@ -24,7 +24,7 @@ def _write(path: Path, text: str) -> None:
 
 def _config_tree(tmp_path: Path) -> tuple[Path, Path]:
     config_dir = tmp_path / "configs"
-    assets_file = config_dir / "reference" / "assets.ini"
+    assets_file = config_dir / "assets.ini"
     _write(
         config_dir / "defaults.ini",
         """
@@ -54,7 +54,7 @@ def _config_tree(tmp_path: Path) -> tuple[Path, Path]:
 def test_collects_all_fields_but_not_backfill_components(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         """
         [MODEL]
         tickers: VTI
@@ -84,7 +84,7 @@ def test_collects_all_fields_but_not_backfill_components(tmp_path: Path) -> None
 def test_resolves_model_source_and_excludes_private_tree(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         """
         [PV-MODEL]
         source: PV
@@ -143,7 +143,7 @@ def test_dry_run_is_read_only_and_comparison_is_case_insensitive(
 def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         """
         [MODEL]
         tickers: VTI AGG
@@ -170,7 +170,7 @@ def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
 def test_cash_placeholders_excluded(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         """
         [MODEL]
         source: YF
@@ -189,7 +189,7 @@ def test_empty_backfill_tail_tolerated(tmp_path: Path) -> None:
     """'AGG>' is explicit backfill suppression — the empty tail is skipped."""
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         """
         [MODEL]
         source: YF
@@ -205,7 +205,7 @@ def test_empty_backfill_tail_tolerated(tmp_path: Path) -> None:
 def test_inline_backfill_tickers_are_not_inventoried(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         "[MODEL]\nsource: YF\ntickers: SPY>VFINX>VGTSX\n",
     )
 
@@ -238,11 +238,11 @@ def test_global_default_source_governs_unsourced_sections(tmp_path: Path) -> Non
     global defaults.ini source — mirroring ModelStore's layered read. With a
     non-public global default, unprefixed tickers must be excluded."""
     config_dir = tmp_path / "configs"
-    assets_file = config_dir / "reference" / "assets.ini"
+    assets_file = config_dir / "assets.ini"
     _write(config_dir / "defaults.ini", "[DEFAULT]\nsource: PV\n")
     _write(assets_file, "[SPY]\ntickers: SPY\n")
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         """
         [NO-SOURCE]
         tickers: HIDDEN
@@ -265,21 +265,21 @@ def test_global_default_source_governs_unsourced_sections(tmp_path: Path) -> Non
 
 def test_empty_source_token_raises(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
-    _write(config_dir / "reference" / "models.ini", "[M]\ntickers: |SPY\n")
+    _write(config_dir / "models.ini", "[M]\ntickers: |SPY\n")
     with pytest.raises(sync_assets.SyncAssetsError, match="empty source"):
         sync_assets.collect_occurrences(config_dir, assets_file)
 
 
 def test_empty_ticker_token_raises(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
-    _write(config_dir / "reference" / "models.ini", "[M]\ntickers: YF|\n")
+    _write(config_dir / "models.ini", "[M]\ntickers: YF|\n")
     with pytest.raises(sync_assets.SyncAssetsError, match="empty ticker"):
         sync_assets.collect_occurrences(config_dir, assets_file)
 
 
 def test_malformed_ini_raises(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
-    (config_dir / "reference" / "broken.ini").write_text(
+    (config_dir / "broken.ini").write_text(
         "orphan value without a section header\n", encoding="utf-8"
     )
     with pytest.raises(sync_assets.SyncAssetsError, match="Could not parse"):
@@ -319,14 +319,14 @@ def test_main_returns_0_on_success(tmp_path: Path) -> None:
 def test_crlf_line_endings_preserved(tmp_path: Path) -> None:
     """The real assets.ini is CRLF — a write must not introduce bare LFs."""
     config_dir = tmp_path / "configs"
-    assets_file = config_dir / "reference" / "assets.ini"
+    assets_file = config_dir / "assets.ini"
     assets_file.parent.mkdir(parents=True)
     assets_file.write_text(
         "[DEFAULT]\r\nstrategy: ASSET\r\n\r\n[SPY]\r\ntickers: SPY\r\n",
         encoding="utf-8",
         newline="",
     )
-    _write(config_dir / "reference" / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
+    _write(config_dir / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
 
     sync_assets.run(config_dir, assets_file, write=True)
 
@@ -339,9 +339,9 @@ def test_write_to_assets_file_without_sections(tmp_path: Path) -> None:
     """An assets file holding only [DEFAULT]/header content gains its first
     asset sections below the preserved prefix."""
     config_dir = tmp_path / "configs"
-    assets_file = config_dir / "reference" / "assets.ini"
+    assets_file = config_dir / "assets.ini"
     _write(assets_file, "[DEFAULT]\nstrategy: ASSET\ndescription: Generic\n")
-    _write(config_dir / "reference" / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
+    _write(config_dir / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
 
     sync_assets.run(config_dir, assets_file, write=True)
 
@@ -352,10 +352,10 @@ def test_write_to_assets_file_without_sections(tmp_path: Path) -> None:
 
 def test_bom_preserved_on_write(tmp_path: Path) -> None:
     config_dir = tmp_path / "configs"
-    assets_file = config_dir / "reference" / "assets.ini"
+    assets_file = config_dir / "assets.ini"
     assets_file.parent.mkdir(parents=True)
     assets_file.write_text("[SPY]\ntickers: SPY\n", encoding="utf-8-sig")
-    _write(config_dir / "reference" / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
+    _write(config_dir / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
 
     sync_assets.run(config_dir, assets_file, write=True)
 
@@ -372,7 +372,7 @@ def test_singular_ticker_field_is_inventoried(tmp_path: Path) -> None:
     the singular field wherever it appears in the config tree."""
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
-        config_dir / "reference" / "models.ini",
+        config_dir / "models.ini",
         "[MODEL]\nsource: YF\nticker: GSG\n",
     )
     used = sync_assets.ordinary_tickers(
@@ -384,7 +384,7 @@ def test_singular_ticker_field_is_inventoried(tmp_path: Path) -> None:
 def test_write_mode_emits_singular_ticker_sections(tmp_path: Path) -> None:
     """New sections are written with the singular idiom: [SYM] + ticker: SYM."""
     config_dir, assets_file = _config_tree(tmp_path)
-    _write(config_dir / "reference" / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
+    _write(config_dir / "models.ini", "[M]\nsource: YF\ntickers: AGG\n")
 
     sync_assets.run(config_dir, assets_file, write=True)
 

@@ -34,11 +34,11 @@ NAME              bare section name — ambiguous matches across files all
                   run, each tagged with its source file
 file.ini          every section in that file
 file.ini:SECTION  exactly one model, always unambiguous
---all             every model in every scanned reference/private file
+--all             every model in every scanned config/private file
 ```
 
 `--all` cannot be combined with explicit targets. Resolution scans
-`configs/reference/` and `configs/private/` (skipping `defaults.ini`,
+top-level `configs/*.ini` and `configs/private/` (skipping `defaults.ini`,
 `backfills.ini`, `configs/test/`).
 
 ---

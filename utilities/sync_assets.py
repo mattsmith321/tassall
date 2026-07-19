@@ -1,4 +1,4 @@
-"""Synchronize ordinary config tickers into configs/reference/assets.ini."""
+"""Synchronize ordinary config tickers into configs/assets.ini."""
 
 from __future__ import annotations
 
@@ -200,7 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--assets-file",
         type=Path,
-        default=repo_root / "configs" / "reference" / "assets.ini",
+        default=repo_root / "configs" / "assets.ini",
         help="assets INI to compare/update",
     )
     parser.add_argument(

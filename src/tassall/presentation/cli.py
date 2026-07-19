@@ -510,7 +510,7 @@ def main() -> None:
         help="Model target(s): bare NAME, file.ini, or file.ini:SECTION",
     )
     parser.add_argument("--all", action="store_true",
-                        help="Run every model in every scanned reference/private file")
+                        help="Run every model in every scanned config/private file")
     parser.add_argument("--dry-run", action="store_true",
                         help="Resolve and print the run list without executing")
     parser.add_argument("--config-dir", type=Path, default=None,

@@ -543,7 +543,7 @@ def _make_fake_prices():
 class TestRunIdFromHydratedModelName:
     """
     tassall vfinx --generate-excel regression: spec.model_name carries the
-    resolved "configs/reference/assets.ini:VFINX" ModelStore lookup token —
+    resolved "configs/assets.ini:VFINX" ModelStore lookup token —
     run_id and output filenames must come from the hydrated config.name.
     """
 

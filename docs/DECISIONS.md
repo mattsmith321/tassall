@@ -5,6 +5,26 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-07] Flat configs/ Layout
+
+### configs/reference/ dissolved into configs/
+**Decision:** Committed model INI files (`assets.ini`, `portfolios.ini`,
+`tdm.ini`, `adm.ini`, `baa.ini`, ...) live directly in `configs/`; the
+`configs/reference/` subfolder is gone. The only subfolders are
+`private/` (gitignored, proprietary) and `test/` (fixtures). The default
+resolution scan is now top-level `configs/*.ini` — deliberately
+non-recursive so `configs/test/` (and any future subfolder) stays out of
+default scope — plus a recursive `configs/private/` scan. `defaults.ini`
+and `backfills.ini` remain excluded from both bare-name and filename
+resolution.
+**Rationale:** The `reference/` tier was created to distinguish
+"reference models" from other committed configs, but no other committed
+tier ever materialized — the extra directory level was pure noise in
+paths, docs, and error messages.
+**Rejected:** Scanning `configs/` recursively with an exclusion list —
+an allowlist of two scopes (top-level + `private/`) is simpler than
+enumerating exclusions as subfolders accumulate.
+
 ## [2026-07] Excel Colour Vocabulary
 
 ### Palette constants use Excel built-in style names and colours

@@ -26,7 +26,7 @@ from tassall.contracts import Model, Universe
 from tassall.model_store.model_store import ModelStore, ModelError
 
 
-REFERENCE_DIR = Path("configs/reference")
+CONFIGS_DIR = Path("configs")
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +249,7 @@ class TestTickerParsing:
 class TestErrorCases:
     def test_unknown_model_raises(self):
         with pytest.raises(ModelError, match="not found"):
-            make_model_store().load("doesnotexist", REFERENCE_DIR)
+            make_model_store().load("doesnotexist", CONFIGS_DIR)
 
     def test_missing_model_in_explicit_dir_raises(self, tmp_path):
         """An explicit config_dir that doesn't contain the model raises —

@@ -10,7 +10,7 @@ says otherwise, and are not installed as part of the `tassall` package.
 `configs/private/`, `configs/backfills.ini`, and the target `assets.ini`. It
 finds de-duplicated ordinary security symbols used as the primary ticker in
 model ticker fields, then compares them with the sections in
-`configs/reference/assets.ini`. Inline backfill components are not inventoried.
+`configs/assets.ini`. Inline backfill components are not inventoried.
 
 The default is a read-only dry run:
 
