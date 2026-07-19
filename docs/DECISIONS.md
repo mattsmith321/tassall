@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-07] Excel Colour Vocabulary
+
+### Palette constants use Excel built-in style names and colours
+**Decision:** Every hex colour in `presentation/excel.py` lives in the
+`_CLR_*` palette block; nothing is hardcoded at use sites. Where a colour
+matches one of Excel's built-in cell styles, the constant is named and
+coloured for that style: Good (`#C6EFCE` fill / `#006100` font), Bad
+(`#FFC7CE` / `#9C0006`), Neutral (`#FFEB9C` / `#9C6500`). Renames:
+`_CLR_GREEN_TEXT`/`_CLR_RED_TEXT` → `_CLR_GOOD_TEXT`/`_CLR_BAD_TEXT`
+(same values — they already were Excel's Good/Bad fonts). Visual changes:
+the winner highlight moved from gold fill + orange border to Excel Good
+(keeping bold); the coverage-gap `warn_bg` gained the Neutral font
+`#9C6500`. Same-value constants with different meanings stay separate
+(`_CLR_SECTION_TEXT` vs `_CLR_SCALE_MID`, both white).
+**Rationale:** Excel's Good/Bad/Neutral vocabulary is self-documenting
+and gives new styling an obvious default; a single palette block is the
+one place to see and edit the workbooks' look.
+**Also:** `_apply_3color_scale` (`#FF6666`/`#66CC66`) was deleted as dead
+code — its last caller was removed in the 2026-04 hub-layout redesign.
+This retires the "deliberately distinct scale palettes" framing from the
+2026-07-16 batch-summary colour tweaks (the batch scale, now
+`_CLR_SCALE_BAD`/`_CLR_SCALE_GOOD`, is the only scale).
+Spec: `docs/specs/2026-07-19_EXCEL_COLOR_CONSTANTS_MODIFICATION.md`.
+
 ## [2026-07] Effective Simulation Window
 
 ### Leading/trailing dead zones clipped in Simulation (addendum)

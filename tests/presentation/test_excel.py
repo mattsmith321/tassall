@@ -1508,8 +1508,9 @@ class TestWriteBatchSummary:
 
     def test_uses_excel_default_palette_colors(self):
         """The batch helper uses #F8696B/#63BE7B (Excel's default colour-scale
-        palette), swapped by direction — not the #FF6666/#66CC66 pair used by
-        the zero-centred _apply_3color_scale."""
+        palette — _CLR_SCALE_BAD/_CLR_SCALE_GOOD), swapped by direction.
+        Literal hex here on purpose: this pins the rendered contract against
+        accidental palette-constant edits."""
         from unittest.mock import MagicMock
 
         ws = MagicMock()
@@ -1763,3 +1764,76 @@ class TestBatchSummaryShortfallHighlight:
         cell = ws.cell(row=2, column=self._COL_START)
         assert str(cell.value).startswith("ERROR:")
         assert cell.fill.patternType is None
+
+
+# ===========================================================================
+# TestExcelStyleVocabulary — Excel built-in style names/colours
+# (colour-constants consolidation 2026-07-19)
+# ===========================================================================
+
+
+class TestExcelStyleVocabulary:
+    """The winner highlight renders as Excel 'Good' (#C6EFCE fill, #006100
+    font) and the coverage-gap warning as Excel 'Neutral' (#FFEB9C fill,
+    #9C6500 font)."""
+
+    def _render_and_load(self, tmpdir, result=None):
+        import shutil
+        import openpyxl
+        result  = result or _make_backtest_result(n=24)
+        metrics = _make_metrics(n=24)
+        ExcelPresenter().render(result, metrics, model=_make_model(),
+                                output_dir=Path(tmpdir))
+        files = list(Path(tmpdir).glob("*.xlsx"))
+        check_path = Path(tmpdir) / "check.xlsx"
+        shutil.copy2(files[0], check_path)
+        return openpyxl.load_workbook(check_path)
+
+    def test_winner_cf_is_excel_good_style(self):
+        try:
+            import openpyxl                              # noqa: F401
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wb = self._render_and_load(tmpdir)
+            ws = wb["Possession"]
+            good_fill = good_font = False
+            for cf in ws.conditional_formatting:
+                for rule in cf.rules:
+                    dxf = rule.dxf
+                    if dxf is None:
+                        continue
+                    if dxf.fill is not None:
+                        for color in (dxf.fill.fgColor, dxf.fill.bgColor):
+                            if color is not None and color.rgb and \
+                                    str(color.rgb).endswith("C6EFCE"):
+                                good_fill = True
+                                if dxf.font is not None and dxf.font.color \
+                                        and str(dxf.font.color.rgb).endswith("006100"):
+                                    good_font = True
+            assert good_fill, "no CF rule with the Excel 'Good' fill found"
+            assert good_font, "winner CF fill found but without 'Good' font"
+            wb.close()
+
+    def test_warn_bg_is_excel_neutral_style(self):
+        try:
+            import openpyxl                              # noqa: F401
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+        from tassall.contracts import CoverageGap
+
+        result = _make_backtest_result(n=24)
+        result.price_data.coverage_gaps = [CoverageGap(
+            ticker="VGTSX", gap_type="leading",
+            data_start=date(2000, 1, 31), data_end=date(2026, 2, 28),
+            window_start=date(1998, 1, 1), window_end=date(2026, 2, 28),
+        )]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wb = self._render_and_load(tmpdir, result)
+            # Model tab Performance Summary: row 3 = strategy row,
+            # col 2 = Start Date (no model-level shortfall -> Neutral warn)
+            cell = wb["Model"].cell(row=3, column=2)
+            assert str(cell.fill.start_color.rgb).endswith("FFEB9C")
+            assert str(cell.font.color.rgb).endswith("9C6500")
+            wb.close()

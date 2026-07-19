@@ -86,17 +86,34 @@ _SHEET_OFFENSIVE = "Offensive"
 _SHEET_DEFENSIVE = "Defensive"
 
 # ---------------------------------------------------------------------------
-# Colour palette (hex)
+# Colour palette (hex) — every colour used in this file lives here.
+#
+# Where a colour matches one of Excel's built-in cell styles it is named
+# for that style and uses that style's colours: Good (green), Bad (red),
+# Neutral (yellow). Prefer these generic names/colours for new styling.
+# Same-value constants with different meanings are kept separate
+# (e.g. _CLR_SECTION_TEXT vs _CLR_SCALE_MID) — never merge them.
 # ---------------------------------------------------------------------------
 _CLR_HEADER_BG    = "#D9D9D9"
+_CLR_HEADING_TEXT = "#17375E"   # heading1/heading2 font (dark navy)
+_CLR_HEADING_BD   = "#4472C4"   # heading underline (accent blue)
+_CLR_MONTH_HDR_BD = "#AAAAAA"
 _CLR_OFFENSIVE_BG = "#FFE5CC"
 _CLR_OFFENSIVE_BD = "#FFB399"
 _CLR_DEFENSIVE_BG = "#CCEBFF"
 _CLR_DEFENSIVE_BD = "#99CCFF"
-_CLR_RED_TEXT     = "#9C0006"
-_CLR_GREEN_TEXT   = "#006100"
+_CLR_GOOD_TEXT    = "#006100"   # Excel 'Good' font
+_CLR_GOOD_BG      = "#C6EFCE"   # Excel 'Good' fill
+_CLR_BAD_TEXT     = "#9C0006"   # Excel 'Bad' font
+_CLR_BAD_BG       = "#FFC7CE"   # Excel 'Bad' fill
+_CLR_NEUTRAL_TEXT = "#9C6500"   # Excel 'Neutral' font
+_CLR_NEUTRAL_BG   = "#FFEB9C"   # Excel 'Neutral' fill
+_CLR_ALT_ROW_BG   = "#F2F2F2"
 _CLR_SECTION_TEXT = "#FFFFFF"
 _CLR_SECTION_BG   = "#404040"
+_CLR_SCALE_BAD    = "#F8696B"   # 3-colour-scale endpoints (Excel's default
+_CLR_SCALE_GOOD   = "#63BE7B"   #   scale palette) + white midpoint
+_CLR_SCALE_MID    = "#FFFFFF"
 
 # xlsxwriter table style
 _TABLE_STYLE = "Table Style Medium 6"
@@ -276,11 +293,11 @@ def _make_styles(wb) -> dict[str, Any]:
 
     s["heading1"] = wb.add_format({
         "font_name": "Calibri", "font_size": 15, "bold": True,
-        "font_color": "#17375E", "bottom": 2, "bottom_color": "#4472C4",
+        "font_color": _CLR_HEADING_TEXT, "bottom": 2, "bottom_color": _CLR_HEADING_BD,
     })
     s["heading2"] = wb.add_format({
         "font_name": "Calibri", "font_size": 13, "bold": True,
-        "font_color": "#17375E", "bottom": 1, "bottom_color": "#4472C4",
+        "font_color": _CLR_HEADING_TEXT, "bottom": 1, "bottom_color": _CLR_HEADING_BD,
     })
 
     s["header"]   = _fmt(bold=True)
@@ -295,44 +312,43 @@ def _make_styles(wb) -> dict[str, Any]:
     s["date_ym"]  = _fmt(num_format="yyyy-mm",    align="left")
 
     s["pct_pos"]  = _fmt(num_format="0.00%", align="right",
-                         font_color=_CLR_GREEN_TEXT)
+                         font_color=_CLR_GOOD_TEXT)
     s["pct_neg"]  = _fmt(num_format="0.00%", align="right",
-                         font_color=_CLR_RED_TEXT)
+                         font_color=_CLR_BAD_TEXT)
 
     s["month_pct"] = _fmt(num_format="0.00%", align="center")
     s["month_hdr"] = _fmt(bold=True, bg_color=_CLR_HEADER_BG,
-                          border=1, border_color="#AAAAAA", align="center")
+                          border=1, border_color=_CLR_MONTH_HDR_BD, align="center")
 
-    s["cf_green"]  = wb.add_format({"font_color": _CLR_GREEN_TEXT})
-    s["cf_red"]    = wb.add_format({"font_color": _CLR_RED_TEXT})
+    s["cf_green"]  = wb.add_format({"font_color": _CLR_GOOD_TEXT})
+    s["cf_red"]    = wb.add_format({"font_color": _CLR_BAD_TEXT})
     s["cf_off_bg"] = wb.add_format({"bg_color": _CLR_OFFENSIVE_BG,
                                     "border": 1, "border_color": _CLR_OFFENSIVE_BD})
     s["cf_def_bg"] = wb.add_format({"bg_color": _CLR_DEFENSIVE_BG,
                                     "border": 1, "border_color": _CLR_DEFENSIVE_BD})
-    # Winner highlight — used for:
+    # Winner highlight — Excel 'Good' style + bold. Used for:
     #   (a) the winning asset's LBP score cell on the Possession tab, and
     #   (b) the Return cell on hub-spoke tabs when that tab was the selected
     #       possession/asset for that period.
-    s["cf_winner"] = wb.add_format({"bg_color":     "#FFEB9C",
-                                    "border":        1,
-                                    "border_color":  "#FF8C00",
-                                    "bold":          True})
+    s["cf_winner"] = wb.add_format({"bg_color":   _CLR_GOOD_BG,
+                                    "font_color": _CLR_GOOD_TEXT,
+                                    "bold":       True})
 
     s["section"] = wb.add_format({
         "bold": True, "bg_color": _CLR_SECTION_BG,
         "font_color": _CLR_SECTION_TEXT,
         "font_name": "Arial", "font_size": 10,
     })
-    s["alt_row"]  = _fmt(bg_color="#F2F2F2")
+    s["alt_row"]  = _fmt(bg_color=_CLR_ALT_ROW_BG)
 
-    # Coverage gap warning — yellow background, used on Start/End Date cells
-    # when a per-ticker gap exists without a model-level window shortfall.
-    s["warn_bg"] = _fmt(bg_color="#FFEB9C")
+    # Coverage gap warning — Excel 'Neutral' style, used on Start/End Date
+    # cells when a per-ticker gap exists without a model-level window
+    # shortfall.
+    s["warn_bg"] = _fmt(bg_color=_CLR_NEUTRAL_BG, font_color=_CLR_NEUTRAL_TEXT)
 
-    # Effective-window shortfall — red "bad" cell (Excel's standard
-    # light-red fill / dark-red text), used on Start/End Date cells whose
-    # value is an asterisk-decorated effective date.
-    s["exception_date"] = _fmt(bg_color="#FFC7CE", font_color="#9C0006")
+    # Effective-window shortfall — Excel 'Bad' style, used on Start/End
+    # Date cells whose value is an asterisk-decorated effective date.
+    s["exception_date"] = _fmt(bg_color=_CLR_BAD_BG, font_color=_CLR_BAD_TEXT)
 
     return s
 
@@ -351,33 +367,21 @@ def _apply_sign_cf(ws, cell_range: str, styles: dict) -> None:
     })
 
 
-def _apply_3color_scale(ws, cell_range: str) -> None:
-    """Red -> white -> green 3-colour scale on a cell range."""
-    ws.conditional_format(cell_range, {
-        "type":      "3_color_scale",
-        "min_color": "#FF6666",
-        "mid_color": "#FFFFFF",
-        "max_color": "#66CC66",
-        "mid_type":  "num",
-        "mid_value": 0,
-    })
-
-
 def _apply_batch_3color_scale(ws, cell_range: str, high_is_good: bool) -> None:
     """
     Red -> white -> green (or reversed) 3-colour scale across a column's
     actual value range in the batch. No fixed midpoint — Excel's default
     percentile-based midpoint is used.
 
-    Uses Excel's own default colour-scale palette (#F8696B / #63BE7B) —
-    distinct from the #FF6666/#66CC66 pair used by _apply_3color_scale
-    for zero-centred sign colouring.
+    Uses Excel's own default colour-scale palette
+    (_CLR_SCALE_BAD / _CLR_SCALE_GOOD).
     """
-    lo, hi = ("#F8696B", "#63BE7B") if high_is_good else ("#63BE7B", "#F8696B")
+    lo, hi = ((_CLR_SCALE_BAD, _CLR_SCALE_GOOD) if high_is_good
+              else (_CLR_SCALE_GOOD, _CLR_SCALE_BAD))
     ws.conditional_format(cell_range, {
         "type":      "3_color_scale",
         "min_color": lo,
-        "mid_color": "#FFFFFF",
+        "mid_color": _CLR_SCALE_MID,
         "max_color": hi,
     })
 

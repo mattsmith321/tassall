@@ -105,11 +105,21 @@ was held *this* period; Signal columns show what was decided at its close.
 
 **Conditional formatting conventions:**
 - Possession column: orange background = offensive, blue = defensive.
-- Winner highlight (gold): the score cell whose column matches that row's
-  Asset Signal; on hub tabs, the Return cell of periods where that tab was
-  the held possession/asset — implemented as cross-sheet
+- Winner highlight (Excel 'Good' style — `#C6EFCE` fill, `#006100` font,
+  bold): the score cell whose column matches that row's Asset Signal; on
+  hub tabs, the Return cell of periods where that tab was the held
+  possession/asset — implemented as cross-sheet
   `INDIRECT("Possession!...")` formulas with a computed row offset.
-- Green/red sign CF on return and score columns.
+  (Was gold + orange border before the 2026-07-19 colour consolidation.)
+- Green/red sign CF on return and score columns (Excel 'Good'/'Bad'
+  fonts).
+
+**Colour vocabulary:** every hex used by the workbooks lives in the
+`_CLR_*` palette block at the top of `excel.py`. Where a colour matches an
+Excel built-in cell style it is named and coloured for that style — Good
+(`_CLR_GOOD_*`), Bad (`_CLR_BAD_*`, e.g. the shortfall `exception_date`
+style), Neutral (`_CLR_NEUTRAL_*`, the coverage-gap `warn_bg` style).
+Prefer these generic names for new styling.
 
 **Risk-free tab gating:** the rf ticker always has an `asset_metrics`
 entry (Sharpe/Sortino input) but only earns a tab when the signal pipeline
@@ -132,8 +142,9 @@ One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
 columns). Number formats reuse the per-run workbook's conventions.
 
 **Direction-aware 3-color scales** per metric column, using Excel's default
-palette (`#F8696B` red / `#63BE7B` green — deliberately distinct from the
-`#FF6666`/`#66CC66` pair used for zero-centred sign CF):
+colour-scale palette (`_CLR_SCALE_BAD` `#F8696B` / `_CLR_SCALE_GOOD`
+`#63BE7B`; the old zero-centred `#FF6666`/`#66CC66` helper was dead code,
+removed 2026-07-19):
 - higher-is-better (green high): Final Balance, CAGR, Best Year, Worst
   Year, Max. Drawdown (stored negative — closer to zero is better),
   Sharpe, Sortino, UPI;
@@ -144,9 +155,9 @@ palette (`#F8696B` red / `#63BE7B` green — deliberately distinct from the
 
 **Shortfall highlight:** a Start/End Date cell whose value carries the
 effective-window asterisk (`*2006-07-31` / `2026-04-30*` — see
-`docs/layers/simulation.md` step 3b) gets the red `exception_date` style
-(`#FFC7CE` background, `#9C0006` font) so incomplete runs can't pass as
-clean at a glance.
+`docs/layers/simulation.md` step 3b) gets the `exception_date` style
+(Excel 'Bad': `#FFC7CE` background, `#9C0006` font) so incomplete runs
+can't pass as clean at a glance.
 
 Failed runs write their identity columns plus `ERROR: <msg>` in the Start
 Date cell (never shortfall-highlighted); metric cells stay blank so color
