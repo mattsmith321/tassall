@@ -1,13 +1,15 @@
 """
-test_buy_and_hold.py — Unit tests for BuyAndHoldAsset strategy.
+test_buy_and_hold.py — Unit tests for the buy-and-hold strategy family.
 
 Tests use synthetic price data only — no live data fetched.
 
 ## Test classes
 
-  TestRegistry          — ASSET key registered, class correct
-  TestStructure         — run() return type, index, weights, stubs
+  TestRegistry / TestPortfolioRegistry — ASSET/PORTFOLIO keys registered
+  TestStructure / TestPortfolioStructure — run() return type, weights, stubs
   TestBehavior          — flat prices, rising prices, single period, ticker selection
+  TestPortfolioBehavior — rebalance frequencies (ME/QE/YE/none), drift, sums
+  TestUnifiedDataFramesIncludeTradedTickers — the GSG missing-tab regression
 """
 from __future__ import annotations
 
@@ -415,6 +417,9 @@ class TestPortfolioBehavior:
         result = _make_portfolio_strategy().run(prices=prices, model=model)
 
         weights_a = result.allocations.weights["A"].values
+        assert np.isclose(weights_a[0], 0.5), (
+            "First period must start at target weights even with no rebalancing"
+        )
         assert weights_a[-1] > weights_a[0], (
             f"Expected A weight to grow with no rebalancing, "
             f"got start={weights_a[0]:.4f}, end={weights_a[-1]:.4f}"

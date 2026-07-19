@@ -1,8 +1,14 @@
 from datetime import date
+
+import pytest
+
 from tassall.contracts import (
+    LbpConfig,
     Model,
+    TaaConfig,
     TickerConfig,
     DecisionReason,
+    Universe,
 )
 
 
@@ -43,3 +49,30 @@ def test_decision_reason_values():
     assert DecisionReason.BEST_ASSET.value == "best_asset"
     assert DecisionReason.TIMEOUT.value == "timeout"
     assert DecisionReason.TURNOVER.value == "turnover"
+
+
+def test_taa_config_lbp_raises_without_default_or_override():
+    """TaaConfig.lbp() with neither a default nor a per-universe config is
+    a configuration hole — must raise, never return None."""
+    taa = TaaConfig()   # no default_lbp, no overrides
+    with pytest.raises(ValueError, match="no LBP config"):
+        taa.lbp(Universe.OFFENSIVE)
+
+
+def test_taa_config_lbp_override_wins_over_default():
+    default = LbpConfig(lengths=[12], units=["M"], weights=[100])
+    override = LbpConfig(lengths=[1, 3], units=["M", "M"], weights=[50, 50])
+    taa = TaaConfig(default_lbp=default, offensive_lbp=override)
+    assert taa.lbp(Universe.OFFENSIVE) is override
+    assert taa.lbp(Universe.DEFENSIVE) is default
+
+
+def test_indicator_config_returns_none_without_taa_config():
+    model = Model(name="T", description="", strategy="ASSET")
+    assert model.indicator_config(Universe.OFFENSIVE, "LBP") is None
+
+
+def test_indicator_config_returns_none_for_unknown_indicator():
+    taa = TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100]))
+    model = Model(name="T", description="", strategy="XDM", taa_config=taa)
+    assert model.indicator_config(Universe.OFFENSIVE, "MACD") is None

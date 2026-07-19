@@ -128,7 +128,8 @@ Shared conventions:
 ### ASSET — single asset
 
 100% weight in `model.tickers[0]` on every period of the trading-frequency
-index. No rebalancing concept.
+index. No rebalancing concept. ModelStore enforces exactly one ticker
+(INI accepts `ticker:` singular as an ASSET-only alias — 2026-07-19).
 
 ### PORTFOLIO — fixed-weight portfolio with rebalancing
 

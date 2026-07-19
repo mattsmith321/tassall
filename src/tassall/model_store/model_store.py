@@ -287,11 +287,29 @@ class ModelStore:
             # and the Indicator layer matches them case-sensitively ("LBP").
             indicators = [i.upper() for i in self._parse_str_list(raw, "indicators")]
 
-            if strategy == "ASSET":
-                if not core["tickers"]:
+            # 'ticker' (singular) is an ASSET-only INI ergonomic alias for
+            # the canonical 'tickers' list — the hydrated Model always
+            # carries Model.tickers (the traded list for the B&H family).
+            singular_ticker = raw.get("ticker", "").strip()
+            if singular_ticker:
+                if strategy != "ASSET":
                     raise ModelError(
-                        f"Model '{model_name}': 'tickers' is required for "
-                        f"ASSET strategy (the single asset to hold)"
+                        f"Model '{model_name}': 'ticker' (singular) is only "
+                        f"valid for ASSET strategy — use 'tickers' (plural)"
+                    )
+                if core["tickers"]:
+                    raise ModelError(
+                        f"Model '{model_name}': specify 'ticker' or "
+                        f"'tickers', not both"
+                    )
+                core["tickers"] = [self._parse_ticker(singular_ticker, source)]
+
+            if strategy == "ASSET":
+                if len(core["tickers"]) != 1:
+                    raise ModelError(
+                        f"Model '{model_name}': ASSET strategy requires "
+                        f"exactly one ticker (got {len(core['tickers'])}) — "
+                        f"use 'ticker: SYMBOL' or a single-entry 'tickers:'"
                     )
                 taa_config       = None
                 portfolio_config = None

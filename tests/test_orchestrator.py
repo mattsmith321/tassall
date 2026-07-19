@@ -17,8 +17,16 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
-from tassall.contracts import LbpConfig, Model, PriceData, RunSpec, TaaConfig, TickerConfig
-from tassall.orchestrator import Orchestrator, FrequencyCompatibilityError, _build_summary_record
+from tassall.contracts import (
+    LbpConfig, Model, PriceData, RunSpec, RunSummaryRecord, TaaConfig, TickerConfig,
+)
+from tassall.orchestrator import (
+    Orchestrator,
+    FrequencyCompatibilityError,
+    _apply_overrides,
+    _build_summary_record,
+    _print_summary_block,
+)
 from tests.conftest import make_daily_prices
 
 
@@ -173,6 +181,18 @@ class TestMonthlySourceRestrictions:
         model = make_model(trading_frequency="ME", lbp_units=["M"])
         Orchestrator.validate_frequency_compatibility(prices, model)
 
+    def test_monthly_source_bh_model_without_taa_config_passes(self):
+        """Buy-and-hold models have taa_config=None — the LBP-units check
+        must be skipped, not crash, for monthly sources at ME trading."""
+        import dataclasses
+        prices = make_price_data({"CASH": "ME"})
+        model = dataclasses.replace(
+            make_model(trading_frequency="ME"),
+            strategy="ASSET",
+            taa_config=None,
+        )
+        Orchestrator.validate_frequency_compatibility(prices, model)
+
 
 # ---------------------------------------------------------------------------
 # validate_frequency_compatibility is called by Orchestrator.run()
@@ -230,6 +250,108 @@ class TestOrchestratorCallsValidation:
 
             # Both models must have been attempted despite the first failing validation
             assert mock_store.load.call_count == 2
+
+
+# ---------------------------------------------------------------------------
+# _apply_overrides — the --set / --sweep application path
+# ---------------------------------------------------------------------------
+
+
+class TestApplyOverrides:
+
+    def _store(self, registry_tails: dict[str, str] | None = None):
+        """Real ModelStore with a deterministic (mocked) backfill registry."""
+        from tassall.model_store.model_store import ModelStore
+        tails = registry_tails or {}
+        store = ModelStore()
+        store._backfill_registry.lookup = MagicMock(
+            side_effect=lambda t: tails.get(t.upper())
+        )
+        return store
+
+    def test_unknown_field_raises(self):
+        model = make_model()
+        with pytest.raises(ValueError, match="Unknown Model field"):
+            _apply_overrides(model, {"bogus_field": 1}, self._store())
+
+    def test_non_ticker_fields_pass_through(self):
+        model = make_model()
+        result = _apply_overrides(
+            model, {"start_balance": 50_000.0, "num_assets": 2}, self._store()
+        )
+        assert result.start_balance == 50_000.0
+        assert result.num_assets == 2
+        assert model.start_balance != 50_000.0   # original untouched
+
+    def test_ticker_list_override_resolved_with_model_source(self):
+        model = make_model()   # Model default source "YF"
+        result = _apply_overrides(
+            model, {"offensive_tickers": ["EFA", "EEM"]}, self._store()
+        )
+        assert [tc.ticker for tc in result.offensive_tickers] == ["EFA", "EEM"]
+        assert all(tc.source == model.source for tc in result.offensive_tickers)
+
+    def test_single_ticker_override_resolved(self):
+        model = make_model()
+        result = _apply_overrides(
+            model, {"benchmark_ticker": "AGG"}, self._store()
+        )
+        assert result.benchmark_ticker.ticker == "AGG"
+        assert result.benchmark_ticker.source == model.source
+
+    def test_ticker_override_consults_backfill_registry(self):
+        """Documented behavior: overrides resolve via ModelStore's full token
+        grammar, so a registered backfill chain attaches to the override."""
+        model = make_model()
+        store = self._store(registry_tails={"SPY": "VFINX"})
+        result = _apply_overrides(model, {"benchmark_ticker": "SPY"}, store)
+        assert result.benchmark_ticker.ticker == "SPY"
+        assert result.benchmark_ticker.backfill is not None
+        assert result.benchmark_ticker.backfill.ticker == "VFINX"
+
+
+# ---------------------------------------------------------------------------
+# _print_summary_block — end-of-batch console CSV
+# ---------------------------------------------------------------------------
+
+
+def _make_summary_records() -> list[RunSummaryRecord]:
+    ok = RunSummaryRecord(
+        model_name="TDM", variant="", start_date="1998-01-01",
+        end_date="2026-02-28", start_balance=10_000.0, end_balance=155_759.0,
+        cagr=0.1024, stdev=0.1246, best_year=0.2987, worst_year=-0.1827,
+        max_drawdown=-0.2107, sharpe=0.68, sortino=1.02, market_corr=0.74,
+        ulcer_index=0.0801, upi=1.2776, strategy="XDM", data_source="YF",
+    )
+    bad = RunSummaryRecord(
+        model_name="BROKEN", variant="", start_date="", end_date="",
+        start_balance=0.0, end_balance=0.0, cagr=0.0, stdev=0.0,
+        best_year=0.0, worst_year=0.0, max_drawdown=0.0, sharpe=0.0,
+        sortino=0.0, market_corr=0.0, ulcer_index=0.0, upi=0.0,
+        strategy="", data_source="", failed=True, error_msg="boom",
+    )
+    return [ok, bad]
+
+
+class TestPrintSummaryBlock:
+
+    def test_header_and_rows(self, capsys):
+        _print_summary_block(_make_summary_records())
+        out = capsys.readouterr().out
+        assert "=== Run Summary ===" in out
+        assert out.count("\n") >= 4   # blank + banner + header + 2 rows
+
+    def test_successful_row_format(self, capsys):
+        _print_summary_block(_make_summary_records())
+        out = capsys.readouterr().out
+        assert "TDM,XDM,YF,,1998-01-01,2026-02-28,10000,155759," \
+               "0.1024,0.1246,0.2987,-0.1827,-0.2107,0.6800,1.0200," \
+               "0.7400,0.0801,1.2776" in out
+
+    def test_failed_row_shows_error_and_stops(self, capsys):
+        _print_summary_block(_make_summary_records())
+        out = capsys.readouterr().out
+        assert "BROKEN,,,,ERROR: boom" in out
 
 
 # ---------------------------------------------------------------------------

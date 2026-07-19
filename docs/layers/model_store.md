@@ -167,7 +167,9 @@ Everything raises `ModelError` with the model name and offending field:
 - unresolvable / ambiguous target (with pointer to explicit forms)
 - missing `description` / `strategy` / dates; malformed dates
 - unknown strategy key (supported: `ASSET`, `PORTFOLIO`, `XDM`, `BAA`)
-- ASSET: missing `tickers` (the single asset to hold)
+- ASSET: not exactly one ticker (the traded asset); `ticker:` (singular)
+  is accepted as an ASSET-only INI alias for `tickers:` — using it on
+  another strategy, or alongside `tickers:`, is an error
 - TAA (`XDM`/`BAA`): missing `indicators: LBP` (the Signal-layer crash
   guardrail, enforced at parse time)
 - LBP: lengths/units/weights count mismatch; weights not summing to 100;

@@ -738,7 +738,53 @@ class TestHydrationValidation:
         _write_ini(tmp_path / "bad.ini", (
             "[BAD]\ndescription: no tickers\nstrategy: ASSET\n"
         ))
-        with pytest.raises(ModelError, match="'tickers' is required"):
+        with pytest.raises(ModelError, match="exactly one ticker"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_asset_with_multiple_tickers_raises(self, tmp_path):
+        """ASSET trades model.tickers[0] — a second ticker would be silently
+        ignored, so hydration requires exactly one."""
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\ndescription: two tickers\nstrategy: ASSET\n"
+            "tickers: GSG DBC\n"
+        ))
+        with pytest.raises(ModelError, match="exactly one ticker"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_asset_singular_ticker_alias(self, tmp_path):
+        """'ticker:' (singular) is an ASSET-only INI alias hydrating into
+        the canonical Model.tickers list."""
+        _write_ini(tmp_path / "ok.ini", (
+            "[OK]\ndescription: alias\nstrategy: ASSET\n"
+            "ticker: GSG\n"
+        ))
+        model = make_model_store().load("OK", tmp_path)
+        assert [tc.ticker for tc in model.tickers] == ["GSG"]
+
+    def test_asset_singular_ticker_alias_supports_source_prefix(self, tmp_path):
+        """The alias goes through the full token grammar — SOURCE| works."""
+        _write_ini(tmp_path / "ok.ini", (
+            "[OK]\ndescription: alias\nstrategy: ASSET\n"
+            "ticker: YF|GSG\n"
+        ))
+        model = make_model_store().load("OK", tmp_path)
+        assert model.tickers[0].ticker == "GSG"
+        assert model.tickers[0].source == "YF"
+
+    def test_asset_both_ticker_and_tickers_raises(self, tmp_path):
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\ndescription: both\nstrategy: ASSET\n"
+            "ticker: GSG\ntickers: DBC\n"
+        ))
+        with pytest.raises(ModelError, match="not both"):
+            make_model_store().load("BAD", tmp_path)
+
+    def test_singular_ticker_on_non_asset_raises(self, tmp_path):
+        _write_ini(tmp_path / "bad.ini", (
+            "[BAD]\ndescription: wrong strategy\nstrategy: PORTFOLIO\n"
+            "ticker: GSG\nportfolio_weights: 100\n"
+        ))
+        with pytest.raises(ModelError, match="only.*valid for ASSET"):
             make_model_store().load("BAD", tmp_path)
 
     def test_taa_missing_indicators_raises(self, tmp_path):

@@ -3,7 +3,8 @@ buy_and_hold.py — Buy & Hold strategy implementations.
 
 BuyAndHoldAsset: single-ticker, 100% weight, no rebalancing.
   Registry key: "ASSET"
-  Config: tickers = <single ticker>
+  Config: ticker = <symbol>  (or a single-entry tickers: — ModelStore
+  enforces exactly one)
 
 BuyAndHoldPortfolio: multi-ticker fixed weights, periodic rebalance.
   Registry key: "PORTFOLIO"
