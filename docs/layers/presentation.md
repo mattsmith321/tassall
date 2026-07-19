@@ -83,8 +83,14 @@ Written when the CLI runs with `--generate-excel`. File:
 Defensive | <asset tabs, sorted>`
 
 **Hub tabs** (Model, Offensive, Defensive, each asset) share one layout:
-- Performance Summary table (strategy row + benchmark row; coverage-gap
-  dates get a yellow warning background),
+- Performance Summary table (strategy row + benchmark row). Start/End Date
+  cells show the effective window when it fell short of the requested one
+  (`format_effective_window`: `*2006-07-31` / `2026-04-30*`, from
+  `BacktestResult.effective_start/end` + shortfall flags — Presentation
+  never recomputes) with the red `exception_date` style (`#FFC7CE` bg,
+  `#9C0006` font); a per-ticker coverage gap without a model-level
+  shortfall keeps the plain requested date with the yellow `warn_bg`
+  background,
 - Annual Returns table,
 - Monthly Returns table (long format; gains a Ticker column when backfill
   provenance reveals splice transitions),
@@ -136,8 +142,15 @@ palette (`#F8696B` red / `#63BE7B` green — deliberately distinct from the
   (interpretation depends on the viewer's situation), plus all identity/
   date columns and Initial Balance.
 
+**Shortfall highlight:** a Start/End Date cell whose value carries the
+effective-window asterisk (`*2006-07-31` / `2026-04-30*` — see
+`docs/layers/simulation.md` step 3b) gets the red `exception_date` style
+(`#FFC7CE` background, `#9C0006` font) so incomplete runs can't pass as
+clean at a glance.
+
 Failed runs write their identity columns plus `ERROR: <msg>` in the Start
-Date cell; metric cells stay blank so color scales aren't polluted.
+Date cell (never shortfall-highlighted); metric cells stay blank so color
+scales aren't polluted.
 
 ---
 

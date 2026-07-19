@@ -267,7 +267,9 @@ the owning layer's doc.
   Signal, Decision, and Allocation all operate on the full window (warmup
   rows are needed for valid indicator computation and debugging).
 - Truncation happens ONCE, in Simulation. Analytics and Presentation never
-  see warmup data. Detail: `docs/layers/simulation.md`.
+  see warmup data. Simulation also owns the edge dead-zone clip (whole
+  traded universe dark → not a backtest period) and records the effective
+  window on `BacktestResult`. Detail: `docs/layers/simulation.md`.
 
 ### Availability Mask (producer: Market Data; enforcers: Indicator, Signal)
 - `PriceData.availability` is a bool DataFrame (date × ticker), derived

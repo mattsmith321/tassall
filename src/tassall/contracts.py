@@ -145,9 +145,13 @@ class RunSummaryRecord:
     """
     One row in the end-of-batch summary block printed by _print_summary_block().
 
-    Date fields are pre-formatted strings so asterisk decoration (coverage gap
-    flag) can be applied before storage. All numeric fields are bare floats —
-    formatting is deferred to the print function.
+    Date fields are pre-formatted strings so asterisk decoration (effective-
+    window shortfall flag) can be applied before storage. All numeric fields
+    are bare floats — formatting is deferred to the print function.
+
+    Asterisk semantics: a decorated date is the EFFECTIVE simulated bound
+    (from BacktestResult), shown because it fell short of the requested
+    model window. An undecorated date is the requested config date.
 
     For failed runs: failed=True, error_msg carries the exception string,
     all numeric fields are 0.0, strategy and data_source are empty strings
@@ -155,8 +159,8 @@ class RunSummaryRecord:
     """
     model_name:    str
     variant:       str    # sweep-permutation label only; empty when not a sweep run
-    start_date:    str    # "YYYY-MM-DD", may have leading "*" for leading gap
-    end_date:      str    # "YYYY-MM-DD", may have trailing "*" for trailing gap
+    start_date:    str    # "YYYY-MM-DD"; "*YYYY-MM-DD" = effective start, later than requested
+    end_date:      str    # "YYYY-MM-DD"; "YYYY-MM-DD*" = effective end, earlier than requested
     start_balance: float
     end_balance:   float
     cagr:          float
@@ -528,6 +532,17 @@ class BacktestResult:
     portfolio_values_df:  pd.DataFrame | None = None
     drawdown_df:          pd.DataFrame | None = None
     annual_returns_df:    pd.DataFrame | None = None
+
+    # Effective simulation window (populated by SimulationLayer after
+    # dead-zone clipping). effective_start/effective_end are the first/last
+    # simulated periods actually run. A shortfall flag is True when the
+    # effective bound falls short of the model's requested window at
+    # trading-frequency granularity (ME: year-month; W-*: ISO year-week;
+    # D/B: > 4 calendar days). Presentation reads these — never recomputes.
+    effective_start:      date | None = None
+    effective_end:        date | None = None
+    start_shortfall:      bool = False
+    end_shortfall:        bool = False
 
 
 # ---------------------------------------------------------------------------

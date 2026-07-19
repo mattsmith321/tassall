@@ -14,10 +14,11 @@ Coverage rules under test:
   - Small internal gap (≤ threshold) → no raise, not in gap list
   - Large internal gap (> threshold) → DataCoverageError raised
   - Benchmark / risk-free tickers → excluded from check
+  - Model.tickers (ASSET/PORTFOLIO traded list) → included in check
   - ME frequency-aware month comparison: model.start_date on the 1st,
     price index at month-end → no false-positive leading gap
   - Ticker absent from price matrix → skipped silently
-  - All-NaN ticker within window → trailing gap reported
+  - No valid rows within window → leading AND trailing gaps reported
 """
 
 from __future__ import annotations
@@ -60,6 +61,23 @@ def _model(
         offensive_tickers=[_tc(t) for t in (offensive or ["SPY"])],
         defensive_tickers=[_tc(t) for t in (defensive or ["IEF"])],
         possession_tickers=[_tc(t) for t in (possession or [])],
+        risk_free_ticker=_tc("CASH"),
+        benchmark_ticker=_tc("BENCH"),
+    )
+
+
+def _asset_model(start: date, end: date, tickers: list[str],
+                 strategy: str = "ASSET") -> Model:
+    """ASSET/PORTFOLIO-shaped Model — traded list on Model.tickers, empty
+    universe lists."""
+    return Model(
+        name="cov_asset_test",
+        description="",
+        strategy=strategy,
+        start_date=start,
+        end_date=end,
+        trading_frequency="ME",
+        tickers=[_tc(t) for t in tickers],
         risk_free_ticker=_tc("CASH"),
         benchmark_ticker=_tc("BENCH"),
     )
@@ -426,6 +444,54 @@ class TestExcludedTickers:
 
 
 # ---------------------------------------------------------------------------
+# Model.tickers — ASSET/PORTFOLIO traded list (GSG bugfix 2026-07-19)
+# ---------------------------------------------------------------------------
+
+class TestModelTickersChecked:
+
+    def test_asset_model_leading_gap_detected(self):
+        """Single-asset model whose fund starts late: previously escaped the
+        check entirely (Model.tickers was not in the universe set)."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        gsg = [float("nan")] * 12 + list(range(12))   # data starts 1999-01
+        prices = pd.DataFrame({"GSG": gsg, "BENCH": range(24)}, index=idx)
+        model = _asset_model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                             tickers=["GSG"])
+        gaps = _check_coverage(prices, model)
+        assert [g.gap_type for g in gaps if g.ticker == "GSG"] == ["leading"]
+        assert gaps[0].data_start == date(1999, 1, 31)
+
+    def test_asset_model_trailing_gap_detected(self):
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        gsg = list(range(12)) + [float("nan")] * 12   # data ends 1998-12
+        prices = pd.DataFrame({"GSG": gsg, "BENCH": range(24)}, index=idx)
+        model = _asset_model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                             tickers=["GSG"])
+        gaps = _check_coverage(prices, model)
+        assert [g.gap_type for g in gaps if g.ticker == "GSG"] == ["trailing"]
+
+    def test_portfolio_model_tickers_all_checked(self):
+        """PORTFOLIO models share the Model.tickers path — every traded
+        ticker is checked."""
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        late = [float("nan")] * 6 + list(range(18))
+        prices = pd.DataFrame({"A": range(24), "B": late,
+                               "BENCH": range(24)}, index=idx)
+        model = _asset_model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                             tickers=["A", "B"], strategy="PORTFOLIO")
+        gaps = _check_coverage(prices, model)
+        assert all(g.ticker == "B" for g in gaps)
+        assert [g.gap_type for g in gaps] == ["leading"]
+
+    def test_asset_model_full_coverage_clean(self):
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame({"GSG": range(24), "BENCH": range(24)}, index=idx)
+        model = _asset_model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                             tickers=["GSG"])
+        assert _check_coverage(prices, model) == []
+
+
+# ---------------------------------------------------------------------------
 # Edge cases
 # ---------------------------------------------------------------------------
 
@@ -445,8 +511,9 @@ class TestEdgeCases:
         gaps = _check_coverage(prices, model)
         assert all(g.ticker != "IEF" for g in gaps)
 
-    def test_all_nan_ticker_within_window_reports_trailing(self):
-        """A ticker that is entirely NaN within the simulation window → trailing gap."""
+    def test_all_nan_ticker_within_window_reports_both_gaps(self):
+        """A ticker with no valid rows in the window is short at BOTH edges —
+        it must emit a leading and a trailing gap (so both date columns flag)."""
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
         prices = pd.DataFrame({
             "SPY": range(24),
@@ -455,7 +522,23 @@ class TestEdgeCases:
         model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
                        defensive=["IEF"])
         gaps = _check_coverage(prices, model)
-        assert any(g.ticker == "IEF" for g in gaps)
+        ief_types = {g.gap_type for g in gaps if g.ticker == "IEF"}
+        assert ief_types == {"leading", "trailing"}
+
+    def test_warmup_only_ticker_reports_actual_data_range(self):
+        """A ticker whose data lives entirely in the warmup region (before
+        start_date) emits both gaps carrying its real data range."""
+        idx = pd.date_range("1997-01-31", periods=36, freq="ME")
+        # DEAD has data only for 1997 (12 warmup months), NaN afterwards
+        dead = list(range(12)) + [float("nan")] * 24
+        prices = pd.DataFrame({"SPY": range(36), "DEAD": dead}, index=idx)
+        model = _model(start=date(1998, 1, 1), end=date(1999, 12, 31),
+                       defensive=["DEAD"])
+        gaps = [g for g in _check_coverage(prices, model) if g.ticker == "DEAD"]
+        assert {g.gap_type for g in gaps} == {"leading", "trailing"}
+        for g in gaps:
+            assert g.data_start == date(1997, 1, 31)
+            assert g.data_end   == date(1997, 12, 31)
 
     def test_possession_universe_tickers_checked(self):
         """Tickers in the possession universe are also checked."""

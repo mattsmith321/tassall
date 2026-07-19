@@ -176,15 +176,21 @@ Two levels, both in `Fetcher` / `CacheUtil`:
 ## Coverage Validation
 
 `_check_coverage()` runs on every fetch, scoped to **model-universe tickers
-only** (possession + offensive + defensive — the benchmark and risk-free are
-exempt), clipped to `[start_date, end_date]`:
+only** (`Model.tickers` — the ASSET/PORTFOLIO traded list — plus possession +
+offensive + defensive; the benchmark and risk-free are exempt), clipped to
+`[start_date, end_date]`:
 
 - **Leading / trailing gaps** (data starts late / ends early) do not fail the
   run. They're recorded as `CoverageGap` entries on `PriceData.coverage_gaps`;
-  the Orchestrator logs warnings and the summary output decorates dates with
-  `*` (`*1998-01-01` / `2026-03-31*`). Comparisons are frequency-aware
-  (month-granularity for `ME`, ISO-week for `W-*`) to avoid false positives
-  from index-convention mismatches.
+  the Orchestrator logs warnings and the per-run workbook highlights the date
+  cells. Comparisons are frequency-aware (month-granularity for `ME`, ISO-week
+  for `W-*`) to avoid false positives from index-convention mismatches.
+  (Summary-date `*` decoration is driven by the model-level effective window
+  on `BacktestResult`, not by these per-ticker gaps — see
+  `docs/layers/simulation.md`.)
+- **No valid rows in the window** — the ticker is short at both edges: one
+  leading AND one trailing gap are emitted, carrying the ticker's real data
+  range when it has rows in the warmup region.
 - **Internal gaps** — a contiguous NaN run longer than 1.5× one trading period
   in calendar days raises `DataCoverageError`, aborting that model's run.
   Caught per-model in `Orchestrator.run_batch()` — batch continues.
@@ -232,6 +238,9 @@ so far live only in code/spec docs:
 - **Coverage: warn on edges, fail on holes** — leading/trailing gaps degrade
   gracefully with flags; significant internal gaps (>1.5× period) are data
   corruption and abort the model run.
+- **Coverage universe includes `Model.tickers`** (2026-07-19 GSG bugfix) —
+  ASSET/PORTFOLIO traded tickers previously escaped the check entirely,
+  letting an 8-year leading gap pass silently.
 - **Full-history cache, window later** — the disk cache is window-agnostic so
   one cached file serves any model date range.
 

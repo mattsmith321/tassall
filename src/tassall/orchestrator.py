@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tassall.contracts import AllocationSeries, CoverageGap, DecisionData, IndicatorData, Model, PriceData, RunContext, RunSpec, RunSummaryRecord, SignalData
+from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, RunContext, RunSpec, RunSummaryRecord, SignalData
 from tassall.market_data import build_registry, build_fetcher, DataCoverageError, MarketData
 from tassall.model_store.model_store import ModelStore
 from tassall.strategies import STRATEGY_REGISTRY
@@ -17,7 +17,7 @@ from tassall.decisions.decisions import DecisionLayer
 from tassall.allocation.allocation import AllocationLayer
 from tassall.simulation.simulation import SimulationLayer
 from tassall.analytics.analytics import AnalyticsLayer
-from tassall.presentation.excel import ExcelPresenter, write_batch_summary
+from tassall.presentation.excel import ExcelPresenter, format_effective_window, write_batch_summary
 
 logger = logging.getLogger(__name__)
 
@@ -277,7 +277,7 @@ class Orchestrator:
                     self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
 
                 summary_records.append(
-                    _build_summary_record(config, result, metrics, prices.coverage_gaps,
+                    _build_summary_record(config, result, metrics,
                                           variant, display_name=spec.display_name)
                 )
 
@@ -422,23 +422,26 @@ def _build_summary_record(
     config: "Model",
     result: "Any",          # BacktestResult — avoid circular import at module level
     metrics: "Any",         # MetricsResult
-    coverage_gaps: "list[CoverageGap]",
     variant: str,
     display_name: str = "",
 ) -> "RunSummaryRecord":
     """
     Build a RunSummaryRecord from a successful model run.
 
-    Applies asterisk decoration to start_date / end_date strings when coverage
-    gaps are present:
-      - leading gap  → "*" prepended to start_date  (e.g. "*1998-01-01")
-      - trailing gap → "*" appended  to end_date    (e.g. "2026-03-31*")
+    Date strings come from format_effective_window(): a bound whose
+    effective coverage fell short of the requested window (shortfall flag
+    set by the Simulation layer) is reported as the asterisk-decorated
+    EFFECTIVE date:
+      - start shortfall → "*<effective_start>"  (e.g. "*2006-08-31")
+      - end shortfall   → "<effective_end>*"    (e.g. "2026-04-30*")
+    A fully covered bound is the plain requested config date. Per-ticker
+    coverage gaps no longer decorate these dates — they are logged as
+    WARNINGs and highlighted in the per-run workbook instead.
 
     Args:
         config:         The (possibly overridden) Model config for this run.
         result:         BacktestResult from SimulationLayer.
         metrics:        MetricsResult from AnalyticsLayer.
-        coverage_gaps:  prices.coverage_gaps from MarketData.
         variant:        Sweep variant label (empty string for non-sweep runs).
         display_name:   Optional Model-column display override from
                         RunSpec.display_name (e.g. "VFINX (assets.ini)" for
@@ -447,11 +450,7 @@ def _build_summary_record(
     Returns:
         RunSummaryRecord ready for _print_summary_block().
     """
-    has_leading  = any(g.gap_type == "leading"  for g in coverage_gaps)
-    has_trailing = any(g.gap_type == "trailing" for g in coverage_gaps)
-
-    start_str = ("*" if has_leading  else "") + str(config.start_date)
-    end_str   = str(config.end_date) + ("*" if has_trailing else "")
+    start_str, end_str = format_effective_window(config, result)
 
     return RunSummaryRecord(
         model_name=display_name or config.name,

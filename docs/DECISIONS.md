@@ -5,6 +5,62 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first).
 
+## [2026-07] Effective Simulation Window
+
+### Leading/trailing dead zones clipped in Simulation (addendum)
+**Decision:** Amends the scope of "NaN period returns in live window treated
+as 0.0" (2026-03, Simulation Layer). That rule now applies to INTERNAL data
+gaps only. A leading or trailing run of live periods where the **entire
+traded universe** is dark — no weights-column ticker has genuine data per
+`PriceData.availability`, or the weights row is all-NaN — is clipped by the
+Simulation layer (step 3b, same single-truncation-point ownership as warmup)
+before returns are computed. If every live period is dead the run raises
+`ValueError` instead of producing a flat series. `BacktestResult` records
+`effective_start` / `effective_end` and frequency-granular
+`start_shortfall` / `end_shortfall` flags.
+**Rationale:** "Asset joins late" (deliberate feature — PV truncates a run
+to the shortest asset lifespan; TASSALL instead admits assets when they
+become available) is distinct from "the model doesn't exist yet". Zero-
+filling a whole-universe dead zone fabricated flat periods that silently
+diluted every metric: the GSG single-asset model (fund inception 2006-07,
+window from 1998) reported CAGR −1.99% vs −2.83% over the fund's actual
+life, with Stdev/Sharpe/correlation similarly polluted — and looked like a
+clean successful run. Availability (the pre-ffill mask), not asset returns,
+is the dead signal: a leading NaN return can also mean "no warmup anchor
+for pct_change" (normal — must not clip), and a trailing stale-ffilled
+price yields 0.0 returns, not NaN.
+**Rejected:** Keeping the rows but excluding dead periods from Analytics —
+presentation/metrics divergence, and the misleading full-window shape
+survives in every output.
+**Rejected:** Availability-based clipping of a single late ticker — that IS
+the late-join feature; per-ticker zero-shaped rows are load-bearing for the
+hub-spoke Excel layout.
+
+### Summary dates report the effective window; `*` semantics changed
+**Decision:** `RunSummaryRecord.start_date/end_date` (stdout CSV + batch
+summary workbook) and the per-run workbook Performance Summary show the
+EFFECTIVE date, asterisk-decorated on the gap side (`*2006-07-31`,
+`2026-04-30*`), whenever a shortfall flag is set; otherwise the plain
+requested config date. This supersedes the previous decoration semantics
+where `*` on the (config) date meant "some universe ticker has a
+leading/trailing coverage gap". A single late-joining or early-ending
+ticker in an otherwise-covered model no longer decorates the summary dates;
+per-ticker gaps remain as Orchestrator WARNINGs and the yellow date-cell
+highlight in the per-run workbook. Shortfall date cells get a red
+`#FFC7CE`/`#9C0006` style in both workbooks. Single formatter:
+`presentation.excel.format_effective_window()`.
+**Rationale:** The requested window on a shortfall run is actively
+misleading — a GSG row reading `1998-01-01` looks like a clean 28-year
+backtest and gets kept. The date a run is sorted/kept by must reflect what
+the data actually covered; the asterisk marks that it fell short of what
+was asked.
+**Related bugfix (same session):** `market_data._check_coverage()` now
+includes `Model.tickers` (the ASSET/PORTFOLIO traded list) in its checked
+universe — ASSET models previously escaped coverage checking entirely,
+which is why GSG carried no flag at all. A ticker with no valid rows in
+the window now emits both a leading and a trailing gap.
+Spec: `docs/specs/2026-07-19_EFFECTIVE_WINDOW_BUGFIX.md`.
+
 ## [2026-07] Multi-Section Model Store Resolution
 
 ### One INI file per model — superseded for reference collections (addendum)

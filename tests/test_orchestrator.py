@@ -374,9 +374,18 @@ def _make_mock_metrics() -> MagicMock:
     return m
 
 
-def _make_mock_result() -> MagicMock:
+def _make_mock_result(
+    effective_start=None,
+    effective_end=None,
+    start_shortfall=False,
+    end_shortfall=False,
+) -> MagicMock:
     result = MagicMock()
     result.portfolio_value.iloc.__getitem__ = MagicMock(return_value=15_000.0)
+    result.effective_start = effective_start
+    result.effective_end = effective_end
+    result.start_shortfall = start_shortfall
+    result.end_shortfall = end_shortfall
     return result
 
 
@@ -386,7 +395,7 @@ class TestSummaryRecordFields:
         model = make_model()   # strategy="XDM"; Model default source="YF"
         record = _build_summary_record(
             model, _make_mock_result(), _make_mock_metrics(),
-            coverage_gaps=[], variant="",
+            variant="",
         )
         assert record.strategy == "XDM"
         assert record.data_source == model.source
@@ -396,7 +405,7 @@ class TestSummaryRecordFields:
         model = make_model()
         record = _build_summary_record(
             model, _make_mock_result(), _make_mock_metrics(),
-            coverage_gaps=[], variant="",
+            variant="",
             display_name="compat_test (assets.ini)",
         )
         assert record.model_name == "compat_test (assets.ini)"
@@ -405,9 +414,39 @@ class TestSummaryRecordFields:
         model = make_model()
         record = _build_summary_record(
             model, _make_mock_result(), _make_mock_metrics(),
-            coverage_gaps=[], variant="", display_name="",
+            variant="", display_name="",
         )
         assert record.model_name == model.name
+
+    def test_no_shortfall_reports_config_dates_undecorated(self):
+        model = make_model()
+        record = _build_summary_record(
+            model, _make_mock_result(), _make_mock_metrics(), variant="",
+        )
+        assert record.start_date == str(model.start_date)
+        assert record.end_date == str(model.end_date)
+
+    def test_start_shortfall_reports_decorated_effective_start(self):
+        """Effective-window bugfix (2026-07-19): a start shortfall reports
+        the EFFECTIVE date with a leading asterisk, not the config date."""
+        model = make_model()
+        result = _make_mock_result(effective_start=date(2006, 8, 31),
+                                   start_shortfall=True)
+        record = _build_summary_record(
+            model, result, _make_mock_metrics(), variant="",
+        )
+        assert record.start_date == "*2006-08-31"
+        assert record.end_date == str(model.end_date)
+
+    def test_end_shortfall_reports_decorated_effective_end(self):
+        model = make_model()
+        result = _make_mock_result(effective_end=date(2026, 4, 30),
+                                   end_shortfall=True)
+        record = _build_summary_record(
+            model, result, _make_mock_metrics(), variant="",
+        )
+        assert record.start_date == str(model.start_date)
+        assert record.end_date == "2026-04-30*"
 
     def _run_failing_batch(self, tmp_path, **run_batch_kwargs):
         """Run a batch whose single model fails to load; return the records."""
@@ -483,6 +522,10 @@ def _make_fake_result():
         allocations=allocations,
         portfolio_value=pv,
         period_returns=pv.pct_change().fillna(0.0),
+        effective_start=idx[0].date(),
+        effective_end=idx[-1].date(),
+        start_shortfall=False,
+        end_shortfall=False,
     )
 
 

@@ -14,6 +14,8 @@ Mirrors the structure of tests/allocation/test_allocation.py.
   TestComputeDrawdownSeries      — always ≤ 0, zero at new peaks, reaches max at trough
   TestUnifiedDataFrames          — SimulationLayer.run() populates the unified frames
   TestUnifiedNaNBehavior         — annual min_count, drawdown NaN columns, lookup guards
+  TestDeadZoneClipping           — leading/trailing dead-period clip + effective window
+  TestWindowShortfalls           — frequency-granular shortfall comparison
 
 ## Conventions (from DECISIONS.md)
 
@@ -48,6 +50,7 @@ from tassall.contracts import (
 )
 from tassall.simulation.simulation import (
     SimulationLayer,
+    _clip_dead_periods,
     _compute_all_annual_returns,
     _compute_all_drawdowns,
     _compute_all_period_returns,
@@ -60,6 +63,7 @@ from tassall.simulation.simulation import (
     _lookup_per_period_returns,
     _resolve_asset_tickers,
     _truncate_weights,
+    _window_shortfalls,
 )
 
 
@@ -1186,3 +1190,179 @@ class TestUnifiedDataFrames:
         assert "GSG" in tickers
         assert "DBC" in tickers
         assert "VFINX" in tickers   # benchmark still included
+
+# ===========================================================================
+# TestDeadZoneClipping — effective-window bugfix (2026-07-19)
+# ===========================================================================
+
+
+def _make_gapped_prices(
+    tickers: list[str],
+    daily_index: pd.DatetimeIndex,
+    dead_ranges: dict[str, tuple[str | None, str | None]] | None = None,
+) -> PriceData:
+    """
+    Build PriceData where each ticker in dead_ranges has NO data outside
+    [first, last] (None = unbounded). Prices are ffilled after masking,
+    availability is the pre-ffill notna mask - mirroring MarketData.
+    """
+    raw = pd.DataFrame(
+        {t: [100.0 * (1.001 ** i) for i in range(len(daily_index))]
+         for t in tickers},
+        index=daily_index, dtype=float,
+    )
+    for ticker, (first, last) in (dead_ranges or {}).items():
+        if first is not None:
+            raw.loc[raw.index < pd.Timestamp(first), ticker] = float("nan")
+        if last is not None:
+            raw.loc[raw.index > pd.Timestamp(last), ticker] = float("nan")
+    availability = raw.notna()
+    prices_df = raw.ffill()
+    return PriceData(
+        prices=prices_df,
+        returns=prices_df.pct_change(1),
+        availability=availability,
+        date_range=(daily_index[0].date(), daily_index[-1].date()),
+        tickers=tickers,
+        source_frequencies={t: "D" for t in tickers},
+    )
+
+
+class TestDeadZoneClipping:
+    """
+    Leading/trailing runs of periods where the ENTIRE traded universe has
+    no data (per PriceData.availability) are clipped from the live window;
+    BacktestResult carries the effective window + shortfall flags.
+    """
+
+    _DAILY = pd.date_range("1997-12-01", "1999-12-31", freq="D")
+
+    def _run(self, prices: PriceData, tickers: list[str],
+             rows: list[list[float]] | None = None) -> BacktestResult:
+        index = _make_monthly_index(24)          # 1998-01-31 .. 1999-12-31
+        rows = rows or [[1.0 / len(tickers)] * len(tickers)] * 24
+        allocation = _make_allocation(index, tickers, rows)
+        model = _make_model(end_date=date(1999, 12, 31), offensive=tickers)
+        return SimulationLayer().run(
+            allocation, prices,
+            _make_passthrough_indicators(index),
+            _make_passthrough_signals(index),
+            _make_passthrough_decisions(index),
+            model,
+        )
+
+    def test_full_coverage_no_clip_no_flags(self):
+        prices = _make_gapped_prices(["SPY"], self._DAILY)
+        result = self._run(prices, ["SPY"])
+        assert len(result.portfolio_value) == 24
+        assert result.effective_start == date(1998, 1, 31)
+        assert result.effective_end == date(1999, 12, 31)
+        assert result.start_shortfall is False
+        assert result.end_shortfall is False
+
+    def test_leading_dead_zone_clipped(self):
+        """Single traded asset with data starting 1998-07-15: Jan-Jun 1998
+        are dead periods - clipped, not zero-filled."""
+        prices = _make_gapped_prices(["SPY"], self._DAILY,
+                                     {"SPY": ("1998-07-15", None)})
+        result = self._run(prices, ["SPY"])
+        assert result.portfolio_value.index[0].date() == date(1998, 7, 31)
+        assert len(result.portfolio_value) == 18
+        assert result.effective_start == date(1998, 7, 31)
+        assert result.start_shortfall is True
+        assert result.end_shortfall is False
+        # Unified frames share the clipped index
+        assert result.period_returns_df.index[0].date() == date(1998, 7, 31)
+
+    def test_trailing_dead_zone_clipped(self):
+        """Data ends 1999-06-15 but the daily index (and ffilled prices)
+        continue - availability exposes the stale tail and it is clipped."""
+        prices = _make_gapped_prices(["SPY"], self._DAILY,
+                                     {"SPY": (None, "1999-06-15")})
+        result = self._run(prices, ["SPY"])
+        assert result.portfolio_value.index[-1].date() == date(1999, 6, 30)
+        assert result.effective_end == date(1999, 6, 30)
+        assert result.start_shortfall is False
+        assert result.end_shortfall is True
+
+    def test_late_joiner_does_not_clip_when_other_asset_alive(self):
+        """Late-join feature preserved: one live traded asset keeps the
+        whole window."""
+        prices = _make_gapped_prices(["SPY", "AGG"], self._DAILY,
+                                     {"AGG": ("1999-01-15", None)})
+        result = self._run(prices, ["SPY", "AGG"])
+        assert len(result.portfolio_value) == 24
+        assert result.start_shortfall is False
+
+    def test_internal_dead_zone_not_clipped(self):
+        """An internal availability hole keeps the NaN->0.0 behavior -
+        only the window edges are clipped."""
+        prices = _make_gapped_prices(["SPY"], self._DAILY)
+        prices.availability.loc["1998-06-01":"1998-06-30", "SPY"] = False
+        result = self._run(prices, ["SPY"])
+        assert len(result.portfolio_value) == 24
+        assert result.start_shortfall is False
+        assert result.end_shortfall is False
+
+    def test_all_dead_raises(self):
+        """No traded asset has data anywhere in the window -> fail fast."""
+        prices = _make_gapped_prices(["SPY"], self._DAILY,
+                                     {"SPY": ("2005-01-01", None)})
+        with pytest.raises(ValueError, match="no coverage inside"):
+            self._run(prices, ["SPY"])
+
+    def test_clip_helper_returns_aligned_frames(self):
+        index = _make_monthly_index(6)
+        weights = _make_weights(index, ["SPY"], [[1.0]] * 6)
+        asset_returns = pd.DataFrame({"SPY": [0.01] * 6}, index=index)
+        daily = pd.date_range("1998-01-01", "1998-06-30", freq="D")
+        availability = pd.DataFrame(
+            {"SPY": daily >= pd.Timestamp("1998-03-05")}, index=daily
+        )
+        w, r = _clip_dead_periods(weights, asset_returns, availability, "ME")
+        assert list(w.index) == list(r.index)
+        assert w.index[0].date() == date(1998, 3, 31)
+
+
+class TestWindowShortfalls:
+
+    def test_me_same_month_no_flags(self):
+        model = _make_model(end_date=date(1999, 12, 31))
+        assert _window_shortfalls(
+            model, date(1998, 1, 31), date(1999, 12, 31)) == (False, False)
+
+    def test_me_later_month_flags_start(self):
+        model = _make_model(end_date=date(1999, 12, 31))
+        short, _ = _window_shortfalls(model, date(1998, 2, 28), date(1999, 12, 31))
+        assert short is True
+
+    def test_me_earlier_month_flags_end(self):
+        model = _make_model(end_date=date(1999, 12, 31))
+        _, short = _window_shortfalls(model, date(1998, 1, 31), date(1999, 11, 30))
+        assert short is True
+
+    def test_weekly_same_iso_week_no_flags(self):
+        model = _make_model(start_date=date(2018, 1, 1),
+                            end_date=date(2018, 6, 30),
+                            trading_frequency="W-FRI")
+        assert _window_shortfalls(
+            model, date(2018, 1, 5), date(2018, 6, 29)) == (False, False)
+
+    def test_daily_weekend_tolerance(self):
+        """<= 4 calendar days of slack (weekend/holiday) must not flag."""
+        model = _make_model(start_date=date(2018, 1, 6),   # Saturday
+                            end_date=date(2018, 6, 30),
+                            trading_frequency="D")
+        start_short, _ = _window_shortfalls(model, date(2018, 1, 8), date(2018, 6, 29))
+        assert start_short is False
+
+    def test_daily_beyond_tolerance_flags(self):
+        model = _make_model(start_date=date(2018, 1, 1),
+                            end_date=date(2018, 6, 30),
+                            trading_frequency="D")
+        start_short, _ = _window_shortfalls(model, date(2018, 1, 15), date(2018, 6, 30))
+        assert start_short is True
+
+    def test_none_bounds_no_flags(self):
+        model = _make_model()
+        assert _window_shortfalls(model, None, None) == (False, False)

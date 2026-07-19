@@ -396,8 +396,9 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
                   length exceeds 1.5 × the trading period in calendar days.
                   Internal gaps of this size raise DataCoverageError immediately.
 
-    Only model-universe tickers (possession + offensive + defensive) are checked.
-    Benchmark and risk-free tickers are excluded.
+    Only model-universe tickers (tickers + possession + offensive + defensive)
+    are checked. Benchmark and risk-free tickers are excluded. A ticker with
+    no valid rows inside the window emits both a leading and a trailing gap.
 
     Args:
         prices: The windowed price matrix (full warmup window — not clipped to
@@ -418,11 +419,15 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
     window_start = pd.Timestamp(model.start_date)
     window_end   = pd.Timestamp(model.end_date)
 
-    # Universe tickers only — benchmark and risk-free excluded
+    # Universe tickers only — benchmark and risk-free excluded.
+    # Model.tickers is the ASSET/PORTFOLIO traded list; the three universe
+    # lists cover TAA strategies. Both must be checked (GSG bugfix
+    # 2026-07-19 — ASSET models previously escaped coverage checking).
     universe_tickers: set[str] = {
         c.ticker
         for c in (
-            model.possession_tickers
+            model.tickers
+            + model.possession_tickers
             + model.offensive_tickers
             + model.defensive_tickers
         )
@@ -452,28 +457,34 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
         # Clip to simulation window
         series = prices[ticker]
         windowed = series[(series.index >= window_start) & (series.index <= window_end)]
-        if windowed.empty:
-            # Entire window is missing — treat as both leading and trailing gap
-            gaps.append(CoverageGap(
-                ticker=ticker,
-                gap_type="trailing",
-                data_start=model.start_date,
-                data_end=model.start_date,
-                window_start=model.start_date,
-                window_end=model.end_date,
-            ))
-            continue
 
         valid = windowed.dropna()
         if valid.empty:
-            gaps.append(CoverageGap(
-                ticker=ticker,
-                gap_type="trailing",
-                data_start=model.start_date,
-                data_end=model.start_date,
-                window_start=model.start_date,
-                window_end=model.end_date,
-            ))
+            # No valid rows inside the window — the ticker is short at BOTH
+            # edges, so emit a leading and a trailing gap. Use the ticker's
+            # actual data range when it has rows outside the window (e.g.
+            # warmup-only data for an asset delisted before start_date);
+            # fall back to window bounds for an entirely NaN column.
+            valid_full = series.dropna()
+            if valid_full.empty:
+                ds, de = model.start_date, model.start_date
+            else:
+                ds = valid_full.index[0].date()
+                de = valid_full.index[-1].date()
+            for gap_type in ("leading", "trailing"):
+                gaps.append(CoverageGap(
+                    ticker=ticker,
+                    gap_type=gap_type,
+                    data_start=ds,
+                    data_end=de,
+                    window_start=model.start_date,
+                    window_end=model.end_date,
+                ))
+            logger.debug(
+                "_check_coverage: %s has no valid rows in window %s..%s "
+                "(data range: %s..%s)",
+                ticker, model.start_date, model.end_date, ds, de,
+            )
             continue
 
         first_valid = valid.index[0].date()

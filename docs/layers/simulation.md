@@ -5,7 +5,7 @@ contracts) + `Model`, produces `BacktestResult`
 **Status:** Built ✓ — PV-verified
 **Entry point:** `src/tassall/simulation/simulation.py` — `SimulationLayer` class
 **Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-18
+**Last synced with code:** 2026-07-19
 
 ---
 
@@ -88,6 +88,21 @@ missing-GSG-tab bug).
 3. **Asset returns** — `pct_change(1)` on period prices, reindexed to the
    live weights index via ffill (absorbs source calendar mismatches, e.g.
    PV vs YF month-end labels; each ffilled date logs at DEBUG).
+
+   **3b. Clip dead zones** (2026-07-19) — leading/trailing runs of live
+   periods where the ENTIRE traded universe is dark are dropped: a period
+   is dead when no weights-column ticker has genuine data in it per
+   `PriceData.availability` (the pre-ffill mask), or the weights row is
+   all-NaN. Availability, not returns, is the signal — a leading NaN
+   return can also mean "no warmup anchor" (normal, must not clip), and a
+   trailing stale-ffilled price yields 0.0 returns. Internal dead periods
+   are kept (step 4's NaN→0.0 rule). A single late-joining ticker clips
+   nothing while any other traded asset is alive. All-dead → `ValueError`
+   (fail fast). The result records `effective_start` / `effective_end`
+   (first/last simulated period) and `start_shortfall` / `end_shortfall`
+   flags — frequency-granular comparison vs the requested window (ME:
+   year-month; W-*: ISO week; D/B: > 4 calendar days), mirroring
+   `_check_coverage`'s convention.
 4. **Portfolio period returns** — row-wise dot product
    `sum(weights[t] × asset_return[t])`. NaN asset returns in live periods
    are treated as 0.0 ("hold at prior value") with a WARNING per affected
@@ -104,10 +119,15 @@ missing-GSG-tab bug).
 
 - Market Data, Indicator, Signal, Decision, and Allocation all operate on
   the full window including warmup.
-- Truncation happens **once**, here, at `model.start_date`.
-- Analytics and Presentation never see warmup data.
+- Truncation happens **once**, here, at `model.start_date`. The dead-zone
+  clip (step 3b) is part of the same ownership — no other layer drops
+  rows.
+- Analytics and Presentation never see warmup data or edge dead zones;
+  they read the effective window from `BacktestResult`, never recompute it.
 - `period_returns[0]` is a real first-period return, not zero — the last
-  warmup period-end price anchors the first `pct_change`.
+  warmup period-end price anchors the first `pct_change`. (Exception: when
+  the traded universe itself starts mid-window, the first effective period
+  has no prior price and compounds as 0.0 via the step-4 rule.)
 
 ---
 
@@ -118,6 +138,12 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 - **Warmup truncation owned exclusively here** — a single auditable
   truncation point; upstream layers keep warmup rows for valid indicator
   computation and debugging.
+- **Dead-zone clipping owned here too** (2026-07-19) — "asset joins late"
+  (preserved: zero-filled per-ticker rows keep the hub-spoke shape) is
+  distinct from "the model doesn't exist yet" (whole traded universe dark
+  → not a backtest period, clipped). Keeping dead edges was silently
+  diluting every metric (GSG: 103 flat months → CAGR −1.99% reported vs
+  −2.83% real). See `docs/DECISIONS.md` and the 2026-07-19 spec.
 - **Resample prices, not returns** — period returns come from
   `pct_change` on period-end prices; resampling daily returns would
   discard intra-period compounding.

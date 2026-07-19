@@ -525,12 +525,52 @@ class TestUnifiedDataFramesIncludeTradedTickers:
         result, _ = self._run_asset()
         assert "GSG" in result.period_returns_df.columns
 
-    def test_traded_ticker_has_leading_nans_preserved(self):
-        """NaN stays NaN for the leading-gap periods (Decision 7)."""
+    def test_leading_dead_zone_clipped_for_single_asset(self):
+        """
+        Effective-window bugfix (2026-07-19): with a single traded asset,
+        the leading gap means the ENTIRE traded universe is dark — those
+        periods are clipped, not zero-filled, and the shortfall is flagged.
+        GSG data starts 2003-04-30 (150 days into the 2002-12-01 index).
+        """
         result, _ = self._run_asset()
-        gsg = result.period_returns_df["GSG"]
-        assert gsg.iloc[0:2].isna().all()      # gap months
-        assert gsg.dropna().shape[0] > 0       # real data after the gap
+        assert result.portfolio_value.index[0].date() == date(2003, 4, 30)
+        assert result.effective_start == date(2003, 4, 30)
+        assert result.start_shortfall is True
+        assert result.end_shortfall is False
+        # No flat fabricated periods before the asset exists
+        assert result.period_returns_df.index[0].date() == date(2003, 4, 30)
+
+    def test_late_ticker_nans_preserved_when_portfolio_still_runs(self):
+        """
+        Late-join feature intact: when another traded asset has data, the
+        window is NOT clipped and the late ticker's leading NaNs stay NaN
+        in its per-asset column (Decision 7).
+        """
+        daily_index = pd.date_range(start="2002-12-01", periods=396, freq="D")
+        n = len(daily_index)
+        gap = 150
+        late = [np.nan] * gap + [100.0 * (1.001 ** i) for i in range(n - gap)]
+        prices_df = pd.DataFrame(
+            {"A": [100.0 * (1.0005 ** i) for i in range(n)],
+             "B": late,
+             "CASH": [100.0] * n},
+            index=daily_index, dtype=float,
+        )
+        prices = PriceData(
+            prices=prices_df.ffill(),
+            returns=prices_df.ffill().pct_change(1),
+            availability=prices_df.notna(),
+            date_range=(daily_index[0].date(), daily_index[-1].date()),
+            tickers=["A", "B", "CASH"],
+            source_frequencies={"A": "D", "B": "D", "CASH": "D"},
+        )
+        model = _make_portfolio_model(tickers=["A", "B"], weights=[60, 40])
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
+        assert result.start_shortfall is False
+        assert result.portfolio_value.index[0].date() == date(2003, 1, 31)
+        b_col = result.period_returns_df["B"]
+        assert b_col.iloc[0:2].isna().all()    # gap months stay NaN
+        assert b_col.dropna().shape[0] > 0     # real data after the gap
 
     def test_traded_ticker_gets_asset_metrics_entry(self):
         from datetime import datetime

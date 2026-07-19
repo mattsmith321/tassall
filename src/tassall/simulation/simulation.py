@@ -13,6 +13,10 @@ period returns.
     Dropping rows where date < model.start_date happens here and only here.
     This is a hard architectural invariant documented in ARCHITECTURE.md —
     do not move truncation to any other layer.
+  - Clip leading/trailing dead periods (entire traded universe dark) and
+    record the effective window on BacktestResult (effective_start /
+    effective_end + shortfall flags). Part of the same single-truncation-
+    point ownership — see 2026-07-19 effective-window bugfix spec.
   - Resample PriceData.prices to trading_frequency to compute period returns.
     Never resample PriceData.returns — daily return compounding would be lost.
   - Align resampled price returns to the weights index (authoritative).
@@ -165,6 +169,34 @@ class SimulationLayer:
         asset_returns = _compute_asset_returns(period_prices, live_weights.index)
         logger.debug("Asset returns (head):\n%s", asset_returns.head())
 
+        # Step 3b — Clip leading/trailing dead periods: runs at either edge of
+        # the live window where the ENTIRE traded universe is dark (no traded
+        # ticker available per PriceData.availability, or the weights row
+        # all-NaN). Distinct from the late-join feature: a single late ticker
+        # in an otherwise-covered model clips nothing. Internal dead periods
+        # are kept (NaN → 0.0 with WARNING, per DECISIONS.md).
+        live_weights, asset_returns = _clip_dead_periods(
+            live_weights, asset_returns, prices.availability, model.trading_frequency
+        )
+
+        # Effective simulation window + shortfall flags vs the requested
+        # model window, at trading-frequency granularity.
+        effective_start = live_weights.index[0].date() if not live_weights.empty else None
+        effective_end   = live_weights.index[-1].date() if not live_weights.empty else None
+        start_shortfall, end_shortfall = _window_shortfalls(
+            model, effective_start, effective_end
+        )
+        if start_shortfall:
+            logger.warning(
+                "Effective window starts %s — later than requested start_date %s",
+                effective_start, model.start_date,
+            )
+        if end_shortfall:
+            logger.warning(
+                "Effective window ends %s — earlier than requested end_date %s",
+                effective_end, model.end_date,
+            )
+
         # Step 4 — Dot product of weights × asset returns → portfolio period returns.
         period_returns = _compute_period_returns(live_weights, asset_returns)
         logger.debug("Period returns (head):\n%s", period_returns.head())
@@ -212,6 +244,10 @@ class SimulationLayer:
             portfolio_values_df=portfolio_vals,
             drawdown_df=drawdown_df,
             annual_returns_df=annual_ret_df,
+            effective_start=effective_start,
+            effective_end=effective_end,
+            start_shortfall=start_shortfall,
+            end_shortfall=end_shortfall,
         )
 
         logger.debug("SimulationLayer.run() complete")
@@ -248,6 +284,150 @@ def _truncate_weights(
     """
     mask = weights.index.date >= start_date
     return weights.loc[mask]
+
+
+def _clip_dead_periods(
+    weights: pd.DataFrame,
+    asset_returns: pd.DataFrame,
+    availability: pd.DataFrame,
+    trading_frequency: str,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Drop leading and trailing runs of dead periods from the live window.
+
+    A period is dead when the model holds no live position at all: no
+    traded (weights-column) ticker has any genuine data in the period per
+    PriceData.availability, or the weights row itself is all-NaN. This
+    happens when the entire traded universe starts after model.start_date
+    (e.g. a single-asset model on a fund with a late inception) or ends
+    before model.end_date.
+
+    availability — not asset returns — is the dead signal because it is
+    captured before the market-data ffill: a leading NaN return can also
+    mean "no warmup anchor for pct_change" (a normal condition handled by
+    the NaN → 0.0 rule), and a trailing stale-ffilled price yields 0.0
+    returns, not NaN. Availability distinguishes genuinely absent data
+    from both.
+
+    Only the leading and trailing dead runs are clipped — internal dead
+    periods are preserved and handled by _compute_period_returns's
+    NaN → 0.0 rule. A single late-joining ticker in a model where any
+    other traded asset has data clips nothing.
+
+    Parameters
+    ----------
+    weights : pd.DataFrame
+        Live-period weights (post-warmup-truncation), date × ticker.
+    asset_returns : pd.DataFrame
+        Output of _compute_asset_returns — aligned to weights.index.
+    availability : pd.DataFrame
+        PriceData.availability — date × ticker bool mask, source-native
+        (typically daily) index. False = no genuine data that day.
+    trading_frequency : str
+        Pandas offset alias for the period grid, e.g. "ME".
+
+    Returns
+    -------
+    (weights, asset_returns) — both clipped to the same alive span.
+
+    Raises
+    ------
+    ValueError
+        If every live period is dead — the run would be a flat, meaningless
+        series; failing fast surfaces the data problem instead.
+    """
+    if weights.empty:
+        return weights, asset_returns
+
+    # Per-period availability: True if any traded ticker has data on any
+    # day inside the period. Aligned to the weights index the same way as
+    # asset returns (ffill for PV/YF calendar divergence); dates before the
+    # first availability row stay NaN → not available.
+    period_avail = (
+        availability.reindex(columns=weights.columns)
+        .fillna(False)
+        .resample(trading_frequency)
+        .max()
+        .any(axis=1)
+        .reindex(weights.index, method="ffill")
+        .fillna(False)
+    )
+
+    dead = ~period_avail | weights.isna().all(axis=1)
+    alive = ~dead
+
+    if not alive.any():
+        raise ValueError(
+            "No traded asset has any data in any live period "
+            f"({weights.index[0].date()}..{weights.index[-1].date()}) — "
+            "the model's traded universe has no coverage inside the "
+            "simulation window. Check ticker coverage against the model "
+            "start/end dates."
+        )
+
+    alive_positions = alive.to_numpy().nonzero()[0]
+    first, last = alive_positions[0], alive_positions[-1]
+    n_leading  = first
+    n_trailing = len(weights) - 1 - last
+    if n_leading or n_trailing:
+        logger.warning(
+            "_clip_dead_periods: dropped %d leading / %d trailing dead "
+            "period(s) — effective window %s..%s",
+            n_leading,
+            n_trailing,
+            weights.index[first].date(),
+            weights.index[last].date(),
+        )
+    return weights.iloc[first:last + 1], asset_returns.iloc[first:last + 1]
+
+
+def _window_shortfalls(
+    model: Model,
+    effective_start: date | None,
+    effective_end: date | None,
+) -> tuple[bool, bool]:
+    """
+    Compare the effective simulation window against the requested model
+    window at trading-frequency granularity.
+
+    Granularity mirrors market_data._check_coverage's convention:
+      ME  — (year, month) comparison, so a month-end first period does not
+            flag against a start_date on the 1st of the same month.
+      W-* — ISO (year, week) comparison.
+      D/B — flags only when the difference exceeds 4 calendar days
+            (weekend + holiday tolerance).
+
+    Parameters
+    ----------
+    model : Model
+        Supplies start_date, end_date, trading_frequency.
+    effective_start / effective_end : date | None
+        First / last simulated period. None (empty window) → no flags.
+
+    Returns
+    -------
+    (start_shortfall, end_shortfall) — True when the effective bound falls
+    short of the requested window.
+    """
+    if effective_start is None or effective_end is None:
+        return False, False
+
+    freq = model.trading_frequency
+    if freq == "ME":
+        start_short = ((effective_start.year, effective_start.month)
+                       > (model.start_date.year, model.start_date.month))
+        end_short   = ((effective_end.year, effective_end.month)
+                       < (model.end_date.year, model.end_date.month))
+    elif freq.startswith("W"):
+        start_short = (effective_start.isocalendar()[:2]
+                       > model.start_date.isocalendar()[:2])
+        end_short   = (effective_end.isocalendar()[:2]
+                       < model.end_date.isocalendar()[:2])
+    else:  # D / B
+        start_short = (effective_start - model.start_date).days > 4
+        end_short   = (model.end_date - effective_end).days > 4
+
+    return start_short, end_short
 
 
 def _compute_period_prices(

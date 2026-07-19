@@ -73,6 +73,7 @@ from tassall.presentation.excel import (
     build_parameters_table,
     build_possession_table,
     build_summary_row,
+    format_effective_window,
     write_batch_summary,
 )
 
@@ -1654,3 +1655,111 @@ class TestRiskFreeTickerTabGating:
         metrics = self._metrics_with_rf()
         sheets  = self._render_sheets(model, result, metrics)
         assert "DTB3" in sheets
+
+# ===========================================================================
+# TestFormatEffectiveWindow / batch summary shortfall highlight
+# (effective-window bugfix 2026-07-19)
+# ===========================================================================
+
+
+class TestFormatEffectiveWindow:
+
+    def test_plain_config_dates_when_no_shortfall(self):
+        model  = _make_model()   # 1998-01-01 .. 2026-02-28
+        result = _make_backtest_result(n=24)
+        assert format_effective_window(model, result) == ("1998-01-01", "2026-02-28")
+
+    def test_start_shortfall_decorates_effective_start(self):
+        import dataclasses
+        result = dataclasses.replace(
+            _make_backtest_result(n=24),
+            effective_start=date(2006, 8, 31), start_shortfall=True,
+        )
+        assert format_effective_window(_make_model(), result) == \
+            ("*2006-08-31", "2026-02-28")
+
+    def test_end_shortfall_decorates_effective_end(self):
+        import dataclasses
+        result = dataclasses.replace(
+            _make_backtest_result(n=24),
+            effective_end=date(2026, 4, 30), end_shortfall=True,
+        )
+        assert format_effective_window(_make_model(), result) == \
+            ("1998-01-01", "2026-04-30*")
+
+    def test_shortfall_without_effective_date_falls_back_to_config(self):
+        import dataclasses
+        result = dataclasses.replace(
+            _make_backtest_result(n=24),
+            start_shortfall=True, end_shortfall=True,
+        )
+        assert format_effective_window(_make_model(), result) == \
+            ("1998-01-01", "2026-02-28")
+
+
+class TestBuildSummaryRowDateOverrides:
+
+    def test_override_strings_used(self):
+        row = build_summary_row(_make_metrics(), _make_model(),
+                                "*2006-08-31", "2026-04-30*")
+        assert row["Start Date"] == "*2006-08-31"
+        assert row["End Date"]   == "2026-04-30*"
+
+    def test_defaults_to_model_dates(self):
+        row = build_summary_row(_make_metrics(), _make_model())
+        assert row["Start Date"] == "1998-01-01"
+        assert row["End Date"]   == "2026-02-28"
+
+
+class TestBatchSummaryShortfallHighlight:
+    """Start/End Date cells whose value carries the shortfall asterisk get
+    the exception_date style (#FFC7CE background, #9C0006 font)."""
+
+    _BATCH_RUN_ID = "batch_Results_20260719T080000"
+    _COL_START = 5   # 1-based: Model, Strategy, Data Source, Variant, Start Date
+    _COL_END   = 6
+
+    def _write_and_load(self, records):
+        import openpyxl
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
+            return openpyxl.load_workbook(path)["Summary"]
+
+    def test_decorated_dates_highlighted(self):
+        try:
+            import openpyxl                              # noqa: F401
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        rec = _make_summary_record()
+        rec.start_date = "*2006-08-31"
+        rec.end_date   = "2026-04-30*"
+        ws = self._write_and_load([rec])
+        for col in (self._COL_START, self._COL_END):
+            cell = ws.cell(row=2, column=col)
+            assert cell.fill.start_color.rgb == "FFFFC7CE"
+            assert cell.font.color.rgb == "FF9C0006"
+
+    def test_plain_dates_not_highlighted(self):
+        try:
+            import openpyxl                              # noqa: F401
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        ws = self._write_and_load([_make_summary_record()])
+        for col in (self._COL_START, self._COL_END):
+            cell = ws.cell(row=2, column=col)
+            assert cell.fill.patternType is None
+
+    def test_failed_row_error_text_not_highlighted(self):
+        try:
+            import openpyxl                              # noqa: F401
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        rec = _make_summary_record(failed=True)
+        rec.error_msg = "boom * with asterisk"
+        ws = self._write_and_load([rec])
+        cell = ws.cell(row=2, column=self._COL_START)
+        assert str(cell.value).startswith("ERROR:")
+        assert cell.fill.patternType is None

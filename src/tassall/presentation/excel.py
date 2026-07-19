@@ -326,8 +326,13 @@ def _make_styles(wb) -> dict[str, Any]:
     s["alt_row"]  = _fmt(bg_color="#F2F2F2")
 
     # Coverage gap warning — yellow background, used on Start/End Date cells
-    # when PriceData.coverage_gaps is non-empty.
+    # when a per-ticker gap exists without a model-level window shortfall.
     s["warn_bg"] = _fmt(bg_color="#FFEB9C")
+
+    # Effective-window shortfall — red "bad" cell (Excel's standard
+    # light-red fill / dark-red text), used on Start/End Date cells whose
+    # value is an asterisk-decorated effective date.
+    s["exception_date"] = _fmt(bg_color="#FFC7CE", font_color="#9C0006")
 
     return s
 
@@ -525,13 +530,42 @@ def build_annual_hub_table(col_key: str, result: BacktestResult,
     }, index=idx)
 
 
-def build_summary_row(m: MetricsResult, model: Model) -> dict:
-    """Build a single-row dict for the Performance Summary table."""
+def format_effective_window(model: Model, result: BacktestResult) -> tuple[str, str]:
+    """
+    Return (start_str, end_str) for summary display.
+
+    A bound that fell short of the requested model window (shortfall flag
+    set by the Simulation layer) is shown as the EFFECTIVE date, decorated
+    with "*" on the gap side: "*2006-08-31" / "2026-04-30*". A bound with
+    full coverage is the plain requested config date.
+
+    Single source of truth for this decoration — used by the per-run
+    workbook's Performance Summary and by orchestrator._build_summary_record
+    (stdout CSV + batch summary workbook).
+    """
+    start_str = str(model.start_date)
+    end_str   = str(model.end_date)
+    if result.start_shortfall and result.effective_start is not None:
+        start_str = f"*{result.effective_start}"
+    if result.end_shortfall and result.effective_end is not None:
+        end_str = f"{result.effective_end}*"
+    return start_str, end_str
+
+
+def build_summary_row(m: MetricsResult, model: Model,
+                      start_date_str: str | None = None,
+                      end_date_str: str | None = None) -> dict:
+    """
+    Build a single-row dict for the Performance Summary table.
+
+    start_date_str / end_date_str override the plain model dates when the
+    caller has effective-window strings (format_effective_window).
+    """
     start_bal = model.start_balance
     return {
         "Name":               m.model_name,
-        "Start Date":         str(model.start_date),
-        "End Date":           str(model.end_date),
+        "Start Date":         start_date_str or str(model.start_date),
+        "End Date":           end_date_str or str(model.end_date),
         "Initial Balance":    start_bal,
         "Final Balance":      start_bal * (1 + m.total_return),
         "CAGR":               m.cagr,
@@ -1043,20 +1077,29 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
 def _write_summary_section(ws, tab_metrics: MetricsResult,
                             bm_metrics: MetricsResult | None,
                             model: Model, styles: dict,
-                            coverage_gaps: "list[CoverageGap] | None" = None) -> int:
+                            coverage_gaps: "list[CoverageGap] | None" = None,
+                            result: "BacktestResult | None" = None) -> int:
     """
     Write 'Performance Summary' heading + table starting at row 0.
 
     Returns the row index immediately after the last table row.
 
-    When coverage_gaps is non-empty:
-      - Start Date cells receive a yellow (warn_bg) background for leading gaps.
-      - End Date cells receive a yellow (warn_bg) background for trailing gaps.
-      Only the strategy row (row_offset 0) is highlighted; the benchmark row
-      uses the same model dates and so reflects the same condition automatically.
+    Date cell semantics (both rows — strategy and benchmark share dates):
+      - Model-level window shortfall (result.start_shortfall /
+        end_shortfall): the cell shows the asterisk-decorated EFFECTIVE
+        date (format_effective_window) with the red exception_date style.
+      - Otherwise, a per-ticker leading/trailing coverage gap keeps the
+        plain requested date with the yellow warn_bg style.
     """
     has_leading  = any(g.gap_type == "leading"  for g in (coverage_gaps or []))
     has_trailing = any(g.gap_type == "trailing" for g in (coverage_gaps or []))
+    start_shortfall = bool(result is not None and result.start_shortfall)
+    end_shortfall   = bool(result is not None and result.end_shortfall)
+
+    if result is not None:
+        start_str, end_str = format_effective_window(model, result)
+    else:
+        start_str, end_str = None, None
 
     ws.write(_SUMMARY_TITLE_ROW, 0, "Performance Summary", styles["heading1"])
 
@@ -1064,21 +1107,27 @@ def _write_summary_section(ws, tab_metrics: MetricsResult,
     for col_idx, col_name in enumerate(_SUMMARY_COLS):
         ws.write(hdr_row, col_idx, col_name, styles["header"])
 
-    rows = [build_summary_row(tab_metrics, model)]
+    rows = [build_summary_row(tab_metrics, model, start_str, end_str)]
     if bm_metrics is not None:
-        rows.append(build_summary_row(bm_metrics, model))
+        rows.append(build_summary_row(bm_metrics, model, start_str, end_str))
 
     for row_offset, row_dict in enumerate(rows):
         excel_row = hdr_row + 1 + row_offset
         for col_idx, col_name in enumerate(_SUMMARY_COLS):
             val = row_dict.get(col_name)
-            # Determine if this date cell needs the coverage-gap warning background.
-            # Applied to all rows (strategy + benchmark) since both share the same dates.
+            # Date cell decoration — red for a model-level window shortfall,
+            # yellow for a per-ticker coverage gap without one.
             date_warn_fmt = None
-            if col_name == "Start Date" and has_leading:
-                date_warn_fmt = styles["warn_bg"]
-            elif col_name == "End Date" and has_trailing:
-                date_warn_fmt = styles["warn_bg"]
+            if col_name == "Start Date":
+                if start_shortfall:
+                    date_warn_fmt = styles["exception_date"]
+                elif has_leading:
+                    date_warn_fmt = styles["warn_bg"]
+            elif col_name == "End Date":
+                if end_shortfall:
+                    date_warn_fmt = styles["exception_date"]
+                elif has_trailing:
+                    date_warn_fmt = styles["warn_bg"]
 
             if val is None:
                 ws.write_blank(excel_row, col_idx, None, date_warn_fmt or styles["default"])
@@ -1378,7 +1427,8 @@ def write_hub_sheet(
         return
 
     # 1. Performance Summary
-    next_row = _write_summary_section(ws, tab_metrics, bm_metrics, model, styles, coverage_gaps=coverage_gaps)
+    next_row = _write_summary_section(ws, tab_metrics, bm_metrics, model, styles,
+                                      coverage_gaps=coverage_gaps, result=result)
 
     # 2. Annual Returns table  (blank row separator, then heading inside writer)
     annual_start = next_row + 1   # +1 blank row
@@ -1917,6 +1967,11 @@ def write_batch_summary(
                 ws.write_number(excel_row, col_idx, val, styles["currency"])
             elif col_name in _BATCH_RATIO_COLS:
                 ws.write_number(excel_row, col_idx, val, styles["ratio"])
+            elif (col_name in ("Start Date", "End Date")
+                  and not r.failed and "*" in str(val)):
+                # Asterisk-decorated effective date — the run's data window
+                # fell short of the requested model window.
+                ws.write(excel_row, col_idx, str(val), styles["exception_date"])
             else:
                 ws.write(excel_row, col_idx, str(val), styles["default"])
 
