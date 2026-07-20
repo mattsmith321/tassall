@@ -2,7 +2,7 @@
 
 **Type:** Bugfix
 **File:** `src/tassall/strategies/buy_and_hold.py`
-**Prerequisite:** `PORTFOLIO_REBALANCE_TIMING_BUGFIX.md` must already be applied.
+**Prerequisite:** `2026-04-29-fix-portfolio-rebalance-timing.md` must already be applied.
 
 ---
 

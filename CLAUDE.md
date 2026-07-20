@@ -67,8 +67,9 @@ addendum (never silently edit old entries).
 - **`configs/private/`** — gitignored, proprietary: never read, reference,
   or commit anything from it. **`data/` and `outputs/`** are fully
   gitignored — never commit their contents.
-- **Naming** — `snake_case` files/functions, `PascalCase` dataclasses,
-  `UPPER_CASE` constants/registry keys. No `camelCase` anywhere.
+- **Naming** — `snake_case` source files/functions, `PascalCase` dataclasses,
+  `UPPER_CASE` constants/registry keys. No `camelCase` anywhere. Content docs
+  use lowercase kebab-case (see `docs/AGENTS.md` → "Type Vocabulary & Naming").
 - **Deferred features stay deferred** — the list lives in
   `docs/ARCHITECTURE.md` → "Deferred / Future" (DD indicator, Decision
   override logic, Web UI, dynamic universes, plugins, ...). Do not

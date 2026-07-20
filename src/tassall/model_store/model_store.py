@@ -19,7 +19,7 @@ Examples:
 SOURCE must be a registered source key (YF, TIINGO, FRED, PV, ...). When
 no inline > is present, the BackfillRegistry (configs/backfills.ini) is
 consulted for a default chain. See _parse_ticker() for full semantics and
-docs/layers/model_store.md for the authoritative grammar reference.
+docs/layers/model-store.md for the authoritative grammar reference.
 """
 
 from __future__ import annotations

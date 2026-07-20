@@ -47,7 +47,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   itself); `price_data.prices` for deriving risk-free period returns;
   `allocations.chosen_assets` / `allocations.possession` for held-period
   masking.
-- **`Model`** (hydration behavior: `model_store.md`). Fields read:
+- **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `trading_frequency` (annualisation), `start_balance`,
   `risk_free_ticker`, `benchmark_ticker`, `name`, and the universe ticker
   lists (allocation-stats ordering).

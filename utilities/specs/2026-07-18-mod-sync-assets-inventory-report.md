@@ -13,7 +13,7 @@ scrolling.
 
 This document records the changes discussed and implemented on 2026-07-18. It
 supersedes only the backfill-inventory and report-format behavior in
-`2026-07-17_SYNC_ASSETS_MODIFICATION.md`; all other decisions in that spec
+`2026-07-17-mod-sync-assets.md`; all other decisions in that spec
 remain active.
 
 ## Scope

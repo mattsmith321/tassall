@@ -3,7 +3,7 @@
 **Type:** Modification
 **Files:** `src/tassall/contracts.py`, `src/tassall/signals/signals.py`,
 `src/tassall/model_store/model_store.py`
-**Prerequisite:** `PER_UNIVERSE_LBP_MODIFICATION.md` must be applied first.
+**Prerequisite:** `2026-04-30-mod-per-universe-lbp.md` must be applied first.
 
 ---
 
