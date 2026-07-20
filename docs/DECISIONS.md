@@ -3,9 +3,28 @@
 This file records key architectural decisions made during the design and development
 of TASSALL. Each entry captures what was decided, why, and what was explicitly rejected.
 
-Entries are in reverse chronological order (newest first).
+Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
-## [2026-07] Flat configs/ Layout
+## [2026-07-19] Model Status Annotation
+
+### One status field intentionally carries disposition and role tags
+**Decision:** `Model.status` is an optional, mutually exclusive annotation whose
+current values are `excluded` (a disposition) and `benchmark` (a comparison role).
+The detailed reason belongs in freeform `Model.notes`.
+**Rationale:** Both tags serve the same user workflow—sorting, filtering, and
+highlighting model rows—and a benchmark is not also treated as excluded in practice.
+Splitting the two axes would add structure without improving the current workflow.
+
+### Model status is independent of benchmark_ticker and execution
+**Decision:** `status = benchmark` tags an entire model row; it is unrelated to
+`Model.benchmark_ticker`, the comparison series used within an individual backtest.
+Neither `status` nor `notes` affects resolution, selection, fetching, or computation:
+every model runs, including under `--all`.
+**Rationale:** Status records a human disposition or role and drives summary
+presentation only. Treating it as a run filter would make deliberately set-aside
+models disappear from the review surface this feature exists to preserve.
+
+## [2026-07-19] Flat configs/ Layout
 
 ### configs/reference/ dissolved into configs/
 **Decision:** Committed model INI files (`assets.ini`, `portfolios.ini`,
@@ -25,7 +44,7 @@ paths, docs, and error messages.
 an allowlist of two scopes (top-level + `private/`) is simpler than
 enumerating exclusions as subfolders accumulate.
 
-## [2026-07] Excel Colour Vocabulary
+## [2026-07-19] Excel Colour Vocabulary
 
 ### Palette constants use Excel built-in style names and colours
 **Decision:** Every hex colour in `presentation/excel.py` lives in the
@@ -49,7 +68,7 @@ This retires the "deliberately distinct scale palettes" framing from the
 `_CLR_SCALE_BAD`/`_CLR_SCALE_GOOD`, is the only scale).
 Spec: `docs/specs/2026-07-19_EXCEL_COLOR_CONSTANTS_MODIFICATION.md`.
 
-## [2026-07] Effective Simulation Window
+## [2026-07-19] Effective Simulation Window
 
 ### Leading/trailing dead zones clipped in Simulation (addendum)
 **Decision:** Amends the scope of "NaN period returns in live window treated
@@ -105,7 +124,22 @@ which is why GSG carried no flag at all. A ticker with no valid rows in
 the window now emits both a leading and a trailing gap.
 Spec: `docs/specs/2026-07-19_EFFECTIVE_WINDOW_BUGFIX.md`.
 
-## [2026-07] Multi-Section Model Store Resolution
+## [2026-07-17] Per-Universe LBP Parameters — Activated (addendum)
+
+### Per-universe LBP parameters — deferred → active
+**Decision:** Amends the "Per-universe LBP parameters — deferred" entry
+below (2026-03). Per-universe LBP overrides are **active**: `compute_lbp()`
+resolves universe-specific lengths/units/weights/weighting via
+`TaaConfig.lbp(universe)`, with per-universe values winning over
+model-level defaults. All six per-universe fields are parsed by ModelStore.
+Recorded 2026-07-17 — activation happened in an earlier session without a
+supersession addendum; this entry closes that gap. Behavior detail:
+`docs/layers/indicators.md`.
+**Known limitation (deferred):** `warmup_periods` derives from model-level
+`max(lbp_lengths)` only — a per-universe override with a longer lookback
+than model-level may under-compute warmup.
+
+## [2026-07-16] Multi-Section Model Store Resolution
 
 ### One INI file per model — superseded for reference collections (addendum)
 **Decision:** Amends the "One INI file per model" entry below (2026-03,
@@ -152,22 +186,7 @@ from the hydrated `config.name` immediately after load. The summary Model
 column folds `"NAME (file.ini)"` (short filename, `Path.name`) only for
 section names that resolved in 2+ files, via `RunSpec.display_name`.
 
-## [2026-07] Per-Universe LBP Parameters — Activated (addendum)
-
-### Per-universe LBP parameters — deferred → active
-**Decision:** Amends the "Per-universe LBP parameters — deferred" entry
-below (2026-03). Per-universe LBP overrides are **active**: `compute_lbp()`
-resolves universe-specific lengths/units/weights/weighting via
-`TaaConfig.lbp(universe)`, with per-universe values winning over
-model-level defaults. All six per-universe fields are parsed by ModelStore.
-Recorded 2026-07-17 — activation happened in an earlier session without a
-supersession addendum; this entry closes that gap. Behavior detail:
-`docs/layers/indicators.md`.
-**Known limitation (deferred):** `warmup_periods` derives from model-level
-`max(lbp_lengths)` only — a per-universe override with a longer lookback
-than model-level may under-compute warmup.
-
-## [2026-04] BacktestResult Unification + RunContext
+## [2026-04-20] BacktestResult Unification + RunContext
 
 ### BacktestResult derived fields unified into keyed DataFrames
 
@@ -282,9 +301,7 @@ run-time metadata (`run_id`, `timestamp`) that is not on `Model`.
 dict only, never `Model`. Adds untyped indirection; no benefit for Tassall's
 actual usage pattern (always-fresh runs, no saved result re-rendering).
 
----
-
-## [2026-03] Analytics Layer
+## [2026-03-19] Analytics Layer
 
 ### CAGR = annualised geometric mean of period returns
 **Decision:** CAGR is computed as `(1 + geometric_mean_period)^periods_per_year - 1`
@@ -399,9 +416,7 @@ PV values, regardless of what the current analytics layer produces.
 **Rejected:** Reading golden values from Excel at test time — circular; a bug in
 analytics corrupts both sides of the assertion.
 
----
-
-## [2026-03] Simulation Layer
+## [2026-03-17] Simulation Layer
 
 ### Resample prices, not returns, for period return computation
 **Decision:** The Simulation layer computes period returns by resampling
@@ -464,9 +479,7 @@ no benefit at this stage. The Orchestrator remains a clean wiring layer.
 theory but adds coordination complexity and splits a single contract's construction
 across two files.
 
----
-
-## [2026-03] Decision Layer — Pass-Through (first build)
+## [2026-03-15] Decision Layer — Pass-Through (first build)
 
 ### Decision layer is currently a confirmed pass-through
 **Decision:** The Decision layer confirms every Signal recommendation as `BEST_ASSET`
@@ -535,9 +548,7 @@ make a material difference on TDM?"), the full flags design session should be do
 that time, covering: flag names, INI syntax, Model fields, override precedence order,
 and the `DecisionData` schema extensions needed to record flag-driven overrides.
 
----
-
-## [2026-03] Signal Layer
+## [2026-03-14] Signal Layer
 
 ### Gate 1 / Gate 2 separation — Signal owns Gate 1 only
 **Decision:** The Signal layer performs Gate 1 (possession check: are we offensive or
@@ -640,9 +651,7 @@ strings and NaN cleanly.
 **Rejected:** Nested `np.where(all_nan_mask, np.nan, np.where(...))` — works in NumPy 1.x
 but raises `DTypePromotionError` in NumPy 2.x.
 
----
-
-## [2026-03] Indicator Layer
+## [2026-03-13] Indicator Layer
 
 ### Indicator layer output always aligned to trading_frequency
 **Decision:** `IndicatorData.by_universe` DataFrames are always indexed at
@@ -752,9 +761,7 @@ Python's logging module allows selective enabling per logger name and integrates
 cleanly with the `--debug` CLI flag.
 **Rejected:** `print()` statements — cannot be selectively silenced without code changes.
 
----
-
-## [2026-03] Indicator Layer — Frequency Matrix
+## [2026-03-13] Indicator Layer — Frequency Matrix
 
 The complete agreed frequency matrix for LBP indicator computation:
 
@@ -772,9 +779,7 @@ The complete agreed frequency matrix for LBP indicator computation:
 BLOCKED combinations are rejected by `Orchestrator.validate_frequency_compatibility()`
 before the Indicator layer is called.
 
----
-
-## [2026-03] Frequency-Aware Market Data Sources
+## [2026-03-12] Frequency-Aware Market Data Sources
 
 ### source_frequency on BaseSource — "D" default, "ME" for monthly adapters
 **Decision:** `BaseSource` declares a `source_frequency: str = "D"` class variable.
@@ -854,9 +859,7 @@ does not abort the batch run.
 errors. A mis-configured model should be reported and skipped, not halt a multi-model
 run that includes other valid models.
 
----
-
-## [2026-03] Naming and Terminology Corrections
+## [2026-03-10] Naming and Terminology Corrections
 
 ### strategy_store → model_store → model_config → model_store (final)
 **Decision:** This layer went through three renames. Final state: folder
@@ -909,9 +912,50 @@ code across test files and ensures tests use a consistent baseline config.
 **Rejected:** Defining fixtures inside individual test files — causes duplication and drift
 as the number of test files grows.
 
----
+## [2026-03-10] Market Data
 
-## [2026-03] Project Structure and Tooling Setup
+### SOURCE|TICKER syntax for INI ticker tokens
+**Decision:** `|` is used as the source/ticker separator in INI ticker tokens.
+Format: `[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]`
+**Rationale:** `:` is already used for date bound segments. `|` is unambiguous.
+**Rejected:** `:` as source separator — ambiguous with date bounds.
+**Rejected:** Separate INI key per ticker — too verbose.
+
+### TickerConfig.source always resolved at parse time
+**Decision:** `TickerConfig.source` is always a populated string — never `None`.
+Resolution from model-level default happens in `ModelStore._parse_ticker()`.
+No fallback logic exists downstream.
+**Rationale:** Eliminates a class of bugs where a ticker reaches the Fetcher without
+a resolved source. The Fetcher just does `registry[config.source]`.
+
+### Short registry keys — YF, FRED, PV
+**Decision:** Registry keys are `YF`, `FRED`, `PV`. These are stable external contracts.
+Cache directory structure uses the short key: `data/cache/YF/`, `data/cache/FRED/`, etc.
+**Rationale:** Short keys reduce noise in INI files and cache paths. They are the external
+contract — do not rename without a migration plan for all INI files and existing cache dirs.
+
+### `touch` → `ni` on Windows
+The general rule: any Unix file-creation command in docs or agent instructions should
+be read as `ni` on Windows.
+
+### `pytest.approx` scope limitation
+Works for scalar and tuple comparisons; does not compose correctly with pandas Series
+element-wise equality. Use `np.allclose()` for Series/array floating-point comparison
+in tests.
+
+### Test NaN injection must target label, not position
+`iloc[:N]` in a test that involves date windowing is fragile because the rows may not
+survive the window. Always inject by label (`df.loc["2016-06-01", "adj_close"] = nan`)
+and assert the date is present in the result before checking the value.
+
+### Test assertion on ffill round-trips must use anchor dates, not resample
+When testing a forward-filled daily series against expected monthly values, use
+`monthly_prices.index.intersection(result.index)` to find the anchor dates actually
+present in the daily index. Do NOT use `result.resample("ME").last()` — this picks up
+the ffilled value from the prior month on months where the last business day precedes
+the last calendar day, producing stale values that fail the assertion.
+
+## [2026-03-09] Project Structure and Tooling Setup
 
 ### src/ layout adopted (not flat layout)
 **Decision:** The Python package lives at `src/tassall/`, not `tassall/` at the repo root.
@@ -936,9 +980,7 @@ The folder/file name duplication is an established Python convention (see stdlib
 **Rejected:** `layer.py` as the entry point name — descriptive but creates identical
 filenames across all packages, causing confusion in editor tabs and agent context.
 
----
-
-## [2026-03] Core Architecture Decisions
+## [2026-03-09] Core Architecture Decisions
 
 ### contracts.py — single flat file at package root
 **Decision:** All typed dataclasses (`PriceData`, `Model`, `IndicatorData`, etc.)
@@ -989,9 +1031,7 @@ corrupting indicator calculations.
 **Rejected:** Truncating in Market Data or Indicator layer — would corrupt downstream
 indicator calculations that depend on warmup window data.
 
----
-
-## [2026-03] Configuration and Data Management
+## [2026-03-09] Configuration and Data Management
 
 ### One INI file per model
 **Decision:** Each model gets its own INI file (`tdm.ini`, `adm.ini`, etc.).
@@ -1024,69 +1064,3 @@ recomputed from cached prices.
 complexity (cache invalidation when parameters change, cache format versioning).
 **Rejected:** Caching indicator results — the complexity cost outweighs the performance
 benefit given current computation speeds.
-
----
-
-## [2026-03] Market Data
-
-### SOURCE|TICKER syntax for INI ticker tokens
-**Decision:** `|` is used as the source/ticker separator in INI ticker tokens.
-Format: `[SOURCE|]TICKER[:VALID_FROM[:VALID_TO]]`
-**Rationale:** `:` is already used for date bound segments. `|` is unambiguous.
-**Rejected:** `:` as source separator — ambiguous with date bounds.
-**Rejected:** Separate INI key per ticker — too verbose.
-
-### TickerConfig.source always resolved at parse time
-**Decision:** `TickerConfig.source` is always a populated string — never `None`.
-Resolution from model-level default happens in `ModelStore._parse_ticker()`.
-No fallback logic exists downstream.
-**Rationale:** Eliminates a class of bugs where a ticker reaches the Fetcher without
-a resolved source. The Fetcher just does `registry[config.source]`.
-
-### Short registry keys — YF, FRED, PV
-**Decision:** Registry keys are `YF`, `FRED`, `PV`. These are stable external contracts.
-Cache directory structure uses the short key: `data/cache/YF/`, `data/cache/FRED/`, etc.
-**Rationale:** Short keys reduce noise in INI files and cache paths. They are the external
-contract — do not rename without a migration plan for all INI files and existing cache dirs.
-
-### `touch` → `ni` on Windows
-The general rule: any Unix file-creation command in docs or agent instructions should
-be read as `ni` on Windows.
-
-### `pytest.approx` scope limitation
-Works for scalar and tuple comparisons; does not compose correctly with pandas Series
-element-wise equality. Use `np.allclose()` for Series/array floating-point comparison
-in tests.
-
-### Test NaN injection must target label, not position
-`iloc[:N]` in a test that involves date windowing is fragile because the rows may not
-survive the window. Always inject by label (`df.loc["2016-06-01", "adj_close"] = nan`)
-and assert the date is present in the result before checking the value.
-
-### Test assertion on ffill round-trips must use anchor dates, not resample
-When testing a forward-filled daily series against expected monthly values, use
-`monthly_prices.index.intersection(result.index)` to find the anchor dates actually
-present in the daily index. Do NOT use `result.resample("ME").last()` — this picks up
-the ffilled value from the prior month on months where the last business day precedes
-the last calendar day, producing stale values that fail the assertion.
-
----
-
-## [2026-07] Model Status Annotation
-
-### One status field intentionally carries disposition and role tags
-**Decision:** `Model.status` is an optional, mutually exclusive annotation whose
-current values are `excluded` (a disposition) and `benchmark` (a comparison role).
-The detailed reason belongs in freeform `Model.notes`.
-**Rationale:** Both tags serve the same user workflow—sorting, filtering, and
-highlighting model rows—and a benchmark is not also treated as excluded in practice.
-Splitting the two axes would add structure without improving the current workflow.
-
-### Model status is independent of benchmark_ticker and execution
-**Decision:** `status = benchmark` tags an entire model row; it is unrelated to
-`Model.benchmark_ticker`, the comparison series used within an individual backtest.
-Neither `status` nor `notes` affects resolution, selection, fetching, or computation:
-every model runs, including under `--all`.
-**Rationale:** Status records a human disposition or role and drives summary
-presentation only. Treating it as a run filter would make deliberately set-aside
-models disappear from the review surface this feature exists to preserve.
