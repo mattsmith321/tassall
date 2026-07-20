@@ -66,7 +66,7 @@ code — its last caller was removed in the 2026-04 hub-layout redesign.
 This retires the "deliberately distinct scale palettes" framing from the
 2026-07-16 batch-summary colour tweaks (the batch scale, now
 `_CLR_SCALE_BAD`/`_CLR_SCALE_GOOD`, is the only scale).
-Spec: `docs/specs/2026-07-19_mod_excel_color_constants.md`.
+Spec: `docs/specs/2026-07-19-mod-excel-color-constants.md`.
 
 ## [2026-07-19] Effective Simulation Window
 
@@ -122,7 +122,7 @@ includes `Model.tickers` (the ASSET/PORTFOLIO traded list) in its checked
 universe — ASSET models previously escaped coverage checking entirely,
 which is why GSG carried no flag at all. A ticker with no valid rows in
 the window now emits both a leading and a trailing gap.
-Spec: `docs/specs/2026-07-19_fix_effective_window.md`.
+Spec: `docs/specs/2026-07-19-fix-effective-window.md`.
 
 ## [2026-07-17] Per-Universe LBP Parameters — Activated (addendum)
 
@@ -500,7 +500,7 @@ settled.
 
 ### Decision layer signature — SignalData + Model only (for now)
 **Decision:** `DecisionLayer.compute(signals: SignalData, model: Model) -> DecisionData`
-The Decision kickoff doc (`docs/specs/2026-03-14_feat_decision.md`) proposed also passing `IndicatorData` and `PriceData` for Gate 2
+The Decision kickoff doc (`docs/specs/2026-03-14-feat-decision.md`) proposed also passing `IndicatorData` and `PriceData` for Gate 2
 score lookups and model-level DD computation. Since those features are deferred, those
 parameters are not added yet.
 **When deferred items are implemented:** Add `indicators: IndicatorData` and

@@ -50,14 +50,14 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   `buy_and_hold.py`). Properties relied on: `weights` rows sum to 1.0
   (non-warmup) or are NaN (warmup); the weights index is the
   **authoritative** rebalance date sequence.
-- **`PriceData`** (behavior: `market_data.md`). Only `prices` (daily
+- **`PriceData`** (behavior: `market-data.md`). Only `prices` (daily
   ffilled adj_close) is computed on; the object is carried into
   `BacktestResult` unchanged.
 - **`IndicatorData` / `SignalData` / `DecisionData`** — carried into
   `BacktestResult` unchanged for Analytics/Presentation. `SignalData`'s
   offensive/defensive `next_asset_1` picks are also read to build the
   universe hypothetical columns.
-- **`Model`** (hydration behavior: `model_store.md`). Fields read:
+- **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `start_date` (truncation point), `start_balance`, `trading_frequency`,
   `benchmark_ticker`, and every ticker-list field (via
   `_resolve_asset_tickers` — the union that decides which per-asset

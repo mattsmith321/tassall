@@ -53,4 +53,4 @@ python -m pytest utilities/tests -v
 ```
 
 The accepted design is recorded in
-`utilities/specs/2026-07-17_mod_sync_assets.md`.
+`utilities/specs/2026-07-17-mod-sync-assets.md`.

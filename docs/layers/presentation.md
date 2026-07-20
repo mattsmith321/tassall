@@ -60,7 +60,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
 - **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys
   decide which per-asset tabs exist; `allocation_stats` fills the Metrics
   sheet's allocation table; `run_context.run_id` names the output file.
-- **`Model`** (hydration behavior: `model_store.md`). Read for the
+- **`Model`** (hydration behavior: `model-store.md`). Read for the
   Parameters tab, `benchmark_ticker`, and risk-free tab gating
   (`taa_config.possession_mode`, ticker-list membership).
 - **`list[RunSummaryRecord]`** (batch summary only) — produced by
@@ -185,7 +185,7 @@ scales aren't polluted.
 ## CLI (`cli.py` — the `tassall` entry point)
 
 Target grammar (resolution by `ModelStore.resolve()` — canonical grammar in
-`model_store.md` § "Resolution"): bare `NAME`, `file.ini`, `file.ini:SECTION`,
+`model-store.md` § "Resolution"): bare `NAME`, `file.ini`, `file.ini:SECTION`,
 or `--all`. Each resolved match becomes a `RunSpec` whose `model_name` is
 the explicit `file.ini:SECTION` lookup token; when a section name resolves
 in 2+ files, `display_name` folds `"NAME (file.ini)"` for the summary's

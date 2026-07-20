@@ -7,7 +7,7 @@ don't have to be re-derived each time.
 
 Where detail lives: CLI internals and output products in
 `docs/layers/presentation.md`; target resolution grammar and config layout
-in `docs/layers/model_store.md`.
+in `docs/layers/model-store.md`.
 
 ---
 

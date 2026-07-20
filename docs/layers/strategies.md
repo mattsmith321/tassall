@@ -44,9 +44,9 @@ strategies/
 ### Input
 
 - **`PriceData`** — defined in `contracts.py`; producing behavior in
-  `market_data.md`. Passed through to the layers the strategy invokes.
+  `market-data.md`. Passed through to the layers the strategy invokes.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
-  `model_store.md`. `Model.strategy` holds the registry key that selected
+  `model-store.md`. `Model.strategy` holds the registry key that selected
   this strategy in the first place. Buy-and-hold families additionally read
   `Model.tickers` and `Model.portfolio_config`.
 

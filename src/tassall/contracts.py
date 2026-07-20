@@ -61,7 +61,7 @@ class DecisionReason(Enum):
 class TickerConfig:
     """
     One resolved ticker reference, parsed from an INI ticker token by
-    ModelStore._parse_ticker() (token grammar: docs/layers/model_store.md).
+    ModelStore._parse_ticker() (token grammar: docs/layers/model-store.md).
 
     Produced by: Model Store, at parse time — never constructed downstream.
     Consumed by: Market Data (the Fetcher routes via registry[source]).

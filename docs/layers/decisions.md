@@ -49,7 +49,7 @@ src/tassall/decisions/
   `next_possession` column, and the `"offensive"`/`"defensive"` frames'
   `next_asset_1..N` columns, all on the same trading-frequency index.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
-  `model_store.md`. Fields read today: `num_assets` only. (The signature
+  `model-store.md`. Fields read today: `num_assets` only. (The signature
   deliberately takes the whole `Model` so deferred override logic can add
   threshold fields without a signature change.)
 

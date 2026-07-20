@@ -51,14 +51,14 @@ src/tassall/market_data/
 ### Input
 
 Consumes a hydrated `Model` — canonical definition in
-`src/tassall/contracts.py`; hydration behavior in `model_store.md`.
+`src/tassall/contracts.py`; hydration behavior in `model-store.md`.
 Fields this layer reads:
 
 - **Ticker lists** — `tickers` (ASSET/PORTFOLIO), the three TAA universe
   lists, `risk_free_ticker`, `benchmark_ticker`. Every `TickerConfig` arrives
   fully parsed: `source` is always resolved (never None — the Fetcher just
   does `registry[config.source]`) and `backfill` is a ready-to-traverse
-  recursive chain. Token grammar and parsing live in `model_store.md`
+  recursive chain. Token grammar and parsing live in `model-store.md`
   § "Ticker Token Grammar".
 - **Window fields** — `start_date`, `end_date`, `warmup_periods`,
   `trading_frequency` (bar→calendar conversion for the warmup window and the

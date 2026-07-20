@@ -345,7 +345,7 @@ minimum:
 
 ## 7. Docs to update in the implementing session
 
-- `docs/layers/model_store.md` — new `status` / `notes` INI keys, allowed
+- `docs/layers/model-store.md` — new `status` / `notes` INI keys, allowed
   values, validation behavior (both INI and `--set` paths).
 - `src/tassall/contracts.py` docstrings — `Model.status` / `Model.notes` and
   the two new `RunSummaryRecord` fields.

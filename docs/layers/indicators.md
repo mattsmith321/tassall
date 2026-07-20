@@ -39,12 +39,12 @@ src/tassall/indicators/
 ### Input
 
 - **`PriceData`** — defined in `contracts.py`; producing behavior in
-  `market_data.md`. Properties this layer relies on: full warmup window
+  `market-data.md`. Properties this layer relies on: full warmup window
   included; daily (or ME-native) ffilled adj_close; pre-ffill availability
   semantics; `source_frequencies` has already passed the Orchestrator's
   compatibility check, so no invalid daily/monthly mix reaches this layer.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
-  `model_store.md`. Fields read: `indicators`, `trading_frequency`,
+  `model-store.md`. Fields read: `indicators`, `trading_frequency`,
   `taa_config` (per-universe `LbpConfig` via
   `model.indicator_config(universe, "LBP")`), the three universe ticker
   lists, and `risk_free_ticker` (scope resolution).

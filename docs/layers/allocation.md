@@ -47,7 +47,7 @@ src/tassall/allocation/
   (`final_asset_1..N`, object dtype, ticker strings / None / NaN),
   `final_possession`, and their shared trading-frequency index.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
-  `model_store.md`. Fields read: `offensive_tickers`, `defensive_tickers`,
+  `model-store.md`. Fields read: `offensive_tickers`, `defensive_tickers`,
   `risk_free_ticker` (they define the weights column set); `num_assets`
   appears in debug logging only — weights derive from the count of
   *filled* slots, not from `num_assets`.

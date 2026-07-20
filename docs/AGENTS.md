@@ -38,7 +38,7 @@ entire class of drift. The loop:
    discussion still in context.
 3. **Record** — before implementing, draft the dated spec doc into
    `docs/specs/` from the approved plan:
-   - Name: `YYYY-MM-DD_<token>_<descriptor>.md` — lowercase snake_case,
+   - Name: `YYYY-MM-DD-<token>-<descriptor>.md` — lowercase kebab-case,
      token from the vocabulary below (see "Type Vocabulary & Naming").
    - Structure: Context; Scope (in scope / out of scope); Decision
      supersession notes when a DECISIONS.md entry is amended; Test
@@ -78,15 +78,18 @@ same word everywhere:
 
 This is Conventional Commits plus one local token, `mod`. Examples: branch
 `feat/model-status`, commit `feat: add status tags`, label `feat`, spec
-`2026-07-19_feat_model_status.md`.
+`2026-07-19-feat-model-status.md`.
 
-- **Spec filenames:** `YYYY-MM-DD_<token>_<descriptor>.md` — lowercase
-  snake_case, token as a prefix right after the sortable date (so it leads
+- **Spec filenames:** `YYYY-MM-DD-<token>-<descriptor>.md` — lowercase
+  kebab-case, token as a prefix right after the sortable date (so it leads
   the way it does on branches and commits).
-- **Doc filename casing:** UPPERCASE is reserved for root metadata files
-  (`README`, `AGENTS`, `ARCHITECTURE`, `DECISIONS`, `USAGE`, `CHEATSHEET`,
-  `LICENSE`). All content docs — `docs/layers/`, `docs/specs/`,
-  `utilities/specs/` — are lowercase.
+- **Doc filename casing:** content docs (`docs/layers/`, `docs/specs/`,
+  `utilities/specs/`) are lowercase **kebab-case**; UPPERCASE is reserved for
+  root metadata files (`README`, `AGENTS`, `ARCHITECTURE`, `DECISIONS`,
+  `USAGE`, `CHEATSHEET`, `LICENSE`). The separator marks the boundary: a
+  **dash** means a doc/concept (`market-data.md`), an **underscore** means
+  code (`market_data/`). Layer docs are named for the concept, not the
+  module.
 - **DECISIONS.md entries** are headed `## [YYYY-MM-DD] Title`, newest first.
 - **Git flow:** branch per change → PR → merge → sync; small/low-stakes
   edits may go straight to `main`. Command reference: `docs/CHEATSHEET.md`.
@@ -99,8 +102,8 @@ In stack order (see `docs/ARCHITECTURE.md` → Layer Stack):
 
 | Component | Status | Detail |
 |-----------|--------|--------|
-| Model Store | ✅ Complete (multi-section resolution, backfill registry) | `docs/layers/model_store.md` |
-| Market Data | ✅ Complete | `docs/layers/market_data.md` |
+| Model Store | ✅ Complete (multi-section resolution, backfill registry) | `docs/layers/model-store.md` |
+| Market Data | ✅ Complete | `docs/layers/market-data.md` |
 | Strategies: XDM, BAA, ASSET, PORTFOLIO | ✅ Complete | `docs/layers/strategies.md` |
 | Indicator | ✅ Complete (LBP; per-universe overrides active) | `docs/layers/indicators.md` |
 | Signal | ✅ Complete (ABSOLUTE + BREADTH possession modes) | `docs/layers/signals.md` |
@@ -140,8 +143,9 @@ live in the layer docs. These are the rules that apply everywhere:
   committed code or docs, never add/commit/push anything from it.
 - **`data/` and `outputs/`** — fully gitignored; never commit files from
   them.
-- **Naming** — `snake_case` files/functions, `PascalCase` dataclasses,
-  `UPPER_CASE` constants/registry keys, no `camelCase` anywhere. Full
+- **Naming (code)** — `snake_case` source files/functions, `PascalCase`
+  dataclasses, `UPPER_CASE` constants/registry keys, no `camelCase` anywhere.
+  Doc-filename casing is separate (see "Type Vocabulary & Naming"). Full
   conventions: `docs/ARCHITECTURE.md` → "Naming Conventions".
 
 ---

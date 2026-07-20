@@ -47,7 +47,7 @@ src/tassall/signals/
   (non-MultiIndex) frame — the missing-`indicators: LBP` misconfiguration —
   crashes here with `TypeError: Index must be a MultiIndex`.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
-  `model_store.md`. Fields read: `taa_config` (`possession_mode`,
+  `model-store.md`. Fields read: `taa_config` (`possession_mode`,
   `possession_breadth_threshold`, `lbp(universe).weighting`),
   `possession_tickers` / `offensive_tickers`, `risk_free_ticker`,
   `num_assets`, `start_date` (warmup-vs-live logging only).

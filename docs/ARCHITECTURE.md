@@ -60,7 +60,7 @@ configuration. It is variable. It is user-defined.
 
 A model is defined as an INI section and hydrated into a `Model` dataclass
 by the Model Store layer (resolution grammar and hydration:
-`docs/layers/model_store.md`).
+`docs/layers/model-store.md`).
 
 **Analogy:** Strategy is the class. Model is the constructor arguments.
 
@@ -141,9 +141,9 @@ tassall/                          ← repo root
 │                                   in conftest.py / fixtures.py
 │
 ├── configs/                      ← model INI configs; full layout and resolution
-│                                   scope in docs/layers/model_store.md
+│                                   scope in docs/layers/model-store.md
 ├── data/                         ← fetched + user-supplied market data (gitignored);
-│                                   cache layout in docs/layers/market_data.md
+│                                   cache layout in docs/layers/market-data.md
 └── outputs/                      ← backtest results, Excel exports (gitignored)
 ```
 
@@ -212,7 +212,7 @@ rather than a contract-transforming stage.
 
 Per-layer deep dives — responsibility, files, contracts, pipeline, layer
 decisions, deferred items, debugging — live in `docs/layers/`, one doc per
-box in stack order: `model_store.md`, `market_data.md`, `strategies.md`,
+box in stack order: `model-store.md`, `market-data.md`, `strategies.md`,
 `indicators.md`, `signals.md`, `decisions.md`, `allocation.md`,
 `simulation.md`, `analytics.md`, `presentation.md`.
 
@@ -275,7 +275,7 @@ the owning layer's doc.
 - `PriceData.availability` is a bool DataFrame (date × ticker), derived
   from non-NaN prices and overridden by `TickerConfig.valid_from/valid_to`.
 - Indicator applies it (unavailable cells → NaN score); Signal treats NaN
-  scores as ineligible for ranking. Detail: `docs/layers/market_data.md`,
+  scores as ineligible for ranking. Detail: `docs/layers/market-data.md`,
   `docs/layers/indicators.md`.
 
 ### Resampling (owner: Indicator)
@@ -290,7 +290,7 @@ the owning layer's doc.
 - The Orchestrator calls `validate_frequency_compatibility(prices, model)`
   immediately after `MarketData.fetch()` and before any downstream layer —
   monthly-native data rejects sub-monthly trading or lookback units with
-  `FrequencyCompatibilityError`. Detail: `docs/layers/market_data.md`.
+  `FrequencyCompatibilityError`. Detail: `docs/layers/market-data.md`.
 
 ### contracts.py Is the Only Source of Typed Contracts
 - All dataclasses live in `src/tassall/contracts.py`; every layer imports
@@ -306,7 +306,7 @@ a thin wrapper around it. The per-run flow:
 
 ```python
 for spec in runs:                                   # run_batch(); one RunSpec per run
-    config = model_store.load(spec.model_name)      # resolve + hydrate (model_store.md)
+    config = model_store.load(spec.model_name)      # resolve + hydrate (model-store.md)
     config = _apply_overrides(config, spec.overrides)   # sweep/--set runs only
     strategy_class = STRATEGY_REGISTRY.get(config.strategy)  # unknown key → fail fast
     prices = market_data.fetch(config)
@@ -331,7 +331,7 @@ for spec in runs:                                   # run_batch(); one RunSpec p
 
 - **Targets:** bare `NAME` (ambiguous matches all run), `file.ini` (every
   section), `file.ini:SECTION` (always unambiguous), or `--all`. Grammar
-  and resolution scope: `docs/layers/model_store.md`.
+  and resolution scope: `docs/layers/model-store.md`.
 - **Sweeps:** `--sweep PARAM=GLOB` expands one model into many override
   runs (requires exactly one resolved model); `--set` applies fixed
   overrides.

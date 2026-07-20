@@ -379,7 +379,7 @@ def _expand_sweeps(
 # ---------------------------------------------------------------------------
 #
 # RunSpec and Orchestrator are not modified by this feature (see
-# docs/specs/2026-07-16_feat_multi_section_model_store.md). Since
+# docs/specs/2026-07-16-feat-multi-section-model-store.md). Since
 # Orchestrator.run_batch() loads each RunSpec via the unchanged
 # `model_store.load(spec.model_name, config_dir=...)`, a resolved
 # (file_path, section_name) pair is encoded into RunSpec.model_name as the
