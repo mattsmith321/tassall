@@ -38,7 +38,8 @@ entire class of drift. The loop:
    discussion still in context.
 3. **Record** — before implementing, draft the dated spec doc into
    `docs/specs/` from the approved plan:
-   - Name: `YYYY-MM-DD_SHORT_NAME_{FEATURE|MODIFICATION|BUGFIX}.md`
+   - Name: `YYYY-MM-DD_<token>_<descriptor>.md` — lowercase snake_case,
+     token from the vocabulary below (see "Type Vocabulary & Naming").
    - Structure: Context; Scope (in scope / out of scope); Decision
      supersession notes when a DECISIONS.md entry is amended; Test
      Coverage / acceptance criteria; Explicitly Deferred items.
@@ -57,6 +58,38 @@ Session mechanics worth knowing: `claude --continue` / `claude --resume`
 pick up a prior session with its context; `/code-review` reviews the
 working diff before committing; typing `! <command>` runs a shell command
 in-session with output landing in the conversation.
+
+---
+
+## Type Vocabulary & Naming Conventions
+
+One lowercase token vocabulary is used **identically** across issue labels,
+branch prefixes, commit prefixes, and spec filenames — so a change speaks the
+same word everywhere:
+
+| Token | Meaning |
+|-------|---------|
+| `feat` | new capability |
+| `mod` | change to existing behavior (not new, not a defect) |
+| `fix` | correct a defect |
+| `refactor` | restructure with behavior preserved |
+| `docs` | documentation only |
+| `chore` | deps, tooling, config — no behavior change |
+
+This is Conventional Commits plus one local token, `mod`. Examples: branch
+`feat/model-status`, commit `feat: add status tags`, label `feat`, spec
+`2026-07-19_feat_model_status.md`.
+
+- **Spec filenames:** `YYYY-MM-DD_<token>_<descriptor>.md` — lowercase
+  snake_case, token as a prefix right after the sortable date (so it leads
+  the way it does on branches and commits).
+- **Doc filename casing:** UPPERCASE is reserved for root metadata files
+  (`README`, `AGENTS`, `ARCHITECTURE`, `DECISIONS`, `USAGE`, `CHEATSHEET`,
+  `LICENSE`). All content docs — `docs/layers/`, `docs/specs/`,
+  `utilities/specs/` — are lowercase.
+- **DECISIONS.md entries** are headed `## [YYYY-MM-DD] Title`, newest first.
+- **Git flow:** branch per change → PR → merge → sync; small/low-stakes
+  edits may go straight to `main`. Command reference: `docs/CHEATSHEET.md`.
 
 ---
 
