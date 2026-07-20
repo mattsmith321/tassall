@@ -65,33 +65,61 @@ python -m pytest tests/ --durations=10
 
 ---
 
-## Git
+## Git / GitHub Workflow
+
+### Quick edits (small / low-stakes → straight to main)
+
+Not every change needs a branch + PR. A doc tweak, a typo fix, or this
+cheatsheet itself can go straight to main.
 
 ```powershell
-# Daily workflow
-git status
-git diff
-git add -A
-git commit -m "message"
+git status                     # what changed, and which branch you're on
+git diff                       # review unstaged changes
+git add -A                     # stage everything (modified + new)
+git commit -m "docs: message"  # type prefix: feat / fix / docs / chore
 git push
+```
 
-# Review recent commits
-git log --oneline -10
+### Feature branch -> PR -> merge -> sync (the full loop)
 
-# Undo last commit (keep changes staged)
-git reset --soft HEAD~1
+Reserve this for code, features, or anything you'd want reviewed or
+CI-checked. Run each line on its own so a failure is easy to spot.
 
-# Discard all local changes
-git checkout -- .
-
-# Create and switch to new branch
-git checkout -b feature/my-feature
-
-# Switch branches
+**Start the change:**
+```powershell
 git checkout main
+git pull origin main               # get main current before branching
+git checkout -b feat/short-name    # feat/ fix/ docs/ chore/
+```
 
-# Pull latest
-git pull
+**Commit and push:**
+```powershell
+git add -A
+git commit -m "feat: short message"
+git push -u origin feat/short-name # -u tracks origin; later pushes are just `git push`
+```
+
+**Open the PR** (then merge it in the GitHub web UI):
+```powershell
+gh pr create --base main           # or click the link GitHub prints after the push
+```
+
+**After merging — sync local main (one line at a time):**
+```powershell
+git checkout main              # switch back to main
+git pull origin main           # pull the merge down; local main now has it
+git branch -d feat/short-name  # delete merged branch (safe delete: refuses if unmerged)
+git fetch --prune              # drop the stale origin/feat/short-name ref
+```
+
+### Handy one-offs
+
+```powershell
+git log --oneline -10          # last 10 commits, one line each
+git branch                     # list local branches (* = current)
+git reset --soft HEAD~1        # undo last commit, keep changes staged
+git restore <file>             # discard uncommitted changes to one file
+git checkout -- .              # discard ALL local changes (careful)
 ```
 
 ---
