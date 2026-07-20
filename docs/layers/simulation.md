@@ -143,7 +143,7 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   distinct from "the model doesn't exist yet" (whole traded universe dark
   → not a backtest period, clipped). Keeping dead edges was silently
   diluting every metric (GSG: 103 flat months → CAGR −1.99% reported vs
-  −2.83% real). See `docs/DECISIONS.md` and the 2026-07-19 spec.
+  −2.83% real). See `docs/DECISIONS.md` and `docs/specs/2026-07-19-fix-effective-window.md`.
 - **Resample prices, not returns** — period returns come from
   `pct_change` on period-end prices; resampling daily returns would
   discard intra-period compounding.

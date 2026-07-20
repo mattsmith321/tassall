@@ -2,7 +2,7 @@
 
 **Type:** Feature
 **File:** `src/tassall/presentation/cli.py`
-**Prerequisite:** `SET_TICKER_COERCION_BUGFIX.md` must be applied and passing
+**Prerequisite:** `2026-04-29-fix-set-ticker-coercion.md` must be applied and passing
 before this feature is built. `_parse_ticker_token()` must exist in `cli.py`
 and `_apply_overrides()` must resolve ticker strings using `model.source`.
 

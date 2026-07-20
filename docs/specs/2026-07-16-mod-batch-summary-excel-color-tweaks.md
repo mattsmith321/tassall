@@ -2,7 +2,7 @@
 
 ## Context
 
-Follow-up to `BATCH_SUMMARY_EXCEL_FEATURE.md`, already implemented and
+Follow-up to `2026-07-16-feat-batch-summary-excel.md`, already implemented and
 tested. This doc covers three small adjustments based on initial testing
 feedback. Locate the code from that feature (the `--summary-excel` writer
 and the batch 3-color-scale helper added to `excel.py`) and modify it

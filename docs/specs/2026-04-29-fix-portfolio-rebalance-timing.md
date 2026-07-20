@@ -2,7 +2,7 @@
 
 **Type:** Bugfix
 **File:** `src/tassall/strategies/buy_and_hold.py`
-**Prerequisite:** `PORTFOLIO_REBALANCE_FREQUENCY_BUGFIX.md` must already be applied.
+**Prerequisite:** `2026-04-29-fix-portfolio-rebalance-frequency.md` must already be applied.
 
 ---
 
@@ -144,7 +144,7 @@ All five must match PV within rounding tolerance (~$10).
 
 ## Update Existing Tests
 
-The drift tests added by `PORTFOLIO_REBALANCE_FREQUENCY_BUGFIX.md` assert
+The drift tests added by `2026-04-29-fix-portfolio-rebalance-frequency.md` assert
 directional behavior (annual drift > monthly drift). These assertions remain
 valid after this fix since the direction of drift is unchanged — only the
 timing of the rebalance point shifts. No test logic changes are needed,

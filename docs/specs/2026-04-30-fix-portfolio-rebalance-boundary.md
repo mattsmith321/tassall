@@ -2,7 +2,7 @@
 
 **Type:** Bugfix
 **File:** `src/tassall/strategies/buy_and_hold.py`
-**Prerequisite:** `PORTFOLIO_RETURN_ALIGNMENT_BUGFIX.md` must already be applied.
+**Prerequisite:** `2026-04-30-fix-portfolio-return-alignment.md` must already be applied.
 
 ---
 

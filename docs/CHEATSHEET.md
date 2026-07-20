@@ -181,7 +181,8 @@ $env:FRED_API_KEY = "your_api_key_here"
 
 Feature-doc workflow (write the spec first, then hand it to Claude Code):
 
-1. Put the feature doc in the repo, e.g. `docs\specs\<FEATURE>.md`.
+1. Put the spec doc in the repo, e.g. `docs\specs\YYYY-MM-DD-<token>-<descriptor>.md`
+   (see `docs/AGENTS.md` → "Type Vocabulary & Naming").
 
 2. In a standalone (non-admin) PowerShell window, start Claude Code in
    plan mode from the repo root:
@@ -192,7 +193,7 @@ claude --permission-mode plan --verbose
 
 3. In the interactive session:
 ```
-Read AGENTS.md first, then execute the doc at docs/specs/<FEATURE>.md
+Read AGENTS.md first, then execute the doc at docs/specs/YYYY-MM-DD-<token>-<descriptor>.md
 ```
 
 4. Review the proposed plan — plan mode waits for approval before touching
