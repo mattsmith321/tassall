@@ -35,6 +35,8 @@ class Universe(Enum):
 POSSESSION_MODE_ABSOLUTE = "ABSOLUTE"
 POSSESSION_MODE_BREADTH  = "BREADTH"
 
+ALLOWED_MODEL_STATUSES = frozenset({"excluded", "benchmark"})
+
 
 class DecisionReason(Enum):
     """
@@ -153,9 +155,11 @@ class RunSummaryRecord:
     (from BacktestResult), shown because it fell short of the requested
     model window. An undecorated date is the requested config date.
 
-    For failed runs: failed=True, error_msg carries the exception string,
-    all numeric fields are 0.0, strategy and data_source are empty strings
-    (the model may have failed before either was resolvable).
+    status is the model's normalized disposition/role tag; notes is its
+    freeform explanation. For failed runs: failed=True, error_msg carries
+    the exception string, and all numeric fields are 0.0. status and notes
+    are retained when Model hydration completed before the failure, and are
+    empty only when loading failed before a Model was available.
     """
     model_name:    str
     variant:       str    # sweep-permutation label only; empty when not a sweep run
@@ -174,7 +178,9 @@ class RunSummaryRecord:
     ulcer_index:   float
     upi:           float
     strategy:      str  = ""   # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"
+    status:        str  = ""   # "excluded" | "benchmark" | "" (undocumented)
     data_source:   str  = ""   # config.source   — e.g. "YF", "PV", "TIINGO", "LZP"
+    notes:         str  = ""   # freeform model annotation; Excel summary only
     failed:        bool = False
     error_msg:     str  = ""
 
@@ -285,7 +291,10 @@ class Model:
     Produced by: ModelStore (hydrated from INI). Read-only everywhere else.
 
     strategy holds a STRATEGY_REGISTRY key ("XDM", "ASSET", "PORTFOLIO",
-    "BAA") — never a class name.
+    "BAA") — never a class name. status is a normalized optional model
+    annotation constrained by ALLOWED_MODEL_STATUSES; empty means no
+    disposition decision has been documented. notes is freeform context for
+    that annotation and has no execution effect.
 
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups
@@ -299,6 +308,8 @@ class Model:
     description: str
     strategy:    str           # registry key e.g. "XDM" — resolves to a strategy class
     link:        str | None = None
+    status:      str = ""      # "excluded" | "benchmark" | "" (undocumented)
+    notes:       str = ""      # freeform annotation; no validation
 
     # Tickers — ASSET and PORTFOLIO use tickers; TAA uses the three universe lists
     tickers:            list[TickerConfig] = field(default_factory=list)

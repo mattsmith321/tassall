@@ -37,6 +37,60 @@ def make_model_store() -> ModelStore:
     return ModelStore()
 
 
+def _write_status_model(tmp_path: Path, extra: str = "") -> Path:
+    """Write a minimal UTF-8-without-BOM ASSET model for status tests."""
+    ini = tmp_path / "status.ini"
+    ini.write_text(
+        "[STATUS-TEST]\n"
+        "description: Status parsing test\n"
+        "strategy: ASSET\n"
+        "tickers: SPY\n"
+        f"{extra}",
+        encoding="utf-8",
+    )
+    return ini
+
+
+class TestModelStatus:
+
+    def test_omitted_status_defaults_empty(self, tmp_path):
+        _write_status_model(tmp_path)
+        model = make_model_store().load("STATUS-TEST", tmp_path)
+        assert model.status == ""
+        assert model.notes == ""
+
+    @pytest.mark.parametrize("status", ["excluded", "benchmark"])
+    def test_allowed_status_parsed(self, tmp_path, status):
+        _write_status_model(tmp_path, f"status: {status}\n")
+        model = make_model_store().load("STATUS-TEST", tmp_path)
+        assert model.status == status
+
+    def test_status_normalized_to_lowercase(self, tmp_path):
+        _write_status_model(tmp_path, "status: BENCHMARK\n")
+        model = make_model_store().load("STATUS-TEST", tmp_path)
+        assert model.status == "benchmark"
+
+    def test_invalid_status_names_valid_values(self, tmp_path):
+        _write_status_model(tmp_path, "status: bogus\n")
+        with pytest.raises(ModelError) as exc_info:
+            make_model_store().load("STATUS-TEST", tmp_path)
+        message = str(exc_info.value)
+        assert "status" in message
+        assert "benchmark" in message
+        assert "excluded" in message
+
+    def test_multiline_notes_carried_from_configparser(self, tmp_path):
+        _write_status_model(
+            tmp_path,
+            "status: excluded\n"
+            "notes: First line\n"
+            "    second line\n"
+            "    third line\n",
+        )
+        model = make_model_store().load("STATUS-TEST", tmp_path)
+        assert model.notes == "First line\nsecond line\nthird line"
+
+
 # ---------------------------------------------------------------------------
 # Test config loading — TDM-TEST
 # ---------------------------------------------------------------------------

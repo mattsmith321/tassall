@@ -64,7 +64,9 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   Parameters tab, `benchmark_ticker`, and risk-free tab gating
   (`taa_config.possession_mode`, ticker-list membership).
 - **`list[RunSummaryRecord]`** (batch summary only) — produced by
-  `Orchestrator.run_batch()`; one row per run, including failed runs.
+  `Orchestrator.run_batch()`; one row per run, including failed runs. Model
+  `status` and `notes` remain attached even when a hydrated model fails later
+  in the pipeline.
 
 ### Output
 
@@ -137,9 +139,24 @@ run loop completes. File: `outputs/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
-18 columns mirroring the console summary block exactly
-(Model, Strategy, Data Source, Variant, dates, balances, and the metric
-columns). Number formats reuse the per-run workbook's conventions.
+and 20 columns. `Status` is column C, between Strategy and Data Source;
+`Notes` is the final column and is written as literal, unwrapped text. The
+console block has 19 columns: it shares the same order through UPI but omits
+Notes because freeform commas would break its CSV-style alignment. The two
+surfaces are therefore intentionally not exact mirrors. Number formats reuse
+the per-run workbook's conventions.
+
+**Status conditional formatting** uses live formula rules keyed on the
+Status column, with all letters and ranges derived from column names:
+- `benchmark` applies Excel Neutral styling across the contiguous identity
+  block Model through Variant (A:E in the current layout). Everything from
+  Start Date rightward is excluded: Start/End Date so an effective-window
+  shortfall keeps its static Bad style, and Initial Balance so the highlight
+  stays one contiguous block rather than A:E plus a lone shaded H.
+- `excluded` applies Excel Bad styling to the Status cell only.
+
+These rules are emitted only when at least one record exists. Status never
+filters or suppresses execution; sorting/filtering remains an Excel action.
 
 **Direction-aware 3-color scales** per metric column, using Excel's default
 colour-scale palette (`_CLR_SCALE_BAD` `#F8696B` / `_CLR_SCALE_GOOD`
@@ -187,8 +204,10 @@ Model column.
 | `--debug` | DEBUG logging across all layers |
 | `--dump-excel` | raw layer-DataFrame dump — an **Orchestrator debug tool**, not part of this layer |
 
-The console summary block (CSV-style, same 18 columns as the batch
-workbook) is printed by `_print_summary_block` in `orchestrator.py`.
+The console summary block is printed by `_print_summary_block` in
+`orchestrator.py`. It includes Status between Strategy and Data Source but
+intentionally omits the Excel-only Notes column (19 CLI columns versus 20 in
+the batch workbook).
 
 ---
 
@@ -214,6 +233,9 @@ that so far live only in code/spec docs:
 - **Batch scales use Excel's default palette, min/max-anchored** — distinct
   from the zero-centred sign-CF pair; Stdev and US Mkt Correlation are
   deliberately not editorialized.
+- **Status highlighting is live and annotation-only** — benchmark rows use
+  Neutral identity-cell shading, excluded tags use Bad status-cell shading,
+  and neither changes which models run.
 - **Output filenames from hydrated names** — `run_context.run_id` /
   `batch_run_id`; the resolver's `file.ini:SECTION` token must never reach
   a filename (2026-07-16 bugfix).

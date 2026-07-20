@@ -8,7 +8,7 @@ from typing import Any
 
 from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, RunContext, RunSpec, RunSummaryRecord, SignalData
 from tassall.market_data import build_registry, build_fetcher, DataCoverageError, MarketData
-from tassall.model_store.model_store import ModelStore
+from tassall.model_store.model_store import ModelStore, validate_model_status
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.strategies.base_strategy import BaseStrategy
 from tassall.indicators.indicators import IndicatorLayer
@@ -146,6 +146,7 @@ class Orchestrator:
             # the same rule for the failure record's Model column.
             summary_name = spec.display_name or model_name
             label = summary_name + (f" [{variant}]" if variant else "")
+            config: Model | None = None
 
             try:
                 config = self.model_store.load(model_name, config_dir=config_dir)
@@ -295,7 +296,9 @@ class Orchestrator:
                     max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
                     ulcer_index=0.0, upi=0.0,
                     strategy="",
+                    status=config.status if config is not None else "",
                     data_source="",
+                    notes=config.notes if config is not None else "",
                     failed=True,
                     error_msg=str(e),
                 ))
@@ -413,6 +416,8 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"], model_store: "
             value = [model_store._parse_ticker(t, default_source=model.source) for t in value]
         elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
             value = model_store._parse_ticker(value, default_source=model.source)
+        elif key == "status" and isinstance(value, str):
+            value = validate_model_status(model.name, value)
         resolved[key] = value
 
     return dataclasses.replace(model, **resolved)
@@ -456,7 +461,9 @@ def _build_summary_record(
         model_name=display_name or config.name,
         variant=variant,
         strategy=config.strategy,
+        status=config.status,
         data_source=config.source,
+        notes=config.notes,
         start_date=start_str,
         end_date=end_str,
         start_balance=config.start_balance,
@@ -475,7 +482,7 @@ def _build_summary_record(
 
 
 _SUMMARY_HEADER = (
-    "Model,Strategy,Data Source,Variant,Start Date,End Date,"
+    "Model,Strategy,Status,Data Source,Variant,Start Date,End Date,"
     "Initial Balance,Final Balance,"
     "CAGR,Stdev,Best Year,Worst Year,Max. Drawdown,Sharpe Ratio,Sortino Ratio,"
     "US Mkt Correlation,Ulcer Index,UPI"
@@ -501,11 +508,11 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     print(_SUMMARY_HEADER)
     for r in records:
         if r.failed:
-            print(f"{r.model_name},{r.strategy},{r.data_source},{r.variant},"
+            print(f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
                   f"ERROR: {r.error_msg}")
         else:
             print(
-                f"{r.model_name},{r.strategy},{r.data_source},{r.variant},"
+                f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
                 f"{r.start_date},{r.end_date},"
                 f"{r.start_balance:.0f},{r.end_balance:.0f},"
                 f"{r.cagr:.4f},{r.stdev:.4f},"

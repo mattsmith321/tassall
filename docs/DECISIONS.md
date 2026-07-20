@@ -1069,3 +1069,24 @@ When testing a forward-filled daily series against expected monthly values, use
 present in the daily index. Do NOT use `result.resample("ME").last()` — this picks up
 the ffilled value from the prior month on months where the last business day precedes
 the last calendar day, producing stale values that fail the assertion.
+
+---
+
+## [2026-07] Model Status Annotation
+
+### One status field intentionally carries disposition and role tags
+**Decision:** `Model.status` is an optional, mutually exclusive annotation whose
+current values are `excluded` (a disposition) and `benchmark` (a comparison role).
+The detailed reason belongs in freeform `Model.notes`.
+**Rationale:** Both tags serve the same user workflow—sorting, filtering, and
+highlighting model rows—and a benchmark is not also treated as excluded in practice.
+Splitting the two axes would add structure without improving the current workflow.
+
+### Model status is independent of benchmark_ticker and execution
+**Decision:** `status = benchmark` tags an entire model row; it is unrelated to
+`Model.benchmark_ticker`, the comparison series used within an individual backtest.
+Neither `status` nor `notes` affects resolution, selection, fetching, or computation:
+every model runs, including under `--all`.
+**Rationale:** Status records a human disposition or role and drives summary
+presentation only. Treating it as a run filter would make deliberately set-aside
+models disappear from the review surface this feature exists to preserve.

@@ -1365,7 +1365,9 @@ def _make_summary_record(
     model_name: str = "TDM-Test",
     variant: str = "",
     strategy: str = "XDM",
+    status: str = "",
     data_source: str = "PV",
+    notes: str = "",
     failed: bool = False,
 ) -> RunSummaryRecord:
     return RunSummaryRecord(
@@ -1379,7 +1381,9 @@ def _make_summary_record(
         max_drawdown=-0.21, sharpe=0.68, sortino=1.02, market_corr=0.74,
         ulcer_index=0.05, upi=2.0,
         strategy=strategy,
+        status=status,
         data_source=data_source,
+        notes=notes,
         failed=failed,
         error_msg="boom" if failed else "",
     )
@@ -1423,11 +1427,11 @@ class TestWriteBatchSummary:
             pytest.skip("openpyxl not available for round-trip validation")
 
         expected = [
-            "Model", "Strategy", "Data Source", "Variant",
+            "Model", "Strategy", "Status", "Data Source", "Variant",
             "Start Date", "End Date", "Initial Balance", "Final Balance",
             "CAGR", "Stdev", "Best Year", "Worst Year", "Max. Drawdown",
             "Sharpe Ratio", "Sortino Ratio", "US Mkt Correlation",
-            "Ulcer Index", "UPI",
+            "Ulcer Index", "UPI", "Notes",
         ]
         assert _BATCH_SUMMARY_COLS == expected
 
@@ -1447,19 +1451,45 @@ class TestWriteBatchSummary:
             pytest.skip("openpyxl not available for round-trip validation")
 
         record = _make_summary_record(model_name="VFINX (assets.ini)",
-                                      strategy="ASSET", data_source="TIINGO")
+                                      strategy="ASSET", status="benchmark",
+                                      data_source="TIINGO", notes="Reference")
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
-            row = [c.value for c in wb["Summary"][2][:8]]
+            row = [c.value for c in wb["Summary"][2]]
             assert row[0] == "VFINX (assets.ini)"
             assert row[1] == "ASSET"
-            assert row[2] == "TIINGO"
-            assert row[3] in ("", None)    # variant blank — not a sweep run
-            assert row[4] == "2003-01-01"
-            assert row[5] == "2022-12-31"
-            assert np.isclose(row[6], 10_000.0)
-            assert np.isclose(row[7], 45_000.0)
+            assert row[2] == "benchmark"
+            assert row[3] == "TIINGO"
+            assert row[4] in ("", None)    # variant blank — not a sweep run
+            assert row[5] == "2003-01-01"
+            assert row[6] == "2022-12-31"
+            assert np.isclose(row[7], 10_000.0)
+            assert np.isclose(row[8], 45_000.0)
+            assert row[-1] == "Reference"
+            wb.close()
+
+    def test_shifted_column_widths_and_notes_width(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary(
+                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            ws = wb["Summary"]
+            dimensions = {
+                (dim.min, dim.max): dim.width
+                for dim in ws.column_dimensions.values()
+            }
+            assert dimensions[(1, 1)] > 24       # Model
+            assert dimensions[(2, 4)] > 12       # Strategy through Data Source
+            assert dimensions[(5, 5)] > 20       # Variant
+            assert dimensions[(6, 7)] > 12       # Start/End Date
+            assert dimensions[(8, 19)] > 14      # balances and metrics
+            assert dimensions[(20, 20)] > 60     # Notes
             wb.close()
 
     def test_color_scale_applied_once_per_directional_column(self, monkeypatch):
@@ -1537,6 +1567,98 @@ class TestWriteBatchSummary:
             assert path.exists()
         assert calls == []
 
+    def test_empty_batch_has_no_conditional_formatting(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            assert list(wb["Summary"].conditional_formatting) == []
+            wb.close()
+
+    def test_status_conditional_formatting_ranges_and_palettes(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        records = [
+            _make_summary_record(status="benchmark"),
+            _make_summary_record(model_name="EXCLUDED", status="excluded"),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            ws = wb["Summary"]
+            formula_rules = []
+            for formatting in ws.conditional_formatting:
+                for rule in formatting.rules:
+                    if rule.type == "expression":
+                        formula_rules.append((str(formatting.sqref), rule))
+
+            assert len(formula_rules) == 2
+            benchmark_range, benchmark_rule = next(
+                item for item in formula_rules if "benchmark" in item[1].formula[0]
+            )
+            excluded_range, excluded_rule = next(
+                item for item in formula_rules if "excluded" in item[1].formula[0]
+            )
+
+            assert benchmark_range == "A2:E3"
+            assert benchmark_rule.formula == ['$C2="benchmark"']
+            assert benchmark_rule.dxf.fill.bgColor.rgb == "FFFFEB9C"
+            assert benchmark_rule.dxf.font.color.rgb == "FF9C6500"
+            # Contiguous identity block only: Start/End Date (F:G) and
+            # Initial Balance (H) are excluded so the highlight has no gaps.
+            for col in ("F", "G", "H"):
+                assert col not in benchmark_range
+
+            assert excluded_range == "C2:C3"
+            assert excluded_rule.formula == ['$C2="excluded"']
+            assert excluded_rule.dxf.fill.bgColor.rgb == "FFFFC7CE"
+            assert excluded_rule.dxf.font.color.rgb == "FF9C0006"
+            wb.close()
+
+    def test_benchmark_shortfall_date_keeps_static_bad_format(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        record = _make_summary_record(status="benchmark")
+        record.start_date = "*2003-02-01"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path)
+            ws = wb["Summary"]
+            assert ws["F2"].fill.fgColor.rgb == "FFFFC7CE"
+            benchmark_range = next(
+                str(formatting.sqref)
+                for formatting in ws.conditional_formatting
+                for rule in formatting.rules
+                if rule.type == "expression" and "benchmark" in rule.formula[0]
+            )
+            assert "F2" not in benchmark_range and "G2" not in benchmark_range
+            wb.close()
+
+    def test_formula_like_notes_are_literal_strings(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        record = _make_summary_record(notes="=1+1")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path, data_only=False)
+            cell = wb["Summary"]["T2"]
+            assert cell.value == "=1+1"
+            assert cell.data_type == "s"
+            wb.close()
+
     def test_failed_record_writes_identity_and_error_only(self):
         try:
             import openpyxl
@@ -1549,8 +1671,8 @@ class TestWriteBatchSummary:
             wb = openpyxl.load_workbook(path)
             row = [c.value for c in wb["Summary"][2]]
             assert row[0] == "TDM-Test"
-            assert row[4] == "ERROR: boom"          # Start Date column
-            assert all(v is None for v in row[6:])  # metric cells blank
+            assert row[5] == "ERROR: boom"           # Start Date column
+            assert all(v is None for v in row[7:-1])  # metric cells blank
             wb.close()
 
 
@@ -1717,8 +1839,8 @@ class TestBatchSummaryShortfallHighlight:
     the exception_date style (#FFC7CE background, #9C0006 font)."""
 
     _BATCH_RUN_ID = "batch_Results_20260719T080000"
-    _COL_START = 5   # 1-based: Model, Strategy, Data Source, Variant, Start Date
-    _COL_END   = 6
+    _COL_START = 6   # 1-based: Model, Strategy, Status, Data Source, Variant, Start Date
+    _COL_END   = 7
 
     def _write_and_load(self, records):
         import openpyxl
