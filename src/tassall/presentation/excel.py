@@ -154,12 +154,14 @@ _MONTHLY_COLS = ["Date", "Return", "Cumulative Return", "Compound Return", "Bala
 # ---------------------------------------------------------------------------
 # Batch summary workbook (write_batch_summary) layout
 # ---------------------------------------------------------------------------
-# One row per RunSummaryRecord — column order mirrors _print_summary_block.
+# One row per RunSummaryRecord. Notes is intentionally Excel-only; all other
+# columns preserve _print_summary_block's order.
 _BATCH_SUMMARY_COLS = [
-    "Model", "Strategy", "Data Source", "Variant", "Start Date", "End Date",
+    "Model", "Strategy", "Status", "Data Source", "Variant", "Start Date", "End Date",
     "Initial Balance", "Final Balance",
     "CAGR", "Stdev", "Best Year", "Worst Year", "Max. Drawdown",
     "Sharpe Ratio", "Sortino Ratio", "US Mkt Correlation", "Ulcer Index", "UPI",
+    "Notes",
 ]
 _BATCH_PCT_COLS   = frozenset({"CAGR", "Stdev", "Best Year", "Worst Year",
                                "Max. Drawdown", "US Mkt Correlation"})
@@ -326,6 +328,10 @@ def _make_styles(wb) -> dict[str, Any]:
                                     "border": 1, "border_color": _CLR_OFFENSIVE_BD})
     s["cf_def_bg"] = wb.add_format({"bg_color": _CLR_DEFENSIVE_BG,
                                     "border": 1, "border_color": _CLR_DEFENSIVE_BD})
+    s["cf_neutral"] = wb.add_format({"bg_color": _CLR_NEUTRAL_BG,
+                                      "font_color": _CLR_NEUTRAL_TEXT})
+    s["cf_bad"] = wb.add_format({"bg_color": _CLR_BAD_BG,
+                                  "font_color": _CLR_BAD_TEXT})
     # Winner highlight — Excel 'Good' style + bold. Used for:
     #   (a) the winning asset's LBP score cell on the Possession tab, and
     #   (b) the Return cell on hub-spoke tabs when that tab was the selected
@@ -1900,9 +1906,10 @@ def write_batch_summary(
 
     Zero computation — every cell comes directly from a RunSummaryRecord field.
 
-    Failed runs get their identity columns (Model / Strategy / Data Source /
-    Variant) plus the error message in the Start Date column; all metric cells
-    stay blank so they do not pollute the column colour scales.
+    Failed runs get their identity columns (Model / Strategy / Status /
+    Data Source / Variant), retained Notes, and the error message in the Start
+    Date column; all metric cells stay blank so they do not pollute the column
+    colour scales.
 
     File name: {batch_run_id}_Summary.xlsx — batch_run_id is the id generated
     at the top of Orchestrator.run_batch(), so the summary file's timestamp
@@ -1934,14 +1941,17 @@ def write_batch_summary(
             values = {
                 "Model":       r.model_name,
                 "Strategy":    r.strategy,
+                "Status":      r.status,
                 "Data Source": r.data_source,
                 "Variant":     r.variant,
                 "Start Date":  f"ERROR: {r.error_msg}",
+                "Notes":       r.notes,
             }
         else:
             values = {
                 "Model":              r.model_name,
                 "Strategy":           r.strategy,
+                "Status":             r.status,
                 "Data Source":        r.data_source,
                 "Variant":            r.variant,
                 "Start Date":         r.start_date,
@@ -1958,12 +1968,15 @@ def write_batch_summary(
                 "US Mkt Correlation": r.market_corr,
                 "Ulcer Index":        r.ulcer_index,
                 "UPI":                r.upi,
+                "Notes":              r.notes,
             }
 
         for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
             val = values.get(col_name)
             if val is None:
                 ws.write_blank(excel_row, col_idx, None, styles["default"])
+            elif col_name == "Notes":
+                ws.write_string(excel_row, col_idx, str(val), styles["default"])
             elif col_name in _BATCH_PCT_COLS:
                 _write_pct(ws, excel_row, col_idx, val,
                            styles["percent"], styles["pct_pos"], styles["pct_neg"])
@@ -1992,11 +2005,36 @@ def write_batch_summary(
             cell_range = f"{col_letter}{first_data}:{col_letter}{last_data}"
             _apply_batch_3color_scale(ws, cell_range, high_is_good)
 
+        status_letter = _xl_col(_BATCH_SUMMARY_COLS.index("Status"))
+        identity_start = _xl_col(_BATCH_SUMMARY_COLS.index("Model"))
+        identity_end = _xl_col(_BATCH_SUMMARY_COLS.index("Variant"))
+
+        # Benchmark rows highlight the contiguous identity block Model:Variant
+        # (A:E). Start/End Date and everything to their right are excluded so
+        # the block stays contiguous and the red shortfall-date marker survives.
+        identity_range = (
+            f"{identity_start}{first_data}:{identity_end}{last_data}"
+        )
+        ws.conditional_format(identity_range, {
+            "type": "formula",
+            "criteria": f'=${status_letter}{first_data}="benchmark"',
+            "format": styles["cf_neutral"],
+        })
+
+        status_range = f"{status_letter}{first_data}:{status_letter}{last_data}"
+        ws.conditional_format(status_range, {
+            "type": "formula",
+            "criteria": f'=${status_letter}{first_data}="excluded"',
+            "format": styles["cf_bad"],
+        })
+
     ws.set_column(0, 0, 24)   # Model
-    ws.set_column(1, 2, 12)   # Strategy, Data Source
-    ws.set_column(3, 3, 20)   # Variant
-    ws.set_column(4, 5, 12)   # Start Date, End Date
-    ws.set_column(6, len(_BATCH_SUMMARY_COLS) - 1, 14)
+    ws.set_column(1, 3, 12)   # Strategy, Status, Data Source
+    ws.set_column(4, 4, 20)   # Variant
+    ws.set_column(5, 6, 12)   # Start Date, End Date
+    ws.set_column(7, len(_BATCH_SUMMARY_COLS) - 2, 14)
+    ws.set_column(len(_BATCH_SUMMARY_COLS) - 1,
+                  len(_BATCH_SUMMARY_COLS) - 1, 60)   # Notes
 
     wb.close()
     logger.info("write_batch_summary() complete -> %s", path)

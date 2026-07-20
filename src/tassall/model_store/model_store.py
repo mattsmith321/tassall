@@ -29,13 +29,26 @@ from datetime import date
 from pathlib import Path
 
 from tassall.contracts import (
-    LbpConfig, Model, PortfolioConfig, TaaConfig, TickerConfig, Universe,
+    ALLOWED_MODEL_STATUSES, LbpConfig, Model, PortfolioConfig, TaaConfig,
+    TickerConfig, Universe,
 )
 from tassall.model_store.backfill_registry import BackfillRegistry
 
 
 class ModelError(Exception):
     """Raised when a model config cannot be loaded or parsed."""
+
+
+def validate_model_status(model_name: str, status: str) -> str:
+    """Normalize and validate a Model status from INI or CLI overrides."""
+    normalized = status.strip().lower()
+    if normalized and normalized not in ALLOWED_MODEL_STATUSES:
+        valid_values = ", ".join(sorted(ALLOWED_MODEL_STATUSES))
+        raise ModelError(
+            f"Model '{model_name}': 'status' must be empty or one of: "
+            f"{valid_values}; got {normalized!r}"
+        )
+    return normalized
 
 
 # INI files that are never part of the scanned model index — they are
@@ -373,8 +386,11 @@ class ModelStore:
 
     def _parse_core(self, model_name: str, raw: configparser.SectionProxy, source: str) -> dict:
         """Parse fields common to all strategies."""
+        status = raw.get("status", "").strip().lower()
         return dict(
             source=source,
+            status=validate_model_status(model_name, status),
+            notes=raw.get("notes", ""),
             tickers=self._parse_ticker_list(raw, "tickers", source),
             offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
             defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),

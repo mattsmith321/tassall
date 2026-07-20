@@ -283,6 +283,24 @@ class TestApplyOverrides:
         assert result.num_assets == 2
         assert model.start_balance != 50_000.0   # original untouched
 
+    def test_status_override_applied(self):
+        model = make_model()
+        result = _apply_overrides(
+            model, {"status": "benchmark"}, self._store()
+        )
+        assert result.status == "benchmark"
+
+    def test_invalid_status_override_uses_model_store_validation(self):
+        from tassall.model_store.model_store import ModelError
+
+        model = make_model()
+        with pytest.raises(ModelError) as exc_info:
+            _apply_overrides(model, {"status": "garbage"}, self._store())
+        message = str(exc_info.value)
+        assert "status" in message
+        assert "benchmark" in message
+        assert "excluded" in message
+
     def test_ticker_list_override_resolved_with_model_source(self):
         model = make_model()   # Model default source "YF"
         result = _apply_overrides(
@@ -321,14 +339,16 @@ def _make_summary_records() -> list[RunSummaryRecord]:
         end_date="2026-02-28", start_balance=10_000.0, end_balance=155_759.0,
         cagr=0.1024, stdev=0.1246, best_year=0.2987, worst_year=-0.1827,
         max_drawdown=-0.2107, sharpe=0.68, sortino=1.02, market_corr=0.74,
-        ulcer_index=0.0801, upi=1.2776, strategy="XDM", data_source="YF",
+        ulcer_index=0.0801, upi=1.2776, strategy="XDM", status="benchmark",
+        data_source="YF", notes="Excel-only note",
     )
     bad = RunSummaryRecord(
         model_name="BROKEN", variant="", start_date="", end_date="",
         start_balance=0.0, end_balance=0.0, cagr=0.0, stdev=0.0,
         best_year=0.0, worst_year=0.0, max_drawdown=0.0, sharpe=0.0,
         sortino=0.0, market_corr=0.0, ulcer_index=0.0, upi=0.0,
-        strategy="", data_source="", failed=True, error_msg="boom",
+        strategy="", status="excluded", data_source="", notes="failure note",
+        failed=True, error_msg="boom",
     )
     return [ok, bad]
 
@@ -344,14 +364,22 @@ class TestPrintSummaryBlock:
     def test_successful_row_format(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
-        assert "TDM,XDM,YF,,1998-01-01,2026-02-28,10000,155759," \
+        assert "TDM,XDM,benchmark,YF,,1998-01-01,2026-02-28,10000,155759," \
                "0.1024,0.1246,0.2987,-0.1827,-0.2107,0.6800,1.0200," \
                "0.7400,0.0801,1.2776" in out
 
     def test_failed_row_shows_error_and_stops(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
-        assert "BROKEN,,,,ERROR: boom" in out
+        assert "BROKEN,,excluded,,,ERROR: boom" in out
+
+    def test_status_is_between_strategy_and_data_source_and_notes_are_omitted(self, capsys):
+        _print_summary_block(_make_summary_records())
+        out = capsys.readouterr().out
+        assert "Model,Strategy,Status,Data Source,Variant" in out
+        assert "Notes" not in out
+        assert "Excel-only note" not in out
+        assert "failure note" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +428,16 @@ class TestSummaryRecordFields:
         assert record.strategy == "XDM"
         assert record.data_source == model.source
         assert record.model_name == model.name
+
+    def test_status_and_notes_populated_from_model(self):
+        model = make_model()
+        model.status = "excluded"
+        model.notes = "Superseded by another model."
+        record = _build_summary_record(
+            model, _make_mock_result(), _make_mock_metrics(), variant="",
+        )
+        assert record.status == "excluded"
+        assert record.notes == "Superseded by another model."
 
     def test_display_name_overrides_model_name(self):
         model = make_model()
@@ -468,6 +506,30 @@ class TestSummaryRecordFields:
         assert records[0].failed is True
         assert records[0].strategy == ""
         assert records[0].data_source == ""
+
+    def test_pre_hydration_failure_has_empty_status_and_notes(self, tmp_path):
+        records = self._run_failing_batch(tmp_path)
+        assert records[0].status == ""
+        assert records[0].notes == ""
+
+    def test_post_hydration_failure_retains_status_and_notes(self, tmp_path):
+        with patch("tassall.orchestrator.MarketData"), \
+             patch("tassall.orchestrator.ModelStore") as mock_store_class, \
+             patch("tassall.orchestrator.build_registry", return_value={}), \
+             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+            model = make_model()
+            model.status = "benchmark"
+            model.notes = "Reference model"
+            mock_store_class.return_value.load.return_value = model
+            orch = Orchestrator()
+            orch.market_data.fetch.side_effect = RuntimeError("fetch failed")
+            records = orch.run_batch(
+                runs=[RunSpec(model_name="MODEL")], output_dir=tmp_path,
+            )
+
+        assert records[0].failed is True
+        assert records[0].status == "benchmark"
+        assert records[0].notes == "Reference model"
 
     def test_failed_run_uses_display_name_when_set(self, tmp_path):
         with patch("tassall.orchestrator.MarketData"), \

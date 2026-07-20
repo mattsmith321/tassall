@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-07-20
 
 ---
 
@@ -109,7 +109,8 @@ in Windows filenames).
 3. **Core fields** — tickers lists, trading_frequency (default `ME`),
    num_assets (1), start_balance (10000), risk_free_ticker (default
    `FRED|DTB3`), benchmark_ticker (default `YF|SPY`), source (default `YF`,
-   uppercased), output/timestamp settings.
+   uppercased), `status` (default empty, normalized lowercase), `notes`
+   (default empty, freeform), and output/timestamp settings.
 4. **Strategy dispatch** on the `strategy` key:
    - `ASSET` — no sub-config; `warmup_periods = 0`.
    - `PORTFOLIO` — builds `PortfolioConfig` (weights must match `tickers`
@@ -182,11 +183,19 @@ Everything raises `ModelError` with the model name and offending field:
 - possession: mode not `ABSOLUTE`/`BREADTH`; breadth threshold < 1;
   `BREADTH` combined with `RANK` weighting on the possession universe
   (rank scores are always positive — the breadth count would always pass)
+- status: empty is always valid; a non-empty value must be `excluded` or
+  `benchmark`. Values are stripped and lowercased before validation, and an
+  invalid value reports the complete allowed set. The generic `--set`
+  override path calls the same validator, so it cannot bypass this check.
 - ticker tokens: empty source prefix, empty symbol, malformed dates
 
 Absent `lbp_weights` defaults to an equal split summing to exactly 100
 (remainder added to the last entry); absent `lbp_units` defaults to all-`"M"`;
 `indicators` values are uppercased at parse time.
+
+`notes` has no validation. Multiline values are stored exactly as
+`configparser` yields them: continuation indentation is removed and lines
+are joined with `\n`.
 
 ---
 
@@ -219,6 +228,10 @@ so far live only in code/spec docs:
   list — distinct from the TAA universe lists.
 - **`strategy` holds a registry key, not a class name** — keys are stable
   external contracts; unknown keys fail fast at hydration.
+- **Model status is annotation-only** — `status` and `notes` are hydrated
+  metadata and never affect resolution or execution; every model still runs.
+  `status` uses one shared allowed-value set and validator for INI and CLI
+  overrides.
 - **Per-universe LBP overrides are active** — all six `{universe}_lbp_*` INI
   prefixes parse into per-universe `LbpConfig`s; `TaaConfig.lbp(universe)`
   resolves them over the default.
