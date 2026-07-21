@@ -97,8 +97,6 @@ class ModelStore:
         model = store.load_section(*matches[0])
     """
 
-    DEFAULTS_PATH = Path("configs/defaults.ini")
-
     def __init__(
         self,
         config_dir: Path = _DEFAULT_CONFIG_DIR,
@@ -106,7 +104,7 @@ class ModelStore:
     ) -> None:
         self._config_dir = Path(config_dir)
         self._private_dir = Path(private_dir)
-        self.DEFAULTS_PATH = self._config_dir / "defaults.ini"
+        self._defaults_path = self._config_dir / "defaults.ini"
         self._backfill_registry = BackfillRegistry(
             self._config_dir / "backfills.ini"
         )
@@ -152,7 +150,7 @@ class ModelStore:
         baseline) — no cross-file [DEFAULT] leakage.
         """
         config = configparser.ConfigParser(interpolation=None)
-        config.read([self.DEFAULTS_PATH, file_path])
+        config.read([self._defaults_path, file_path])
 
         if section_name not in config:
             raise ModelError(
@@ -269,7 +267,7 @@ class ModelStore:
         section, in file order.
         """
         config = configparser.ConfigParser(interpolation=None)
-        config.read([self.DEFAULTS_PATH, file_path])
+        config.read([self._defaults_path, file_path])
         return [(file_path, section) for section in config.sections()]
 
     def _lookup_section_in_file(self, file_path: Path, section_part: str) -> str:
