@@ -105,12 +105,19 @@ gh pr create --base main           # or click the link GitHub prints after the p
 ```
 
 **After merging — sync local main (one line at a time):**
+
+The remote branch **deletes itself** on merge (repo setting: *Automatically
+delete head branches* is on). So these steps only tidy your LOCAL machine.
+
 ```powershell
 git checkout main              # switch back to main
 git pull origin main           # pull the merge down; local main now has it
-git branch -d feat/short-name  # delete merged branch (safe delete: refuses if unmerged)
-git fetch --prune              # drop the stale origin/feat/short-name ref
+git branch -d feat/short-name  # delete your LOCAL branch (safe delete: refuses if unmerged)
+git fetch --prune              # drop the now-dead origin/feat/short-name tracking ref
 ```
+
+> You do **not** need `git push origin --delete <branch>` — GitHub removes the
+> remote branch automatically when the PR merges.
 
 ### Handy one-offs
 
