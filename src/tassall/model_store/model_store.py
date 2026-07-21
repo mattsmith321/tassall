@@ -420,7 +420,6 @@ class ModelStore:
             benchmark_ticker=self._parse_ticker(
                 raw.get("benchmark_ticker", "YF|SPY").strip(), source
             ),
-            output_path=raw.get("output_path", "outputs/").strip(),
             timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
         )
 

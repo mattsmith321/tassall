@@ -86,6 +86,5 @@ def basic_model() -> Model:
         risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         source="YF",
-        output_path="outputs/",
         timestamp_format="%Y%m%d_%H%M%S",
     )

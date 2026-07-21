@@ -199,7 +199,6 @@ class TestAvailabilityMask:
             risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
             benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
             source="YFinance",
-            output_path="outputs/",
             timestamp_format="%Y%m%d_%H%M%S",
         )
 
@@ -240,7 +239,6 @@ class TestAvailabilityMask:
             risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
             benchmark_ticker=TickerConfig(ticker="VFINX", source="YF"),
             source="YFinance",
-            output_path="outputs/",
             timestamp_format="%Y%m%d_%H%M%S",
         )
 
@@ -336,7 +334,6 @@ def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
         risk_free_ticker=TickerConfig(ticker=rf_ticker, source=rf_source),
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         source="YF",
-        output_path="outputs/",
         timestamp_format="%Y%m%dT%H%M%S",
     )
 
@@ -703,7 +700,6 @@ def _make_provenance_model() -> Model:
         risk_free_ticker=TickerConfig(ticker="BIL", source="YF"),
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         source="YF",
-        output_path="outputs/",
         timestamp_format="%Y%m%d_%H%M%S",
     )
 

@@ -351,7 +351,6 @@ class Model:
     end_date:           date  = field(default_factory=lambda: date(2026, 4, 30))
     start_balance:      float = 10_000.0
     source:             str   = "YF"
-    output_path:        str   = "outputs/"
     timestamp_format:   str   = "%Y%m%d_%H%M%S"
 
     # Risk-free and benchmark — all strategies
