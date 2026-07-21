@@ -122,7 +122,10 @@ tassall/                          ← repo root
 │   ├── AGENTS.md                 ← agent orientation: build status, conventions, DO/DON'T
 │   └── layers/                   ← per-layer deep-dive documents (one per layer)
 │
+├── tassall.toml                  ← app-operation config (CWD-discovered; not models)
+│
 ├── src/tassall/
+│   ├── config.py                 ← pure tassall.toml loader; no global singleton
 │   ├── contracts.py              ← ALL typed dataclasses (shared layer contracts)
 │   ├── orchestrator.py
 │   ├── strategies/               ← STRATEGY_REGISTRY (__init__.py), BaseStrategy /
@@ -302,7 +305,9 @@ the owning layer's doc.
 
 The Orchestrator (`src/tassall/orchestrator.py`) is a pure Python class
 with no I/O concerns beyond logging and optional Excel output. The CLI is
-a thin wrapper around it. The per-run flow:
+a thin wrapper around it. At startup, the CLI loads root `tassall.toml` once
+and injects its operational values through constructor/call arguments; model
+behavior remains owned by `configs/*.ini`. The per-run flow:
 
 ```python
 for spec in runs:                                   # run_batch(); one RunSpec per run

@@ -202,6 +202,19 @@ class TestMonthlySourceRestrictions:
 
 class TestOrchestratorCallsValidation:
 
+    def test_cache_max_age_is_forwarded_to_fetcher(self, tmp_path):
+        with patch("tassall.orchestrator.ModelStore"), \
+             patch("tassall.orchestrator.build_registry", return_value={}), \
+             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()) as build:
+            Orchestrator(cache_dir=tmp_path, max_cache_age_hours=37)
+
+        build.assert_called_once_with(
+            registry={},
+            cache_dir=tmp_path,
+            force_refresh=False,
+            max_cache_age_hours=37,
+        )
+
     def test_validation_called_after_fetch(self):
         """
         Orchestrator.run() must call validate_frequency_compatibility

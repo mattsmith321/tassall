@@ -48,6 +48,7 @@ class Orchestrator:
         self,
         cache_dir: Path = Path("data/cache"),
         force_refresh: bool = False,
+        max_cache_age_hours: int = 12,
     ) -> None:
         self.model_store = ModelStore()
 
@@ -56,6 +57,7 @@ class Orchestrator:
             registry=self._registry,
             cache_dir=cache_dir,
             force_refresh=force_refresh,
+            max_cache_age_hours=max_cache_age_hours,
         )
         self.market_data = MarketData(fetcher=fetcher, registry=self._registry)
         self.indicator_layer = IndicatorLayer()

@@ -205,10 +205,12 @@ Model column.
 | `--debug` | DEBUG logging, including DataFrame diagnostics and failure tracebacks |
 | `--dump-excel` | raw layer-DataFrame dump — an **Orchestrator debug tool**, not part of this layer |
 
-Logging level configuration belongs to `cli.py`. After argument parsing,
+Logging level configuration belongs to `cli.py`. After argument parsing, the
+CLI loads `tassall.toml` once; its `default_level` is the no-flag fallback.
 `_resolve_log_level()` selects DEBUG when `--debug` or a truthy
-`TASSALL_DEBUG` is present, otherwise INFO for `--info`, otherwise the WARNING
-default; `basicConfig()` is then called once with that resolved level.
+`TASSALL_DEBUG` is present, otherwise INFO for `--info`, otherwise the config
+default; `basicConfig()` is then called once with that resolved level. The same
+edge-loaded config supplies `output_dir` to every workbook-writing path.
 
 Console output uses two channels. `print()` is reserved for product output that
 must appear at every tier: the per-model heartbeat, Run Summary, dry-run report,

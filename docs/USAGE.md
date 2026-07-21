@@ -27,6 +27,33 @@ only way to run from the command line.
 
 ---
 
+## Application Config — `tassall.toml`
+
+TASSALL reads non-secret operational settings from `tassall.toml` in the
+process CWD. Discovery is CWD-only and relative paths remain CWD-relative, so
+run `tassall` from the repository root. A missing file uses built-in defaults;
+a malformed or wrongly typed present file stops with a clean error.
+
+The initial operational surface is:
+
+```toml
+[paths]
+output_dir = "outputs"
+cache_dir = "data/cache"
+
+[cache]
+max_age_hours = 12
+
+[logging]
+default_level = "quiet"  # quiet | info | debug
+```
+
+Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
+default. Model definitions remain in `configs/*.ini`; secrets remain in their
+existing environment variables.
+
+---
+
 ## Targets
 
 ```
@@ -78,7 +105,7 @@ tassall TDM --dump-excel
 
 ## Console Verbosity
 
-The default log level is **WARNING**: normal runs show the per-model heartbeat,
+The built-in default log level is **WARNING** (`quiet` in `tassall.toml`): normal runs show the per-model heartbeat,
 the final Run Summary, product confirmations such as written-workbook paths,
 and any warnings or error one-liners. Diagnostic logging is opt-in:
 

@@ -538,6 +538,23 @@ class TestLogLevelResolution:
     ):
         assert _resolve_log_level(debug_flag, info_flag, env) == expected
 
+    @pytest.mark.parametrize(
+        ("debug_flag", "info_flag", "env", "config_default", "expected"),
+        [
+            (False, False, {}, "info", logging.INFO),
+            (False, False, {}, "debug", logging.DEBUG),
+            (False, True, {}, "debug", logging.INFO),
+            (True, False, {}, "info", logging.DEBUG),
+            (False, True, {"TASSALL_DEBUG": "1"}, "quiet", logging.DEBUG),
+        ],
+    )
+    def test_config_default_is_no_flag_fallback(
+        self, debug_flag, info_flag, env, config_default, expected,
+    ):
+        assert _resolve_log_level(
+            debug_flag, info_flag, env, config_default,
+        ) == expected
+
     @pytest.mark.parametrize("value", [None, "", " ", "0", "false", "FALSE", "no", "off"])
     def test_env_truthy_false_values(self, value):
         assert _env_truthy(value) is False
@@ -549,6 +566,19 @@ class TestLogLevelResolution:
 
 class TestMainArgValidation:
     """main()'s argparse-level validation errors (exit code 2 + stderr)."""
+
+    def test_malformed_app_config_is_clean_parser_error(
+        self, monkeypatch, tmp_path, capsys,
+    ):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "tassall.toml").write_text("[paths", encoding="utf-8")
+
+        with pytest.raises(SystemExit):
+            _run_cli(monkeypatch, ["SOLO"])
+
+        err = capsys.readouterr().err
+        assert "invalid TOML" in err
+        assert "Traceback" not in err
 
     def test_all_with_explicit_target_errors(self, monkeypatch, multi_config_dir, capsys):
         with pytest.raises(SystemExit):
@@ -701,6 +731,46 @@ class TestRunSpecEncodingThroughOrchestrator:
         assert len(runs) == 2
         assert all(r.display_name == "" for r in runs)
         assert all(r.variant == "" for r in runs)
+
+
+class TestAppConfigWiring:
+
+    def test_cli_injects_tier_a_paths_from_isolated_cwd(
+        self, monkeypatch, tmp_path,
+    ):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "tassall.toml").write_text(
+            """
+[paths]
+output_dir = "configured-output"
+cache_dir = "configured-cache"
+[cache]
+max_age_hours = 36
+[logging]
+default_level = "quiet"
+""",
+            encoding="utf-8",
+        )
+
+        store = MagicMock()
+        store.resolve.return_value = [(tmp_path / "model.ini", "SOLO")]
+        monkeypatch.setattr(cli_module, "ModelStore", lambda: store)
+
+        orchestrator = MagicMock()
+        orchestrator.run_batch.return_value = []
+        orchestrator_factory = MagicMock(return_value=orchestrator)
+        monkeypatch.setattr(cli_module, "Orchestrator", orchestrator_factory)
+
+        _run_cli(monkeypatch, ["SOLO"])
+
+        orchestrator_factory.assert_called_once_with(
+            cache_dir=Path("configured-cache"),
+            force_refresh=False,
+            max_cache_age_hours=36,
+        )
+        assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(
+            "configured-output"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,27 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-21] Application-Level Operational Config
+
+### Root tassall.toml is distinct from model INIs
+**Decision:** Non-secret application-operation values live in committed root
+`tassall.toml` using TOML. Model definitions remain in `configs/*.ini`; API
+keys remain environment-only. `AppConfig` is an immutable contract in
+`contracts.py`, while the loader lives in `config.py`.
+**Rationale:** Paths, cache policy, and default logging describe how the
+application operates, not what a model backtests. TOML provides typed values
+and a visible dialect boundary from model INIs without a new dependency.
+
+### Load once at the CLI edge and inject inward
+**Decision:** The CLI discovers `tassall.toml` in the process CWD only, loads it
+once, and passes values through constructor/call arguments. No layer reads a
+global config singleton. Relative paths remain CWD-relative; upward discovery,
+config-relative resolution, and `--app-config` are deferred. Missing config
+uses built-in defaults; a corrupt present file fails fast.
+**Rationale:** Explicit injection preserves layer boundaries and testability.
+CWD-only discovery retains existing path semantics with minimal machinery.
+**Spec:** `docs/specs/2026-07-21-refactor-app-config.md`.
+
 ## [2026-07-21] Three-Tier CLI Logging and Product Output
 
 ### WARNING default, INFO narrative, DEBUG diagnostics

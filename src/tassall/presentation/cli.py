@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, get_type_hints
 
+from tassall.config import AppConfigError, load_app_config
 from tassall.contracts import Model, RunSpec
 from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import Orchestrator, _print_summary_block
@@ -467,13 +468,18 @@ def _resolve_log_level(
     debug_flag: bool,
     info_flag: bool,
     env: Mapping[str, str],
+    config_default: str = "quiet",
 ) -> int:
     """Resolve the CLI logging level without mutating global logging state."""
     if debug_flag or _env_truthy(env.get("TASSALL_DEBUG")):
         return logging.DEBUG
     if info_flag:
         return logging.INFO
-    return logging.WARNING
+    return {
+        "quiet": logging.WARNING,
+        "info": logging.INFO,
+        "debug": logging.DEBUG,
+    }.get(config_default, logging.WARNING)
 
 
 def main() -> None:
@@ -566,8 +572,18 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    try:
+        app_config = load_app_config()
+    except AppConfigError as exc:
+        parser.error(str(exc))
+
     logging.basicConfig(
-        level=_resolve_log_level(args.debug, args.info, os.environ),
+        level=_resolve_log_level(
+            args.debug,
+            args.info,
+            os.environ,
+            app_config.default_log_level,
+        ),
         format="%(asctime)s %(levelname)-8s %(name)s — %(message)s",
         datefmt="%H:%M:%S",
     )
@@ -641,13 +657,18 @@ def main() -> None:
         _print_dry_run(display_rows)
         return
 
-    orchestrator = Orchestrator(force_refresh=args.force_refresh)
+    orchestrator = Orchestrator(
+        cache_dir=app_config.cache_dir,
+        force_refresh=args.force_refresh,
+        max_cache_age_hours=app_config.cache_max_age_hours,
+    )
     records = orchestrator.run_batch(
         runs=all_specs,
         config_dir=args.config_dir,
         dump_excel=args.dump_excel,
         generate_excel=args.generate_excel,
         summary_excel=args.summary_excel,
+        output_dir=app_config.output_dir,
     )
 
     _print_summary_block(records)

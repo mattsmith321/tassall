@@ -13,6 +13,11 @@ testing conventions. Everything else is delegated:
 | Running backtests (CLI targets, flags, sweeps, env vars) | `docs/USAGE.md` |
 | Contract field definitions and semantics | docstrings in `src/tassall/contracts.py` |
 
+`tassall.toml` at the repository root is the application-operation config
+(paths, cache policy, default logging). It is not a model config;
+`configs/*.ini` remains the separate model-definition surface. App config is
+loaded once at the CLI edge and passed inward explicitly.
+
 **The layer docs are authoritative for layer internals.** When a change
 touches a layer's behavior, update its `docs/layers/*.md` in the same
 session — those docs are the primary documentation, not an afterthought.

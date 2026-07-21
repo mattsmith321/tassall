@@ -1,0 +1,171 @@
+"""Tests for application-level ``tassall.toml`` loading."""
+
+from __future__ import annotations
+
+import logging
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from tassall.config import AppConfigError, _DEFAULTS, load_app_config
+
+
+def _write_toml(path: Path, content: str) -> Path:
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+class TestLoadAppConfig:
+
+    def test_absent_file_returns_defaults(self, tmp_path):
+        assert load_app_config(tmp_path / "missing.toml") == _DEFAULTS
+
+    def test_full_file_reads_all_fields(self, tmp_path):
+        path = _write_toml(tmp_path / "app.toml", """
+[paths]
+output_dir = "custom/output"
+cache_dir = "custom/cache"
+pv_dir = "custom/pv"
+lzp_dir = "custom/lzp"
+config_dir = "custom/configs"
+private_dir = "custom/private"
+
+[cache]
+max_age_hours = 48
+
+[logging]
+default_level = "debug"
+""")
+
+        config = load_app_config(path)
+
+        assert config.output_dir == Path("custom/output")
+        assert config.cache_dir == Path("custom/cache")
+        assert config.pv_dir == Path("custom/pv")
+        assert config.lzp_dir == Path("custom/lzp")
+        assert config.config_dir == Path("custom/configs")
+        assert config.private_dir == Path("custom/private")
+        assert config.cache_max_age_hours == 48
+        assert config.default_log_level == "debug"
+
+    def test_partial_file_overlays_defaults(self, tmp_path):
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[paths]\noutput_dir = "elsewhere"\n',
+        )
+
+        config = load_app_config(path)
+
+        assert config.output_dir == Path("elsewhere")
+        assert config.cache_dir == _DEFAULTS.cache_dir
+        assert config.cache_max_age_hours == _DEFAULTS.cache_max_age_hours
+        assert config.default_log_level == _DEFAULTS.default_log_level
+
+    def test_unknown_key_and_section_warn_without_failing(self, tmp_path, caplog):
+        path = _write_toml(tmp_path / "app.toml", """
+[paths]
+output_dir = "elsewhere"
+ouput_dir = "typo"
+
+[future]
+enabled = true
+""")
+
+        with caplog.at_level(logging.WARNING, logger="tassall.config"):
+            config = load_app_config(path)
+
+        assert config.output_dir == Path("elsewhere")
+        assert "unknown key paths.ouput_dir" in caplog.text
+        assert "unknown section [future]" in caplog.text
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "[paths",
+            'paths = "not-a-table"',
+            "[paths]\noutput_dir = 3\n",
+            '[paths]\noutput_dir = ""\n',
+            '[paths]\noutput_dir = "   "\n',
+            "[cache]\nmax_age_hours = true\n",
+            '[cache]\nmax_age_hours = "12"\n',
+            "[cache]\nmax_age_hours = 12.5\n",
+            "[logging]\ndefault_level = 3\n",
+        ],
+    )
+    def test_malformed_or_wrongly_typed_file_raises(self, tmp_path, content):
+        path = _write_toml(tmp_path / "app.toml", content)
+        with pytest.raises(AppConfigError):
+            load_app_config(path)
+
+    @pytest.mark.parametrize(
+        ("content", "field", "expected", "warning"),
+        [
+            (
+                "[cache]\nmax_age_hours = 0\n",
+                "cache_max_age_hours",
+                _DEFAULTS.cache_max_age_hours,
+                "must be positive",
+            ),
+            (
+                "[cache]\nmax_age_hours = -1\n",
+                "cache_max_age_hours",
+                _DEFAULTS.cache_max_age_hours,
+                "must be positive",
+            ),
+            (
+                '[logging]\ndefault_level = "loud"\n',
+                "default_log_level",
+                _DEFAULTS.default_log_level,
+                "must be quiet, info, or debug",
+            ),
+        ],
+    )
+    def test_out_of_range_warns_and_falls_back(
+        self, tmp_path, caplog, content, field, expected, warning,
+    ):
+        path = _write_toml(tmp_path / "app.toml", content)
+        with caplog.at_level(logging.WARNING, logger="tassall.config"):
+            config = load_app_config(path)
+        assert getattr(config, field) == expected
+        assert warning in caplog.text
+
+    def test_result_types(self, tmp_path):
+        config = load_app_config(tmp_path / "missing.toml")
+        assert isinstance(config.cache_max_age_hours, int)
+        for field in (
+            "output_dir", "cache_dir", "pv_dir", "lzp_dir", "config_dir",
+            "private_dir",
+        ):
+            assert isinstance(getattr(config, field), Path)
+
+    def test_default_discovery_reads_cwd_only(self, tmp_path, monkeypatch):
+        _write_toml(
+            tmp_path / "tassall.toml",
+            '[paths]\noutput_dir = "from-cwd"\n',
+        )
+        monkeypatch.chdir(tmp_path)
+        assert load_app_config().output_dir == Path("from-cwd")
+
+    def test_explicit_path_is_honored(self, tmp_path, monkeypatch):
+        config_path = _write_toml(
+            tmp_path / "named.toml",
+            '[paths]\ncache_dir = "explicit-cache"\n',
+        )
+        monkeypatch.chdir(tmp_path.parent)
+        assert load_app_config(config_path).cache_dir == Path("explicit-cache")
+
+
+def test_committed_toml_has_exact_tier_a_d_defaults():
+    config_path = Path(__file__).resolve().parents[1] / "tassall.toml"
+    with config_path.open("rb") as handle:
+        raw = tomllib.load(handle)
+
+    assert raw == {
+        "paths": {
+            "output_dir": "outputs",
+            "cache_dir": "data/cache",
+        },
+        "cache": {"max_age_hours": 12},
+        "logging": {"default_level": "quiet"},
+    }

@@ -1,0 +1,13 @@
+# tassall.toml — application operation config.
+# NOT model configs — those live in configs/*.ini and describe what to backtest.
+# Relative paths resolve against the process CWD (run tassall from the repo root).
+
+[paths]
+output_dir = "outputs"
+cache_dir = "data/cache"
+
+[cache]
+max_age_hours = 12
+
+[logging]
+default_level = "quiet"

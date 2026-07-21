@@ -26,6 +26,10 @@ Model is the constructor arguments.* `Model.strategy` holds a registry key
 (e.g. `"XDM"`), not a class name; `STRATEGY_REGISTRY` in
 `src/tassall/strategies/__init__.py` maps keys to classes.
 
+**App config** = non-secret operational settings in root `tassall.toml`
+(paths, cache policy, default logging). It is distinct from `configs/*.ini`,
+which define models. The CLI loads app config once and injects values inward.
+
 ---
 
 ## Where Documentation Lives

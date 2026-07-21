@@ -119,6 +119,10 @@ construction details, session-cache/cache-path internals, splice diagnostics,
 and source-adapter fetch details. Coverage problems and unavailable configured
 source credentials remain WARNING so they are visible at the quiet default.
 
+The CLI resolves `cache_dir` and `cache.max_age_hours` once from the optional
+CWD `tassall.toml`, then injects them through `Orchestrator` into `Fetcher`.
+Market-data code does not discover or read application configuration itself.
+
 ---
 
 ## Source Adapters and Registry
