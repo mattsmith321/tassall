@@ -25,6 +25,7 @@ import pandas as pd
 from pandas.tseries.offsets import MonthEnd
 
 from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.private._excel import quiet_openpyxl_default_style
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,8 @@ class PortfolioVisualizerSource(BaseSource):
         logger.debug("PortfolioVisualizer: reading %s", file_path)
 
         # Pass 1: full file scan to locate section boundaries
-        raw = pd.read_excel(file_path, header=None)
+        with quiet_openpyxl_default_style():
+            raw = pd.read_excel(file_path, header=None)
 
         identifier = "Monthly Returns"
         matches = raw[raw[0] == identifier].index
@@ -135,13 +137,14 @@ class PortfolioVisualizerSource(BaseSource):
 
         # Pass 2: read just the data section with proper headers
         data_start_row = identifier_row + 1
-        df = pd.read_excel(
-            file_path,
-            skiprows=data_start_row,
-            nrows=ending_row - data_start_row,
-            header=0,
-            usecols="A:E",
-        )
+        with quiet_openpyxl_default_style():
+            df = pd.read_excel(
+                file_path,
+                skiprows=data_start_row,
+                nrows=ending_row - data_start_row,
+                header=0,
+                usecols="A:E",
+            )
 
         # The 5th column (index 4) is the return column regardless of its header name
         return_col = df.columns[4]

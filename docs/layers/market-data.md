@@ -144,6 +144,12 @@ lzp_dir)`; their user-supplied workbook data remains gitignored. Registry keys
 are **stable external contracts** (INI prefixes, cache directory names) —
 never rename them.
 
+PV/LZP workbooks are exported without a stylesheet default style, so openpyxl
+emits a benign `UserWarning: Workbook contains no default style` on every read.
+Both adapters wrap their `pd.read_excel`/`pd.ExcelFile` calls in
+`sources/private/_excel.py::quiet_openpyxl_default_style()`, which filters only
+that one message — genuine openpyxl warnings still surface.
+
 Each adapter extends `BaseSource` and declares:
 - `source_frequency` — `"D"` (default) or `"ME"`; monthly-native adapters
   override. Monthly adapters get their index snapped to true calendar
