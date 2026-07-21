@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-20
+**Last synced with code:** 2026-07-21
 
 ---
 
@@ -28,7 +28,7 @@ behavior; `tests/fixtures.py` loads named test models from `configs/test/`.
 src/tassall/model_store/
     __init__.py
     model_store.py          ← ModelStore: resolution + hydration (entry point)
-    backfill_registry.py    ← BackfillRegistry: configs/backfills.ini lookup
+    backfill_registry.py    ← BackfillRegistry: configured backfills.ini lookup
 ```
 
 ---
@@ -42,9 +42,9 @@ Its inputs are:
 
 - **A target string** — bare section name, `file.ini`, or `file.ini:SECTION`
   (grammar in § "Resolution" below), plus an optional `config_dir` scope.
-- **INI files on disk** — `configs/defaults.ini` (global baseline),
-  `configs/backfills.ini` (backfill registry), and the model files in
-  `configs/` and `configs/private/` (layout in
+- **INI files on disk** — `config_dir/defaults.ini` (global baseline),
+  `config_dir/backfills.ini` (backfill registry), and the model files in the
+  configured `config_dir` and `private_dir` roots (layout in
   § "Config File Layout" below).
 
 ### Output
@@ -65,11 +65,12 @@ field docs live in their class docstrings in `src/tassall/contracts.py`:
 ## Resolution — Multi-Section Grammar
 
 Since 2026-07, resolution is scan-and-index, not filename matching. On first
-lookup, `ModelStore` scans every top-level `configs/*.ini` plus every `*.ini`
-under `configs/private/` (skipping `defaults.ini`, `backfills.ini`, and all of
-`configs/test/` — the top-level scan is deliberately non-recursive), indexes
-every non-DEFAULT `[SECTION]`, and caches the index per `config_dir` for the
-instance's lifetime.
+lookup, `ModelStore` scans every top-level `config_dir/*.ini` plus every
+`*.ini` under `private_dir` (skipping `defaults.ini` and `backfills.ini`; the
+top-level scan is deliberately non-recursive), indexes every non-DEFAULT
+`[SECTION]`, and caches the index per scan scope for the instance's
+lifetime. The default roots are `configs/` and `configs/private/`, injected by
+the CLI from `tassall.toml`.
 
 Target grammar (all case-insensitive):
 
@@ -82,7 +83,8 @@ Target grammar (all case-insensitive):
 API:
 
 - `resolve(target, config_dir=None) -> list[(Path, section_name)]` — the
-  grammar above. `config_dir` scopes the scan to one directory.
+  grammar above. A per-call `config_dir` scopes only that scan/lookup to one
+  directory; it does not redirect support files.
 - `load_section(file_path, section_name) -> Model` — hydrate one section.
 - `load(model_name, config_dir=None) -> Model` — thin wrapper: resolve, then
   load if exactly one match; zero or multiple matches raise `ModelError`
@@ -91,6 +93,8 @@ API:
 **Critical parsing rule:** every file is parsed with its **own**
 `ConfigParser` instance (`.read([defaults.ini, that_file])`). Sharing one
 parser across files would leak one file's `[DEFAULT]` into another's sections.
+The baseline and backfill registry always come from the `ModelStore`
+constructor's configured `config_dir`, even during a per-call scan override.
 
 **Lookup key vs. display:** the CLI encodes resolved matches into
 `RunSpec.model_name` as the explicit `file.ini:SECTION` token — that token is

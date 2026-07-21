@@ -744,6 +744,8 @@ class TestAppConfigWiring:
 [paths]
 output_dir = "configured-output"
 cache_dir = "configured-cache"
+config_dir = "configured-models"
+private_dir = "configured-private"
 [cache]
 max_age_hours = 36
 [logging]
@@ -754,7 +756,8 @@ default_level = "quiet"
 
         store = MagicMock()
         store.resolve.return_value = [(tmp_path / "model.ini", "SOLO")]
-        monkeypatch.setattr(cli_module, "ModelStore", lambda: store)
+        store_factory = MagicMock(return_value=store)
+        monkeypatch.setattr(cli_module, "ModelStore", store_factory)
 
         orchestrator = MagicMock()
         orchestrator.run_batch.return_value = []
@@ -763,10 +766,16 @@ default_level = "quiet"
 
         _run_cli(monkeypatch, ["SOLO"])
 
+        store_factory.assert_called_once_with(
+            config_dir=Path("configured-models"),
+            private_dir=Path("configured-private"),
+        )
         orchestrator_factory.assert_called_once_with(
             cache_dir=Path("configured-cache"),
             force_refresh=False,
             max_cache_age_hours=36,
+            config_dir=Path("configured-models"),
+            private_dir=Path("configured-private"),
         )
         assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(
             "configured-output"

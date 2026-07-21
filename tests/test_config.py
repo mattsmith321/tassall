@@ -156,7 +156,7 @@ enabled = true
         assert load_app_config(config_path).cache_dir == Path("explicit-cache")
 
 
-def test_committed_toml_has_exact_tier_a_d_defaults():
+def test_committed_toml_has_exact_tier_a_b_d_defaults():
     config_path = Path(__file__).resolve().parents[1] / "tassall.toml"
     with config_path.open("rb") as handle:
         raw = tomllib.load(handle)
@@ -165,6 +165,8 @@ def test_committed_toml_has_exact_tier_a_d_defaults():
         "paths": {
             "output_dir": "outputs",
             "cache_dir": "data/cache",
+            "config_dir": "configs",
+            "private_dir": "configs/private",
         },
         "cache": {"max_age_hours": 12},
         "logging": {"default_level": "quiet"},

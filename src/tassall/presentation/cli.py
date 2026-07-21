@@ -602,7 +602,10 @@ def main() -> None:
         except ValueError as e:
             parser.error(str(e))
 
-    store = ModelStore()
+    store = ModelStore(
+        config_dir=app_config.config_dir,
+        private_dir=app_config.private_dir,
+    )
     try:
         resolved = _resolve_targets(args.models, args.all, store, args.config_dir)
     except ModelError as e:
@@ -661,6 +664,8 @@ def main() -> None:
         cache_dir=app_config.cache_dir,
         force_refresh=args.force_refresh,
         max_cache_age_hours=app_config.cache_max_age_hours,
+        config_dir=app_config.config_dir,
+        private_dir=app_config.private_dir,
     )
     records = orchestrator.run_batch(
         runs=all_specs,

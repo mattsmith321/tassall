@@ -598,8 +598,86 @@ class TestParseTickerBackfill:
 # ---------------------------------------------------------------------------
 
 def _write_ini(path: Path, content: str) -> Path:
-    path.write_text(content)
+    path.write_text(content, encoding="utf-8")
     return path
+
+
+_CONFIGURED_DEFAULTS = (
+    "[DEFAULT]\n"
+    "source: FRED\n"
+    "start_date: 2020-01-01\n"
+    "end_date: 2020-12-31\n"
+    "start_balance: 10000\n"
+)
+
+
+class TestConfiguredModelRoots:
+
+    def test_default_scan_defaults_and_backfills_share_configured_roots(
+        self, tmp_path,
+    ):
+        config_dir = tmp_path / "models"
+        private_dir = tmp_path / "private-models"
+        config_dir.mkdir()
+        private_dir.mkdir()
+        _write_ini(config_dir / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(
+            config_dir / "backfills.ini",
+            "[BACKFILLS]\nSPY = SPY>VFINX\n",
+        )
+        standard = _write_ini(
+            config_dir / "standard.ini",
+            "[STANDARD]\nstrategy: ASSET\ndescription: standard\ntickers: SPY\n",
+        )
+        private = _write_ini(
+            private_dir / "private.ini",
+            "[PRIVATE]\nstrategy: ASSET\ndescription: private\ntickers: VOO\n",
+        )
+
+        store = ModelStore(config_dir=config_dir, private_dir=private_dir)
+
+        assert set(store.resolve_all()) == {
+            (private, "PRIVATE"),
+            (standard, "STANDARD"),
+        }
+        model = store.load("STANDARD")
+        assert model.source == "FRED"
+        assert model.tickers[0].backfill.ticker == "VFINX"
+
+    def test_per_call_config_dir_changes_scan_only(self, tmp_path):
+        config_dir = tmp_path / "support"
+        private_dir = tmp_path / "private-models"
+        override_dir = tmp_path / "override-models"
+        config_dir.mkdir()
+        private_dir.mkdir()
+        override_dir.mkdir()
+        _write_ini(config_dir / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(
+            config_dir / "backfills.ini",
+            "[BACKFILLS]\nSPY = SPY>VFINX\n",
+        )
+        _write_ini(
+            override_dir / "override.ini",
+            "[OVERRIDE]\nstrategy: ASSET\ndescription: override\ntickers: SPY\n",
+        )
+
+        store = ModelStore(config_dir=config_dir, private_dir=private_dir)
+        model = store.load("OVERRIDE", config_dir=override_dir)
+
+        assert model.source == "FRED"
+        assert model.tickers[0].backfill.ticker == "VFINX"
+
+    def test_missing_lookup_names_configured_scope(self, tmp_path):
+        config_dir = tmp_path / "models"
+        private_dir = tmp_path / "private-models"
+        store = ModelStore(config_dir=config_dir, private_dir=private_dir)
+
+        with pytest.raises(ModelError) as exc_info:
+            store.resolve("MISSING")
+
+        message = str(exc_info.value)
+        assert str(config_dir) in message
+        assert str(private_dir) in message
 
 
 class TestDefaultCascadeIsolation:

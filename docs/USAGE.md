@@ -40,6 +40,8 @@ The initial operational surface is:
 [paths]
 output_dir = "outputs"
 cache_dir = "data/cache"
+config_dir = "configs"
+private_dir = "configs/private"
 
 [cache]
 max_age_hours = 12
@@ -49,8 +51,9 @@ default_level = "quiet"  # quiet | info | debug
 ```
 
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
-default. Model definitions remain in `configs/*.ini`; secrets remain in their
-existing environment variables.
+default. `config_dir` supplies standard models plus `defaults.ini` and
+`backfills.ini`; `private_dir` supplies the recursively scanned private-model
+root. Secrets remain in their existing environment variables.
 
 ---
 
@@ -64,9 +67,10 @@ file.ini:SECTION  exactly one model, always unambiguous
 --all             every model in every scanned config/private file
 ```
 
-`--all` cannot be combined with explicit targets. Resolution scans
-top-level `configs/*.ini` and `configs/private/` (skipping `defaults.ini`,
-`backfills.ini`, `configs/test/`).
+`--all` cannot be combined with explicit targets. Resolution scans the
+configured top-level `config_dir/*.ini` and recursive `private_dir` (skipping
+`defaults.ini` and `backfills.ini`; the default top-level scan also excludes
+`configs/test/`).
 
 ---
 

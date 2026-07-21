@@ -202,6 +202,19 @@ class TestMonthlySourceRestrictions:
 
 class TestOrchestratorCallsValidation:
 
+    def test_configured_model_roots_are_forwarded_to_store(self, tmp_path):
+        config_dir = tmp_path / "models"
+        private_dir = tmp_path / "private-models"
+        with patch("tassall.orchestrator.ModelStore") as store_class, \
+             patch("tassall.orchestrator.build_registry", return_value={}), \
+             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+            Orchestrator(config_dir=config_dir, private_dir=private_dir)
+
+        store_class.assert_called_once_with(
+            config_dir=config_dir,
+            private_dir=private_dir,
+        )
+
     def test_cache_max_age_is_forwarded_to_fetcher(self, tmp_path):
         with patch("tassall.orchestrator.ModelStore"), \
              patch("tassall.orchestrator.build_registry", return_value={}), \

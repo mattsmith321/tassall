@@ -5,6 +5,8 @@
 [paths]
 output_dir = "outputs"
 cache_dir = "data/cache"
+config_dir = "configs"
+private_dir = "configs/private"
 
 [cache]
 max_age_hours = 12

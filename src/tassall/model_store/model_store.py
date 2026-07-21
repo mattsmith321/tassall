@@ -17,9 +17,10 @@ Examples:
     SPY>                            — explicit backfill suppression
 
 SOURCE must be a registered source key (YF, TIINGO, FRED, PV, ...). When
-no inline > is present, the BackfillRegistry (configs/backfills.ini) is
-consulted for a default chain. See _parse_ticker() for full semantics and
-docs/layers/model-store.md for the authoritative grammar reference.
+no inline > is present, the BackfillRegistry in the configured support-file
+root (``configs/backfills.ini`` by default) is consulted for a default chain.
+See _parse_ticker() for full semantics and docs/layers/model-store.md for the
+authoritative grammar reference.
 """
 
 from __future__ import annotations
@@ -55,20 +56,19 @@ def validate_model_status(model_name: str, status: str) -> str:
 # global support files (shared defaults, backfill registry), not models.
 _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini"})
 
-# Default scan scope when no explicit config_dir is given: top-level
-# configs/*.ini (non-recursive — configs/test/ is intentionally excluded
-# from default resolution scope) plus everything under configs/private/.
+# Default scan roots when no explicit per-call config_dir is given. ModelStore
+# instances may replace both through application-config injection.
 _DEFAULT_CONFIG_DIR = Path("configs")
 _DEFAULT_PRIVATE_DIR = Path("configs/private")
 
 
-def _default_scan_files() -> list[Path]:
-    """INI files in default scan scope, with support files filtered out."""
+def _default_scan_files(config_dir: Path, private_dir: Path) -> list[Path]:
+    """INI files in configured scan scope, with support files filtered out."""
     files: list[Path] = []
-    if _DEFAULT_CONFIG_DIR.exists():
-        files.extend(sorted(_DEFAULT_CONFIG_DIR.glob("*.ini")))
-    if _DEFAULT_PRIVATE_DIR.exists():
-        files.extend(sorted(_DEFAULT_PRIVATE_DIR.rglob("*.ini")))
+    if config_dir.exists():
+        files.extend(sorted(config_dir.glob("*.ini")))
+    if private_dir.exists():
+        files.extend(sorted(private_dir.rglob("*.ini")))
     return [f for f in files if f.name.lower() not in _INDEX_SKIP_FILENAMES]
 
 
@@ -76,7 +76,7 @@ class ModelStore:
     """
     Loads Model objects from INI files.
 
-    File layout:
+    Default file layout (roots are constructor-configurable):
         configs/defaults.ini          — shared [DEFAULT] section
         configs/<file>.ini            — committed standard models, one or
                                          more [SECTION]s per file
@@ -99,8 +99,17 @@ class ModelStore:
 
     DEFAULTS_PATH = Path("configs/defaults.ini")
 
-    def __init__(self) -> None:
-        self._backfill_registry = BackfillRegistry()
+    def __init__(
+        self,
+        config_dir: Path = _DEFAULT_CONFIG_DIR,
+        private_dir: Path = _DEFAULT_PRIVATE_DIR,
+    ) -> None:
+        self._config_dir = Path(config_dir)
+        self._private_dir = Path(private_dir)
+        self.DEFAULTS_PATH = self._config_dir / "defaults.ini"
+        self._backfill_registry = BackfillRegistry(
+            self._config_dir / "backfills.ini"
+        )
         # Index cache keyed by config_dir (None = default scan dirs).
         # Built lazily on first resolve() call for a given key and kept
         # for the lifetime of this ModelStore instance.
@@ -139,7 +148,7 @@ class ModelStore:
         """
         Load and hydrate one specific section from one specific file.
 
-        Parses file_path independently (with the global defaults.ini as
+        Parses file_path independently (with the configured defaults.ini as
         baseline) — no cross-file [DEFAULT] leakage.
         """
         config = configparser.ConfigParser(interpolation=None)
@@ -172,8 +181,8 @@ class ModelStore:
                                  exactly one match.
 
         config_dir, when given, scopes the scan/search to just that directory
-        (same as the historical config_dir override) instead of the default
-        top-level configs/ + configs/private/ scan.
+        (same as the historical config_dir override) instead of the configured
+        top-level config_dir + recursive private_dir scan.
 
         Raises ModelError if a bare name matches nothing, or if an explicit
         file or file:section reference cannot be found.
@@ -206,9 +215,7 @@ class ModelStore:
         index = self._get_index(config_dir)
         matches = index.get(lower, [])
         if not matches:
-            scope = f"'{config_dir}'" if config_dir is not None else (
-                "configs/ or configs/private/"
-            )
+            scope = self._scope_text(config_dir)
             raise ModelError(
                 f"Model '{target}': not found in {scope}. "
                 f"Use 'file.ini' or 'file.ini:SECTION' to reference it explicitly."
@@ -237,7 +244,9 @@ class ModelStore:
 
     def _build_index(self, config_dir: Path | None) -> dict[str, list[tuple[Path, str]]]:
         if config_dir is None:
-            scan_files = _default_scan_files()
+            scan_files = _default_scan_files(
+                self._config_dir, self._private_dir,
+            )
         elif config_dir.exists():
             scan_files = [
                 p for p in sorted(config_dir.rglob("*.ini"))
@@ -255,7 +264,7 @@ class ModelStore:
 
     def _sections_in_file(self, file_path: Path) -> list[tuple[Path, str]]:
         """
-        Parse file_path independently — with the global defaults.ini as
+        Parse file_path independently — with the configured defaults.ini as
         baseline — and return (file_path, section_name) for every non-DEFAULT
         section, in file order.
         """
@@ -277,8 +286,9 @@ class ModelStore:
 
         A token containing a path separator (or that is absolute) is treated
         as an explicit path and checked directly. A bare filename is searched
-        for case-insensitively under config_dir, or in the default scan scope
-        (top-level configs/ then configs/private/) if config_dir is None.
+        for case-insensitively under config_dir, or in the configured default
+        scan scope (top-level config_dir then private_dir) if config_dir is
+        None.
         """
         candidate = Path(file_part)
         if candidate.is_absolute() or len(candidate.parts) > 1:
@@ -289,16 +299,22 @@ class ModelStore:
         if config_dir is not None:
             candidates = sorted(config_dir.rglob("*.ini")) if config_dir.exists() else []
         else:
-            candidates = _default_scan_files()
+            candidates = _default_scan_files(
+                self._config_dir, self._private_dir,
+            )
         target_lower = file_part.lower()
         for candidate_path in candidates:
             if candidate_path.name.lower() == target_lower:
                 return candidate_path
 
-        scope = f"'{config_dir}'" if config_dir is not None else (
-            "configs/ or configs/private/"
-        )
+        scope = self._scope_text(config_dir)
         raise ModelError(f"File '{file_part}' not found in {scope}")
+
+    def _scope_text(self, config_dir: Path | None) -> str:
+        """Return truthful user-facing text for the active lookup scope."""
+        if config_dir is not None:
+            return f"'{config_dir}'"
+        return f"'{self._config_dir}' or '{self._private_dir}'"
 
     # ------------------------------------------------------------------
     # Hydration

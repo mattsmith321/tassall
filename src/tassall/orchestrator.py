@@ -49,8 +49,13 @@ class Orchestrator:
         cache_dir: Path = Path("data/cache"),
         force_refresh: bool = False,
         max_cache_age_hours: int = 12,
+        config_dir: Path = Path("configs"),
+        private_dir: Path = Path("configs/private"),
     ) -> None:
-        self.model_store = ModelStore()
+        self.model_store = ModelStore(
+            config_dir=config_dir,
+            private_dir=private_dir,
+        )
 
         self._registry = build_registry()
         fetcher = build_fetcher(
