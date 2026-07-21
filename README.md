@@ -1,6 +1,7 @@
 # TASSALL
 
 [![tests](https://github.com/mattsmith321/tassall/actions/workflows/tests.yml/badge.svg)](https://github.com/mattsmith321/tassall/actions/workflows/tests.yml)
+[![secret-scan](https://github.com/mattsmith321/tassall/actions/workflows/secret-scan.yml/badge.svg)](https://github.com/mattsmith321/tassall/actions/workflows/secret-scan.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 
 **T**actical **ASS**et **ALL**ocation — a Python backtesting engine for
