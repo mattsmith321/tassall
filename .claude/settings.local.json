@@ -30,7 +30,11 @@
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
       "Bash(git push *)",
-      "Bash(gh issue *)"
+      "Bash(gh issue *)",
+      "WebSearch",
+      "Bash(git checkout *)",
+      "Bash(.venv/Scripts/python.exe -m pytest tests/ -q)",
+      "Skill(code-review)"
     ]
   }
 }
