@@ -26,7 +26,11 @@
       "Bash(python -m pytest)",
       "Bash(python -m pytest tests/market_data/ -v)",
       "Bash(python -m pytest tests/model_store/test_model_store.py -q)",
-      "WebFetch(domain:docs.github.com)"
+      "WebFetch(domain:docs.github.com)",
+      "Bash(git add *)",
+      "Bash(git commit -m ' *)",
+      "Bash(git push *)",
+      "Bash(gh issue *)"
     ]
   }
 }

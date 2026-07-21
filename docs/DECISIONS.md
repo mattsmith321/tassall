@@ -5,6 +5,33 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-21] Three-Tier CLI Logging and Product Output
+
+### WARNING default, INFO narrative, DEBUG diagnostics
+**Decision:** CLI logging has three explicit tiers: the default resolves to
+WARNING, `--info` selects INFO, and `--debug` selects DEBUG. A truthy
+`TASSALL_DEBUG` also selects DEBUG and takes precedence over `--info`.
+`--verbose` is not used because it does not name a Python logging level.
+Level selection is a pure calculation in `presentation/cli.py`; logging is
+configured once after argument parsing.
+**Rationale:** Backtests are deterministic and re-runnable. Quiet product output
+is more useful by default, while INFO supplies a readable pipeline narrative and
+DEBUG remains available for DataFrame detail and failure tracebacks.
+
+### Product output prints; diagnostic output logs
+**Decision:** Always-on `print()` is reserved for product output: per-model
+heartbeats, the Run Summary, clean error one-liners, dry-run reports, and
+workbook-written confirmations. Pipeline summaries and implementation detail use
+`logging` at their assigned tier. Market data deliberately retains ticker count,
+cache outcome, and windowing at INFO while redundant per-ticker processing and
+source-registry plumbing are DEBUG.
+**Rationale:** Product output answers what the user ran the command to see;
+logging explains how it was produced and must be selectively suppressible.
+This narrows the 2026-03-13 Indicator Layer rejection of `print()`: intermediate
+DataFrames and diagnostics remain logging-only, while the small, enumerated
+product-output set is intentionally always visible.
+**Spec:** `docs/specs/2026-07-20-refactor-log-levels.md`.
+
 ## [2026-07-19] Model Status Annotation
 
 ### One status field intentionally carries disposition and role tags

@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-07-21
 
 ---
 
@@ -103,6 +103,21 @@ Orchestrator validates `source_frequencies`; Presentation renders
    detection unreachable).
 8. **General ffill + daily returns** (`pct_change` of ffilled prices).
 9. Assemble and return `PriceData`.
+
+---
+
+## Logging Narrative
+
+Market-data diagnostics follow the CLI's three verbosity tiers. At INFO,
+`MarketData` reports the unique-ticker count and requested window, while
+`Fetcher` reports each ticker's disk-cache outcome: hit, stale/refetch,
+force-refresh, or no-cache/fetch. This is the useful load story shown by
+`tassall --info`.
+
+DEBUG adds the redundant per-ticker `processing ticker` line, source-registry
+construction details, session-cache/cache-path internals, splice diagnostics,
+and source-adapter fetch details. Coverage problems and unavailable configured
+source credentials remain WARNING so they are visible at the quiet default.
 
 ---
 

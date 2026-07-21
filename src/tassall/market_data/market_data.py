@@ -93,7 +93,7 @@ class MarketData:
         raw_by_ticker: dict[str, pd.DataFrame] = {}
         for config in all_configs:
             ticker = config.ticker
-            logger.info("MarketData: processing ticker %s", ticker)
+            logger.debug("MarketData: processing ticker %s", ticker)
             df = self._fetcher.fetch(config)
             raw_by_ticker[ticker] = df
 

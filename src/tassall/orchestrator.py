@@ -136,8 +136,10 @@ class Orchestrator:
         logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
 
         summary_records: list[RunSummaryRecord] = []
+        total_runs = len(runs)
+        counter_width = len(str(total_runs))
 
-        for spec in runs:
+        for run_number, spec in enumerate(runs, 1):
             model_name = spec.model_name
             variant    = spec.variant
             # Pre-load label — the hydrated Model.name is not available yet.
@@ -161,6 +163,7 @@ class Orchestrator:
                 timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
                 run_id    = f"{config.name}_Results_{timestamp}"
                 logger.info("[%s] run_id=%s", label, run_id)
+                print(f"[{run_number:>{counter_width}}/{total_runs}] {config.name}")
 
                 if spec.overrides:
                     config = _apply_overrides(config, spec.overrides, self.model_store)
@@ -215,50 +218,50 @@ class Orchestrator:
 
                 metrics = self.analytics_layer.compute(result, config, run_context)
 
-                print(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
-                      f"{prices.date_range[0]} -> {prices.date_range[1]}, "
-                      f"{len(prices.prices)} rows")
+                logger.debug(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
+                             f"{prices.date_range[0]} -> {prices.date_range[1]}, "
+                             f"{len(prices.prices)} rows")
                 if indicators.by_universe:
                     for universe, df in indicators.by_universe.items():
                         n_valid = df.dropna().shape[0] if not df.empty else 0
-                        print(f"[{label}] Indicators [{universe}]: "
-                              f"{df.shape[1]} columns, {n_valid} non-warmup rows")
+                        logger.info(f"[{label}] Indicators [{universe}]: "
+                                    f"{df.shape[1]} columns, {n_valid} non-warmup rows")
                 else:
-                    print(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
+                    logger.info(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
                 _off = signals.by_universe.get("offensive")
                 if _off is not None and "next_asset_1" in _off.columns:
                     poss_df = signals.by_universe["possession"]
                     off_df  = signals.by_universe["offensive"]
                     def_df  = signals.by_universe["defensive"]
-                    print(f"[{label}] Signals [possession]: "
-                          f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
-                          f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
-                    print(f"[{label}] Signals [offensive]:  "
-                          f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-                    print(f"[{label}] Signals [defensive]:  "
-                          f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+                    logger.info(f"[{label}] Signals [possession]: "
+                                f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
+                                f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
+                    logger.info(f"[{label}] Signals [offensive]:  "
+                                f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+                    logger.info(f"[{label}] Signals [defensive]:  "
+                                f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
                     n_overrides = decisions.decisions["overridden"].eq(True).sum()
-                    print(f"[{label}] Decisions:    "
-                          f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
-                          f"overrides={n_overrides} periods")
+                    logger.info(f"[{label}] Decisions:    "
+                                f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
+                                f"overrides={n_overrides} periods")
                 else:
-                    print(f"[{label}] Signals:   N/A (buy-and-hold strategy)")
-                    print(f"[{label}] Decisions: N/A (buy-and-hold strategy)")
+                    logger.info(f"[{label}] Signals:   N/A (buy-and-hold strategy)")
+                    logger.info(f"[{label}] Decisions: N/A (buy-and-hold strategy)")
 
                 live_weights = allocation.weights.dropna(how="all")
                 n_offensive  = (allocation.possession == "offensive").sum()
                 n_defensive  = (allocation.possession == "defensive").sum()
                 first_weight_date = live_weights.index[0].date() if not live_weights.empty else "n/a"
-                print(f"[{label}] Allocation:   "
-                      f"offensive={n_offensive}, defensive={n_defensive} periods, "
-                      f"first weight date={first_weight_date}")
+                logger.info(f"[{label}] Allocation:   "
+                            f"offensive={n_offensive}, defensive={n_defensive} periods, "
+                            f"first weight date={first_weight_date}")
 
-                print(f"[{label}] Simulation:   "
-                      f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
-                      f"periods={len(result.portfolio_value)}")
-                print(f"[{label}] Analytics:    "
-                      f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
-                      f"MaxDD={metrics.max_drawdown:.4f}")
+                logger.info(f"[{label}] Simulation:   "
+                            f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
+                            f"periods={len(result.portfolio_value)}")
+                logger.info(f"[{label}] Analytics:    "
+                            f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
+                            f"MaxDD={metrics.max_drawdown:.4f}")
 
                 if dump_excel:
                     _dump_debug_excel(
@@ -283,7 +286,7 @@ class Orchestrator:
                 )
 
             except Exception as e:
-                logger.exception("[%s] failed", label)
+                logger.debug("[%s] failed", label, exc_info=True)
                 print(f"ERROR [{label}]: {e}")
                 summary_records.append(RunSummaryRecord(
                     model_name=summary_name,
@@ -611,7 +614,6 @@ def _dump_debug_excel(
             _autofit_columns(writer, sheet_name, df_out)
 
     print(f"[{model_name}] Debug Excel written → {path}")
-    logger.info("Debug Excel written: %s", path)
 
 
 def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":

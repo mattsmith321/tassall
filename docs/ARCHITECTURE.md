@@ -335,7 +335,7 @@ for spec in runs:                                   # run_batch(); one RunSpec p
 - **Sweeps:** `--sweep PARAM=GLOB` expands one model into many override
   runs (requires exactly one resolved model); `--set` applies fixed
   overrides.
-- **Flags:** `--dry-run`, `--config-dir`, `--force-refresh`, `--debug`,
+- **Flags:** `--dry-run`, `--config-dir`, `--force-refresh`, `--info`, `--debug`,
   `--dump-excel`, `--generate-excel`, `--summary-excel`.
   Detail: `docs/layers/presentation.md` and `tassall --help`.
 
