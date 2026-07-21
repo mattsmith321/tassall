@@ -3,7 +3,7 @@
 
 # Runtime outputs (never commit these)
 data/
-outputs/
+output/
 
 # Private configs (proprietary models)
 configs/private/

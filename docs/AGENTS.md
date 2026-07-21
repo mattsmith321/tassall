@@ -146,7 +146,7 @@ live in the layer docs. These are the rules that apply everywhere:
 - **`configs/private/`** — gitignored, proprietary. Never read it in
   committed code, never reference specific private model names in
   committed code or docs, never add/commit/push anything from it.
-- **`data/` and `outputs/`** — fully gitignored; never commit files from
+- **`data/` and `output/`** — fully gitignored; never commit files from
   them.
 - **Naming (code)** — `snake_case` source files/functions, `PascalCase`
   dataclasses, `UPPER_CASE` constants/registry keys, no `camelCase` anywhere.

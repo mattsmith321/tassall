@@ -20,7 +20,7 @@ be the repo root):
 
 | Value | Current default | Where it is hardcoded |
 |---|---|---|
-| Output dir | `outputs` | `orchestrator.py:75,110` · `excel.py:227,1901` |
+| Output dir | `outputs` → **`output`** (renamed, see note) | `orchestrator.py:75,110` · `excel.py:227,1901` |
 | Cache dir | `data/cache` | `orchestrator.py:49` · `market_data/__init__.py:94` |
 | Cache max age (hours) | `12` | `market_data/__init__.py:96` · `fetcher.py:37` (`DEFAULT_MAX_CACHE_AGE_HOURS`) |
 | PV local data dir | `data/custom/PV` | `portfoliovisualizer_source.py:33` (`_DATA_DIR`, **no override today**) |
@@ -33,6 +33,14 @@ be the repo root):
 These are distinct from the **model configs** in `configs/*.ini`, which
 describe *what to backtest* (a stable, well-established INI concern). This
 issue is about *app operation*, not models — the two must not be conflated.
+
+**Output-dir rename (folded into this change).** Part of the motivation for #8
+was disliking the `outputs` directory name. This change therefore also renames
+the default output directory **`outputs` → `output`**, updated in lockstep
+across the hardcoded default (`config.py` `_DEFAULTS`, `orchestrator.py`,
+`excel.py`), the committed `tassall.toml`, `.gitignore`, and docs. The rename
+rides on the config work because the config layer is what makes the default
+cleanly overridable going forward.
 
 `tassall` is an **installed console script** (`[project.scripts]` in
 `pyproject.toml` → `tassall.presentation.cli:main`), so it can be invoked from
@@ -76,7 +84,7 @@ tier that honors it lands. Do not ship a key the code ignores. Full final form:
 # Relative paths resolve against the process CWD (run tassall from the repo root).
 
 [paths]
-output_dir  = "outputs"
+output_dir  = "output"
 cache_dir   = "data/cache"
 pv_dir      = "data/custom/PV"       # Tier C
 lzp_dir     = "data/custom/LZP"      # Tier C
@@ -370,7 +378,7 @@ calls (root-logger order dependence — see the #6 spec's note).
 ## 7. Resolved — private-source tracking status (was an open question)
 
 The private-source files under `src/tassall/market_data/sources/private/` are
-**git-tracked** (only `configs/private/`, `data/`, `outputs/` are ignored), yet
+**git-tracked** (only `configs/private/`, `data/`, `output/` are ignored), yet
 several docstrings/comments assert they are "gitignored / never committed" or
 "absent on this machine" — a stale mental model. Verified locations:
 

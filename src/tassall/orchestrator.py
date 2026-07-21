@@ -81,7 +81,7 @@ class Orchestrator:
         config_dir: Path | None = None,
         dump_excel: bool = False,
         generate_excel: bool = False,
-        output_dir: Path = Path("outputs"),
+        output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
         Run one or more models by name with no parameter overrides.
@@ -116,7 +116,7 @@ class Orchestrator:
         dump_excel: bool = False,
         generate_excel: bool = False,
         summary_excel: bool = False,
-        output_dir: Path = Path("outputs"),
+        output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
         Run a batch of model runs described by RunSpec objects.

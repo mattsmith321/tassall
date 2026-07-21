@@ -164,7 +164,7 @@ Get-Content src\tassall\contracts.py
 (Get-Content src\tassall\contracts.py).Count
 
 # Find large files (e.g. debug Excel outputs)
-Get-ChildItem -Path outputs -Recurse | Sort-Object Length -Descending | Select-Object -First 10 Name, Length
+Get-ChildItem -Path output -Recurse | Sort-Object Length -Descending | Select-Object -First 10 Name, Length
 ```
 
 ---

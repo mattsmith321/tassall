@@ -147,7 +147,7 @@ tassall/                          ← repo root
 │                                   scope in docs/layers/model-store.md
 ├── data/                         ← fetched + user-supplied market data (gitignored);
 │                                   cache layout in docs/layers/market-data.md
-└── outputs/                      ← backtest results, Excel exports (gitignored)
+└── output/                       ← backtest results, Excel exports (gitignored)
 ```
 
 ### Naming Conventions

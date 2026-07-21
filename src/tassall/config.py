@@ -17,7 +17,7 @@ class AppConfigError(ValueError):
 
 
 _DEFAULTS = AppConfig(
-    output_dir=Path("outputs"),
+    output_dir=Path("output"),
     cache_dir=Path("data/cache"),
     pv_dir=Path("data/custom/PV"),
     lzp_dir=Path("data/custom/LZP"),

@@ -78,7 +78,7 @@ a contract type.
 ## Product 1 — Per-Run Workbook (`ExcelPresenter.render`)
 
 Written when the CLI runs with `--generate-excel`. File:
-`outputs/{run_context.run_id}.xlsx` (run_id is built from the hydrated
+`output/{run_context.run_id}.xlsx` (run_id is built from the hydrated
 `Model.name` — always filesystem-safe).
 
 **Tab order:** `Model | Parameters | Metrics | Possession | Offensive |
@@ -135,7 +135,7 @@ keeps its tab on those grounds. Benchmark tab behavior is unconditional.
 ## Product 2 — Batch Summary Workbook (`write_batch_summary`)
 
 Written once per batch when the CLI runs with `--summary-excel`, after the
-run loop completes. File: `outputs/{batch_run_id}_Summary.xlsx` — the same
+run loop completes. File: `output/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,

@@ -38,7 +38,7 @@ The operational surface is:
 
 ```toml
 [paths]
-output_dir = "outputs"
+output_dir = "output"
 cache_dir = "data/cache"
 config_dir = "configs"
 private_dir = "configs/private"
@@ -181,13 +181,13 @@ tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 | `--force-refresh` | Bypass the market data cache |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
-| `--dump-excel` | Raw layer DataFrames → `outputs/{model}_debug_{timestamp}.xlsx` |
-| `--generate-excel` | Presentation workbook → `outputs/{model}_Results_{timestamp}.xlsx` |
-| `--summary-excel` | Batch summary workbook → `outputs/{batch_run_id}_Summary.xlsx` |
+| `--dump-excel` | Raw layer DataFrames → `output/{model}_debug_{timestamp}.xlsx` |
+| `--generate-excel` | Presentation workbook → `output/{model}_Results_{timestamp}.xlsx` |
+| `--summary-excel` | Batch summary workbook → `output/{batch_run_id}_Summary.xlsx` |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 
-All Excel output lands in `outputs/` (gitignored).
+All Excel output lands in `output/` (gitignored).
 
 ---
 
