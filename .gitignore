@@ -23,6 +23,9 @@ build/
 .coverage
 htmlcov/
 
+# Claude Code personal overrides (shared perms live in .claude/settings.json)
+.claude/settings.local.json
+
 # IDE
 .vscode/
 .idea/
