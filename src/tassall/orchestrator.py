@@ -187,27 +187,7 @@ class Orchestrator:
                 prices = self.market_data.fetch(config)
 
                 # Log coverage warnings immediately after fetch, before any downstream layer.
-                for gap in prices.coverage_gaps:
-                    if gap.gap_type == "trailing":
-                        months_short = (
-                            (gap.window_end.year - gap.data_end.year) * 12
-                            + gap.window_end.month - gap.data_end.month
-                        )
-                        logger.warning(
-                            "[%s] ⚠  DATA GAP (trailing): %s data ends %s, "
-                            "model end_date %s (%d month(s) short)",
-                            label, gap.ticker, gap.data_end, gap.window_end, months_short,
-                        )
-                    elif gap.gap_type == "leading":
-                        months_late = (
-                            (gap.data_start.year - gap.window_start.year) * 12
-                            + gap.data_start.month - gap.window_start.month
-                        )
-                        logger.warning(
-                            "[%s] ⚠  DATA GAP (leading): %s data starts %s, "
-                            "model start_date %s (%d month(s) late)",
-                            label, gap.ticker, gap.data_start, gap.window_start, months_late,
-                        )
+                self._log_coverage_gaps(prices, label)
 
                 Orchestrator.validate_frequency_compatibility(prices, config)
 
@@ -227,50 +207,7 @@ class Orchestrator:
 
                 metrics = self.analytics_layer.compute(result, config, run_context)
 
-                logger.debug(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
-                             f"{prices.date_range[0]} -> {prices.date_range[1]}, "
-                             f"{len(prices.prices)} rows")
-                if indicators.by_universe:
-                    for universe, df in indicators.by_universe.items():
-                        n_valid = df.dropna().shape[0] if not df.empty else 0
-                        logger.info(f"[{label}] Indicators [{universe}]: "
-                                    f"{df.shape[1]} columns, {n_valid} non-warmup rows")
-                else:
-                    logger.info(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
-                _off = signals.by_universe.get("offensive")
-                if _off is not None and "next_asset_1" in _off.columns:
-                    poss_df = signals.by_universe["possession"]
-                    off_df  = signals.by_universe["offensive"]
-                    def_df  = signals.by_universe["defensive"]
-                    logger.info(f"[{label}] Signals [possession]: "
-                                f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
-                                f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
-                    logger.info(f"[{label}] Signals [offensive]:  "
-                                f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-                    logger.info(f"[{label}] Signals [defensive]:  "
-                                f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-                    n_overrides = decisions.decisions["overridden"].eq(True).sum()
-                    logger.info(f"[{label}] Decisions:    "
-                                f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
-                                f"overrides={n_overrides} periods")
-                else:
-                    logger.info(f"[{label}] Signals:   N/A (buy-and-hold strategy)")
-                    logger.info(f"[{label}] Decisions: N/A (buy-and-hold strategy)")
-
-                live_weights = allocation.weights.dropna(how="all")
-                n_offensive  = (allocation.possession == "offensive").sum()
-                n_defensive  = (allocation.possession == "defensive").sum()
-                first_weight_date = live_weights.index[0].date() if not live_weights.empty else "n/a"
-                logger.info(f"[{label}] Allocation:   "
-                            f"offensive={n_offensive}, defensive={n_defensive} periods, "
-                            f"first weight date={first_weight_date}")
-
-                logger.info(f"[{label}] Simulation:   "
-                            f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
-                            f"periods={len(result.portfolio_value)}")
-                logger.info(f"[{label}] Analytics:    "
-                            f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
-                            f"MaxDD={metrics.max_drawdown:.4f}")
+                self._log_run_layers(label, prices, result, metrics)
 
                 if dump_excel:
                     _dump_debug_excel(
@@ -320,6 +257,82 @@ class Orchestrator:
             write_batch_summary(summary_records, batch_run_id, output_dir)
 
         return summary_records
+
+    def _log_coverage_gaps(self, prices, label: str) -> None:
+        """Log leading/trailing data-coverage gap warnings for a fetched price set."""
+        for gap in prices.coverage_gaps:
+            if gap.gap_type == "trailing":
+                months_short = (
+                    (gap.window_end.year - gap.data_end.year) * 12
+                    + gap.window_end.month - gap.data_end.month
+                )
+                logger.warning(
+                    "[%s] ⚠  DATA GAP (trailing): %s data ends %s, "
+                    "model end_date %s (%d month(s) short)",
+                    label, gap.ticker, gap.data_end, gap.window_end, months_short,
+                )
+            elif gap.gap_type == "leading":
+                months_late = (
+                    (gap.data_start.year - gap.window_start.year) * 12
+                    + gap.data_start.month - gap.window_start.month
+                )
+                logger.warning(
+                    "[%s] ⚠  DATA GAP (leading): %s data starts %s, "
+                    "model start_date %s (%d month(s) late)",
+                    label, gap.ticker, gap.data_start, gap.window_start, months_late,
+                )
+
+    def _log_run_layers(self, label: str, prices, result, metrics) -> None:
+        """Log the per-layer run summary (prices, indicators, signals, decisions,
+        allocation, simulation, analytics)."""
+        indicators = result.indicator_data
+        signals    = result.signal_data
+        decisions  = result.decision_data
+        allocation = result.allocations
+        logger.debug(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
+                     f"{prices.date_range[0]} -> {prices.date_range[1]}, "
+                     f"{len(prices.prices)} rows")
+        if indicators.by_universe:
+            for universe, df in indicators.by_universe.items():
+                n_valid = df.dropna().shape[0] if not df.empty else 0
+                logger.info(f"[{label}] Indicators [{universe}]: "
+                            f"{df.shape[1]} columns, {n_valid} non-warmup rows")
+        else:
+            logger.info(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
+        _off = signals.by_universe.get("offensive")
+        if _off is not None and "next_asset_1" in _off.columns:
+            poss_df = signals.by_universe["possession"]
+            off_df  = signals.by_universe["offensive"]
+            def_df  = signals.by_universe["defensive"]
+            logger.info(f"[{label}] Signals [possession]: "
+                        f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
+                        f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
+            logger.info(f"[{label}] Signals [offensive]:  "
+                        f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+            logger.info(f"[{label}] Signals [defensive]:  "
+                        f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+            n_overrides = decisions.decisions["overridden"].eq(True).sum()
+            logger.info(f"[{label}] Decisions:    "
+                        f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
+                        f"overrides={n_overrides} periods")
+        else:
+            logger.info(f"[{label}] Signals:   N/A (buy-and-hold strategy)")
+            logger.info(f"[{label}] Decisions: N/A (buy-and-hold strategy)")
+
+        live_weights = allocation.weights.dropna(how="all")
+        n_offensive  = (allocation.possession == "offensive").sum()
+        n_defensive  = (allocation.possession == "defensive").sum()
+        first_weight_date = live_weights.index[0].date() if not live_weights.empty else "n/a"
+        logger.info(f"[{label}] Allocation:   "
+                    f"offensive={n_offensive}, defensive={n_defensive} periods, "
+                    f"first weight date={first_weight_date}")
+
+        logger.info(f"[{label}] Simulation:   "
+                    f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
+                    f"periods={len(result.portfolio_value)}")
+        logger.info(f"[{label}] Analytics:    "
+                    f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
+                    f"MaxDD={metrics.max_drawdown:.4f}")
 
     def _build_strategy(self, strategy_class: type) -> "BaseStrategy":
         """
