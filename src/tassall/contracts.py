@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -51,6 +52,31 @@ class DecisionReason(Enum):
     PUNT         = "punt"          # fell to defensive/offensive cross
     TIMEOUT      = "timeout"       # cash
     TURNOVER     = "turnover"      # defensive → offensive cross
+
+
+# ---------------------------------------------------------------------------
+# Application Configuration
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class AppConfig:
+    """
+    Immutable application-level operational configuration.
+
+    Loaded once by the CLI from ``tassall.toml`` and injected inward through
+    constructor arguments. These values describe where TASSALL reads and
+    writes; model behavior remains defined by ``configs/*.ini``.
+
+    Relative paths retain their CWD-relative meaning.
+    """
+    output_dir:          Path
+    cache_dir:           Path
+    pv_dir:              Path
+    lzp_dir:             Path
+    config_dir:          Path
+    private_dir:         Path
+    cache_max_age_hours: int
+    default_log_level:   str
 
 
 # ---------------------------------------------------------------------------

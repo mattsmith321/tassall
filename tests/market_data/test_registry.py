@@ -4,9 +4,8 @@ tests/market_data/test_registry.py
 Unit tests for tassall.market_data.build_registry() and build_fetcher().
 
 build_registry() gates the TIINGO and FRED sources on their API-key
-environment variables; YF is always present. Private sources register
-opportunistically and are machine-dependent, so tests only assert on the
-built-in keys.
+environment variables; YF is always present. Tracked local-file adapters are
+registered with their configured data roots.
 """
 
 from __future__ import annotations
@@ -23,6 +22,23 @@ from tassall.market_data.sources.yfinance_source import YFinanceSource
 
 
 class TestBuildRegistry:
+
+    def test_private_data_dirs_are_forwarded(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("TIINGO_API_KEY", raising=False)
+        monkeypatch.delenv("FRED_API_KEY", raising=False)
+        pv_dir = tmp_path / "pv"
+        lzp_dir = tmp_path / "lzp"
+
+        with patch(
+            "tassall.market_data.sources.private.register_private_sources"
+        ) as register:
+            registry = build_registry(pv_dir=pv_dir, lzp_dir=lzp_dir)
+
+        register.assert_called_once_with(
+            registry,
+            pv_dir=pv_dir,
+            lzp_dir=lzp_dir,
+        )
 
     def test_startup_plumbing_logs_at_debug(self, monkeypatch, caplog):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)

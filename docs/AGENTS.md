@@ -13,6 +13,11 @@ testing conventions. Everything else is delegated:
 | Running backtests (CLI targets, flags, sweeps, env vars) | `docs/USAGE.md` |
 | Contract field definitions and semantics | docstrings in `src/tassall/contracts.py` |
 
+`tassall.toml` at the repository root is the application-operation config
+(paths, cache policy, default logging). It is not a model config;
+`configs/*.ini` remains the separate model-definition surface. App config is
+loaded once at the CLI edge and passed inward explicitly.
+
 **The layer docs are authoritative for layer internals.** When a change
 touches a layer's behavior, update its `docs/layers/*.md` in the same
 session — those docs are the primary documentation, not an afterthought.
@@ -141,7 +146,7 @@ live in the layer docs. These are the rules that apply everywhere:
 - **`configs/private/`** — gitignored, proprietary. Never read it in
   committed code, never reference specific private model names in
   committed code or docs, never add/commit/push anything from it.
-- **`data/` and `outputs/`** — fully gitignored; never commit files from
+- **`data/` and `output/`** — fully gitignored; never commit files from
   them.
 - **Naming (code)** — `snake_case` source files/functions, `PascalCase`
   dataclasses, `UPPER_CASE` constants/registry keys, no `camelCase` anywhere.

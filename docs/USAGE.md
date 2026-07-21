@@ -27,6 +27,40 @@ only way to run from the command line.
 
 ---
 
+## Application Config — `tassall.toml`
+
+TASSALL reads non-secret operational settings from `tassall.toml` in the
+process CWD. Discovery is CWD-only and relative paths remain CWD-relative, so
+run `tassall` from the repository root. A missing file uses built-in defaults;
+a malformed or wrongly typed present file stops with a clean error.
+
+The operational surface is:
+
+```toml
+[paths]
+output_dir = "output"
+cache_dir = "data/cache"
+config_dir = "configs"
+private_dir = "configs/private"
+pv_dir = "data/custom/PV"
+lzp_dir = "data/custom/LZP"
+
+[cache]
+max_age_hours = 12
+
+[logging]
+default_level = "quiet"  # quiet | info | debug
+```
+
+Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
+default. `config_dir` supplies standard models plus `defaults.ini` and
+`backfills.ini`; `private_dir` supplies the recursively scanned private-model
+root. `pv_dir` and `lzp_dir` locate the local workbooks used by the tracked PV
+and LZP source adapters. Secrets remain in their existing environment
+variables.
+
+---
+
 ## Targets
 
 ```
@@ -37,9 +71,10 @@ file.ini:SECTION  exactly one model, always unambiguous
 --all             every model in every scanned config/private file
 ```
 
-`--all` cannot be combined with explicit targets. Resolution scans
-top-level `configs/*.ini` and `configs/private/` (skipping `defaults.ini`,
-`backfills.ini`, `configs/test/`).
+`--all` cannot be combined with explicit targets. Resolution scans the
+configured top-level `config_dir/*.ini` and recursive `private_dir` (skipping
+`defaults.ini` and `backfills.ini`; the default top-level scan also excludes
+`configs/test/`).
 
 ---
 
@@ -78,7 +113,7 @@ tassall TDM --dump-excel
 
 ## Console Verbosity
 
-The default log level is **WARNING**: normal runs show the per-model heartbeat,
+The built-in default log level is **WARNING** (`quiet` in `tassall.toml`): normal runs show the per-model heartbeat,
 the final Run Summary, product confirmations such as written-workbook paths,
 and any warnings or error one-liners. Diagnostic logging is opt-in:
 
@@ -146,13 +181,13 @@ tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 | `--force-refresh` | Bypass the market data cache |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
-| `--dump-excel` | Raw layer DataFrames → `outputs/{model}_debug_{timestamp}.xlsx` |
-| `--generate-excel` | Presentation workbook → `outputs/{model}_Results_{timestamp}.xlsx` |
-| `--summary-excel` | Batch summary workbook → `outputs/{batch_run_id}_Summary.xlsx` |
+| `--dump-excel` | Raw layer DataFrames → `output/{model}_debug_{timestamp}.xlsx` |
+| `--generate-excel` | Presentation workbook → `output/{model}_Results_{timestamp}.xlsx` |
+| `--summary-excel` | Batch summary workbook → `output/{batch_run_id}_Summary.xlsx` |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 
-All Excel output lands in `outputs/` (gitignored).
+All Excel output lands in `output/` (gitignored).
 
 ---
 

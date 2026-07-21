@@ -48,14 +48,23 @@ class Orchestrator:
         self,
         cache_dir: Path = Path("data/cache"),
         force_refresh: bool = False,
+        max_cache_age_hours: int = 12,
+        config_dir: Path = Path("configs"),
+        private_dir: Path = Path("configs/private"),
+        pv_dir: Path = Path("data/custom/PV"),
+        lzp_dir: Path = Path("data/custom/LZP"),
     ) -> None:
-        self.model_store = ModelStore()
+        self.model_store = ModelStore(
+            config_dir=config_dir,
+            private_dir=private_dir,
+        )
 
-        self._registry = build_registry()
+        self._registry = build_registry(pv_dir=pv_dir, lzp_dir=lzp_dir)
         fetcher = build_fetcher(
             registry=self._registry,
             cache_dir=cache_dir,
             force_refresh=force_refresh,
+            max_cache_age_hours=max_cache_age_hours,
         )
         self.market_data = MarketData(fetcher=fetcher, registry=self._registry)
         self.indicator_layer = IndicatorLayer()
@@ -72,7 +81,7 @@ class Orchestrator:
         config_dir: Path | None = None,
         dump_excel: bool = False,
         generate_excel: bool = False,
-        output_dir: Path = Path("outputs"),
+        output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
         Run one or more models by name with no parameter overrides.
@@ -107,7 +116,7 @@ class Orchestrator:
         dump_excel: bool = False,
         generate_excel: bool = False,
         summary_excel: bool = False,
-        output_dir: Path = Path("outputs"),
+        output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
         Run a batch of model runs described by RunSpec objects.

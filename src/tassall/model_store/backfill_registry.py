@@ -6,7 +6,8 @@ from pathlib import Path
 
 class BackfillRegistry:
     """
-    Loads the project-level backfill chain registry from configs/backfills.ini.
+    Loads the project-level backfill chain registry from the configured model
+    support-file root (``configs/backfills.ini`` by default).
 
     The registry maps a primary ticker symbol to the tail of its default
     backfill chain — i.e. everything after the first > in the full chain token.
@@ -21,15 +22,20 @@ class BackfillRegistry:
 
     REGISTRY_PATH = Path("configs/backfills.ini")
 
-    def __init__(self) -> None:
+    def __init__(self, registry_path: Path | None = None) -> None:
+        self._registry_path = (
+            Path(registry_path)
+            if registry_path is not None
+            else self.REGISTRY_PATH
+        )
         self._tails: dict[str, str] = {}
         self._load()
 
     def _load(self) -> None:
-        if not self.REGISTRY_PATH.exists():
+        if not self._registry_path.exists():
             return
         config = configparser.ConfigParser(interpolation=None)
-        config.read(self.REGISTRY_PATH, encoding="utf-8")
+        config.read(self._registry_path, encoding="utf-8")
         if "BACKFILLS" not in config:
             return
         for primary, chain_token in config["BACKFILLS"].items():

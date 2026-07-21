@@ -26,6 +26,10 @@ Model is the constructor arguments.* `Model.strategy` holds a registry key
 (e.g. `"XDM"`), not a class name; `STRATEGY_REGISTRY` in
 `src/tassall/strategies/__init__.py` maps keys to classes.
 
+**App config** = non-secret operational settings in root `tassall.toml`
+(paths, cache policy, default logging). It is distinct from `configs/*.ini`,
+which define models. The CLI loads app config once and injects values inward.
+
 ---
 
 ## Where Documentation Lives
@@ -65,7 +69,7 @@ addendum (never silently edit old entries).
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
   unregistered key must fail fast.
 - **`configs/private/`** — gitignored, proprietary: never read, reference,
-  or commit anything from it. **`data/` and `outputs/`** are fully
+  or commit anything from it. **`data/` and `output/`** are fully
   gitignored — never commit their contents.
 - **Naming** — `snake_case` source files/functions, `PascalCase` dataclasses,
   `UPPER_CASE` constants/registry keys. No `camelCase` anywhere. Content docs

@@ -6,14 +6,14 @@ Used for tickers not available through standard market data providers (e.g. CASH
 custom fund proxies, or historical series only available via PV exports).
 
 File layout expected:
-    data/custom/PortfolioVisualizer/{ticker}.xlsx
+    data/custom/PV/{ticker}.xlsx
 
 The Excel file is a standard PortfolioVisualizer export. This source locates the
 "Monthly Returns" section by scanning for that label, then reads Year/Month/Return
 columns and synthesizes an adj_close price index via cumulative product.
 
-This is a PRIVATE source — gitignored, never committed.
-Register it by including it in sources/private/__init__.py.
+The adapter code is tracked; its user-supplied data under ``data/custom/`` is
+gitignored. Register it in ``sources/private/__init__.py``.
 """
 
 from __future__ import annotations
@@ -28,9 +28,8 @@ from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
-# Root path for PV Excel exports. Matches ARCHITECTURE.md: data/custom/ is
-# gitignored and holds user-supplied data not owned or publishable.
-_DATA_DIR = Path("data/custom/PV")
+# The constructor default points into data/custom/, which is gitignored and
+# holds user-supplied data not owned or publishable.
 
 
 class PortfolioVisualizerSource(BaseSource):
@@ -40,7 +39,7 @@ class PortfolioVisualizerSource(BaseSource):
     No API key required — data is read from local files.
 
     Each ticker maps to a single Excel file:
-        data/custom/PortfolioVisualizer/{ticker}.xlsx
+        data/custom/PV/{ticker}.xlsx
 
     The source locates the "Monthly Returns" section within the file,
     extracts Year/Month/Return columns, and synthesizes an adj_close
@@ -69,8 +68,13 @@ class PortfolioVisualizerSource(BaseSource):
         "adj_close",
     ]
 
-    def __init__(self, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        data_dir: Path = Path("data/custom/PV"),
+    ) -> None:
         super().__init__(api_key)
+        self._data_dir = Path(data_dir)
 
     def _fetch_raw(self, ticker: str) -> pd.DataFrame:
         """
@@ -98,7 +102,7 @@ class PortfolioVisualizerSource(BaseSource):
             FileNotFoundError: If the Excel file for the ticker does not exist.
             ValueError: If the "Monthly Returns" section cannot be located.
         """
-        file_path = _DATA_DIR / f"{ticker}.xlsx"
+        file_path = self._data_dir / f"{ticker}.xlsx"
 
         if not file_path.exists():
             raise FileNotFoundError(

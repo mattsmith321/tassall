@@ -22,8 +22,8 @@ They are divided by 100 before computing the cumulative price index.
 Trailing months in partial years are stored as blank cells and are silently
 dropped — only months with actual return data are included in the output.
 
-This is a PRIVATE source — gitignored, never committed.
-Register it by including it in sources/private/__init__.py.
+The adapter code is tracked; its user-supplied data under ``data/custom/`` is
+gitignored. Register it in ``sources/private/__init__.py``.
 """
 
 from __future__ import annotations
@@ -38,10 +38,8 @@ from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
-# Root path for LazyPortfolioETF Excel exports. Matches ARCHITECTURE.md:
-# data/custom/ is gitignored and holds user-supplied data not owned or
-# publishable.
-_DATA_DIR = Path("data/custom/LZP")
+# The constructor default points into data/custom/, which is gitignored and
+# holds user-supplied data not owned or publishable.
 _FILENAME = "LazyPortfolioETF.xlsx"
 
 # Ordered month column names as they appear in columns D–O of each sheet.
@@ -93,8 +91,13 @@ class LazyPortfolioETFSource(BaseSource):
         "adj_close",
     ]
 
-    def __init__(self, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        data_dir: Path = Path("data/custom/LZP"),
+    ) -> None:
         super().__init__(api_key)
+        self._data_dir = Path(data_dir)
         # Lazily opened on first _fetch_raw call and reused for all subsequent calls.
         self._wb: pd.ExcelFile | None = None
 
@@ -115,7 +118,7 @@ class LazyPortfolioETFSource(BaseSource):
         if self._wb is not None:
             return self._wb
 
-        file_path = _DATA_DIR / _FILENAME
+        file_path = self._data_dir / _FILENAME
         if not file_path.exists():
             raise FileNotFoundError(
                 f"LazyPortfolioETF: workbook not found. "
@@ -165,7 +168,7 @@ class LazyPortfolioETFSource(BaseSource):
         if ticker not in wb.sheet_names:
             raise FileNotFoundError(
                 f"LazyPortfolioETF: no sheet found for ticker '{ticker}' "
-                f"in {_DATA_DIR / _FILENAME}. "
+                f"in {self._data_dir / _FILENAME}. "
                 f"Available sheets: {wb.sheet_names}"
             )
 

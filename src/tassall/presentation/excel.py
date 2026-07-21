@@ -224,7 +224,7 @@ class ExcelPresenter:
         result: BacktestResult,
         metrics: MetricsResult,
         model: Model,
-        output_dir: Path | str = Path("outputs"),
+        output_dir: Path | str = Path("output"),
     ) -> None:
         import xlsxwriter
 
@@ -1898,7 +1898,7 @@ def _write_allocation_table(
 def write_batch_summary(
     records: list[RunSummaryRecord],
     batch_run_id: str,
-    output_dir: Path | str = Path("outputs"),
+    output_dir: Path | str = Path("output"),
 ) -> Path:
     """
     Write the consolidated batch summary workbook — one worksheet ("Summary"),

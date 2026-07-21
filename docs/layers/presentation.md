@@ -78,7 +78,7 @@ a contract type.
 ## Product 1 — Per-Run Workbook (`ExcelPresenter.render`)
 
 Written when the CLI runs with `--generate-excel`. File:
-`outputs/{run_context.run_id}.xlsx` (run_id is built from the hydrated
+`output/{run_context.run_id}.xlsx` (run_id is built from the hydrated
 `Model.name` — always filesystem-safe).
 
 **Tab order:** `Model | Parameters | Metrics | Possession | Offensive |
@@ -135,7 +135,7 @@ keeps its tab on those grounds. Benchmark tab behavior is unconditional.
 ## Product 2 — Batch Summary Workbook (`write_batch_summary`)
 
 Written once per batch when the CLI runs with `--summary-excel`, after the
-run loop completes. File: `outputs/{batch_run_id}_Summary.xlsx` — the same
+run loop completes. File: `output/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
@@ -205,10 +205,12 @@ Model column.
 | `--debug` | DEBUG logging, including DataFrame diagnostics and failure tracebacks |
 | `--dump-excel` | raw layer-DataFrame dump — an **Orchestrator debug tool**, not part of this layer |
 
-Logging level configuration belongs to `cli.py`. After argument parsing,
+Logging level configuration belongs to `cli.py`. After argument parsing, the
+CLI loads `tassall.toml` once; its `default_level` is the no-flag fallback.
 `_resolve_log_level()` selects DEBUG when `--debug` or a truthy
-`TASSALL_DEBUG` is present, otherwise INFO for `--info`, otherwise the WARNING
-default; `basicConfig()` is then called once with that resolved level.
+`TASSALL_DEBUG` is present, otherwise INFO for `--info`, otherwise the config
+default; `basicConfig()` is then called once with that resolved level. The same
+edge-loaded config supplies `output_dir` to every workbook-writing path.
 
 Console output uses two channels. `print()` is reserved for product output that
 must appear at every tier: the per-model heartbeat, Run Summary, dry-run report,
