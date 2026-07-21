@@ -35,6 +35,7 @@ import pandas as pd
 from pandas.tseries.offsets import MonthEnd
 
 from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.private._excel import quiet_openpyxl_default_style
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +127,8 @@ class LazyPortfolioETFSource(BaseSource):
             )
 
         logger.debug("LazyPortfolioETF: opening workbook %s", file_path)
-        self._wb = pd.ExcelFile(file_path)
+        with quiet_openpyxl_default_style():
+            self._wb = pd.ExcelFile(file_path)
         return self._wb
 
     # ------------------------------------------------------------------
