@@ -718,7 +718,7 @@ class TestDefaultCascadeIsolation:
     def test_section_wins_over_file_default_wins_over_global_default(self, tmp_path):
         _write_ini(tmp_path / "cascade.ini", (
             "[DEFAULT]\n"
-            "output_path: file_default_out/\n"
+            "timestamp_format: file_default_fmt\n"
             "\n"
             "[NO_OVERRIDE]\n"
             "strategy: ASSET\n"
@@ -729,7 +729,7 @@ class TestDefaultCascadeIsolation:
             "strategy: ASSET\n"
             "description: with override\n"
             "tickers: SPY\n"
-            "output_path: section_out/\n"
+            "timestamp_format: section_fmt\n"
         ))
         _write_ini(tmp_path / "plain.ini", (
             "[PLAIN]\n"
@@ -739,11 +739,11 @@ class TestDefaultCascadeIsolation:
         ))
         store = make_model_store()
         # section wins over file-local [DEFAULT]
-        assert store.load_section(tmp_path / "cascade.ini", "WITH_OVERRIDE").output_path == "section_out/"
+        assert store.load_section(tmp_path / "cascade.ini", "WITH_OVERRIDE").timestamp_format == "section_fmt"
         # file-local [DEFAULT] wins over global defaults.ini
-        assert store.load_section(tmp_path / "cascade.ini", "NO_OVERRIDE").output_path == "file_default_out/"
+        assert store.load_section(tmp_path / "cascade.ini", "NO_OVERRIDE").timestamp_format == "file_default_fmt"
         # global defaults.ini wins when neither section nor file-local override it
-        assert store.load_section(tmp_path / "plain.ini", "PLAIN").output_path == "outputs/"
+        assert store.load_section(tmp_path / "plain.ini", "PLAIN").timestamp_format == "%Y%m%d_%H%M%S"
 
 
 class TestBareNameResolution:
