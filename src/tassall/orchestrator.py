@@ -51,13 +51,15 @@ class Orchestrator:
         max_cache_age_hours: int = 12,
         config_dir: Path = Path("configs"),
         private_dir: Path = Path("configs/private"),
+        pv_dir: Path = Path("data/custom/PV"),
+        lzp_dir: Path = Path("data/custom/LZP"),
     ) -> None:
         self.model_store = ModelStore(
             config_dir=config_dir,
             private_dir=private_dir,
         )
 
-        self._registry = build_registry()
+        self._registry = build_registry(pv_dir=pv_dir, lzp_dir=lzp_dir)
         fetcher = build_fetcher(
             registry=self._registry,
             cache_dir=cache_dir,

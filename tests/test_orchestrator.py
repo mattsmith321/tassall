@@ -202,6 +202,16 @@ class TestMonthlySourceRestrictions:
 
 class TestOrchestratorCallsValidation:
 
+    def test_private_data_roots_are_forwarded_to_registry(self, tmp_path):
+        pv_dir = tmp_path / "pv"
+        lzp_dir = tmp_path / "lzp"
+        with patch("tassall.orchestrator.ModelStore"), \
+             patch("tassall.orchestrator.build_registry", return_value={}) as build, \
+             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+            Orchestrator(pv_dir=pv_dir, lzp_dir=lzp_dir)
+
+        build.assert_called_once_with(pv_dir=pv_dir, lzp_dir=lzp_dir)
+
     def test_configured_model_roots_are_forwarded_to_store(self, tmp_path):
         config_dir = tmp_path / "models"
         private_dir = tmp_path / "private-models"

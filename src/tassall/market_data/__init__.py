@@ -10,10 +10,10 @@ Built-in sources:
     TIINGO — Tiingo (requires TIINGO_API_KEY env var)
     FRED   — Federal Reserve Economic Data (requires FRED_API_KEY env var)
 
-Private sources (gitignored) register via:
+Tracked local-file adapters register via:
     src/tassall/market_data/sources/private/__init__.py
 
-    def register_private_sources(registry: dict) -> None:
+    def register_private_sources(registry: dict, pv_dir=None, lzp_dir=None) -> None:
         registry["PV"] = PortfolioVisualizerSource()
 """
 
@@ -33,7 +33,10 @@ from tassall.market_data.market_data import DataCoverageError, MarketData
 logger = logging.getLogger(__name__)
 
 
-def build_registry() -> dict[str, BaseSource]:
+def build_registry(
+    pv_dir: Path | None = None,
+    lzp_dir: Path | None = None,
+) -> dict[str, BaseSource]:
     """
     Construct the SOURCE_REGISTRY with fully-instantiated sources.
 
@@ -45,8 +48,12 @@ def build_registry() -> dict[str, BaseSource]:
         TIINGO — included only if TIINGO_API_KEY env var is set
         FRED   — included only if FRED_API_KEY env var is set
 
-    Private sources are loaded opportunistically from:
+    Local-file adapters are registered from the tracked package:
         tassall.market_data.sources.private
+
+    Args:
+        pv_dir: Optional PortfolioVisualizer data root.
+        lzp_dir: Optional LazyPortfolioETF data root.
 
     Returns:
         dict mapping source key strings to BaseDataSource instances.
@@ -77,13 +84,15 @@ def build_registry() -> dict[str, BaseSource]:
             "Set the environment variable to enable FRED data (DTB3, TB3MS, DFF, etc.)"
         )
 
-    # Private sources (gitignored, optional)
+    # The package is tracked. Keep the narrow missing-package fallback for
+    # installations that omit it, but never hide defects inside the package.
     try:
         from tassall.market_data.sources.private import register_private_sources
-        register_private_sources(registry)
+        register_private_sources(registry, pv_dir=pv_dir, lzp_dir=lzp_dir)
         logger.debug("Private sources registered.")
-    except ImportError:
-        pass  # No private sources on this machine — that's fine
+    except ModuleNotFoundError as exc:
+        if exc.name != "tassall.market_data.sources.private":
+            raise
 
     logger.debug("SOURCE_REGISTRY built: %s", sorted(registry.keys()))
     return registry

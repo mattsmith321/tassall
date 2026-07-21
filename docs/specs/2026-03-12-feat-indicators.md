@@ -80,6 +80,8 @@ directory to `data/cache/YF/` before the next normal (non-force-refresh) run.
 reads monthly return Excel exports from `data/custom/PortfolioVisualizer/{ticker}.xlsx`.
 Registered as `"PV"` in the private `__init__.py`. Gitignored.
 
+> Superseded by `2026-07-21-refactor-app-config.md`: the adapter is tracked and its configurable default data path is `data/custom/PV/`; only user data is gitignored.
+
 ### Class naming convention confirmed
 
 - `YFinanceDataSource` — matches product name casing

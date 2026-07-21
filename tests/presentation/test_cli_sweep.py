@@ -746,6 +746,8 @@ output_dir = "configured-output"
 cache_dir = "configured-cache"
 config_dir = "configured-models"
 private_dir = "configured-private"
+pv_dir = "configured-pv"
+lzp_dir = "configured-lzp"
 [cache]
 max_age_hours = 36
 [logging]
@@ -776,6 +778,8 @@ default_level = "quiet"
             max_cache_age_hours=36,
             config_dir=Path("configured-models"),
             private_dir=Path("configured-private"),
+            pv_dir=Path("configured-pv"),
+            lzp_dir=Path("configured-lzp"),
         )
         assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(
             "configured-output"

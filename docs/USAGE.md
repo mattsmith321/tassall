@@ -34,7 +34,7 @@ process CWD. Discovery is CWD-only and relative paths remain CWD-relative, so
 run `tassall` from the repository root. A missing file uses built-in defaults;
 a malformed or wrongly typed present file stops with a clean error.
 
-The initial operational surface is:
+The operational surface is:
 
 ```toml
 [paths]
@@ -42,6 +42,8 @@ output_dir = "outputs"
 cache_dir = "data/cache"
 config_dir = "configs"
 private_dir = "configs/private"
+pv_dir = "data/custom/PV"
+lzp_dir = "data/custom/LZP"
 
 [cache]
 max_age_hours = 12
@@ -53,7 +55,9 @@ default_level = "quiet"  # quiet | info | debug
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
 `backfills.ini`; `private_dir` supplies the recursively scanned private-model
-root. Secrets remain in their existing environment variables.
+root. `pv_dir` and `lzp_dir` locate the local workbooks used by the tracked PV
+and LZP source adapters. Secrets remain in their existing environment
+variables.
 
 ---
 

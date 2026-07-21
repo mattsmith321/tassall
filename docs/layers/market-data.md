@@ -40,8 +40,8 @@ src/tassall/market_data/
         yfinance_source.py    ← YF  (no API key)
         tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
         fredapi_source.py     ← FRED (FRED_API_KEY env var)
-        private/              ← gitignored; registers e.g. PV, LZP via
-                                 register_private_sources(registry)
+        private/              ← tracked PV/LZP adapters; user data is gitignored
+                                 register_private_sources(registry, ...)
 ```
 
 ---
@@ -119,8 +119,9 @@ construction details, session-cache/cache-path internals, splice diagnostics,
 and source-adapter fetch details. Coverage problems and unavailable configured
 source credentials remain WARNING so they are visible at the quiet default.
 
-The CLI resolves `cache_dir` and `cache.max_age_hours` once from the optional
-CWD `tassall.toml`, then injects them through `Orchestrator` into `Fetcher`.
+The CLI resolves `cache_dir`, `cache.max_age_hours`, `pv_dir`, and `lzp_dir`
+once from the optional CWD `tassall.toml`, then injects them through
+`Orchestrator` into `Fetcher` and the local-file source constructors.
 Market-data code does not discover or read application configuration itself.
 
 ---
@@ -134,13 +135,14 @@ Market-data code does not discover or read application configuration itself.
 | `YF`     | `YFinanceSource`           | nothing                   |
 | `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
 | `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
-| `PV`, `LZP`, … | private adapters     | `sources/private/` on machine |
+| `PV`, `LZP` | tracked local-file adapters | configured workbook directories |
 
-Missing API keys log a warning and omit the source (not an error). Private
-sources register opportunistically via
-`sources/private/__init__.py::register_private_sources(registry)` — absent on
-a machine means silently skipped. Registry keys are **stable external
-contracts** (INI prefixes, cache directory names) — never rename them.
+Missing API keys log a warning and omit the source (not an error). The tracked
+PV and LZP adapters register via
+`sources/private/__init__.py::register_private_sources(registry, pv_dir,
+lzp_dir)`; their user-supplied workbook data remains gitignored. Registry keys
+are **stable external contracts** (INI prefixes, cache directory names) —
+never rename them.
 
 Each adapter extends `BaseSource` and declares:
 - `source_frequency` — `"D"` (default) or `"ME"`; monthly-native adapters
