@@ -51,13 +51,41 @@ entire class of drift. The loop:
    - The doc records what was *decided*, standalone — a follow-up session
      or fresh agent must be able to execute or audit it without this
      session's context.
-4. **Implement** — execute against the doc in the same session. The full
-   test suite must pass, and changes with a runtime surface get end-to-end
-   verification with a real CLI run (not just unit tests).
-5. **Close out** — update the touched `docs/layers/*.md`, append a
+   - This spec is the **source of truth** handed to Codex for review and
+     implementation (steps 4–5).
+4. **Spec review (Codex)** — Claude **proactively** hands Matt a paste-ready,
+   read-only review prompt for the spec; Matt runs it in his interactive Codex
+   terminal (`gpt-5.6-sol`) and pastes the findings back; Claude folds them
+   into a v2 (bumping the spec header note). A **2nd review is conditional** —
+   run it only when review #1 produced material changes, to verify the fold
+   landed; skip it when #1 came back clean. Matt never has to ask for these
+   prompts.
+5. **Implement (Codex handoff)** — once the spec is GO, Claude **proactively**
+   hands Matt a paste-ready implementation prompt (repo access assumed; the
+   spec is the source of truth; obey these guardrails; commit/tier sequencing;
+   testing conventions; verification bar; report-back; "do not push/PR unless
+   asked"). Matt runs Codex, which writes the code, and pastes the result back.
+6. **Verify + review** — back in Claude Code, independently confirm the change:
+   the full test suite must pass, changes with a runtime surface get end-to-end
+   verification with a real CLI run (not just unit tests), and `/code-review`
+   runs on the branch diff. Apply/flag findings; do any tidy-ups.
+7. **Close out** — update the touched `docs/layers/*.md`, append a
    DECISIONS.md addendum for architectural changes (never silently edit
-   old entries), refresh any guardrail here the change touched, and flag
-   open design questions back to Matt explicitly rather than guessing.
+   old entries), refresh any guardrail here the change touched, then commit →
+   PR (`Closes #N`) → CI → squash-merge → sync. Push/PR is the outward step —
+   wait for Matt's go. Flag open design questions explicitly rather than
+   guessing.
+
+**Codex delegation (why steps 4–5 leave the repo).** Spec review and
+implementation are handed to OpenAI Codex — running interactively in a separate
+terminal on `gpt-5.6-sol` (pinned in `~/.codex/config.toml`) — to spread usage
+across quotas (Codex bills Matt's ChatGPT account, not Anthropic). The handoff
+is **manual copy-paste**: Claude produces the prompt, Matt pastes it into Codex,
+and pastes the result back. **Claude produces every handoff prompt proactively
+— Matt should never have to request one.** Reviews are read-only; the
+implementation handoff is the only one that writes code. For small or
+low-stakes changes Claude may implement directly in-session and skip the Codex
+round (steps 4–5) — the delegation is for non-trivial work worth the review.
 
 Session mechanics worth knowing: `claude --continue` / `claude --resume`
 pick up a prior session with its context; `/code-review` reviews the
