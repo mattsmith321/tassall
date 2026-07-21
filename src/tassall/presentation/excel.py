@@ -1087,6 +1087,43 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
 # Hub tab section writers (internal helpers)
 # ===========================================================================
 
+def _summary_date_fmt(col_name, start_shortfall, end_shortfall,
+                      has_leading, has_trailing, styles):
+    """Return the date-cell decoration format, or None.
+
+    Red exception_date for a model-level window shortfall; otherwise
+    yellow warn_bg for a per-ticker coverage gap. None for non-date cells.
+    """
+    if col_name == "Start Date":
+        if start_shortfall:
+            return styles["exception_date"]
+        if has_leading:
+            return styles["warn_bg"]
+    elif col_name == "End Date":
+        if end_shortfall:
+            return styles["exception_date"]
+        if has_trailing:
+            return styles["warn_bg"]
+    return None
+
+
+def _write_summary_cell(ws, row, col, col_name, val, date_warn_fmt, styles):
+    """Write one summary-table cell with type-appropriate formatting."""
+    if val is None:
+        ws.write_blank(row, col, None, date_warn_fmt or styles["default"])
+    elif col_name in _SUMMARY_PCT_COLS:
+        _write_pct(ws, row, col, val,
+                   styles["percent"], styles["pct_pos"], styles["pct_neg"])
+    elif col_name in _SUMMARY_CURR_COLS:
+        ws.write_number(row, col, val, styles["currency"])
+    elif col_name in _SUMMARY_RATIO_COLS:
+        ws.write_number(row, col, val, styles["ratio"])
+    elif col_name in ("Start Date", "End Date"):
+        ws.write_string(row, col, str(val), date_warn_fmt or styles["default"])
+    else:
+        ws.write(row, col, val if val is not None else "", styles["default"])
+
+
 def _write_summary_section(ws, tab_metrics: MetricsResult,
                             bm_metrics: MetricsResult | None,
                             model: Model, styles: dict,
@@ -1128,35 +1165,12 @@ def _write_summary_section(ws, tab_metrics: MetricsResult,
         excel_row = hdr_row + 1 + row_offset
         for col_idx, col_name in enumerate(_SUMMARY_COLS):
             val = row_dict.get(col_name)
-            # Date cell decoration — red for a model-level window shortfall,
-            # yellow for a per-ticker coverage gap without one.
-            date_warn_fmt = None
-            if col_name == "Start Date":
-                if start_shortfall:
-                    date_warn_fmt = styles["exception_date"]
-                elif has_leading:
-                    date_warn_fmt = styles["warn_bg"]
-            elif col_name == "End Date":
-                if end_shortfall:
-                    date_warn_fmt = styles["exception_date"]
-                elif has_trailing:
-                    date_warn_fmt = styles["warn_bg"]
-
-            if val is None:
-                ws.write_blank(excel_row, col_idx, None, date_warn_fmt or styles["default"])
-            elif col_name in _SUMMARY_PCT_COLS:
-                _write_pct(ws, excel_row, col_idx, val,
-                           styles["percent"], styles["pct_pos"], styles["pct_neg"])
-            elif col_name in _SUMMARY_CURR_COLS:
-                ws.write_number(excel_row, col_idx, val, styles["currency"])
-            elif col_name in _SUMMARY_RATIO_COLS:
-                ws.write_number(excel_row, col_idx, val, styles["ratio"])
-            elif col_name in ("Start Date", "End Date"):
-                ws.write_string(excel_row, col_idx, str(val),
-                                date_warn_fmt or styles["default"])
-            else:
-                ws.write(excel_row, col_idx, val if val is not None else "",
-                         styles["default"])
+            date_warn_fmt = _summary_date_fmt(
+                col_name, start_shortfall, end_shortfall,
+                has_leading, has_trailing, styles,
+            )
+            _write_summary_cell(ws, excel_row, col_idx, col_name, val,
+                                date_warn_fmt, styles)
 
     n_data = len(rows)
     last_table_row = hdr_row + n_data
