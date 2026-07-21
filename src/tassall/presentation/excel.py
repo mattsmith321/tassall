@@ -151,6 +151,9 @@ _ANNUAL_COLS = ["Year", "Return", "Cumulative Return", "Compound Return", "Balan
 # Monthly (long-format) table columns
 _MONTHLY_COLS = ["Date", "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"]
 
+_ALLOC_PCT_COLS = frozenset({"% of Periods", "Avg Return", "Avg Gain", "Avg Loss"})
+_ALLOC_INT_COLS = frozenset({"Periods Held"})
+
 # ---------------------------------------------------------------------------
 # Batch summary workbook (write_batch_summary) layout
 # ---------------------------------------------------------------------------
@@ -1810,6 +1813,23 @@ def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,
     _write_allocation_table(wb, ws, metrics, model, styles)
 
 
+def _write_alloc_cell(
+    ws, row: int, col: int, col_name: str, val: Any, styles: dict,
+) -> None:
+    """Write one tbl_allocation data cell with type-appropriate formatting."""
+    if val == "" or val is None:
+        ws.write_blank(row, col, None, styles["default"])
+    elif col_name in _ALLOC_PCT_COLS and isinstance(val, (int, float)):
+        _write_pct(ws, row, col, val,
+                   styles["percent"], styles["pct_pos"], styles["pct_neg"])
+    elif col_name in _ALLOC_INT_COLS and isinstance(val, (int, float)):
+        ws.write_number(row, col, int(val), styles["integer"])
+    elif isinstance(val, (int, float)):
+        ws.write_number(row, col, val, styles["ratio"])
+    else:
+        ws.write(row, col, str(val), styles["default"])
+
+
 def _write_allocation_table(
     wb, ws, metrics: MetricsResult,
     model: Model, styles: dict,
@@ -1828,8 +1848,6 @@ def _write_allocation_table(
     _ALLOC_COLS = ["Asset", "Universe", "Periods Held", "% of Periods",
                    "Avg Return", "Avg Gain", "Avg Loss"]
     _ALLOC_SECTION_MARKERS = {"-- Assets --", "-- Universes --"}
-    _ALLOC_PCT_COLS  = {"% of Periods", "Avg Return", "Avg Gain", "Avg Loss"}
-    _ALLOC_INT_COLS  = {"Periods Held"}
 
     alloc_df = build_allocation_table(metrics, model)
     na = len(alloc_df)
@@ -1858,19 +1876,7 @@ def _write_allocation_table(
         # Data row
         for ci, col_name in enumerate(_ALLOC_COLS):
             val = alloc_df.iloc[row_idx][col_name]
-            abs_col = _ALLOC_START_COL + ci
-
-            if val == "" or val is None:
-                ws.write_blank(excel_row, abs_col, None, styles["default"])
-            elif col_name in _ALLOC_PCT_COLS and isinstance(val, (int, float)):
-                _write_pct(ws, excel_row, abs_col, val,
-                           styles["percent"], styles["pct_pos"], styles["pct_neg"])
-            elif col_name in _ALLOC_INT_COLS and isinstance(val, (int, float)):
-                ws.write_number(excel_row, abs_col, int(val), styles["integer"])
-            elif isinstance(val, (int, float)):
-                ws.write_number(excel_row, abs_col, val, styles["ratio"])
-            else:
-                ws.write(excel_row, abs_col, str(val), styles["default"])
+            _write_alloc_cell(ws, excel_row, _ALLOC_START_COL + ci, col_name, val, styles)
 
     _add_table(ws, 0, _ALLOC_START_COL, na, _ALLOC_START_COL + len(_ALLOC_COLS) - 1,
                _ALLOC_COLS, name="tbl_allocation")
