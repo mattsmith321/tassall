@@ -81,11 +81,11 @@ def build_registry() -> dict[str, BaseSource]:
     try:
         from tassall.market_data.sources.private import register_private_sources
         register_private_sources(registry)
-        logger.info("Private sources registered.")
+        logger.debug("Private sources registered.")
     except ImportError:
         pass  # No private sources on this machine — that's fine
 
-    logger.info("SOURCE_REGISTRY built: %s", sorted(registry.keys()))
+    logger.debug("SOURCE_REGISTRY built: %s", sorted(registry.keys()))
     return registry
 
 

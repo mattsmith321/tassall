@@ -11,6 +11,7 @@ All market data I/O is mocked. These tests do not touch disk or network.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from unittest.mock import MagicMock, patch
 
@@ -18,7 +19,8 @@ import pandas as pd
 import pytest
 
 from tassall.contracts import (
-    LbpConfig, Model, PriceData, RunSpec, RunSummaryRecord, TaaConfig, TickerConfig,
+    CoverageGap, LbpConfig, Model, PriceData, RunSpec, RunSummaryRecord, TaaConfig,
+    TickerConfig,
 )
 from tassall.orchestrator import (
     Orchestrator,
@@ -355,6 +357,12 @@ def _make_summary_records() -> list[RunSummaryRecord]:
 
 class TestPrintSummaryBlock:
 
+    @pytest.mark.parametrize("level", [logging.WARNING, logging.INFO, logging.DEBUG])
+    def test_printed_at_every_log_tier(self, level, caplog, capsys):
+        with caplog.at_level(level):
+            _print_summary_block(_make_summary_records())
+        assert "=== Run Summary ===" in capsys.readouterr().out
+
     def test_header_and_rows(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
@@ -512,6 +520,35 @@ class TestSummaryRecordFields:
         assert records[0].status == ""
         assert records[0].notes == ""
 
+    def test_load_failure_has_no_heartbeat(self, tmp_path, capsys):
+        self._run_failing_batch(tmp_path)
+        out = capsys.readouterr().out
+        assert "ERROR [NOPE]: boom" in out
+        assert "[1/1]" not in out
+
+    def test_quiet_failure_prints_one_liner_and_failed_summary_without_traceback(
+        self, tmp_path, caplog, capsys,
+    ):
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            records = self._run_failing_batch(tmp_path)
+        _print_summary_block(records)
+
+        out = capsys.readouterr().out
+        assert "ERROR [NOPE]: boom" in out
+        assert "NOPE,,,,,ERROR: boom" in out
+        assert not any(record.exc_info for record in caplog.records)
+
+    def test_failure_traceback_is_debug_only(self, tmp_path, caplog):
+        with caplog.at_level(logging.DEBUG, logger="tassall.orchestrator"):
+            self._run_failing_batch(tmp_path)
+
+        failure = next(
+            record for record in caplog.records
+            if record.getMessage() == "[NOPE] failed"
+        )
+        assert failure.levelno == logging.DEBUG
+        assert failure.exc_info is not None
+
     def test_post_hydration_failure_retains_status_and_notes(self, tmp_path):
         with patch("tassall.orchestrator.MarketData"), \
              patch("tassall.orchestrator.ModelStore") as mock_store_class, \
@@ -616,7 +653,7 @@ class TestRunIdFromHydratedModelName:
         "tickers: VFINX\n"
     )
 
-    def _run_specs(self, tmp_path, specs):
+    def _run_specs(self, tmp_path, specs, prices=None):
         """Run specs through run_batch with a real ModelStore and a fully
         faked downstream pipeline. Returns (records, run_contexts)."""
         with patch("tassall.orchestrator.build_registry", return_value={}), \
@@ -625,7 +662,7 @@ class TestRunIdFromHydratedModelName:
             orch = Orchestrator()
 
             orch.market_data = MagicMock()
-            orch.market_data.fetch.return_value = _make_fake_prices()
+            orch.market_data.fetch.return_value = prices or _make_fake_prices()
 
             fake_strategy = MagicMock()
             fake_strategy.run.side_effect = lambda **kw: _make_fake_result()
@@ -639,6 +676,94 @@ class TestRunIdFromHydratedModelName:
                 call.args[2] for call in orch.analytics_layer.compute.call_args_list
             ]
             return records, run_contexts
+
+    @pytest.mark.parametrize("level", [logging.WARNING, logging.INFO, logging.DEBUG])
+    def test_heartbeat_uses_hydrated_name_at_every_log_tier(
+        self, level, tmp_path, caplog, capsys,
+    ):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        token = f"{ini.as_posix()}:VFINX"
+
+        with caplog.at_level(level, logger="tassall.orchestrator"):
+            self._run_specs(tmp_path, [RunSpec(model_name=token)])
+
+        out = capsys.readouterr().out
+        assert "[1/1] VFINX" in out
+        assert token not in out
+
+    def test_heartbeat_counter_width_tracks_total(self, tmp_path, capsys):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        token = f"{ini.as_posix()}:VFINX"
+        specs = [RunSpec(model_name=token) for _ in range(10)]
+
+        self._run_specs(tmp_path, specs)
+
+        lines = [line for line in capsys.readouterr().out.splitlines() if "] VFINX" in line]
+        assert lines[0] == "[ 1/10] VFINX"
+        assert lines[-1] == "[10/10] VFINX"
+
+    def test_buy_and_hold_summaries_are_info_not_prints_and_price_data_is_debug(
+        self, tmp_path, caplog, capsys,
+    ):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        spec = RunSpec(model_name=f"{ini.as_posix()}:VFINX")
+
+        with caplog.at_level(logging.INFO, logger="tassall.orchestrator"):
+            self._run_specs(tmp_path, [spec])
+
+        info_messages = [record.getMessage() for record in caplog.records]
+        assert any("Indicators: N/A (buy-and-hold strategy)" in m for m in info_messages)
+        assert any("Signals:   N/A (buy-and-hold strategy)" in m for m in info_messages)
+        assert any("Decisions: N/A (buy-and-hold strategy)" in m for m in info_messages)
+        assert any("Allocation:" in m for m in info_messages)
+        assert any("Simulation:" in m for m in info_messages)
+        assert any("Analytics:" in m for m in info_messages)
+        assert not any("PriceData:" in m for m in info_messages)
+
+        stdout = capsys.readouterr().out
+        assert "[1/1] VFINX" in stdout
+        assert "Indicators:" not in stdout
+        assert "Signals:" not in stdout
+        assert "Decisions:" not in stdout
+        assert "Allocation:" not in stdout
+        assert "Simulation:" not in stdout
+        assert "Analytics:" not in stdout
+
+        caplog.clear()
+        with caplog.at_level(logging.DEBUG, logger="tassall.orchestrator"):
+            self._run_specs(tmp_path, [spec])
+        price_record = next(
+            record for record in caplog.records if "PriceData:" in record.getMessage()
+        )
+        assert price_record.levelno == logging.DEBUG
+
+    def test_data_gap_warning_is_visible_at_quiet_level(self, tmp_path, caplog):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [CoverageGap(
+            ticker="VFINX",
+            gap_type="trailing",
+            data_start=date(2020, 1, 1),
+            data_end=date(2020, 3, 31),
+            window_start=date(2020, 1, 1),
+            window_end=date(2020, 4, 30),
+        )]
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            self._run_specs(
+                tmp_path,
+                [RunSpec(model_name=f"{ini.as_posix()}:VFINX")],
+                prices=prices,
+            )
+
+        warning = next(
+            record for record in caplog.records if "DATA GAP (trailing)" in record.getMessage()
+        )
+        assert warning.levelno == logging.WARNING
 
     def test_encoded_file_section_token_produces_clean_run_id(self, tmp_path):
         """The cli-encoded unambiguous form — the exact reproduction case."""

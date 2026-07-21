@@ -11,7 +11,9 @@ built-in keys.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -21,6 +23,22 @@ from tassall.market_data.sources.yfinance_source import YFinanceSource
 
 
 class TestBuildRegistry:
+
+    def test_startup_plumbing_logs_at_debug(self, monkeypatch, caplog):
+        monkeypatch.delenv("TIINGO_API_KEY", raising=False)
+        monkeypatch.delenv("FRED_API_KEY", raising=False)
+
+        with patch(
+            "tassall.market_data.sources.private.register_private_sources"
+        ), caplog.at_level(logging.DEBUG, logger="tassall.market_data"):
+            build_registry()
+
+        levels = {record.getMessage(): record.levelno for record in caplog.records}
+        assert levels["Private sources registered."] == logging.DEBUG
+        registry_message = next(
+            message for message in levels if message.startswith("SOURCE_REGISTRY built:")
+        )
+        assert levels[registry_message] == logging.DEBUG
 
     def test_yf_always_registered(self, monkeypatch):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)

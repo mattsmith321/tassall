@@ -7,6 +7,7 @@ import logging
 import os
 import re
 from collections import Counter
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any, get_type_hints
@@ -455,16 +456,27 @@ def _print_dry_run(rows: list[tuple[str, str, str]]) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
+def _env_truthy(value: object | None) -> bool:
+    """Return whether an environment value enables its boolean setting."""
+    if value is None:
+        return False
+    return str(value).strip().lower() not in {"", "0", "false", "no", "off"}
+
+
+def _resolve_log_level(
+    debug_flag: bool,
+    info_flag: bool,
+    env: Mapping[str, str],
+) -> int:
+    """Resolve the CLI logging level without mutating global logging state."""
+    if debug_flag or _env_truthy(env.get("TASSALL_DEBUG")):
+        return logging.DEBUG
+    if info_flag:
+        return logging.INFO
+    return logging.WARNING
+
+
 def main() -> None:
-    # Configure logging once, here, before anything else runs.
-    # TASSALL_DEBUG=1 enables DEBUG level for verbose output (cache paths,
-    # row counts, splice ratios, etc.). Default is INFO.
-    level = logging.DEBUG if os.environ.get("TASSALL_DEBUG") else logging.INFO
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s %(levelname)-8s %(name)s — %(message)s",
-        datefmt="%H:%M:%S",
-    )
 
     parser = argparse.ArgumentParser(
         description="TASSALL backtesting engine",
@@ -519,6 +531,8 @@ def main() -> None:
                         help="Bypass market data cache")
     parser.add_argument("--debug", action="store_true",
                         help="Enable DEBUG level logging")
+    parser.add_argument("--info", action="store_true",
+                        help="Enable INFO level logging")
     parser.add_argument("--dump-excel", action="store_true",
                         help="Write raw layer DataFrames to Excel for debugging "
                              "(outputs/{model}_debug_{timestamp}.xlsx)")
@@ -552,8 +566,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.debug:
-        logging.getLogger().setLevel(logging.DEBUG)
+    logging.basicConfig(
+        level=_resolve_log_level(args.debug, args.info, os.environ),
+        format="%(asctime)s %(levelname)-8s %(name)s — %(message)s",
+        datefmt="%H:%M:%S",
+    )
 
     if args.all and args.models:
         parser.error("Cannot combine explicit target(s) with --all.")

@@ -10,6 +10,7 @@ PriceData assembly. Tests use a stub Fetcher that returns synthetic data
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from unittest.mock import MagicMock
 
@@ -60,6 +61,22 @@ def make_market_data(price_map: dict[str, pd.DataFrame], registry: dict | None =
 # ---------------------------------------------------------------------------
 
 class TestFetchReturnsValidPriceData:
+
+    def test_info_narrative_and_debug_processing_levels(self, basic_model, caplog):
+        market_data = make_market_data(default_price_map())
+
+        with caplog.at_level(logging.DEBUG, logger="tassall.market_data.market_data"):
+            market_data.fetch(basic_model)
+
+        records = caplog.records
+        fetching = next(r for r in records if "MarketData: fetching" in r.getMessage())
+        windowing = next(r for r in records if "MarketData: windowing" in r.getMessage())
+        processing = [r for r in records if "MarketData: processing ticker" in r.getMessage()]
+
+        assert fetching.levelno == logging.INFO
+        assert windowing.levelno == logging.INFO
+        assert processing
+        assert all(record.levelno == logging.DEBUG for record in processing)
 
     def test_returns_price_data_instance(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)

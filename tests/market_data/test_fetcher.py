@@ -10,6 +10,7 @@ mocks or tmp_path so tests are fast and deterministic.
 
 from __future__ import annotations
 
+import logging
 import os
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
@@ -58,6 +59,53 @@ def make_fetcher(registry, tmp_path, force_refresh=False):
         cache_dir=tmp_path,
         force_refresh=force_refresh,
     )
+
+
+class TestCacheOutcomeLogging:
+
+    def test_no_cache_logs_at_info(self, registry, tmp_path, caplog):
+        fetcher = make_fetcher(registry, tmp_path)
+        with caplog.at_level(logging.INFO, logger="tassall.market_data.fetcher"):
+            fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        assert any(
+            record.levelno == logging.INFO and "No cache:" in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_disk_cache_hit_logs_at_info(self, registry, tmp_path, spy_df, caplog):
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        CacheUtil.save(cache_path, spy_df)
+        fetcher = make_fetcher(registry, tmp_path)
+        with caplog.at_level(logging.INFO, logger="tassall.market_data.fetcher"):
+            fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        assert any(
+            record.levelno == logging.INFO and "Disk cache hit:" in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_disk_cache_stale_logs_at_info(
+        self, registry, tmp_path, spy_df, caplog,
+    ):
+        cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        CacheUtil.save(cache_path, spy_df)
+        old_time = (datetime.now() - timedelta(hours=25)).timestamp()
+        os.utime(cache_path, (old_time, old_time))
+        fetcher = make_fetcher(registry, tmp_path)
+        with caplog.at_level(logging.INFO, logger="tassall.market_data.fetcher"):
+            fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        assert any(
+            record.levelno == logging.INFO and "Disk cache stale:" in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_force_refresh_logs_at_info(self, registry, tmp_path, caplog):
+        fetcher = make_fetcher(registry, tmp_path, force_refresh=True)
+        with caplog.at_level(logging.INFO, logger="tassall.market_data.fetcher"):
+            fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+        assert any(
+            record.levelno == logging.INFO and "Force refresh:" in record.getMessage()
+            for record in caplog.records
+        )
 
 
 # ---------------------------------------------------------------------------

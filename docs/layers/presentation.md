@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-07-21
 
 ---
 
@@ -201,8 +201,21 @@ Model column.
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
 | `--force-refresh` | bypass market-data disk cache reads |
-| `--debug` | DEBUG logging across all layers |
+| `--info` | INFO pipeline narrative across all layers |
+| `--debug` | DEBUG logging, including DataFrame diagnostics and failure tracebacks |
 | `--dump-excel` | raw layer-DataFrame dump — an **Orchestrator debug tool**, not part of this layer |
+
+Logging level configuration belongs to `cli.py`. After argument parsing,
+`_resolve_log_level()` selects DEBUG when `--debug` or a truthy
+`TASSALL_DEBUG` is present, otherwise INFO for `--info`, otherwise the WARNING
+default; `basicConfig()` is then called once with that resolved level.
+
+Console output uses two channels. `print()` is reserved for product output that
+must appear at every tier: the per-model heartbeat, Run Summary, dry-run report,
+clean per-run error one-liner, and workbook-written confirmations. Diagnostic
+output uses `logging`: INFO provides the pipeline narrative, DEBUG adds detailed
+plumbing/DataFrames/tracebacks, and WARNING or higher remains visible by
+default.
 
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Data Source but

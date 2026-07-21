@@ -17,6 +17,7 @@ Config-dir tests use tmp_path fixtures; no network calls, no real Orchestrator.
 
 from __future__ import annotations
 
+import logging
 import sys
 from datetime import date
 from pathlib import Path
@@ -27,11 +28,13 @@ import pytest
 from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
     _coerce_value,
+    _env_truthy,
     _expand_sweeps,
     _file_label,
     _parse_glob,
     _parse_set_arg,
     _parse_sweep_arg,
+    _resolve_log_level,
 )
 from tassall.contracts import RunSpec
 
@@ -513,6 +516,35 @@ def multi_config_dir(tmp_path):
 def _run_cli(monkeypatch, argv: list[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["tassall"] + argv)
     cli_module.main()
+
+
+class TestLogLevelResolution:
+
+    @pytest.mark.parametrize(
+        ("debug_flag", "info_flag", "env", "expected"),
+        [
+            (True, False, {}, logging.DEBUG),
+            (False, True, {}, logging.INFO),
+            (False, False, {}, logging.WARNING),
+            (True, True, {}, logging.DEBUG),
+            (False, False, {"TASSALL_DEBUG": "1"}, logging.DEBUG),
+            (False, True, {"TASSALL_DEBUG": "yes"}, logging.DEBUG),
+            (False, True, {"TASSALL_DEBUG": "0"}, logging.INFO),
+            (False, False, {"TASSALL_DEBUG": ""}, logging.WARNING),
+        ],
+    )
+    def test_resolves_combined_precedence(
+        self, debug_flag, info_flag, env, expected,
+    ):
+        assert _resolve_log_level(debug_flag, info_flag, env) == expected
+
+    @pytest.mark.parametrize("value", [None, "", " ", "0", "false", "FALSE", "no", "off"])
+    def test_env_truthy_false_values(self, value):
+        assert _env_truthy(value) is False
+
+    @pytest.mark.parametrize("value", ["1", "true", "yes", "on", "debug"])
+    def test_env_truthy_other_values(self, value):
+        assert _env_truthy(value) is True
 
 
 class TestMainArgValidation:

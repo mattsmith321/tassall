@@ -66,10 +66,30 @@ tassall tdm.ini --summary-excel
 # Bypass the market data cache (force fresh fetch)
 tassall TDM --force-refresh
 
-# Debug: verbose logging / raw layer DataFrames dumped to Excel
+# Pipeline narrative / full debugging
+tassall TDM --info
 tassall TDM --debug
+
+# Raw layer DataFrames dumped to Excel
 tassall TDM --dump-excel
 ```
+
+---
+
+## Console Verbosity
+
+The default log level is **WARNING**: normal runs show the per-model heartbeat,
+the final Run Summary, product confirmations such as written-workbook paths,
+and any warnings or error one-liners. Diagnostic logging is opt-in:
+
+| Invocation | Level | Additional output |
+|---|---|---|
+| `tassall TDM` | WARNING | Quiet product output plus warnings/errors |
+| `tassall TDM --info` | INFO | Pipeline summaries and the market-data cache/window narrative |
+| `tassall TDM --debug` | DEBUG | Per-ticker plumbing, DataFrame diagnostics, and failure tracebacks |
+
+`--debug` takes precedence over `--info`. A truthy `TASSALL_DEBUG` environment
+variable also selects DEBUG and cannot be downgraded by `--info`.
 
 ---
 
@@ -124,6 +144,7 @@ tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 | `--dry-run` | Resolve and print the run list without executing |
 | `--config-dir DIR` | Directory to search for model INI files |
 | `--force-refresh` | Bypass the market data cache |
+| `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
 | `--dump-excel` | Raw layer DataFrames → `outputs/{model}_debug_{timestamp}.xlsx` |
 | `--generate-excel` | Presentation workbook → `outputs/{model}_Results_{timestamp}.xlsx` |
@@ -141,7 +162,7 @@ All Excel output lands in `outputs/` (gitignored).
 |----------|---------|
 | `FRED_API_KEY` | FRED source (read by the `fredapi` library) |
 | `TIINGO_API_KEY` | Tiingo source (free tier at tiingo.com) |
-| `TASSALL_DEBUG=1` | DEBUG-level logging from startup (before `--debug` is parsed) |
+| `TASSALL_DEBUG=1` | Select DEBUG logging; `0`, empty, `false`, `no`, and `off` disable it |
 
 PowerShell syntax for setting/persisting env vars: see
 `docs/CHEATSHEET.md`.
