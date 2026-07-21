@@ -3,6 +3,7 @@ test_excel.py — Presentation layer Excel test suite.
 
 ## Test classes
 
+  TestSummaryDateFmt            — date decoration precedence
   TestBuildSummaryRow           — correct fields, benchmark handling
   TestBuildMetricsTable         — all fields present, section markers, N/A for benchmark
   TestBuildAnnualHubTable       — year range, columns, compound correctness, no Drawdown
@@ -67,6 +68,7 @@ from tassall.presentation.excel import (
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
     _resolve_ticker_series,
+    _summary_date_fmt,
     build_annual_hub_table,
     build_metrics_table,
     build_monthly_hub_table,
@@ -93,6 +95,8 @@ _TDM_CORR       = 0.74
 _TDM_PERIODS    = 338
 _TDM_START_BAL  = 10_000.0
 _TDM_END_BAL    = 155_759.0
+
+_STYLES = {"exception_date": "EXC", "warn_bg": "WARN"}
 
 
 def _monthly_index(n: int, start: str = "1998-01-31") -> pd.DatetimeIndex:
@@ -356,6 +360,55 @@ def _make_backtest_result(
         drawdown_df=drawdown_df,
         annual_returns_df=annual_returns_df,
     )
+
+
+# ===========================================================================
+# TestSummaryDateFmt
+# ===========================================================================
+
+class TestSummaryDateFmt:
+
+    def test_start_shortfall_wins_over_leading_gap(self):
+        result = _summary_date_fmt(
+            "Start Date", True, False, True, False, _STYLES,
+        )
+        assert result == "EXC"
+
+    def test_start_leading_gap_warns_without_shortfall(self):
+        result = _summary_date_fmt(
+            "Start Date", False, False, True, False, _STYLES,
+        )
+        assert result == "WARN"
+
+    def test_start_date_without_flags_has_no_decoration(self):
+        result = _summary_date_fmt(
+            "Start Date", False, False, False, False, _STYLES,
+        )
+        assert result is None
+
+    def test_end_shortfall_wins_over_trailing_gap(self):
+        result = _summary_date_fmt(
+            "End Date", False, True, False, True, _STYLES,
+        )
+        assert result == "EXC"
+
+    def test_end_trailing_gap_warns_without_shortfall(self):
+        result = _summary_date_fmt(
+            "End Date", False, False, False, True, _STYLES,
+        )
+        assert result == "WARN"
+
+    def test_end_date_without_flags_has_no_decoration(self):
+        result = _summary_date_fmt(
+            "End Date", False, False, False, False, _STYLES,
+        )
+        assert result is None
+
+    def test_non_date_column_has_no_decoration(self):
+        result = _summary_date_fmt(
+            "CAGR", True, True, True, True, _STYLES,
+        )
+        assert result is None
 
 
 # ===========================================================================
