@@ -42,55 +42,25 @@ def _model_field_types() -> dict[str, Any]:
     return _MODEL_FIELD_TYPES
 
 
-def _coerce_value(param: str, raw: str) -> Any:
-    """
-    Coerce a raw string value to the correct Python type for Model field `param`.
-
-    Supported field types and their --set syntax:
-      date             — "YYYY-MM-DD"           → date(YYYY, MM, DD)
-      float            — "50000" or "50000.0"   → float
-      int              — "2"                    → int
-      str              — "ME"                   → str (no coercion needed)
-      list[int]        — "3,6,12"              → [3, 6, 12]
-      list[TickerConfig] — "VBMFX" or "VFINX VGTSX" or "VFINX,VGTSX"
-                           Returns list[str] at parse time.
-                           Resolved to list[TickerConfig] in _apply_overrides()
-                           using model.source as the default source.
-      TickerConfig     — "CASH" or "VFINX"
-                         Returns str at parse time.
-                         Resolved to TickerConfig in _apply_overrides().
-
-    Args:
-        param: Model field name (already underscore-normalised).
-        raw:   Raw string value from the CLI.
-
-    Returns:
-        Value coerced to the field's declared type.
-
-    Raises:
-        ValueError: if the field is unknown or the value cannot be parsed.
-    """
-    hints = _model_field_types()
-    if param not in hints:
-        valid = sorted(f.name for f in dataclasses.fields(Model))
-        raise ValueError(
-            f"Unknown Model field: {param!r}. "
-            f"Valid fields: {valid}"
-        )
-
-    hint = hints[param]
-
-    # Normalise Optional[X] / X | None → X
+def _unwrap_optional(hint):
+    """Normalise Optional[X] / X | None → (base_hint, origin, args)."""
     import types as _types
     origin = getattr(hint, "__origin__", None)
-    args   = getattr(hint, "__args__", ())
+    args = getattr(hint, "__args__", ())
+    if isinstance(hint, _types.UnionType):
+        origin = _types.UnionType
 
     if origin is _types.UnionType or str(origin) in ("<class 'typing.Union'>", "typing.Union"):
         non_none = [a for a in args if a is not type(None)]
-        hint   = non_none[0] if non_none else str
+        hint = non_none[0] if non_none else str
         origin = getattr(hint, "__origin__", None)
-        args   = getattr(hint, "__args__", ())
+        args = getattr(hint, "__args__", ())
 
+    return hint, origin, args
+
+
+def _coerce_scalar(hint, origin, args, param: str, raw: str) -> Any:
+    """Coerce `raw` to the base type described by (hint, origin, args)."""
     # list[TickerConfig] — return raw strings; resolved to TickerConfig
     # in _apply_overrides() using model.source (not available at parse time)
     from tassall.contracts import TickerConfig
@@ -135,6 +105,46 @@ def _coerce_value(param: str, raw: str) -> Any:
 
     # str and anything else — pass through as-is
     return raw
+
+
+def _coerce_value(param: str, raw: str) -> Any:
+    """
+    Coerce a raw string value to the correct Python type for Model field `param`.
+
+    Supported field types and their --set syntax:
+      date             — "YYYY-MM-DD"           → date(YYYY, MM, DD)
+      float            — "50000" or "50000.0"   → float
+      int              — "2"                    → int
+      str              — "ME"                   → str (no coercion needed)
+      list[int]        — "3,6,12"              → [3, 6, 12]
+      list[TickerConfig] — "VBMFX" or "VFINX VGTSX" or "VFINX,VGTSX"
+                           Returns list[str] at parse time.
+                           Resolved to list[TickerConfig] in _apply_overrides()
+                           using model.source as the default source.
+      TickerConfig     — "CASH" or "VFINX"
+                         Returns str at parse time.
+                         Resolved to TickerConfig in _apply_overrides().
+
+    Args:
+        param: Model field name (already underscore-normalised).
+        raw:   Raw string value from the CLI.
+
+    Returns:
+        Value coerced to the field's declared type.
+
+    Raises:
+        ValueError: if the field is unknown or the value cannot be parsed.
+    """
+    hints = _model_field_types()
+    if param not in hints:
+        valid = sorted(f.name for f in dataclasses.fields(Model))
+        raise ValueError(
+            f"Unknown Model field: {param!r}. "
+            f"Valid fields: {valid}"
+        )
+
+    hint, origin, args = _unwrap_optional(hints[param])
+    return _coerce_scalar(hint, origin, args, param, raw)
 
 
 def _parse_set_arg(arg: str) -> tuple[str, Any]:

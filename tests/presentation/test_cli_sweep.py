@@ -9,6 +9,7 @@ Functions under test:
   _expand_sweeps     — sweep args + base_overrides → list[RunSpec]
   _parse_set_arg     — "param=value" → (param, coerced_value)
   _coerce_value      — raw string → typed Python value for a Model field
+  _unwrap_optional   — Optional/Union type normalization
   _file_label        — short source-file label incl. private/ prefix
   main()             — target resolution, --dry-run, flag wiring, arg errors
 
@@ -21,6 +22,7 @@ import logging
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -35,6 +37,7 @@ from tassall.presentation.cli import (
     _parse_set_arg,
     _parse_sweep_arg,
     _resolve_log_level,
+    _unwrap_optional,
 )
 from tassall.contracts import RunSpec
 
@@ -227,6 +230,31 @@ class TestExpandSweeps:
         """Full [1-12] sweep produces exactly 12 RunSpecs."""
         specs = _expand_sweeps("TDM", ["lbp_lengths=[1-12]"])
         assert len(specs) == 12
+
+
+# ---------------------------------------------------------------------------
+# _unwrap_optional
+# ---------------------------------------------------------------------------
+
+class TestUnwrapOptional:
+
+    def test_typing_optional_int(self):
+        assert _unwrap_optional(Optional[int]) == (int, None, ())
+
+    def test_pep_604_optional_int(self):
+        assert _unwrap_optional(int | None) == (int, None, ())
+
+    def test_plain_int_passthrough(self):
+        assert _unwrap_optional(int) == (int, None, ())
+
+    def test_pep_604_optional_str(self):
+        assert _unwrap_optional(str | None) == (str, None, ())
+
+    def test_list_preserves_origin_and_args(self):
+        assert _unwrap_optional(list[int]) == (list[int], list, (int,))
+
+    def test_optional_list_rederives_origin_and_args(self):
+        assert _unwrap_optional(Optional[list[int]]) == (list[int], list, (int,))
 
 
 # ---------------------------------------------------------------------------
