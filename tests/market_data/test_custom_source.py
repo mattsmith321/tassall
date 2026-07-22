@@ -127,3 +127,16 @@ class TestCommittedArtifact:
         assert df["adj_close"].is_monotonic_increasing  # savings never goes down
         assert df.index.min().year <= 1970
         assert source.frequency_for("SAVINGS") == "ME"
+
+    def test_cd_csv_loads_and_is_monotonic(self):
+        source = CustomSource(data_dir=REPO_ROOT / "custom_data")
+        df = source.fetch("CD")
+        assert df["adj_close"].is_monotonic_increasing
+        assert df.index.min().year <= 1970
+        assert source.frequency_for("CD") == "ME"
+
+    def test_checking_csv_is_flat_zero(self):
+        source = CustomSource(data_dir=REPO_ROOT / "custom_data")
+        df = source.fetch("CHECKING")
+        # Constant 0% -> flat index at 1.0 throughout.
+        assert np.allclose(df["adj_close"].to_numpy(), 1.0)
