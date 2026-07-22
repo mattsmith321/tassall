@@ -69,7 +69,9 @@ def build_registry(
     # CUSTOM: tracked local-file loader for our own committed return series.
     # No API key; not proprietary, so registered here rather than as a private source.
     registry["CUSTOM"] = (
-        CustomSource() if custom_data_dir is None else CustomSource(data_dir=custom_data_dir)
+        CustomSource()
+        if custom_data_dir is None
+        else CustomSource(data_dir=custom_data_dir)
     )
 
     # TIINGO: API key required

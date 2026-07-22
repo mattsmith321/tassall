@@ -219,7 +219,9 @@ class TestOrchestratorCallsValidation:
             patch("tassall.orchestrator.build_registry", return_value={}) as build,
             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
         ):
-            Orchestrator(pv_dir=pv_dir, lzp_dir=lzp_dir, custom_data_dir=custom_data_dir)
+            Orchestrator(
+                pv_dir=pv_dir, lzp_dir=lzp_dir, custom_data_dir=custom_data_dir
+            )
 
         build.assert_called_once_with(
             pv_dir=pv_dir, lzp_dir=lzp_dir, custom_data_dir=custom_data_dir

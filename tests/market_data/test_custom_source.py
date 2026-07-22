@@ -59,7 +59,9 @@ class TestValidation:
             CustomSource(data_dir=tmp_path).fetch("NOPE")
 
     def test_missing_columns_raise(self, tmp_path):
-        (tmp_path / "BAD.csv").write_text("date,value\n2020-01-31,0.01\n", encoding="utf-8")
+        (tmp_path / "BAD.csv").write_text(
+            "date,value\n2020-01-31,0.01\n", encoding="utf-8"
+        )
         with pytest.raises(ValueError, match="must have 'date' and 'return'"):
             CustomSource(data_dir=tmp_path).fetch("BAD")
 
