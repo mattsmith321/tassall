@@ -388,7 +388,7 @@ class Model:
     taa_config: TaaConfig | None = None
     portfolio_config: PortfolioConfig | None = None
 
-    def indicator_config(self, universe: Universe, indicator: str):
+    def indicator_config(self, universe: Universe, indicator: str) -> LbpConfig | None:
         """
         Return the typed indicator config for the given universe and indicator name.
         Returns None if taa_config is not set or indicator is unrecognised.

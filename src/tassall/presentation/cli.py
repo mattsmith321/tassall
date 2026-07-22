@@ -42,7 +42,7 @@ def _model_field_types() -> dict[str, Any]:
     return _MODEL_FIELD_TYPES
 
 
-def _unwrap_optional(hint):
+def _unwrap_optional(hint: Any) -> tuple[Any, Any, Any]:
     """Normalise Optional[X] / X | None → (base_hint, origin, args)."""
     import types as _types
 
@@ -63,7 +63,7 @@ def _unwrap_optional(hint):
     return hint, origin, args
 
 
-def _coerce_primitive(hint, param: str, raw: str) -> Any:
+def _coerce_primitive(hint: Any, param: str, raw: str) -> Any:
     """Coerce date/float/int values, or return _UNSET for another type."""
     # date
     if hint is date:
@@ -98,7 +98,7 @@ def _split_ticker_tokens(raw: str) -> list[str]:
     return [t.strip() for t in raw.replace(",", " ").split() if t.strip()]
 
 
-def _coerce_scalar(hint, origin, args, param: str, raw: str) -> Any:
+def _coerce_scalar(hint: Any, origin: Any, args: Any, param: str, raw: str) -> Any:
     """Coerce `raw` to the base type described by (hint, origin, args)."""
     # list[TickerConfig] — return raw strings; resolved to TickerConfig
     # in _apply_overrides() using model.source (not available at parse time)

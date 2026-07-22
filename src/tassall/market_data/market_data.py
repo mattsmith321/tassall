@@ -25,6 +25,7 @@ import pandas as pd
 
 from tassall.contracts import CoverageGap, Model, PriceData, TickerConfig
 from tassall.market_data.fetcher import Fetcher
+from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,9 @@ class MarketData:
                   when populating PriceData.source_frequencies.
     """
 
-    def __init__(self, fetcher: Fetcher, registry: dict | None = None) -> None:
+    def __init__(
+        self, fetcher: Fetcher, registry: dict[str, BaseSource] | None = None
+    ) -> None:
         self._fetcher = fetcher
         self._registry = registry or {}
 
@@ -215,13 +218,14 @@ class MarketData:
             )
             delta = timedelta(days=n * 31)
 
-        return model.start_date - delta
+        new_start: date = model.start_date - delta
+        return new_start
 
     def _build_price_matrix(
         self,
         raw_by_ticker: dict[str, pd.DataFrame],
-        window_start,
-        window_end,
+        window_start: date,
+        window_end: date,
     ) -> tuple[pd.DataFrame, pd.DataFrame | None]:
         """
         Returns (prices, source_tickers).

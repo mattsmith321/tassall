@@ -44,6 +44,7 @@ DecisionData.trading_frequency — carried forward from SignalData.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import pandas as pd
 
@@ -218,7 +219,7 @@ def _build_final_assets(
     # Build output row by row — branching on possession value.
     # Row count is small (monthly rebalance over decades = hundreds of rows),
     # so iterrows overhead is negligible and the logic is clear.
-    rows: list[list] = []
+    rows: list[list[Any]] = []
     for date, possession in possession_series.items():
         if pd.isna(possession):
             rows.append([None] * n)

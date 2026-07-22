@@ -115,6 +115,7 @@ class IndicatorLayer:
 
             if "LBP" in model.indicators:
                 lbp_config = model.indicator_config(universe, "LBP")
+                assert lbp_config is not None  # LBP models always carry a taa_config
                 lbp_scores = compute_lbp(
                     prices=prices.prices,
                     config=lbp_config,

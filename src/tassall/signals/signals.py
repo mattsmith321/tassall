@@ -17,6 +17,7 @@ responsibility.
 from __future__ import annotations
 
 import logging
+from collections.abc import Hashable
 from datetime import date
 
 import numpy as np
@@ -135,6 +136,10 @@ def _compute_possession_signal(indicators: IndicatorData, model: Model) -> pd.Da
     Note: Gate 2 (individual offensive asset vs. rf check) is the Decision
     layer's responsibility and is NOT performed here.
     """
+    # Possession signals run only for TAA strategies, which always carry a
+    # taa_config (guaranteed by strategy dispatch).
+    assert model.taa_config is not None
+
     possession_universe_df = indicators.by_universe[_UNIVERSE_POSSESSION]
     scores = _extract_scores(possession_universe_df)
 
@@ -263,7 +268,7 @@ def _possession_breadth_comparison(
     All-NaN row → NaN (conservative; warmup vs live-period gap logged).
     """
 
-    def _row_to_possession(row: pd.Series, row_date) -> str | float:
+    def _row_to_possession(row: pd.Series, row_date: Hashable) -> str | float:
         valid = row.dropna()
         if valid.empty:
             if pd.Timestamp(row_date).date() >= start_date:
@@ -308,6 +313,7 @@ def _compute_asset_signal(
     universe_df = indicators.by_universe[universe]
     scores = _extract_scores(universe_df)
 
+    assert model.taa_config is not None  # asset signals run only for TAA models
     weighting = model.taa_config.lbp(Universe(universe)).weighting
     n = model.num_assets
 
@@ -326,7 +332,7 @@ def _select_top_n(
     n: int,
     universe_label: str,
     start_date: date = date.min,
-) -> list[list]:
+) -> list[list[str | None]]:
     """
     For each row in `scores`, return the top-N ticker names sorted by score.
     NaN tickers are excluded before ranking.  Unfilled slots are None.
@@ -344,7 +350,7 @@ def _select_top_n(
         raise ValueError(f"Unknown lbp_weighting: {weighting!r}")
 
     ascending = weighting == _LBP_WEIGHT_RANK  # RANK: lower = better → sort ascending
-    rows = []
+    rows: list[list[str | None]] = []
 
     for ts, row in scores.iterrows():
         available = row.dropna()
@@ -362,14 +368,15 @@ def _select_top_n(
                     universe_label,
                     ts,
                 )
-            rows.append([None] * n)
+            empty_row: list[str | None] = [None] * n
+            rows.append(empty_row)
             continue
 
         # Sort available tickers by score in the correct direction
         sorted_tickers = available.sort_values(ascending=ascending).index.tolist()
 
         # Fill top-N slots; leave remainder as None
-        filled = sorted_tickers[:n]
+        filled: list[str | None] = list(sorted_tickers[:n])
         filled += [None] * (n - len(filled))
         rows.append(filled)
 
