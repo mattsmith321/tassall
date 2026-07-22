@@ -23,8 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tassall.contracts import Model, Universe
-from tassall.model_store.model_store import ModelStore, ModelError
-
+from tassall.model_store.model_store import ModelError, ModelStore
 
 CONFIGS_DIR = Path("configs")
 
@@ -32,6 +31,7 @@ CONFIGS_DIR = Path("configs")
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def make_model_store() -> ModelStore:
     return ModelStore()
@@ -52,7 +52,6 @@ def _write_status_model(tmp_path: Path, extra: str = "") -> Path:
 
 
 class TestModelStatus:
-
     def test_omitted_status_defaults_empty(self, tmp_path):
         _write_status_model(tmp_path)
         model = make_model_store().load("STATUS-TEST", tmp_path)
@@ -82,10 +81,7 @@ class TestModelStatus:
     def test_multiline_notes_carried_from_configparser(self, tmp_path):
         _write_status_model(
             tmp_path,
-            "status: excluded\n"
-            "notes: First line\n"
-            "    second line\n"
-            "    third line\n",
+            "status: excluded\nnotes: First line\n    second line\n    third line\n",
         )
         model = make_model_store().load("STATUS-TEST", tmp_path)
         assert model.notes == "First line\nsecond line\nthird line"
@@ -95,26 +91,31 @@ class TestModelStatus:
 # Test config loading — TDM-TEST
 # ---------------------------------------------------------------------------
 
+
 class TestTDMTestLoad:
     """Verifies that the TDM-TEST fixture config loads and has expected fields."""
 
     def test_loads_without_error(self):
         from tests.fixtures import TDM_TEST
+
         assert isinstance(TDM_TEST, Model)
 
     def test_identity_fields(self):
         from tests.fixtures import TDM_TEST
+
         assert TDM_TEST.name == "TDM-Test"
         assert TDM_TEST.strategy == "XDM"
 
     def test_universe_tickers(self):
         from tests.fixtures import TDM_TEST
+
         assert [t.ticker for t in TDM_TEST.offensive_tickers] == ["VFINX", "VGTSX"]
         assert [t.ticker for t in TDM_TEST.defensive_tickers] == ["VBMFX"]
         assert TDM_TEST.possession_tickers == []
 
     def test_pv_sources(self):
         from tests.fixtures import TDM_TEST
+
         # source = PV at model level flows through to all TickerConfig.source fields
         assert all(t.source == "PV" for t in TDM_TEST.offensive_tickers)
         assert all(t.source == "PV" for t in TDM_TEST.defensive_tickers)
@@ -124,20 +125,24 @@ class TestTDMTestLoad:
 
     def test_lbp_fields(self):
         from tests.fixtures import TDM_TEST
+
         cfg = TDM_TEST.taa_config.default_lbp
-        assert cfg.lengths  == [12]
-        assert cfg.units    == ["M"]
-        assert cfg.weights  == [100]
+        assert cfg.lengths == [12]
+        assert cfg.units == ["M"]
+        assert cfg.weights == [100]
         assert cfg.weighting == "PERF"
 
     def test_date_window(self):
-        from tests.fixtures import TDM_TEST
         from datetime import date
+
+        from tests.fixtures import TDM_TEST
+
         assert TDM_TEST.start_date == date(2003, 1, 1)
         assert TDM_TEST.end_date == date(2022, 12, 31)
 
     def test_warmup_periods_derived(self):
         from tests.fixtures import TDM_TEST
+
         assert TDM_TEST.warmup_periods == 12
 
 
@@ -145,28 +150,34 @@ class TestTDMTestLoad:
 # Test config loading — VFINX-TEST
 # ---------------------------------------------------------------------------
 
+
 class TestVFINXTestLoad:
     """Verifies that the VFINX-TEST fixture config loads and has expected fields."""
 
     def test_loads_without_error(self):
         from tests.fixtures import VFINX_TEST
+
         assert isinstance(VFINX_TEST, Model)
 
     def test_identity_fields(self):
         from tests.fixtures import VFINX_TEST
+
         assert VFINX_TEST.name == "VFINX-Test"
         assert VFINX_TEST.strategy == "ASSET"
 
     def test_offensive_ticker(self):
         from tests.fixtures import VFINX_TEST
+
         assert VFINX_TEST.tickers[0].ticker == "VFINX"
 
     def test_warmup_periods_zero(self):
         from tests.fixtures import VFINX_TEST
+
         assert VFINX_TEST.warmup_periods == 0
 
     def test_pv_source(self):
         from tests.fixtures import VFINX_TEST
+
         assert VFINX_TEST.risk_free_ticker.source == "PV"
         assert VFINX_TEST.tickers[0].source == "PV"
 
@@ -175,28 +186,33 @@ class TestVFINXTestLoad:
 # Test config loading — ADM-TEST
 # ---------------------------------------------------------------------------
 
+
 class TestADMTestLoad:
     """Verifies that the ADM-TEST fixture config loads and has expected fields."""
 
     def test_loads_without_error(self):
         from tests.fixtures import ADM_TEST
+
         assert isinstance(ADM_TEST, Model)
 
     def test_universe_tickers(self):
         from tests.fixtures import ADM_TEST
+
         assert ADM_TEST.possession_tickers == []
         assert [t.ticker for t in ADM_TEST.offensive_tickers] == ["VFINX", "VINEX"]
         assert [t.ticker for t in ADM_TEST.defensive_tickers] == ["VUSTX"]
 
     def test_lbp_fields(self):
         from tests.fixtures import ADM_TEST
+
         cfg = ADM_TEST.taa_config.default_lbp
         assert cfg.lengths == [1, 3, 6]
-        assert cfg.units   == ["M", "M", "M"]
+        assert cfg.units == ["M", "M", "M"]
         assert cfg.weights == [33, 33, 34]
 
     def test_warmup_periods_derived(self):
         from tests.fixtures import ADM_TEST
+
         assert ADM_TEST.warmup_periods == 6
 
 
@@ -204,23 +220,27 @@ class TestADMTestLoad:
 # lbp() method — universe resolution
 # ---------------------------------------------------------------------------
 
+
 class TestLbpResolution:
     def test_offensive_inherits_default(self):
         from tests.fixtures import ADM_TEST
+
         cfg = ADM_TEST.taa_config.lbp(Universe.OFFENSIVE)
-        assert cfg.lengths  == [1, 3, 6]
+        assert cfg.lengths == [1, 3, 6]
         assert cfg.weighting == "PERF"
 
     def test_defensive_inherits_default(self):
         from tests.fixtures import ADM_TEST
+
         cfg = ADM_TEST.taa_config.lbp(Universe.DEFENSIVE)
-        assert cfg.lengths  == [1, 3, 6]
+        assert cfg.lengths == [1, 3, 6]
         assert cfg.weighting == "PERF"
 
 
 # ---------------------------------------------------------------------------
 # Ticker parsing
 # ---------------------------------------------------------------------------
+
 
 class TestTickerParsing:
     def setup_method(self):
@@ -250,7 +270,6 @@ class TestTickerParsing:
         assert tc.ticker == "VFINX"
         assert tc.valid_from == date(1988, 1, 1)
         assert tc.valid_to == date(2005, 12, 31)
-
 
     def test_source_prefix_extracted(self):
         tc = self.store._parse_ticker("PV|CASH", "YF")
@@ -300,6 +319,7 @@ class TestTickerParsing:
 # Error cases
 # ---------------------------------------------------------------------------
 
+
 class TestErrorCases:
     def test_unknown_model_raises(self):
         with pytest.raises(ModelError, match="not found"):
@@ -322,7 +342,7 @@ class TestErrorCases:
             "defensive_tickers: VBMFX\n"
             "lbp_lengths: 1 3 6\n"
             "lbp_units: M M M\n"
-            "lbp_weights: 33 33 33\n"   # sums to 99, not 100
+            "lbp_weights: 33 33 33\n"  # sums to 99, not 100
         )
         with pytest.raises(ModelError, match="sum to 100"):
             make_model_store().load("BAD", tmp_path)
@@ -337,7 +357,7 @@ class TestErrorCases:
             "offensive_tickers: VFINX\n"
             "defensive_tickers: VBMFX\n"
             "lbp_lengths: 1 3 6\n"
-            "lbp_units: M M\n"          # only 2 units for 3 lengths
+            "lbp_units: M M\n"  # only 2 units for 3 lengths
             "lbp_weights: 33 33 34\n"
         )
         with pytest.raises(ModelError, match="same number"):
@@ -345,19 +365,13 @@ class TestErrorCases:
 
     def test_missing_strategy_raises(self, tmp_path):
         ini = tmp_path / "bad.ini"
-        ini.write_text(
-            "[BAD]\n"
-            "description: Missing strategy field\n"
-        )
+        ini.write_text("[BAD]\ndescription: Missing strategy field\n")
         with pytest.raises(ModelError, match="strategy"):
             make_model_store().load("BAD", tmp_path)
 
     def test_missing_description_raises(self, tmp_path):
         ini = tmp_path / "bad.ini"
-        ini.write_text(
-            "[BAD]\n"
-            "strategy: XDM\n"
-        )
+        ini.write_text("[BAD]\nstrategy: XDM\n")
         with pytest.raises(ModelError, match="description"):
             make_model_store().load("BAD", tmp_path)
 
@@ -373,7 +387,7 @@ class TestErrorCases:
             "lbp_lengths: 12\n"
             "lbp_units: M\n"
             "lbp_weights: 100\n"
-            "start_date: 01/01/1998\n"   # wrong format
+            "start_date: 01/01/1998\n"  # wrong format
         )
         with pytest.raises(ModelError, match="start_date"):
             make_model_store().load("BAD", tmp_path)
@@ -456,32 +470,41 @@ class TestErrorCases:
 # Portfolio test fixture
 # ---------------------------------------------------------------------------
 
+
 class TestPortfolioTestLoad:
     """Verifies that the PORTFOLIO-TEST fixture config loads and has expected fields."""
 
     def test_loads_without_error(self):
         from tests.fixtures import PORTFOLIO_TEST
+
         assert isinstance(PORTFOLIO_TEST, Model)
 
     def test_identity_fields(self):
         from tests.fixtures import PORTFOLIO_TEST
+
         assert PORTFOLIO_TEST.name == "portfolio-test"
         assert PORTFOLIO_TEST.strategy == "PORTFOLIO"
 
     def test_portfolio_weights(self):
         from tests.fixtures import PORTFOLIO_TEST
+
         assert PORTFOLIO_TEST.portfolio_config.weights == [50, 30, 20]
 
     def test_weights_count_matches_tickers(self):
         from tests.fixtures import PORTFOLIO_TEST
-        assert len(PORTFOLIO_TEST.portfolio_config.weights) == len(PORTFOLIO_TEST.tickers)
+
+        assert len(PORTFOLIO_TEST.portfolio_config.weights) == len(
+            PORTFOLIO_TEST.tickers
+        )
 
     def test_weights_sum_to_100(self):
         from tests.fixtures import PORTFOLIO_TEST
+
         assert sum(PORTFOLIO_TEST.portfolio_config.weights) == 100
 
     def test_rebalance_frequency(self):
         from tests.fixtures import PORTFOLIO_TEST
+
         assert PORTFOLIO_TEST.portfolio_config.rebalance_frequency == "YE"
 
 
@@ -489,42 +512,50 @@ class TestPortfolioTestLoad:
 # BAA test fixture
 # ---------------------------------------------------------------------------
 
+
 class TestBAATestLoad:
     """Verifies that the BAA-TEST fixture config loads and has expected fields."""
 
     def test_loads_without_error(self):
         from tests.fixtures import BAA_TEST
+
         assert isinstance(BAA_TEST, Model)
 
     def test_identity_fields(self):
         from tests.fixtures import BAA_TEST
+
         assert BAA_TEST.name == "BAA-Test"
         assert BAA_TEST.strategy == "BAA"
 
     def test_possession_mode(self):
         from tests.fixtures import BAA_TEST
+
         assert BAA_TEST.taa_config.possession_mode == "BREADTH"
         assert BAA_TEST.taa_config.possession_breadth_threshold == 1
 
     def test_13612w_scoring(self):
         from tests.fixtures import BAA_TEST
+
         cfg = BAA_TEST.taa_config.default_lbp
         assert cfg.lengths == [1, 3, 6, 12]
         assert cfg.weights == [63, 21, 11, 5]
 
     def test_canary_tickers(self):
         from tests.fixtures import BAA_TEST
+
         tickers = [t.ticker for t in BAA_TEST.possession_tickers]
         assert tickers == ["VWO", "BND"]
 
     def test_warmup_periods(self):
         from tests.fixtures import BAA_TEST
+
         assert BAA_TEST.warmup_periods == 12
 
 
 # ---------------------------------------------------------------------------
 # Backfill chain parsing
 # ---------------------------------------------------------------------------
+
 
 class TestParseTickerBackfill:
     def setup_method(self):
@@ -597,6 +628,7 @@ class TestParseTickerBackfill:
 # Multi-section resolution — bare name / filename / file:section grammar
 # ---------------------------------------------------------------------------
 
+
 def _write_ini(path: Path, content: str) -> Path:
     path.write_text(content, encoding="utf-8")
     return path
@@ -612,9 +644,9 @@ _CONFIGURED_DEFAULTS = (
 
 
 class TestConfiguredModelRoots:
-
     def test_default_scan_defaults_and_backfills_share_configured_roots(
-        self, tmp_path,
+        self,
+        tmp_path,
     ):
         config_dir = tmp_path / "models"
         private_dir = tmp_path / "private-models"
@@ -687,73 +719,85 @@ class TestDefaultCascadeIsolation:
     """
 
     def test_file_local_default_cascades_within_file(self, tmp_path):
-        _write_ini(tmp_path / "file1.ini", (
-            "[DEFAULT]\n"
-            "description: File1 Default Desc\n"
-            "\n"
-            "[S1]\n"
-            "strategy: ASSET\n"
-            "tickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "file1.ini",
+            (
+                "[DEFAULT]\n"
+                "description: File1 Default Desc\n"
+                "\n"
+                "[S1]\n"
+                "strategy: ASSET\n"
+                "tickers: SPY\n"
+            ),
+        )
         model = make_model_store().load_section(tmp_path / "file1.ini", "S1")
         assert model.description == "File1 Default Desc"
 
     def test_file_local_default_does_not_leak_to_other_file(self, tmp_path):
-        _write_ini(tmp_path / "file1.ini", (
-            "[DEFAULT]\n"
-            "description: File1 Default Desc\n"
-            "\n"
-            "[S1]\n"
-            "strategy: ASSET\n"
-            "tickers: SPY\n"
-        ))
-        _write_ini(tmp_path / "file2.ini", (
-            "[S2]\n"
-            "strategy: ASSET\n"
-            "tickers: VOO\n"
-        ))
+        _write_ini(
+            tmp_path / "file1.ini",
+            (
+                "[DEFAULT]\n"
+                "description: File1 Default Desc\n"
+                "\n"
+                "[S1]\n"
+                "strategy: ASSET\n"
+                "tickers: SPY\n"
+            ),
+        )
+        _write_ini(tmp_path / "file2.ini", ("[S2]\nstrategy: ASSET\ntickers: VOO\n"))
         with pytest.raises(ModelError, match="description"):
             make_model_store().load_section(tmp_path / "file2.ini", "S2")
 
     def test_section_wins_over_file_default_wins_over_global_default(self, tmp_path):
-        _write_ini(tmp_path / "cascade.ini", (
-            "[DEFAULT]\n"
-            "timestamp_format: file_default_fmt\n"
-            "\n"
-            "[NO_OVERRIDE]\n"
-            "strategy: ASSET\n"
-            "description: no override\n"
-            "tickers: SPY\n"
-            "\n"
-            "[WITH_OVERRIDE]\n"
-            "strategy: ASSET\n"
-            "description: with override\n"
-            "tickers: SPY\n"
-            "timestamp_format: section_fmt\n"
-        ))
-        _write_ini(tmp_path / "plain.ini", (
-            "[PLAIN]\n"
-            "strategy: ASSET\n"
-            "description: plain\n"
-            "tickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "cascade.ini",
+            (
+                "[DEFAULT]\n"
+                "timestamp_format: file_default_fmt\n"
+                "\n"
+                "[NO_OVERRIDE]\n"
+                "strategy: ASSET\n"
+                "description: no override\n"
+                "tickers: SPY\n"
+                "\n"
+                "[WITH_OVERRIDE]\n"
+                "strategy: ASSET\n"
+                "description: with override\n"
+                "tickers: SPY\n"
+                "timestamp_format: section_fmt\n"
+            ),
+        )
+        _write_ini(
+            tmp_path / "plain.ini",
+            ("[PLAIN]\nstrategy: ASSET\ndescription: plain\ntickers: SPY\n"),
+        )
         store = make_model_store()
         # section wins over file-local [DEFAULT]
-        assert store.load_section(tmp_path / "cascade.ini", "WITH_OVERRIDE").timestamp_format == "section_fmt"
+        assert (
+            store.load_section(
+                tmp_path / "cascade.ini", "WITH_OVERRIDE"
+            ).timestamp_format
+            == "section_fmt"
+        )
         # file-local [DEFAULT] wins over global defaults.ini
-        assert store.load_section(tmp_path / "cascade.ini", "NO_OVERRIDE").timestamp_format == "file_default_fmt"
+        assert (
+            store.load_section(tmp_path / "cascade.ini", "NO_OVERRIDE").timestamp_format
+            == "file_default_fmt"
+        )
         # global defaults.ini wins when neither section nor file-local override it
-        assert store.load_section(tmp_path / "plain.ini", "PLAIN").timestamp_format == "%Y%m%d_%H%M%S"
+        assert (
+            store.load_section(tmp_path / "plain.ini", "PLAIN").timestamp_format
+            == "%Y%m%d_%H%M%S"
+        )
 
 
 class TestBareNameResolution:
     def test_one_match_resolves(self, tmp_path):
-        _write_ini(tmp_path / "solo.ini", (
-            "[SOLO]\n"
-            "strategy: ASSET\n"
-            "description: solo model\n"
-            "tickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "solo.ini",
+            ("[SOLO]\nstrategy: ASSET\ndescription: solo model\ntickers: SPY\n"),
+        )
         matches = make_model_store().resolve("SOLO", config_dir=tmp_path)
         assert len(matches) == 1
         assert matches[0] == (tmp_path / "solo.ini", "SOLO")
@@ -763,18 +807,14 @@ class TestBareNameResolution:
             make_model_store().resolve("NOPE", config_dir=tmp_path)
 
     def test_matches_in_two_files_returns_both_tagged(self, tmp_path):
-        _write_ini(tmp_path / "file_a.ini", (
-            "[SHARED]\n"
-            "strategy: ASSET\n"
-            "description: from file a\n"
-            "tickers: SPY\n"
-        ))
-        _write_ini(tmp_path / "file_b.ini", (
-            "[SHARED]\n"
-            "strategy: ASSET\n"
-            "description: from file b\n"
-            "tickers: VOO\n"
-        ))
+        _write_ini(
+            tmp_path / "file_a.ini",
+            ("[SHARED]\nstrategy: ASSET\ndescription: from file a\ntickers: SPY\n"),
+        )
+        _write_ini(
+            tmp_path / "file_b.ini",
+            ("[SHARED]\nstrategy: ASSET\ndescription: from file b\ntickers: VOO\n"),
+        )
         matches = make_model_store().resolve("SHARED", config_dir=tmp_path)
         assert len(matches) == 2
         file_paths = {fp for fp, _ in matches}
@@ -782,23 +822,28 @@ class TestBareNameResolution:
         assert all(sec == "SHARED" for _, sec in matches)
 
     def test_load_raises_ambiguous_error_on_two_matches(self, tmp_path):
-        _write_ini(tmp_path / "file_a.ini", (
-            "[SHARED]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"
-        ))
-        _write_ini(tmp_path / "file_b.ini", (
-            "[SHARED]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
-        ))
+        _write_ini(
+            tmp_path / "file_a.ini",
+            ("[SHARED]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"),
+        )
+        _write_ini(
+            tmp_path / "file_b.ini",
+            ("[SHARED]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"),
+        )
         with pytest.raises(ModelError, match="ambiguous"):
             make_model_store().load("SHARED", config_dir=tmp_path)
 
 
 class TestFilenameResolution:
     def test_resolves_every_section_in_file(self, tmp_path):
-        _write_ini(tmp_path / "multi.ini", (
-            "[A]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n\n"
-            "[B]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n\n"
-            "[C]\nstrategy: ASSET\ndescription: c\ntickers: VFINX\n"
-        ))
+        _write_ini(
+            tmp_path / "multi.ini",
+            (
+                "[A]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n\n"
+                "[B]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n\n"
+                "[C]\nstrategy: ASSET\ndescription: c\ntickers: VFINX\n"
+            ),
+        )
         matches = make_model_store().resolve("multi.ini", config_dir=tmp_path)
         assert len(matches) == 3
         assert {sec for _, sec in matches} == {"A", "B", "C"}
@@ -807,23 +852,27 @@ class TestFilenameResolution:
 
 class TestFileSectionResolution:
     def test_resolves_exactly_one_regardless_of_ambiguity_elsewhere(self, tmp_path):
-        _write_ini(tmp_path / "file_a.ini", (
-            "[DUPLICATE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"
-        ))
-        _write_ini(tmp_path / "file_b.ini", (
-            "[DUPLICATE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
-        ))
+        _write_ini(
+            tmp_path / "file_a.ini",
+            ("[DUPLICATE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"),
+        )
+        _write_ini(
+            tmp_path / "file_b.ini",
+            ("[DUPLICATE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"),
+        )
         target = f"{(tmp_path / 'file_a.ini').as_posix()}:DUPLICATE"
         matches = make_model_store().resolve(target)
         assert matches == [(tmp_path / "file_a.ini", "DUPLICATE")]
 
     def test_load_via_explicit_form_succeeds_despite_ambiguity(self, tmp_path):
-        _write_ini(tmp_path / "file_a.ini", (
-            "[DUPLICATE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"
-        ))
-        _write_ini(tmp_path / "file_b.ini", (
-            "[DUPLICATE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
-        ))
+        _write_ini(
+            tmp_path / "file_a.ini",
+            ("[DUPLICATE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n"),
+        )
+        _write_ini(
+            tmp_path / "file_b.ini",
+            ("[DUPLICATE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"),
+        )
         target = f"{(tmp_path / 'file_b.ini').as_posix()}:DUPLICATE"
         model = make_model_store().load(target)
         assert model.description == "b"
@@ -831,20 +880,24 @@ class TestFileSectionResolution:
 
 class TestResolutionCaseInsensitivity:
     def test_bare_name_case_insensitive(self, tmp_path):
-        _write_ini(tmp_path / "tdm.ini", (
-            "[TDM-ETF]\nstrategy: XDM\ndescription: tdm\nindicators: LBP\n"
-            "offensive_tickers: SPY\ndefensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-        ))
+        _write_ini(
+            tmp_path / "tdm.ini",
+            (
+                "[TDM-ETF]\nstrategy: XDM\ndescription: tdm\nindicators: LBP\n"
+                "offensive_tickers: SPY\ndefensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            ),
+        )
         store = make_model_store()
         for variant in ("TDM-ETF", "tdm-etf", "Tdm-Etf"):
             matches = store.resolve(variant, config_dir=tmp_path)
             assert matches == [(tmp_path / "tdm.ini", "TDM-ETF")]
 
     def test_filename_case_insensitive(self, tmp_path):
-        _write_ini(tmp_path / "Assets.ini", (
-            "[VFINX]\nstrategy: ASSET\ndescription: v\ntickers: VFINX\n"
-        ))
+        _write_ini(
+            tmp_path / "Assets.ini",
+            ("[VFINX]\nstrategy: ASSET\ndescription: v\ntickers: VFINX\n"),
+        )
         store = make_model_store()
         for variant in ("Assets.ini", "assets.ini", "ASSETS.INI"):
             matches = store.resolve(variant, config_dir=tmp_path)
@@ -855,81 +908,88 @@ class TestResolutionCaseInsensitivity:
 # Hydration validation — strategy-level requirements
 # ---------------------------------------------------------------------------
 
-class TestHydrationValidation:
 
+class TestHydrationValidation:
     def test_unknown_strategy_raises(self, tmp_path):
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\ndescription: bad\nstrategy: FOO\ntickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            ("[BAD]\ndescription: bad\nstrategy: FOO\ntickers: SPY\n"),
+        )
         with pytest.raises(ModelError, match="unknown strategy"):
             make_model_store().load("BAD", tmp_path)
 
     def test_asset_without_tickers_raises(self, tmp_path):
         """ASSET must declare its traded asset — fail at hydration, not with
         an IndexError later in BuyAndHoldAsset."""
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\ndescription: no tickers\nstrategy: ASSET\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini", ("[BAD]\ndescription: no tickers\nstrategy: ASSET\n")
+        )
         with pytest.raises(ModelError, match="exactly one ticker"):
             make_model_store().load("BAD", tmp_path)
 
     def test_asset_with_multiple_tickers_raises(self, tmp_path):
         """ASSET trades model.tickers[0] — a second ticker would be silently
         ignored, so hydration requires exactly one."""
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\ndescription: two tickers\nstrategy: ASSET\n"
-            "tickers: GSG DBC\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            ("[BAD]\ndescription: two tickers\nstrategy: ASSET\ntickers: GSG DBC\n"),
+        )
         with pytest.raises(ModelError, match="exactly one ticker"):
             make_model_store().load("BAD", tmp_path)
 
     def test_asset_singular_ticker_alias(self, tmp_path):
         """'ticker:' (singular) is an ASSET-only INI alias hydrating into
         the canonical Model.tickers list."""
-        _write_ini(tmp_path / "ok.ini", (
-            "[OK]\ndescription: alias\nstrategy: ASSET\n"
-            "ticker: GSG\n"
-        ))
+        _write_ini(
+            tmp_path / "ok.ini",
+            ("[OK]\ndescription: alias\nstrategy: ASSET\nticker: GSG\n"),
+        )
         model = make_model_store().load("OK", tmp_path)
         assert [tc.ticker for tc in model.tickers] == ["GSG"]
 
     def test_asset_singular_ticker_alias_supports_source_prefix(self, tmp_path):
         """The alias goes through the full token grammar — SOURCE| works."""
-        _write_ini(tmp_path / "ok.ini", (
-            "[OK]\ndescription: alias\nstrategy: ASSET\n"
-            "ticker: YF|GSG\n"
-        ))
+        _write_ini(
+            tmp_path / "ok.ini",
+            ("[OK]\ndescription: alias\nstrategy: ASSET\nticker: YF|GSG\n"),
+        )
         model = make_model_store().load("OK", tmp_path)
         assert model.tickers[0].ticker == "GSG"
         assert model.tickers[0].source == "YF"
 
     def test_asset_both_ticker_and_tickers_raises(self, tmp_path):
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\ndescription: both\nstrategy: ASSET\n"
-            "ticker: GSG\ntickers: DBC\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            ("[BAD]\ndescription: both\nstrategy: ASSET\nticker: GSG\ntickers: DBC\n"),
+        )
         with pytest.raises(ModelError, match="not both"):
             make_model_store().load("BAD", tmp_path)
 
     def test_singular_ticker_on_non_asset_raises(self, tmp_path):
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\ndescription: wrong strategy\nstrategy: PORTFOLIO\n"
-            "ticker: GSG\nportfolio_weights: 100\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\ndescription: wrong strategy\nstrategy: PORTFOLIO\n"
+                "ticker: GSG\nportfolio_weights: 100\n"
+            ),
+        )
         with pytest.raises(ModelError, match="only.*valid for ASSET"):
             make_model_store().load("BAD", tmp_path)
 
     def test_taa_missing_indicators_raises(self, tmp_path):
         """A TAA config without 'indicators: LBP' must fail at parse time —
         the documented guardrail (empty frames crash the Signal layer)."""
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\n"
-            "description: no indicators\n"
-            "strategy: XDM\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\n"
+                "description: no indicators\n"
+                "strategy: XDM\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            ),
+        )
         with pytest.raises(ModelError, match="indicators: LBP"):
             make_model_store().load("BAD", tmp_path)
 
@@ -937,111 +997,130 @@ class TestHydrationValidation:
         """Lowercase 'indicators: lbp' is accepted AND normalized to 'LBP' —
         the Indicator layer matches indicator keys case-sensitively, so
         hydration must hand it canonical uppercase values."""
-        _write_ini(tmp_path / "ok.ini", (
-            "[OK]\n"
-            "description: lowercase indicators\n"
-            "strategy: XDM\n"
-            "indicators: lbp\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-        ))
+        _write_ini(
+            tmp_path / "ok.ini",
+            (
+                "[OK]\n"
+                "description: lowercase indicators\n"
+                "strategy: XDM\n"
+                "indicators: lbp\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+            ),
+        )
         model = make_model_store().load("OK", tmp_path)
         assert model.strategy == "XDM"
         assert model.indicators == ["LBP"]
 
     def test_asset_does_not_require_indicators(self, tmp_path):
         """B&H strategies bypass the Indicator layer — no indicators needed."""
-        _write_ini(tmp_path / "ok.ini", (
-            "[OK]\ndescription: asset\nstrategy: ASSET\ntickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "ok.ini",
+            ("[OK]\ndescription: asset\nstrategy: ASSET\ntickers: SPY\n"),
+        )
         model = make_model_store().load("OK", tmp_path)
         assert model.indicators == []
 
     def test_breadth_with_rank_weighting_raises(self, tmp_path):
         """BREADTH counts scores > 0; RANK scores are always positive —
         the combination would be permanently offensive, so it fails fast."""
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\n"
-            "description: breadth+rank\n"
-            "strategy: BAA\n"
-            "indicators: LBP\n"
-            "possession_mode: BREADTH\n"
-            "possession_tickers: VWO BND\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-            "lbp_weighting: RANK\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\n"
+                "description: breadth+rank\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_mode: BREADTH\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+                "lbp_weighting: RANK\n"
+            ),
+        )
         with pytest.raises(ModelError, match="BREADTH.*RANK"):
             make_model_store().load("BAD", tmp_path)
 
     def test_breadth_with_rank_possession_override_raises(self, tmp_path):
         """The guard checks the POSSESSION universe's resolved weighting —
         a RANK possession override with a PERF default still fails."""
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\n"
-            "description: breadth+rank override\n"
-            "strategy: BAA\n"
-            "indicators: LBP\n"
-            "possession_mode: BREADTH\n"
-            "possession_tickers: VWO BND\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-            "possession_lbp_lengths: 1 3 6 12\n"
-            "possession_lbp_units: M M M M\n"
-            "possession_lbp_weights: 63 21 11 5\n"
-            "possession_lbp_weighting: RANK\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\n"
+                "description: breadth+rank override\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_mode: BREADTH\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+                "possession_lbp_lengths: 1 3 6 12\n"
+                "possession_lbp_units: M M M M\n"
+                "possession_lbp_weights: 63 21 11 5\n"
+                "possession_lbp_weighting: RANK\n"
+            ),
+        )
         with pytest.raises(ModelError, match="BREADTH.*RANK"):
             make_model_store().load("BAD", tmp_path)
 
     def test_breadth_with_rank_elsewhere_is_allowed(self, tmp_path):
         """RANK on the offensive universe is fine — only the possession
         universe's weighting matters to the BREADTH guard."""
-        _write_ini(tmp_path / "ok.ini", (
-            "[OK]\n"
-            "description: breadth, rank offense\n"
-            "strategy: BAA\n"
-            "indicators: LBP\n"
-            "possession_mode: BREADTH\n"
-            "possession_tickers: VWO BND\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-            "offensive_lbp_lengths: 12\n"
-            "offensive_lbp_units: M\n"
-            "offensive_lbp_weights: 100\n"
-            "offensive_lbp_weighting: RANK\n"
-        ))
+        _write_ini(
+            tmp_path / "ok.ini",
+            (
+                "[OK]\n"
+                "description: breadth, rank offense\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_mode: BREADTH\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+                "offensive_lbp_lengths: 12\n"
+                "offensive_lbp_units: M\n"
+                "offensive_lbp_weights: 100\n"
+                "offensive_lbp_weighting: RANK\n"
+            ),
+        )
         model = make_model_store().load("OK", tmp_path)
         assert model.taa_config.possession_mode == "BREADTH"
 
     def test_absolute_with_rank_weighting_is_allowed(self, tmp_path):
-        _write_ini(tmp_path / "ok.ini", (
-            "[OK]\n"
-            "description: absolute+rank\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-            "lbp_weighting: RANK\n"
-        ))
+        _write_ini(
+            tmp_path / "ok.ini",
+            (
+                "[OK]\n"
+                "description: absolute+rank\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+                "lbp_weighting: RANK\n"
+            ),
+        )
         model = make_model_store().load("OK", tmp_path)
         assert model.taa_config.default_lbp.weighting == "RANK"
 
     def test_non_integer_lbp_lengths_raises(self, tmp_path):
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\n"
-            "description: bad lengths\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 1 three 6\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\n"
+                "description: bad lengths\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 1 three 6\n"
+            ),
+        )
         with pytest.raises(ModelError, match="non-integer"):
             make_model_store().load("BAD", tmp_path)
 
@@ -1050,18 +1129,21 @@ class TestHydrationValidation:
 # LBP parsing defaults — units, equal-split weights, weighting case
 # ---------------------------------------------------------------------------
 
-class TestLbpParsingDefaults:
 
+class TestLbpParsingDefaults:
     def _load(self, tmp_path, extra: str) -> Model:
-        _write_ini(tmp_path / "m.ini", (
-            "[M]\n"
-            "description: lbp defaults\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            f"{extra}"
-        ))
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: lbp defaults\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                f"{extra}"
+            ),
+        )
         return make_model_store().load("M", tmp_path)
 
     def test_units_default_to_monthly(self, tmp_path):
@@ -1083,7 +1165,9 @@ class TestLbpParsingDefaults:
         assert model.taa_config.default_lbp.weighting == "RANK"
 
     def test_weighting_defaults_to_perf(self, tmp_path):
-        model = self._load(tmp_path, "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n")
+        model = self._load(
+            tmp_path, "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+        )
         assert model.taa_config.default_lbp.weighting == "PERF"
 
 
@@ -1091,21 +1175,24 @@ class TestLbpParsingDefaults:
 # Per-universe LBP overrides
 # ---------------------------------------------------------------------------
 
-class TestPerUniverseLbpOverrides:
 
+class TestPerUniverseLbpOverrides:
     def test_override_fields_hydrate(self, tmp_path):
-        _write_ini(tmp_path / "m.ini", (
-            "[M]\n"
-            "description: overrides\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-            "offensive_lbp_lengths: 1 3 6\n"
-            "offensive_lbp_units: M M M\n"
-            "offensive_lbp_weights: 33 33 34\n"
-        ))
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: overrides\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+                "offensive_lbp_lengths: 1 3 6\n"
+                "offensive_lbp_units: M M M\n"
+                "offensive_lbp_weights: 33 33 34\n"
+            ),
+        )
         model = make_model_store().load("M", tmp_path)
         assert model.taa_config.offensive_lbp is not None
         assert model.taa_config.offensive_lbp.lengths == [1, 3, 6]
@@ -1113,18 +1200,21 @@ class TestPerUniverseLbpOverrides:
         assert model.taa_config.possession_lbp is None
 
     def test_lbp_resolution_prefers_override(self, tmp_path):
-        _write_ini(tmp_path / "m.ini", (
-            "[M]\n"
-            "description: overrides\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
-            "offensive_lbp_lengths: 1 3 6\n"
-            "offensive_lbp_units: M M M\n"
-            "offensive_lbp_weights: 33 33 34\n"
-        ))
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: overrides\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
+                "offensive_lbp_lengths: 1 3 6\n"
+                "offensive_lbp_units: M M M\n"
+                "offensive_lbp_weights: 33 33 34\n"
+            ),
+        )
         model = make_model_store().load("M", tmp_path)
         assert model.taa_config.lbp(Universe.OFFENSIVE).lengths == [1, 3, 6]
         assert model.taa_config.lbp(Universe.DEFENSIVE).lengths == [12]
@@ -1132,33 +1222,39 @@ class TestPerUniverseLbpOverrides:
     def test_override_lengths_raise_warmup(self, tmp_path):
         """warmup_periods derives from the max length across default AND
         per-universe configs."""
-        _write_ini(tmp_path / "m.ini", (
-            "[M]\n"
-            "description: overrides\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "lbp_lengths: 6\nlbp_units: M\nlbp_weights: 100\n"
-            "defensive_lbp_lengths: 24\n"
-            "defensive_lbp_units: M\n"
-            "defensive_lbp_weights: 100\n"
-        ))
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: overrides\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 6\nlbp_units: M\nlbp_weights: 100\n"
+                "defensive_lbp_lengths: 24\n"
+                "defensive_lbp_units: M\n"
+                "defensive_lbp_weights: 100\n"
+            ),
+        )
         model = make_model_store().load("M", tmp_path)
         assert model.warmup_periods == 24
 
     def test_incomplete_overrides_without_default_raises(self, tmp_path):
-        _write_ini(tmp_path / "bad.ini", (
-            "[BAD]\n"
-            "description: incomplete\n"
-            "strategy: XDM\n"
-            "indicators: LBP\n"
-            "offensive_tickers: SPY\n"
-            "defensive_tickers: AGG\n"
-            "offensive_lbp_lengths: 1 3 6\n"
-            "offensive_lbp_units: M M M\n"
-            "offensive_lbp_weights: 33 33 34\n"
-        ))
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\n"
+                "description: incomplete\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "offensive_lbp_lengths: 1 3 6\n"
+                "offensive_lbp_units: M M M\n"
+                "offensive_lbp_weights: 33 33 34\n"
+            ),
+        )
         with pytest.raises(ModelError, match="per-universe LBP overrides"):
             make_model_store().load("BAD", tmp_path)
 
@@ -1167,8 +1263,8 @@ class TestPerUniverseLbpOverrides:
 # Ticker token errors
 # ---------------------------------------------------------------------------
 
-class TestTickerTokenErrors:
 
+class TestTickerTokenErrors:
     def test_empty_source_prefix_raises(self):
         with pytest.raises(ModelError, match="source prefix is empty"):
             make_model_store()._parse_ticker("|SPY", "YF")
@@ -1182,8 +1278,8 @@ class TestTickerTokenErrors:
 # Backfill registry recursion guard
 # ---------------------------------------------------------------------------
 
-class TestBackfillRegistryRecursionGuard:
 
+class TestBackfillRegistryRecursionGuard:
     def test_registry_tail_containing_primary_terminates(self):
         """A registry tail that mentions its own primary (BIL → ...>LZP|BIL)
         must not loop: registry lookup happens only for the head token."""
@@ -1207,16 +1303,20 @@ class TestBackfillRegistryRecursionGuard:
 # resolve_all — the CLI --all backbone
 # ---------------------------------------------------------------------------
 
-class TestResolveAll:
 
+class TestResolveAll:
     def test_enumerates_all_sections_sorted(self, tmp_path):
-        _write_ini(tmp_path / "b.ini", (
-            "[ZED]\nstrategy: ASSET\ndescription: z\ntickers: SPY\n\n"
-            "[ALPHA]\nstrategy: ASSET\ndescription: a\ntickers: VOO\n"
-        ))
-        _write_ini(tmp_path / "a.ini", (
-            "[MID]\nstrategy: ASSET\ndescription: m\ntickers: VTI\n"
-        ))
+        _write_ini(
+            tmp_path / "b.ini",
+            (
+                "[ZED]\nstrategy: ASSET\ndescription: z\ntickers: SPY\n\n"
+                "[ALPHA]\nstrategy: ASSET\ndescription: a\ntickers: VOO\n"
+            ),
+        )
+        _write_ini(
+            tmp_path / "a.ini",
+            ("[MID]\nstrategy: ASSET\ndescription: m\ntickers: VTI\n"),
+        )
         matches = make_model_store().resolve_all(config_dir=tmp_path)
         assert matches == [
             (tmp_path / "a.ini", "MID"),
@@ -1225,24 +1325,25 @@ class TestResolveAll:
         ]
 
     def test_skips_defaults_and_backfills_files(self, tmp_path):
-        _write_ini(tmp_path / "defaults.ini", (
-            "[SNEAKY]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
-        ))
-        _write_ini(tmp_path / "backfills.ini", (
-            "[BACKFILLS]\nSPY = SPY>VFINX\n"
-        ))
-        _write_ini(tmp_path / "real.ini", (
-            "[REAL]\nstrategy: ASSET\ndescription: r\ntickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "defaults.ini",
+            ("[SNEAKY]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"),
+        )
+        _write_ini(tmp_path / "backfills.ini", ("[BACKFILLS]\nSPY = SPY>VFINX\n"))
+        _write_ini(
+            tmp_path / "real.ini",
+            ("[REAL]\nstrategy: ASSET\ndescription: r\ntickers: SPY\n"),
+        )
         matches = make_model_store().resolve_all(config_dir=tmp_path)
         assert matches == [(tmp_path / "real.ini", "REAL")]
 
     def test_includes_nested_subdirectories(self, tmp_path):
         sub = tmp_path / "sub"
         sub.mkdir()
-        _write_ini(sub / "nested.ini", (
-            "[NESTED]\nstrategy: ASSET\ndescription: n\ntickers: SPY\n"
-        ))
+        _write_ini(
+            sub / "nested.ini",
+            ("[NESTED]\nstrategy: ASSET\ndescription: n\ntickers: SPY\n"),
+        )
         matches = make_model_store().resolve_all(config_dir=tmp_path)
         assert matches == [(sub / "nested.ini", "NESTED")]
 
@@ -1251,19 +1352,19 @@ class TestResolveAll:
 # Resolution error paths
 # ---------------------------------------------------------------------------
 
-class TestResolutionErrorPaths:
 
+class TestResolutionErrorPaths:
     def test_empty_section_after_colon_raises(self, tmp_path):
-        _write_ini(tmp_path / "f.ini", (
-            "[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "f.ini", ("[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n")
+        )
         with pytest.raises(ModelError, match="empty section name"):
             make_model_store().resolve("f.ini:", config_dir=tmp_path)
 
     def test_missing_section_in_file_raises(self, tmp_path):
-        _write_ini(tmp_path / "f.ini", (
-            "[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "f.ini", ("[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n")
+        )
         with pytest.raises(ModelError, match="Section 'NOPE' not found"):
             make_model_store().resolve("f.ini:NOPE", config_dir=tmp_path)
 
@@ -1276,15 +1377,16 @@ class TestResolutionErrorPaths:
             make_model_store().resolve("no/such/dir/file.ini")
 
     def test_file_section_lookup_case_insensitive(self, tmp_path):
-        _write_ini(tmp_path / "tdm.ini", (
-            "[TDM-ETF]\nstrategy: ASSET\ndescription: t\ntickers: SPY\n"
-        ))
+        _write_ini(
+            tmp_path / "tdm.ini",
+            ("[TDM-ETF]\nstrategy: ASSET\ndescription: t\ntickers: SPY\n"),
+        )
         matches = make_model_store().resolve("tdm.ini:tdm-etf", config_dir=tmp_path)
         assert matches == [(tmp_path / "tdm.ini", "TDM-ETF")]
 
     def test_load_section_missing_section_raises(self, tmp_path):
-        path = _write_ini(tmp_path / "f.ini", (
-            "[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"
-        ))
+        path = _write_ini(
+            tmp_path / "f.ini", ("[S]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n")
+        )
         with pytest.raises(ModelError, match="not found"):
             make_model_store().load_section(path, "NOPE")

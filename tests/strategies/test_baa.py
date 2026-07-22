@@ -11,6 +11,7 @@ Tests use synthetic price data only — no live data fetched.
   TestBAAVsXDM         — BAA with BREADTH gives different results than
                          equivalent ABSOLUTE config (validates mode matters)
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -27,7 +28,6 @@ from tassall.simulation.simulation import SimulationLayer
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.strategies.bold_asset_allocation import BoldAssetAllocation
 
-
 # ===========================================================================
 # Shared helpers
 # ===========================================================================
@@ -37,8 +37,13 @@ _ALL_TICKERS = ["VWO", "BND", "SPY", "IEF", "BIL"]
 
 def _make_baa_model(possession_mode: str = "BREADTH") -> Model:
     from tassall.contracts import LbpConfig, TaaConfig
-    lbp_cfg = LbpConfig(lengths=[1, 3, 6, 12], units=["M", "M", "M", "M"],
-                        weights=[63, 21, 11, 5], weighting="PERF")
+
+    lbp_cfg = LbpConfig(
+        lengths=[1, 3, 6, 12],
+        units=["M", "M", "M", "M"],
+        weights=[63, 21, 11, 5],
+        weighting="PERF",
+    )
     taa = TaaConfig(
         possession_mode=possession_mode,
         possession_breadth_threshold=1,
@@ -103,23 +108,41 @@ def _make_prices(monthly_returns: dict[str, float]) -> PriceData:
 
 def _make_baa_prices_positive() -> PriceData:
     """Both canaries consistently rising → all scores positive in BREADTH mode."""
-    return _make_prices({
-        "VWO": 0.02, "BND": 0.02, "SPY": 0.01, "IEF": 0.005, "BIL": 0.001,
-    })
+    return _make_prices(
+        {
+            "VWO": 0.02,
+            "BND": 0.02,
+            "SPY": 0.01,
+            "IEF": 0.005,
+            "BIL": 0.001,
+        }
+    )
 
 
 def _make_baa_prices_negative() -> PriceData:
     """Both canaries consistently falling → all scores negative in BREADTH mode."""
-    return _make_prices({
-        "VWO": -0.02, "BND": -0.02, "SPY": 0.01, "IEF": 0.005, "BIL": 0.001,
-    })
+    return _make_prices(
+        {
+            "VWO": -0.02,
+            "BND": -0.02,
+            "SPY": 0.01,
+            "IEF": 0.005,
+            "BIL": 0.001,
+        }
+    )
 
 
 def _make_baa_prices_mixed() -> PriceData:
     """Canaries negative but above rf: BREADTH → defensive, ABSOLUTE → offensive."""
-    return _make_prices({
-        "VWO": -0.01, "BND": -0.01, "SPY": 0.01, "IEF": 0.005, "BIL": -0.04,
-    })
+    return _make_prices(
+        {
+            "VWO": -0.01,
+            "BND": -0.01,
+            "SPY": 0.01,
+            "IEF": 0.005,
+            "BIL": -0.04,
+        }
+    )
 
 
 # ===========================================================================
@@ -142,10 +165,10 @@ class TestBAARegistry:
 
 class TestBAAStructure:
     def setup_method(self):
-        self.model    = _make_baa_model()
-        self.prices   = _make_baa_prices_positive()
+        self.model = _make_baa_model()
+        self.prices = _make_baa_prices_positive()
         self.strategy = _make_baa_strategy()
-        self.result   = self.strategy.run(prices=self.prices, model=self.model)
+        self.result = self.strategy.run(prices=self.prices, model=self.model)
 
     def test_returns_backtest_result(self):
         assert isinstance(self.result, BacktestResult)
@@ -182,18 +205,18 @@ class TestBAAStructure:
 class TestBAABreadthSignal:
     def test_all_negative_canaries_all_defensive(self):
         """Both canaries always negative → all periods defensive in BREADTH mode."""
-        model    = _make_baa_model()
-        prices   = _make_baa_prices_negative()
-        result   = _make_baa_strategy().run(prices=prices, model=model)
-        poss     = result.allocations.possession.dropna()
+        model = _make_baa_model()
+        prices = _make_baa_prices_negative()
+        result = _make_baa_strategy().run(prices=prices, model=model)
+        poss = result.allocations.possession.dropna()
         assert (poss == "defensive").all()
 
     def test_all_positive_canaries_all_offensive(self):
         """Both canaries always positive → all periods offensive in BREADTH mode."""
-        model    = _make_baa_model()
-        prices   = _make_baa_prices_positive()
-        result   = _make_baa_strategy().run(prices=prices, model=model)
-        poss     = result.allocations.possession.dropna()
+        model = _make_baa_model()
+        prices = _make_baa_prices_positive()
+        result = _make_baa_strategy().run(prices=prices, model=model)
+        poss = result.allocations.possession.dropna()
         assert (poss == "offensive").all()
 
 
@@ -207,11 +230,11 @@ class TestBAAVsXDM:
         """BREADTH and ABSOLUTE modes produce different possession on mixed prices."""
         prices = _make_baa_prices_mixed()
 
-        model_breadth  = _make_baa_model(possession_mode="BREADTH")
+        model_breadth = _make_baa_model(possession_mode="BREADTH")
         model_absolute = _make_baa_model(possession_mode="ABSOLUTE")
 
         strat = _make_baa_strategy()
-        result_breadth  = strat.run(prices=prices, model=model_breadth)
+        result_breadth = strat.run(prices=prices, model=model_breadth)
         result_absolute = strat.run(prices=prices, model=model_absolute)
 
         poss_b = result_breadth.allocations.possession.dropna()

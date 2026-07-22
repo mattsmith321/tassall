@@ -72,11 +72,11 @@ class TiingoSource(BaseSource):
     api_key_required = True
 
     COLUMN_MAPPINGS: dict[str, str] = {
-        "adjOpen":    "adj_open",
-        "adjHigh":    "adj_high",
-        "adjLow":     "adj_low",
-        "adjClose":   "adj_close",
-        "divCash":    "dividend",
+        "adjOpen": "adj_open",
+        "adjHigh": "adj_high",
+        "adjLow": "adj_low",
+        "adjClose": "adj_close",
+        "divCash": "dividend",
         "splitFactor": "split",
     }
 
@@ -124,6 +124,7 @@ class TiingoSource(BaseSource):
         super().__init__(resolved_key)
 
         from tiingo import TiingoClient
+
         self._client = TiingoClient({"session": True, "api_key": resolved_key})
         logger.debug("TiingoSource: client initialized")
 

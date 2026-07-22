@@ -43,10 +43,10 @@ class BaseSource(ABC):
     """
 
     api_key_required: bool = True
-    source_frequency: str = "D"    # "D" = daily (default), "ME" = monthly
-                                   # Monthly-native sources override this to "ME".
-                                   # Used by MarketData to populate PriceData.source_frequencies
-                                   # and by the Orchestrator for frequency compatibility checks.
+    source_frequency: str = "D"  # "D" = daily (default), "ME" = monthly
+    # Monthly-native sources override this to "ME".
+    # Used by MarketData to populate PriceData.source_frequencies
+    # and by the Orchestrator for frequency compatibility checks.
     COLUMN_MAPPINGS: dict[str, str] = {}
     COLUMN_ORDER: list[str] = []
     source_name: str  # set automatically via __init_subclass__

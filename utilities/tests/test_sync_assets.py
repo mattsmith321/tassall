@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-
 MODULE_PATH = Path(__file__).parents[1] / "sync_assets.py"
 SPEC = importlib.util.spec_from_file_location("sync_assets", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
@@ -77,7 +76,12 @@ def test_collects_all_fields_but_not_backfill_components(tmp_path: Path) -> None
     occurrences = sync_assets.collect_occurrences(config_dir, assets_file)
 
     assert sync_assets.ordinary_tickers(occurrences) == {
-        "BIL", "BND", "QQQ", "SPY", "VEA", "VTI"
+        "BIL",
+        "BND",
+        "QQQ",
+        "SPY",
+        "VEA",
+        "VTI",
     }
 
 
@@ -135,9 +139,7 @@ def test_dry_run_is_read_only_and_comparison_is_case_insensitive(
     output = capsys.readouterr().out
     assert "Missing from assets.ini (1):\nAGG\n" in output
     assert "Only in assets.ini (0):\n(none)\n" in output
-    assert (
-        "Tracked in assets.ini and used in model configs (1):\nSPY\n" in output
-    )
+    assert "Tracked in assets.ini and used in model configs (1):\nSPY\n" in output
 
 
 def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
@@ -158,7 +160,11 @@ def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
     assert missing == ["AGG", "VTI"]
     assert second_missing == []
     assert first_write == second_write
-    assert first_write.index("[AGG]") < first_write.index("[SPY]") < first_write.index("[VTI]")
+    assert (
+        first_write.index("[AGG]")
+        < first_write.index("[SPY]")
+        < first_write.index("[VTI]")
+    )
     assert "; header comment stays put" in first_write
     assert "custom: preserved" in first_write
 
@@ -166,6 +172,7 @@ def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Exclusion rules
 # ---------------------------------------------------------------------------
+
 
 def test_cash_placeholders_excluded(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
@@ -263,6 +270,7 @@ def test_global_default_source_governs_unsourced_sections(tmp_path: Path) -> Non
 # Error paths
 # ---------------------------------------------------------------------------
 
+
 def test_empty_source_token_raises(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(config_dir / "models.ini", "[M]\ntickers: |SPY\n")
@@ -298,7 +306,12 @@ def test_missing_assets_file_raises(tmp_path: Path) -> None:
 
 def test_main_returns_1_and_prints_error(tmp_path: Path, capsys) -> None:
     exit_code = sync_assets.main(
-        ["--config-dir", str(tmp_path / "nope"), "--assets-file", str(tmp_path / "a.ini")]
+        [
+            "--config-dir",
+            str(tmp_path / "nope"),
+            "--assets-file",
+            str(tmp_path / "a.ini"),
+        ]
     )
     assert exit_code == 1
     assert "error:" in capsys.readouterr().err
@@ -315,6 +328,7 @@ def test_main_returns_0_on_success(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Write-mode file preservation
 # ---------------------------------------------------------------------------
+
 
 def test_crlf_line_endings_preserved(tmp_path: Path) -> None:
     """The real assets.ini is CRLF — a write must not introduce bare LFs."""
@@ -366,6 +380,7 @@ def test_bom_preserved_on_write(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Singular 'ticker:' field (ASSET-only INI alias, 2026-07-19)
 # ---------------------------------------------------------------------------
+
 
 def test_singular_ticker_field_is_inventoried(tmp_path: Path) -> None:
     """assets.ini sections now use 'ticker:' — the inventory scan must see

@@ -19,22 +19,27 @@ import pandas as pd
 import pytest
 
 from tassall.contracts import (
-    CoverageGap, LbpConfig, Model, PriceData, RunSpec, RunSummaryRecord, TaaConfig,
+    CoverageGap,
+    LbpConfig,
+    Model,
+    PriceData,
+    RunSpec,
+    RunSummaryRecord,
+    TaaConfig,
     TickerConfig,
 )
 from tassall.orchestrator import (
-    Orchestrator,
     FrequencyCompatibilityError,
+    Orchestrator,
     _apply_overrides,
     _build_summary_record,
     _print_summary_block,
 )
-from tests.conftest import make_daily_prices
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def make_price_data(source_frequencies: dict[str, str]) -> PriceData:
     """Build a minimal PriceData with controlled source_frequencies."""
@@ -65,7 +70,9 @@ def make_model(
         description="",
         strategy="XDM",
         trading_frequency=trading_frequency,
-        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=units, weights=[100])),
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[12], units=units, weights=[100])
+        ),
         offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
         defensive_tickers=[TickerConfig(ticker="CASH", source="PV")],
         risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -77,8 +84,8 @@ def make_model(
 # All-daily sources: no restrictions apply
 # ---------------------------------------------------------------------------
 
-class TestAllDailyCompatibility:
 
+class TestAllDailyCompatibility:
     def test_daily_sources_monthly_trading_passes(self):
         """All-daily sources with monthly trading — valid."""
         prices = make_price_data({"SPY": "D", "IEF": "D", "BIL": "D"})
@@ -108,8 +115,8 @@ class TestAllDailyCompatibility:
 # Monthly source present: restricted mode
 # ---------------------------------------------------------------------------
 
-class TestMonthlySourceRestrictions:
 
+class TestMonthlySourceRestrictions:
     def test_monthly_source_monthly_trading_passes(self):
         """Monthly source with monthly trading frequency and monthly LBP — valid."""
         prices = make_price_data({"SPY": "D", "CASH": "ME"})
@@ -187,6 +194,7 @@ class TestMonthlySourceRestrictions:
         """Buy-and-hold models have taa_config=None — the LBP-units check
         must be skipped, not crash, for monthly sources at ME trading."""
         import dataclasses
+
         prices = make_price_data({"CASH": "ME"})
         model = dataclasses.replace(
             make_model(trading_frequency="ME"),
@@ -200,14 +208,16 @@ class TestMonthlySourceRestrictions:
 # validate_frequency_compatibility is called by Orchestrator.run()
 # ---------------------------------------------------------------------------
 
-class TestOrchestratorCallsValidation:
 
+class TestOrchestratorCallsValidation:
     def test_private_data_roots_are_forwarded_to_registry(self, tmp_path):
         pv_dir = tmp_path / "pv"
         lzp_dir = tmp_path / "lzp"
-        with patch("tassall.orchestrator.ModelStore"), \
-             patch("tassall.orchestrator.build_registry", return_value={}) as build, \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+        with (
+            patch("tassall.orchestrator.ModelStore"),
+            patch("tassall.orchestrator.build_registry", return_value={}) as build,
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             Orchestrator(pv_dir=pv_dir, lzp_dir=lzp_dir)
 
         build.assert_called_once_with(pv_dir=pv_dir, lzp_dir=lzp_dir)
@@ -215,9 +225,11 @@ class TestOrchestratorCallsValidation:
     def test_configured_model_roots_are_forwarded_to_store(self, tmp_path):
         config_dir = tmp_path / "models"
         private_dir = tmp_path / "private-models"
-        with patch("tassall.orchestrator.ModelStore") as store_class, \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+        with (
+            patch("tassall.orchestrator.ModelStore") as store_class,
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             Orchestrator(config_dir=config_dir, private_dir=private_dir)
 
         store_class.assert_called_once_with(
@@ -226,9 +238,13 @@ class TestOrchestratorCallsValidation:
         )
 
     def test_cache_max_age_is_forwarded_to_fetcher(self, tmp_path):
-        with patch("tassall.orchestrator.ModelStore"), \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()) as build:
+        with (
+            patch("tassall.orchestrator.ModelStore"),
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch(
+                "tassall.orchestrator.build_fetcher", return_value=MagicMock()
+            ) as build,
+        ):
             Orchestrator(cache_dir=tmp_path, max_cache_age_hours=37)
 
         build.assert_called_once_with(
@@ -243,12 +259,15 @@ class TestOrchestratorCallsValidation:
         Orchestrator.run() must call validate_frequency_compatibility
         after market_data.fetch() and before any downstream layer.
         """
-        with patch.object(Orchestrator, "validate_frequency_compatibility") as mock_validate, \
-             patch("tassall.orchestrator.MarketData") as mock_md_class, \
-             patch("tassall.orchestrator.ModelStore") as mock_store_class, \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
-
+        with (
+            patch.object(
+                Orchestrator, "validate_frequency_compatibility"
+            ) as mock_validate,
+            patch("tassall.orchestrator.MarketData") as mock_md_class,
+            patch("tassall.orchestrator.ModelStore") as mock_store_class,
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             mock_store = mock_store_class.return_value
             mock_model = make_model()
             mock_store.load.return_value = mock_model
@@ -267,16 +286,17 @@ class TestOrchestratorCallsValidation:
         A FrequencyCompatibilityError must be caught per-model and must not
         abort the batch run. The second model must still be attempted.
         """
-        with patch.object(
+        with (
+            patch.object(
                 Orchestrator,
                 "validate_frequency_compatibility",
-                side_effect=FrequencyCompatibilityError("test error")
-             ), \
-             patch("tassall.orchestrator.MarketData") as mock_md_class, \
-             patch("tassall.orchestrator.ModelStore") as mock_store_class, \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
-
+                side_effect=FrequencyCompatibilityError("test error"),
+            ),
+            patch("tassall.orchestrator.MarketData") as mock_md_class,
+            patch("tassall.orchestrator.ModelStore") as mock_store_class,
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             mock_store = mock_store_class.return_value
             mock_store.load.side_effect = [make_model(), make_model()]
 
@@ -296,10 +316,10 @@ class TestOrchestratorCallsValidation:
 
 
 class TestApplyOverrides:
-
     def _store(self, registry_tails: dict[str, str] | None = None):
         """Real ModelStore with a deterministic (mocked) backfill registry."""
         from tassall.model_store.model_store import ModelStore
+
         tails = registry_tails or {}
         store = ModelStore()
         store._backfill_registry.lookup = MagicMock(
@@ -319,13 +339,11 @@ class TestApplyOverrides:
         )
         assert result.start_balance == 50_000.0
         assert result.num_assets == 2
-        assert model.start_balance != 50_000.0   # original untouched
+        assert model.start_balance != 50_000.0  # original untouched
 
     def test_status_override_applied(self):
         model = make_model()
-        result = _apply_overrides(
-            model, {"status": "benchmark"}, self._store()
-        )
+        result = _apply_overrides(model, {"status": "benchmark"}, self._store())
         assert result.status == "benchmark"
 
     def test_invalid_status_override_uses_model_store_validation(self):
@@ -340,7 +358,7 @@ class TestApplyOverrides:
         assert "excluded" in message
 
     def test_ticker_list_override_resolved_with_model_source(self):
-        model = make_model()   # Model default source "YF"
+        model = make_model()  # Model default source "YF"
         result = _apply_overrides(
             model, {"offensive_tickers": ["EFA", "EEM"]}, self._store()
         )
@@ -349,9 +367,7 @@ class TestApplyOverrides:
 
     def test_single_ticker_override_resolved(self):
         model = make_model()
-        result = _apply_overrides(
-            model, {"benchmark_ticker": "AGG"}, self._store()
-        )
+        result = _apply_overrides(model, {"benchmark_ticker": "AGG"}, self._store())
         assert result.benchmark_ticker.ticker == "AGG"
         assert result.benchmark_ticker.source == model.source
 
@@ -373,26 +389,55 @@ class TestApplyOverrides:
 
 def _make_summary_records() -> list[RunSummaryRecord]:
     ok = RunSummaryRecord(
-        model_name="TDM", variant="", start_date="1998-01-01",
-        end_date="2026-02-28", start_balance=10_000.0, end_balance=155_759.0,
-        cagr=0.1024, stdev=0.1246, best_year=0.2987, worst_year=-0.1827,
-        max_drawdown=-0.2107, sharpe=0.68, sortino=1.02, market_corr=0.74,
-        ulcer_index=0.0801, upi=1.2776, strategy="XDM", status="benchmark",
-        data_source="YF", notes="Excel-only note",
+        model_name="TDM",
+        variant="",
+        start_date="1998-01-01",
+        end_date="2026-02-28",
+        start_balance=10_000.0,
+        end_balance=155_759.0,
+        cagr=0.1024,
+        stdev=0.1246,
+        best_year=0.2987,
+        worst_year=-0.1827,
+        max_drawdown=-0.2107,
+        sharpe=0.68,
+        sortino=1.02,
+        market_corr=0.74,
+        ulcer_index=0.0801,
+        upi=1.2776,
+        strategy="XDM",
+        status="benchmark",
+        data_source="YF",
+        notes="Excel-only note",
     )
     bad = RunSummaryRecord(
-        model_name="BROKEN", variant="", start_date="", end_date="",
-        start_balance=0.0, end_balance=0.0, cagr=0.0, stdev=0.0,
-        best_year=0.0, worst_year=0.0, max_drawdown=0.0, sharpe=0.0,
-        sortino=0.0, market_corr=0.0, ulcer_index=0.0, upi=0.0,
-        strategy="", status="excluded", data_source="", notes="failure note",
-        failed=True, error_msg="boom",
+        model_name="BROKEN",
+        variant="",
+        start_date="",
+        end_date="",
+        start_balance=0.0,
+        end_balance=0.0,
+        cagr=0.0,
+        stdev=0.0,
+        best_year=0.0,
+        worst_year=0.0,
+        max_drawdown=0.0,
+        sharpe=0.0,
+        sortino=0.0,
+        market_corr=0.0,
+        ulcer_index=0.0,
+        upi=0.0,
+        strategy="",
+        status="excluded",
+        data_source="",
+        notes="failure note",
+        failed=True,
+        error_msg="boom",
     )
     return [ok, bad]
 
 
 class TestPrintSummaryBlock:
-
     @pytest.mark.parametrize("level", [logging.WARNING, logging.INFO, logging.DEBUG])
     def test_printed_at_every_log_tier(self, level, caplog, capsys):
         with caplog.at_level(level):
@@ -403,21 +448,25 @@ class TestPrintSummaryBlock:
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
         assert "=== Run Summary ===" in out
-        assert out.count("\n") >= 4   # blank + banner + header + 2 rows
+        assert out.count("\n") >= 4  # blank + banner + header + 2 rows
 
     def test_successful_row_format(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
-        assert "TDM,XDM,benchmark,YF,,1998-01-01,2026-02-28,10000,155759," \
-               "0.1024,0.1246,0.2987,-0.1827,-0.2107,0.6800,1.0200," \
-               "0.7400,0.0801,1.2776" in out
+        assert (
+            "TDM,XDM,benchmark,YF,,1998-01-01,2026-02-28,10000,155759,"
+            "0.1024,0.1246,0.2987,-0.1827,-0.2107,0.6800,1.0200,"
+            "0.7400,0.0801,1.2776" in out
+        )
 
     def test_failed_row_shows_error_and_stops(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
         assert "BROKEN,,excluded,,,ERROR: boom" in out
 
-    def test_status_is_between_strategy_and_data_source_and_notes_are_omitted(self, capsys):
+    def test_status_is_between_strategy_and_data_source_and_notes_are_omitted(
+        self, capsys
+    ):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
         assert "Model,Strategy,Status,Data Source,Variant" in out
@@ -429,6 +478,7 @@ class TestPrintSummaryBlock:
 # ---------------------------------------------------------------------------
 # RunSummaryRecord — strategy / data_source / display_name / batch summary
 # ---------------------------------------------------------------------------
+
 
 def _make_mock_metrics() -> MagicMock:
     """MagicMock MetricsResult with numeric values for every summary field."""
@@ -462,11 +512,12 @@ def _make_mock_result(
 
 
 class TestSummaryRecordFields:
-
     def test_strategy_and_data_source_populated_from_model(self):
-        model = make_model()   # strategy="XDM"; Model default source="YF"
+        model = make_model()  # strategy="XDM"; Model default source="YF"
         record = _build_summary_record(
-            model, _make_mock_result(), _make_mock_metrics(),
+            model,
+            _make_mock_result(),
+            _make_mock_metrics(),
             variant="",
         )
         assert record.strategy == "XDM"
@@ -478,7 +529,10 @@ class TestSummaryRecordFields:
         model.status = "excluded"
         model.notes = "Superseded by another model."
         record = _build_summary_record(
-            model, _make_mock_result(), _make_mock_metrics(), variant="",
+            model,
+            _make_mock_result(),
+            _make_mock_metrics(),
+            variant="",
         )
         assert record.status == "excluded"
         assert record.notes == "Superseded by another model."
@@ -486,7 +540,9 @@ class TestSummaryRecordFields:
     def test_display_name_overrides_model_name(self):
         model = make_model()
         record = _build_summary_record(
-            model, _make_mock_result(), _make_mock_metrics(),
+            model,
+            _make_mock_result(),
+            _make_mock_metrics(),
             variant="",
             display_name="compat_test (assets.ini)",
         )
@@ -495,15 +551,21 @@ class TestSummaryRecordFields:
     def test_empty_display_name_falls_back_to_model_name(self):
         model = make_model()
         record = _build_summary_record(
-            model, _make_mock_result(), _make_mock_metrics(),
-            variant="", display_name="",
+            model,
+            _make_mock_result(),
+            _make_mock_metrics(),
+            variant="",
+            display_name="",
         )
         assert record.model_name == model.name
 
     def test_no_shortfall_reports_config_dates_undecorated(self):
         model = make_model()
         record = _build_summary_record(
-            model, _make_mock_result(), _make_mock_metrics(), variant="",
+            model,
+            _make_mock_result(),
+            _make_mock_metrics(),
+            variant="",
         )
         assert record.start_date == str(model.start_date)
         assert record.end_date == str(model.end_date)
@@ -512,30 +574,38 @@ class TestSummaryRecordFields:
         """Effective-window bugfix (2026-07-19): a start shortfall reports
         the EFFECTIVE date with a leading asterisk, not the config date."""
         model = make_model()
-        result = _make_mock_result(effective_start=date(2006, 8, 31),
-                                   start_shortfall=True)
+        result = _make_mock_result(
+            effective_start=date(2006, 8, 31), start_shortfall=True
+        )
         record = _build_summary_record(
-            model, result, _make_mock_metrics(), variant="",
+            model,
+            result,
+            _make_mock_metrics(),
+            variant="",
         )
         assert record.start_date == "*2006-08-31"
         assert record.end_date == str(model.end_date)
 
     def test_end_shortfall_reports_decorated_effective_end(self):
         model = make_model()
-        result = _make_mock_result(effective_end=date(2026, 4, 30),
-                                   end_shortfall=True)
+        result = _make_mock_result(effective_end=date(2026, 4, 30), end_shortfall=True)
         record = _build_summary_record(
-            model, result, _make_mock_metrics(), variant="",
+            model,
+            result,
+            _make_mock_metrics(),
+            variant="",
         )
         assert record.start_date == str(model.start_date)
         assert record.end_date == "2026-04-30*"
 
     def _run_failing_batch(self, tmp_path, **run_batch_kwargs):
         """Run a batch whose single model fails to load; return the records."""
-        with patch("tassall.orchestrator.MarketData"), \
-             patch("tassall.orchestrator.ModelStore") as mock_store_class, \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+        with (
+            patch("tassall.orchestrator.MarketData"),
+            patch("tassall.orchestrator.ModelStore") as mock_store_class,
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             mock_store_class.return_value.load.side_effect = ValueError("boom")
             orch = Orchestrator()
             return orch.run_batch(
@@ -563,7 +633,10 @@ class TestSummaryRecordFields:
         assert "[1/1]" not in out
 
     def test_quiet_failure_prints_one_liner_and_failed_summary_without_traceback(
-        self, tmp_path, caplog, capsys,
+        self,
+        tmp_path,
+        caplog,
+        capsys,
     ):
         with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
             records = self._run_failing_batch(tmp_path)
@@ -579,17 +652,20 @@ class TestSummaryRecordFields:
             self._run_failing_batch(tmp_path)
 
         failure = next(
-            record for record in caplog.records
+            record
+            for record in caplog.records
             if record.getMessage() == "[NOPE] failed"
         )
         assert failure.levelno == logging.DEBUG
         assert failure.exc_info is not None
 
     def test_post_hydration_failure_retains_status_and_notes(self, tmp_path):
-        with patch("tassall.orchestrator.MarketData"), \
-             patch("tassall.orchestrator.ModelStore") as mock_store_class, \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+        with (
+            patch("tassall.orchestrator.MarketData"),
+            patch("tassall.orchestrator.ModelStore") as mock_store_class,
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             model = make_model()
             model.status = "benchmark"
             model.notes = "Reference model"
@@ -597,7 +673,8 @@ class TestSummaryRecordFields:
             orch = Orchestrator()
             orch.market_data.fetch.side_effect = RuntimeError("fetch failed")
             records = orch.run_batch(
-                runs=[RunSpec(model_name="MODEL")], output_dir=tmp_path,
+                runs=[RunSpec(model_name="MODEL")],
+                output_dir=tmp_path,
             )
 
         assert records[0].failed is True
@@ -605,10 +682,12 @@ class TestSummaryRecordFields:
         assert records[0].notes == "Reference model"
 
     def test_failed_run_uses_display_name_when_set(self, tmp_path):
-        with patch("tassall.orchestrator.MarketData"), \
-             patch("tassall.orchestrator.ModelStore") as mock_store_class, \
-             patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()):
+        with (
+            patch("tassall.orchestrator.MarketData"),
+            patch("tassall.orchestrator.ModelStore") as mock_store_class,
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
             mock_store_class.return_value.load.side_effect = ValueError("boom")
             orch = Orchestrator()
             records = orch.run_batch(
@@ -642,6 +721,7 @@ def _make_fake_result():
     """Minimal BacktestResult stand-in with real pandas objects, shaped for
     the B&H (no-signal) logging path in run_batch."""
     from types import SimpleNamespace
+
     idx = pd.date_range("2020-01-31", periods=3, freq="ME")
     pv = pd.Series([10_000.0, 10_100.0, 10_200.0], index=idx)
     allocations = SimpleNamespace(
@@ -666,6 +746,7 @@ def _make_fake_result():
 
 def _make_fake_prices():
     from types import SimpleNamespace
+
     idx = pd.date_range("2020-01-01", periods=60, freq="B")
     return SimpleNamespace(
         tickers=["VFINX"],
@@ -682,19 +763,16 @@ class TestRunIdFromHydratedModelName:
     run_id and output filenames must come from the hydrated config.name.
     """
 
-    _INI_BODY = (
-        "[VFINX]\n"
-        "strategy: ASSET\n"
-        "description: test asset\n"
-        "tickers: VFINX\n"
-    )
+    _INI_BODY = "[VFINX]\nstrategy: ASSET\ndescription: test asset\ntickers: VFINX\n"
 
     def _run_specs(self, tmp_path, specs, prices=None):
         """Run specs through run_batch with a real ModelStore and a fully
         faked downstream pipeline. Returns (records, run_contexts)."""
-        with patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()), \
-             patch.object(Orchestrator, "validate_frequency_compatibility"):
+        with (
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+            patch.object(Orchestrator, "validate_frequency_compatibility"),
+        ):
             orch = Orchestrator()
 
             orch.market_data = MagicMock()
@@ -715,7 +793,11 @@ class TestRunIdFromHydratedModelName:
 
     @pytest.mark.parametrize("level", [logging.WARNING, logging.INFO, logging.DEBUG])
     def test_heartbeat_uses_hydrated_name_at_every_log_tier(
-        self, level, tmp_path, caplog, capsys,
+        self,
+        level,
+        tmp_path,
+        caplog,
+        capsys,
     ):
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
@@ -736,12 +818,17 @@ class TestRunIdFromHydratedModelName:
 
         self._run_specs(tmp_path, specs)
 
-        lines = [line for line in capsys.readouterr().out.splitlines() if "] VFINX" in line]
+        lines = [
+            line for line in capsys.readouterr().out.splitlines() if "] VFINX" in line
+        ]
         assert lines[0] == "[ 1/10] VFINX"
         assert lines[-1] == "[10/10] VFINX"
 
     def test_buy_and_hold_summaries_are_info_not_prints_and_price_data_is_debug(
-        self, tmp_path, caplog, capsys,
+        self,
+        tmp_path,
+        caplog,
+        capsys,
     ):
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
@@ -751,7 +838,9 @@ class TestRunIdFromHydratedModelName:
             self._run_specs(tmp_path, [spec])
 
         info_messages = [record.getMessage() for record in caplog.records]
-        assert any("Indicators: N/A (buy-and-hold strategy)" in m for m in info_messages)
+        assert any(
+            "Indicators: N/A (buy-and-hold strategy)" in m for m in info_messages
+        )
         assert any("Signals:   N/A (buy-and-hold strategy)" in m for m in info_messages)
         assert any("Decisions: N/A (buy-and-hold strategy)" in m for m in info_messages)
         assert any("Allocation:" in m for m in info_messages)
@@ -780,14 +869,16 @@ class TestRunIdFromHydratedModelName:
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
         prices = _make_fake_prices()
-        prices.coverage_gaps = [CoverageGap(
-            ticker="VFINX",
-            gap_type="trailing",
-            data_start=date(2020, 1, 1),
-            data_end=date(2020, 3, 31),
-            window_start=date(2020, 1, 1),
-            window_end=date(2020, 4, 30),
-        )]
+        prices.coverage_gaps = [
+            CoverageGap(
+                ticker="VFINX",
+                gap_type="trailing",
+                data_start=date(2020, 1, 1),
+                data_end=date(2020, 3, 31),
+                window_start=date(2020, 1, 1),
+                window_end=date(2020, 4, 30),
+            )
+        ]
 
         with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
             self._run_specs(
@@ -797,13 +888,16 @@ class TestRunIdFromHydratedModelName:
             )
 
         warning = next(
-            record for record in caplog.records if "DATA GAP (trailing)" in record.getMessage()
+            record
+            for record in caplog.records
+            if "DATA GAP (trailing)" in record.getMessage()
         )
         assert warning.levelno == logging.WARNING
 
     def test_encoded_file_section_token_produces_clean_run_id(self, tmp_path):
         """The cli-encoded unambiguous form — the exact reproduction case."""
         import re
+
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
         spec = RunSpec(model_name=f"{ini.as_posix()}:VFINX")
@@ -818,12 +912,15 @@ class TestRunIdFromHydratedModelName:
 
     def test_plain_name_produces_clean_run_id(self, tmp_path):
         import re
+
         (tmp_path / "assets.ini").write_text(self._INI_BODY)
         spec = RunSpec(model_name="VFINX")
 
-        with patch("tassall.orchestrator.build_registry", return_value={}), \
-             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()), \
-             patch.object(Orchestrator, "validate_frequency_compatibility"):
+        with (
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+            patch.object(Orchestrator, "validate_frequency_compatibility"),
+        ):
             orch = Orchestrator()
             orch.market_data = MagicMock()
             orch.market_data.fetch.return_value = _make_fake_prices()
@@ -832,8 +929,9 @@ class TestRunIdFromHydratedModelName:
             orch._build_strategy = MagicMock(return_value=fake_strategy)
             orch.analytics_layer = MagicMock()
             orch.analytics_layer.compute.return_value = _make_mock_metrics()
-            records = orch.run_batch(runs=[spec], config_dir=tmp_path,
-                                     output_dir=tmp_path)
+            records = orch.run_batch(
+                runs=[spec], config_dir=tmp_path, output_dir=tmp_path
+            )
             run_id = orch.analytics_layer.compute.call_args.args[2].run_id
 
         assert re.fullmatch(f"VFINX{_RUN_ID_RE}", run_id), run_id
@@ -844,21 +942,27 @@ class TestRunIdFromHydratedModelName:
         filesystem-safe run_ids, and the summary Model column must show
         the folded "NAME (file.ini)" form for both."""
         import re
+
         ini_a = tmp_path / "file_a.ini"
         ini_b = tmp_path / "file_b.ini"
         ini_a.write_text(self._INI_BODY)
         ini_b.write_text(self._INI_BODY)
 
         specs = [
-            RunSpec(model_name=f"{ini_a.as_posix()}:VFINX",
-                    display_name="VFINX (file_a.ini)"),
-            RunSpec(model_name=f"{ini_b.as_posix()}:VFINX",
-                    display_name="VFINX (file_b.ini)"),
+            RunSpec(
+                model_name=f"{ini_a.as_posix()}:VFINX",
+                display_name="VFINX (file_a.ini)",
+            ),
+            RunSpec(
+                model_name=f"{ini_b.as_posix()}:VFINX",
+                display_name="VFINX (file_b.ini)",
+            ),
         ]
         records, run_contexts = self._run_specs(tmp_path, specs)
 
         for rc in run_contexts:
             assert re.fullmatch(f"VFINX{_RUN_ID_RE}", rc.run_id), rc.run_id
         assert [r.model_name for r in records] == [
-            "VFINX (file_a.ini)", "VFINX (file_b.ini)",
+            "VFINX (file_a.ini)",
+            "VFINX (file_b.ini)",
         ]

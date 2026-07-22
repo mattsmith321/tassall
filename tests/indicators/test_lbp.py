@@ -22,26 +22,30 @@ test_indicators.py.)
 
 from __future__ import annotations
 
-from datetime import date
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import LbpConfig, Model, PriceData, TaaConfig, TickerConfig, Universe
+from tassall.contracts import (
+    LbpConfig,
+    Model,
+    PriceData,
+    TaaConfig,
+    TickerConfig,
+    Universe,
+)
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.indicators.lbp import (
-    LBP_SCORE_COL,
     _break_ranking_ties,
     _compute_period_perf,
     _resolve_ticker_scope,
     compute_lbp,
 )
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def make_monthly_prices(
     tickers: list[str],
@@ -65,7 +69,7 @@ def make_monthly_price_data(
     start: str = "2015-01-31",
 ) -> PriceData:
     """Synthetic month-end PriceData — wraps make_monthly_prices."""
-    from datetime import date as date_type
+
     prices = make_monthly_prices(tickers, n_months=n_months, start=start)
     return PriceData(
         prices=prices,
@@ -108,11 +112,12 @@ def make_model(
         return [TickerConfig(ticker=t, source="YF") for t in tickers]
 
     lengths = lbp_lengths or [12]
-    units   = lbp_units   or ["M"]
+    units = lbp_units or ["M"]
     weights = lbp_weights or [100]
 
-    lbp_cfg = LbpConfig(lengths=lengths, units=units,
-                        weights=weights, weighting=lbp_weighting)
+    lbp_cfg = LbpConfig(
+        lengths=lengths, units=units, weights=weights, weighting=lbp_weighting
+    )
     taa = TaaConfig(default_lbp=lbp_cfg)
 
     return Model(
@@ -135,7 +140,10 @@ def _lbp(prices, model: Model, universe: Universe, source_frequency: str):
     """Convenience wrapper: extract LbpConfig from model and call compute_lbp."""
     config = model.taa_config.lbp(universe)
     return compute_lbp(
-        prices, config, universe, model,
+        prices,
+        config,
+        universe,
+        model,
         source_frequency=source_frequency,
         trading_frequency=model.trading_frequency,
     )
@@ -145,8 +153,8 @@ def _lbp(prices, model: Model, universe: Universe, source_frequency: str):
 # TestFrequencyMatrix — one test per allowed row in the decided matrix
 # ---------------------------------------------------------------------------
 
-class TestFrequencyMatrix:
 
+class TestFrequencyMatrix:
     def test_ME_M_ME_row(self):
         """ME/M/ME: resample ME → pct_change(N) → output at ME dates."""
         tickers = ["SPY", "EFA", "CASH"]
@@ -207,9 +215,7 @@ class TestFrequencyMatrix:
         assert all(d.weekday() == 4 for d in result.index)  # 4 = Friday
         assert set(result.columns) == {"SPY", "EFA"}
         # Values: the ×21 approximation end-to-end — 12M → pct_change(252)
-        expected = (
-            prices[["SPY", "EFA"]].pct_change(12 * 21).resample("W-FRI").last()
-        )
+        expected = prices[["SPY", "EFA"]].pct_change(12 * 21).resample("W-FRI").last()
         common = result.dropna().index.intersection(expected.dropna().index)
         assert len(common) > 0
         assert np.allclose(
@@ -233,9 +239,7 @@ class TestFrequencyMatrix:
         assert all(d == (d + pd.offsets.MonthEnd(0)) for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
         # Values: 252-trading-day return resampled to month-end
-        expected = (
-            prices[["SPY", "EFA"]].pct_change(252).resample("ME").last()
-        )
+        expected = prices[["SPY", "EFA"]].pct_change(252).resample("ME").last()
         common = result.dropna().index.intersection(expected.dropna().index)
         assert len(common) > 0
         assert np.allclose(
@@ -264,12 +268,14 @@ class TestFrequencyMatrix:
 # TestTickerScope
 # ---------------------------------------------------------------------------
 
-class TestTickerScope:
 
+class TestTickerScope:
     def test_possession_output_includes_risk_free_no_possession_tickers(self):
         """POSSESSION with empty possession_tickers: output = risk_free + offensive."""
         model = make_model(offensive=["SPY", "EFA"], possession=[], risk_free="CASH")
-        compute_tickers, output_tickers = _resolve_ticker_scope(model, Universe.POSSESSION)
+        compute_tickers, output_tickers = _resolve_ticker_scope(
+            model, Universe.POSSESSION
+        )
         assert "CASH" in output_tickers
         assert "SPY" in output_tickers
         assert "EFA" in output_tickers
@@ -314,8 +320,12 @@ class TestTickerScope:
 
     def test_defensive_compute_and_output_are_defensive_only(self):
         """DEFENSIVE: compute and output both restricted to defensive tickers."""
-        model = make_model(offensive=["SPY"], defensive=["IEF", "BIL"], risk_free="CASH")
-        compute_tickers, output_tickers = _resolve_ticker_scope(model, Universe.DEFENSIVE)
+        model = make_model(
+            offensive=["SPY"], defensive=["IEF", "BIL"], risk_free="CASH"
+        )
+        compute_tickers, output_tickers = _resolve_ticker_scope(
+            model, Universe.DEFENSIVE
+        )
         assert set(compute_tickers) == {"IEF", "BIL"}
         assert set(output_tickers) == {"IEF", "BIL"}
         assert "CASH" not in compute_tickers
@@ -356,8 +366,8 @@ class TestTickerScope:
 # TestWeightedPerf
 # ---------------------------------------------------------------------------
 
-class TestWeightedPerf:
 
+class TestWeightedPerf:
     def test_single_period_perf_score_is_pct_change(self):
         """Single 12M period, weight=100 → lbp_score == 12M pct_change at ME dates."""
         tickers = ["SPY", "EFA", "CASH"]
@@ -397,7 +407,7 @@ class TestWeightedPerf:
         result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="ME")
 
         # Manually compute expected
-        perf_6  = prices[["SPY", "EFA"]].pct_change(6)
+        perf_6 = prices[["SPY", "EFA"]].pct_change(6)
         perf_12 = prices[["SPY", "EFA"]].pct_change(12)
         expected = (perf_6 * 0.5 + perf_12 * 0.5).resample("ME").last()
 
@@ -410,9 +420,11 @@ class TestWeightedPerf:
         idx = pd.date_range("2015-01-31", periods=24, freq="ME")
         # SPY grows faster than EFA
         prices = pd.DataFrame(
-            {"SPY": [100 + i * 3 for i in range(24)],
-             "EFA": [100 + i * 1 for i in range(24)],
-             "CASH": [100 + i * 0.1 for i in range(24)]},
+            {
+                "SPY": [100 + i * 3 for i in range(24)],
+                "EFA": [100 + i * 1 for i in range(24)],
+                "CASH": [100 + i * 0.1 for i in range(24)],
+            },
             index=idx,
         )
         model = make_model(
@@ -432,15 +444,17 @@ class TestWeightedPerf:
 # TestWeightedRank
 # ---------------------------------------------------------------------------
 
-class TestWeightedRank:
 
+class TestWeightedRank:
     def test_single_period_rank_best_ticker_gets_lowest_score(self):
         """Best performer should get rank=1 (lowest score) in RANK mode."""
         idx = pd.date_range("2015-01-31", periods=24, freq="ME")
         prices = pd.DataFrame(
-            {"SPY": [100 + i * 3 for i in range(24)],
-             "EFA": [100 + i * 1 for i in range(24)],
-             "CASH": [100 + i * 0.1 for i in range(24)]},
+            {
+                "SPY": [100 + i * 3 for i in range(24)],
+                "EFA": [100 + i * 1 for i in range(24)],
+                "CASH": [100 + i * 0.1 for i in range(24)],
+            },
             index=idx,
         )
         model = make_model(
@@ -477,9 +491,11 @@ class TestWeightedRank:
         """
         idx = pd.date_range("2015-01-31", periods=3, freq="ME")
         prices = pd.DataFrame(
-            {"A1": [100.0, 120.0, 121.0],
-             "A2": [100.0, 102.0, 112.0],
-             "RF": [100.0, 101.0, 102.0]},
+            {
+                "A1": [100.0, 120.0, 121.0],
+                "A2": [100.0, 102.0, 112.0],
+                "RF": [100.0, 101.0, 102.0],
+            },
             index=idx,
         )
         model = make_model(
@@ -516,10 +532,12 @@ class TestWeightedRank:
 # TestTieBreaking
 # ---------------------------------------------------------------------------
 
-class TestTieBreaking:
 
+class TestTieBreaking:
     def _make_rank_df(self, data: dict, index=None) -> pd.DataFrame:
-        idx = index or pd.date_range("2020-01-31", periods=len(next(iter(data.values()))), freq="ME")
+        idx = index or pd.date_range(
+            "2020-01-31", periods=len(next(iter(data.values()))), freq="ME"
+        )
         return pd.DataFrame(data, index=idx)
 
     def test_no_ties_returns_unchanged(self):
@@ -549,14 +567,18 @@ class TestTieBreaking:
 
     def test_partial_tie_only_tied_rows_affected(self):
         """Only rows with actual ties are modified."""
-        rankings = self._make_rank_df({
-            "A": [1.5, 1.0, 1.5],
-            "B": [1.5, 2.0, 2.0],
-        })
-        tie_breaker = self._make_rank_df({
-            "A": [1.0, 1.0, 1.0],
-            "B": [2.0, 2.0, 2.0],
-        })
+        rankings = self._make_rank_df(
+            {
+                "A": [1.5, 1.0, 1.5],
+                "B": [1.5, 2.0, 2.0],
+            }
+        )
+        tie_breaker = self._make_rank_df(
+            {
+                "A": [1.0, 1.0, 1.0],
+                "B": [2.0, 2.0, 2.0],
+            }
+        )
         result = _break_ranking_ties(rankings.copy(), tie_breaker, 0.5)
         # Row 1 has no tie — must be unchanged
         assert result.iloc[1]["A"] == pytest.approx(1.0)
@@ -564,12 +586,8 @@ class TestTieBreaking:
 
     def test_three_way_tie_all_replaced(self):
         """Three-way tie: all three tickers get tiebreaker values."""
-        rankings = self._make_rank_df({
-            "A": [1.5], "B": [1.5], "C": [1.5]
-        })
-        tie_breaker = self._make_rank_df({
-            "A": [1.0], "B": [2.0], "C": [3.0]
-        })
+        rankings = self._make_rank_df({"A": [1.5], "B": [1.5], "C": [1.5]})
+        tie_breaker = self._make_rank_df({"A": [1.0], "B": [2.0], "C": [3.0]})
         result = _break_ranking_ties(rankings.copy(), tie_breaker, 0.5)
         assert result.iloc[0]["A"] == pytest.approx(0.5)
         assert result.iloc[0]["B"] == pytest.approx(1.0)
@@ -590,9 +608,11 @@ class TestTieBreaking:
         """
         idx = pd.date_range("2015-01-31", periods=3, freq="ME")
         prices = pd.DataFrame(
-            {"A":  [100.0, 100.0, 110.0],
-             "B":  [100.0, 110.0, 115.5],
-             "RF": [100.0, 100.05, 100.15]},
+            {
+                "A": [100.0, 100.0, 110.0],
+                "B": [100.0, 110.0, 115.5],
+                "RF": [100.0, 100.05, 100.15],
+            },
             index=idx,
         )
         model = make_model(
@@ -613,8 +633,8 @@ class TestTieBreaking:
 # TestMultiPeriod — mixed D and M units in one LBP
 # ---------------------------------------------------------------------------
 
-class TestMultiPeriod:
 
+class TestMultiPeriod:
     def test_mixed_D_M_units_ME_trading(self):
         """
         Mixed-unit LBP (30D + 12M), trading=ME.
@@ -684,8 +704,8 @@ class TestMultiPeriod:
 # TestComputePeriodPerf — internal function unit tests
 # ---------------------------------------------------------------------------
 
-class TestComputePeriodPerf:
 
+class TestComputePeriodPerf:
     def test_M_unit_non_sub_monthly_returns_original_index(self):
         """
         Unit=M, trading=ME → result has the SAME index as input prices.
@@ -785,12 +805,12 @@ class TestComputePeriodPerf:
         )
         result = _compute_period_perf(prices, 1, "M", "D", "ME")
 
-        sep_end = pd.Timestamp("2009-09-30")   # Wednesday
-        oct_end = pd.Timestamp("2009-10-30")   # Friday — 10-31 is a Saturday
-        aug_end = pd.Timestamp("2009-08-31")   # Monday
+        sep_end = pd.Timestamp("2009-09-30")  # Wednesday
+        oct_end = pd.Timestamp("2009-10-30")  # Friday — 10-31 is a Saturday
+        aug_end = pd.Timestamp("2009-08-31")  # Monday
 
         expected_oct = prices.loc[oct_end, "SPY"] / prices.loc[sep_end, "SPY"] - 1
-        stale_sep    = prices.loc[sep_end, "SPY"] / prices.loc[aug_end, "SPY"] - 1
+        stale_sep = prices.loc[sep_end, "SPY"] / prices.loc[aug_end, "SPY"] - 1
 
         actual = result.loc[oct_end, "SPY"]
         assert actual == pytest.approx(expected_oct), (
@@ -804,8 +824,8 @@ class TestComputePeriodPerf:
 # TestEdgeCases
 # ---------------------------------------------------------------------------
 
-class TestEdgeCases:
 
+class TestEdgeCases:
     def test_single_ticker_offensive(self):
         """Single offensive ticker — no ranking needed, still returns a score."""
         tickers = ["SPY", "CASH"]
@@ -866,7 +886,7 @@ class TestEdgeCases:
     def test_model_ticker_missing_from_prices_is_skipped(self):
         """An offensive ticker absent from the price matrix produces no
         column and no crash — availability/coverage handle it upstream."""
-        tickers = ["SPY", "CASH"]   # EFA deliberately missing
+        tickers = ["SPY", "CASH"]  # EFA deliberately missing
         prices = make_monthly_prices(tickers, n_months=24)
         model = make_model(
             offensive=["SPY", "EFA"],
@@ -881,18 +901,28 @@ class TestEdgeCases:
 # TestPerUniverseLBPOverrides
 # ---------------------------------------------------------------------------
 
+
 class TestPerUniverseLBPOverrides:
     """Verify that per-universe LBP parameters are used when specified."""
 
     def _make_model_with_overrides(self) -> Model:
         """Model where possession uses 13612W and offensive uses 12M only."""
+
         def tcs(tickers):
             return [TickerConfig(ticker=t, source="YF") for t in tickers]
 
-        default_lbp    = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
-        possession_lbp = LbpConfig(lengths=[1, 3, 6, 12], units=["M", "M", "M", "M"],
-                                   weights=[63, 21, 11, 5], weighting="PERF")
-        offensive_lbp  = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
+        default_lbp = LbpConfig(
+            lengths=[12], units=["M"], weights=[100], weighting="PERF"
+        )
+        possession_lbp = LbpConfig(
+            lengths=[1, 3, 6, 12],
+            units=["M", "M", "M", "M"],
+            weights=[63, 21, 11, 5],
+            weighting="PERF",
+        )
+        offensive_lbp = LbpConfig(
+            lengths=[12], units=["M"], weights=[100], weighting="PERF"
+        )
 
         taa = TaaConfig(
             default_lbp=default_lbp,
@@ -962,7 +992,9 @@ class TestPerUniverseLBPOverrides:
         prices = make_monthly_prices(tickers, n_months=36)
         model = self._make_model_with_overrides()
 
-        result_defensive = _lbp(prices, model, Universe.DEFENSIVE, source_frequency="ME")
+        result_defensive = _lbp(
+            prices, model, Universe.DEFENSIVE, source_frequency="ME"
+        )
         # Defensive has no override — must use model-level 12M default
         pure_12m = prices[["IEF", "BIL"]].pct_change(12).resample("ME").last()
         valid_idx = result_defensive.dropna().index
@@ -986,9 +1018,9 @@ class TestPerUniverseLBPOverrides:
         )
         for universe in Universe:
             cfg = model.taa_config.lbp(universe)
-            assert cfg.lengths   == [12]
-            assert cfg.units     == ["M"]
-            assert cfg.weights   == [100]
+            assert cfg.lengths == [12]
+            assert cfg.units == ["M"]
+            assert cfg.weights == [100]
             assert cfg.weighting == "PERF"
 
     def test_end_to_end_indicator_layer_uses_overrides(self):
@@ -1004,7 +1036,9 @@ class TestPerUniverseLBPOverrides:
         # Possession scores exist and are non-trivially different from 12M return
         poss_df = indicators.by_universe[Universe.POSSESSION.value]
         poss_scores = poss_df.xs("lbp_score", axis=1, level=1)
-        pure_12m = prices_df[["VWO", "BND", "CASH"]].pct_change(12).resample("ME").last()
+        pure_12m = (
+            prices_df[["VWO", "BND", "CASH"]].pct_change(12).resample("ME").last()
+        )
         valid = poss_scores.dropna()
         assert not valid.empty
         assert not np.allclose(

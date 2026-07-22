@@ -44,8 +44,20 @@ logger = logging.getLogger(__name__)
 _FILENAME = "LazyPortfolioETF.xlsx"
 
 # Ordered month column names as they appear in columns D–O of each sheet.
-_MONTH_COLS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-               "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+_MONTH_COLS = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+]
 
 # Maps month abbreviation → integer (1–12) for date construction.
 _MONTH_TO_INT = {m: i for i, m in enumerate(_MONTH_COLS, start=1)}
@@ -78,10 +90,10 @@ class LazyPortfolioETFSource(BaseSource):
     """
 
     api_key_required = False
-    source_frequency = "ME"    # Monthly-native source. _fetch_raw produces true
-                               # month-end dates; BaseSource._normalize step 5 is
-                               # a no-op for LZP but source_frequency is required
-                               # for MarketData to populate PriceData.source_frequencies.
+    source_frequency = "ME"  # Monthly-native source. _fetch_raw produces true
+    # month-end dates; BaseSource._normalize step 5 is
+    # a no-op for LZP but source_frequency is required
+    # for MarketData to populate PriceData.source_frequencies.
 
     # No column renaming needed — _fetch_raw builds the final column names directly.
     COLUMN_MAPPINGS: dict[str, str] = {}
@@ -122,8 +134,7 @@ class LazyPortfolioETFSource(BaseSource):
         file_path = self._data_dir / _FILENAME
         if not file_path.exists():
             raise FileNotFoundError(
-                f"LazyPortfolioETF: workbook not found. "
-                f"Expected: {file_path}"
+                f"LazyPortfolioETF: workbook not found. Expected: {file_path}"
             )
 
         logger.debug("LazyPortfolioETF: opening workbook %s", file_path)

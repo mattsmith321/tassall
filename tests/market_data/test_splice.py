@@ -17,10 +17,10 @@ import pytest
 from tassall.market_data.splice import splice
 from tests.conftest import make_daily_prices
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def primary_df():
@@ -42,8 +42,8 @@ def backfill_df():
 # Normal case: overlap exists
 # ---------------------------------------------------------------------------
 
-class TestSpliceWithOverlap:
 
+class TestSpliceWithOverlap:
     def test_result_starts_before_primary(self, primary_df, backfill_df):
         result = splice(primary_df, backfill_df)
         assert result.index.min() < primary_df.index.min()
@@ -100,24 +100,36 @@ class TestSpliceWithOverlap:
 # Edge case: no overlap (gap between backfill end and primary start)
 # ---------------------------------------------------------------------------
 
-class TestSpliceNoOverlap:
 
+class TestSpliceNoOverlap:
     def test_concatenates_without_error(self):
-        primary = make_daily_prices("SPY", "2020-06-01", "2020-12-31", start_price=100.0)
-        backfill = make_daily_prices("VFINX", "2018-01-02", "2019-12-31", start_price=60.0)
+        primary = make_daily_prices(
+            "SPY", "2020-06-01", "2020-12-31", start_price=100.0
+        )
+        backfill = make_daily_prices(
+            "VFINX", "2018-01-02", "2019-12-31", start_price=60.0
+        )
         result = splice(primary, backfill)
         assert not result.empty
 
     def test_all_backfill_rows_included(self):
-        primary = make_daily_prices("SPY", "2020-06-01", "2020-12-31", start_price=100.0)
-        backfill = make_daily_prices("VFINX", "2018-01-02", "2019-12-31", start_price=60.0)
+        primary = make_daily_prices(
+            "SPY", "2020-06-01", "2020-12-31", start_price=100.0
+        )
+        backfill = make_daily_prices(
+            "VFINX", "2018-01-02", "2019-12-31", start_price=60.0
+        )
         result = splice(primary, backfill)
         for dt in backfill.index:
             assert dt in result.index
 
     def test_all_primary_rows_included(self):
-        primary = make_daily_prices("SPY", "2020-06-01", "2020-12-31", start_price=100.0)
-        backfill = make_daily_prices("VFINX", "2018-01-02", "2019-12-31", start_price=60.0)
+        primary = make_daily_prices(
+            "SPY", "2020-06-01", "2020-12-31", start_price=100.0
+        )
+        backfill = make_daily_prices(
+            "VFINX", "2018-01-02", "2019-12-31", start_price=60.0
+        )
         result = splice(primary, backfill)
         for dt in primary.index:
             assert dt in result.index
@@ -127,8 +139,8 @@ class TestSpliceNoOverlap:
 # Edge case: empty inputs
 # ---------------------------------------------------------------------------
 
-class TestSpliceEmptyInputs:
 
+class TestSpliceEmptyInputs:
     def test_empty_primary_returns_backfill(self, backfill_df):
         empty = pd.DataFrame(columns=backfill_df.columns)
         empty.index.name = "date"
@@ -146,20 +158,24 @@ class TestSpliceEmptyInputs:
 # Edge case: zero backfill value at splice point
 # ---------------------------------------------------------------------------
 
-class TestSpliceZeroBackfill:
 
+class TestSpliceZeroBackfill:
     def test_zero_backfill_does_not_raise(self, primary_df):
         """
         If the backfill adj_close is 0 at the splice point, splice() should
         emit a warning and skip ratio adjustment rather than raising ZeroDivisionError.
         """
-        backfill = make_daily_prices("VFINX", "2018-01-02", "2020-03-31", start_price=0.0)
+        backfill = make_daily_prices(
+            "VFINX", "2018-01-02", "2020-03-31", start_price=0.0
+        )
         # All prices are 0 — splice point value will be 0
         result = splice(primary_df, backfill)
         assert not result.empty
 
     def test_zero_backfill_primary_values_preserved(self, primary_df):
-        backfill = make_daily_prices("VFINX", "2018-01-02", "2020-03-31", start_price=0.0)
+        backfill = make_daily_prices(
+            "VFINX", "2018-01-02", "2020-03-31", start_price=0.0
+        )
         result = splice(primary_df, backfill)
         primary_slice = result.loc[result.index >= primary_df.index.min(), "adj_close"]
         pd.testing.assert_series_equal(
@@ -173,17 +189,21 @@ class TestSpliceZeroBackfill:
 # Ratio correctness: explicit numerical verification
 # ---------------------------------------------------------------------------
 
-class TestSpliceRatioCorrectness:
 
+class TestSpliceRatioCorrectness:
     def test_ratio_scales_all_backfill_values(self):
         """
         If primary starts at 200 and backfill starts at 100 at the splice point,
         all backfill adj_close values should be doubled.
         """
         # Primary: starts 2020-01-02 at 200
-        primary = make_daily_prices("SPY", "2020-01-02", "2020-06-30", start_price=200.0, step=0.0)
+        primary = make_daily_prices(
+            "SPY", "2020-01-02", "2020-06-30", start_price=200.0, step=0.0
+        )
         # Backfill: ends 2020-01-31, starts at 100 everywhere
-        backfill = make_daily_prices("VFINX", "2019-01-02", "2020-01-31", start_price=100.0, step=0.0)
+        backfill = make_daily_prices(
+            "VFINX", "2019-01-02", "2020-01-31", start_price=100.0, step=0.0
+        )
 
         result = splice(primary, backfill)
 
@@ -191,4 +211,5 @@ class TestSpliceRatioCorrectness:
         # All backfill tail rows should have adj_close ≈ 200
         tail = result.loc[result.index < primary.index.min()]
         import numpy as np
+
         assert np.allclose(tail["adj_close"].values, 200.0)

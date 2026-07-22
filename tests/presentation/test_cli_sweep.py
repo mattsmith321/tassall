@@ -27,6 +27,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tassall.contracts import RunSpec
 from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
     _coerce_value,
@@ -39,15 +40,13 @@ from tassall.presentation.cli import (
     _resolve_log_level,
     _unwrap_optional,
 )
-from tassall.contracts import RunSpec
-
 
 # ---------------------------------------------------------------------------
 # _parse_glob
 # ---------------------------------------------------------------------------
 
-class TestParseGlob:
 
+class TestParseGlob:
     def test_range_step_1(self):
         assert _parse_glob("[1-5]") == [1, 2, 3, 4, 5]
 
@@ -89,8 +88,8 @@ class TestParseGlob:
 # _parse_sweep_arg
 # ---------------------------------------------------------------------------
 
-class TestParseSweepArg:
 
+class TestParseSweepArg:
     def test_single_group(self):
         param, groups = _parse_sweep_arg("lbp_lengths=[1-3]")
         assert param == "lbp_lengths"
@@ -127,8 +126,8 @@ class TestParseSweepArg:
 # _expand_sweeps
 # ---------------------------------------------------------------------------
 
-class TestExpandSweeps:
 
+class TestExpandSweeps:
     def test_no_sweep_no_base_returns_single_spec(self):
         specs = _expand_sweeps("TDM", [])
         assert len(specs) == 1
@@ -178,23 +177,30 @@ class TestExpandSweeps:
 
     def test_two_params_cross_product(self):
         """Two --sweep args → Cartesian product across params."""
-        specs = _expand_sweeps("TDM", [
-            "lbp_lengths=[1-2]",
-            "lbp_weights=[1-2]",
-        ])
+        specs = _expand_sweeps(
+            "TDM",
+            [
+                "lbp_lengths=[1-2]",
+                "lbp_weights=[1-2]",
+            ],
+        )
         assert len(specs) == 4
-        combos = [(s.overrides["lbp_lengths"], s.overrides["lbp_weights"])
-                  for s in specs]
+        combos = [
+            (s.overrides["lbp_lengths"], s.overrides["lbp_weights"]) for s in specs
+        ]
         assert ([1], [1]) in combos
         assert ([1], [2]) in combos
         assert ([2], [1]) in combos
         assert ([2], [2]) in combos
 
     def test_two_params_variant_label_joined_with_semicolon(self):
-        specs = _expand_sweeps("TDM", [
-            "lbp_lengths=[1-2]",
-            "lbp_weights=[1-2]",
-        ])
+        specs = _expand_sweeps(
+            "TDM",
+            [
+                "lbp_lengths=[1-2]",
+                "lbp_weights=[1-2]",
+            ],
+        )
         labels = [s.variant for s in specs]
         assert all(";" in label for label in labels)
         assert "lbp_lengths=1;lbp_weights=1" in labels
@@ -210,7 +216,7 @@ class TestExpandSweeps:
 
     def test_sweep_overrides_win_over_base_on_conflict(self):
         """If --set and --sweep target the same param, sweep wins."""
-        base = {"lbp_lengths": [99]}   # --set lbp_lengths=99
+        base = {"lbp_lengths": [99]}  # --set lbp_lengths=99
         specs = _expand_sweeps("TDM", ["lbp_lengths=[1-2]"], base_overrides=base)
         # Sweep should override the base value
         values = [s.overrides["lbp_lengths"] for s in specs]
@@ -236,8 +242,8 @@ class TestExpandSweeps:
 # _unwrap_optional
 # ---------------------------------------------------------------------------
 
-class TestUnwrapOptional:
 
+class TestUnwrapOptional:
     def test_typing_optional_int(self):
         assert _unwrap_optional(Optional[int]) == (int, None, ())
 
@@ -261,8 +267,8 @@ class TestUnwrapOptional:
 # _coerce_value
 # ---------------------------------------------------------------------------
 
-class TestCoerceValue:
 
+class TestCoerceValue:
     def test_date_field(self):
         val = _coerce_value("start_date", "1872-01-01")
         assert val == date(1872, 1, 1)
@@ -335,8 +341,8 @@ class TestCoerceValue:
 # _parse_set_arg
 # ---------------------------------------------------------------------------
 
-class TestParseSetArg:
 
+class TestParseSetArg:
     def test_date_arg(self):
         param, val = _parse_set_arg("start_date=1872-01-01")
         assert param == "start_date"
@@ -370,12 +376,13 @@ class TestParseSetArg:
         assert param == "trading_frequency"
         assert val == "ME"
 
+
 # ---------------------------------------------------------------------------
 # _coerce_value — ticker fields
 # ---------------------------------------------------------------------------
 
-class TestCoerceValueTickerFields:
 
+class TestCoerceValueTickerFields:
     def test_single_ticker_returns_str_list(self):
         """list[TickerConfig] fields return list[str] at coerce time."""
         val = _coerce_value("offensive_tickers", "VBMFX")
@@ -419,8 +426,8 @@ class TestCoerceValueTickerFields:
 # _coerce_value — Optional/Union fields and _file_label
 # ---------------------------------------------------------------------------
 
-class TestCoerceValueOptionalFields:
 
+class TestCoerceValueOptionalFields:
     def test_optional_str_field_unwraps_union(self):
         """`link: str | None` — the Union normalization branch must unwrap
         to str and pass the value through."""
@@ -430,7 +437,6 @@ class TestCoerceValueOptionalFields:
 
 
 class TestFileLabel:
-
     def test_plain_config_file_uses_bare_name(self):
         assert _file_label(Path("configs/assets.ini")) == "assets.ini"
 
@@ -442,8 +448,8 @@ class TestFileLabel:
 # Ticker sweep — _expand_sweeps with ticker list fields
 # ---------------------------------------------------------------------------
 
-class TestTickerSweep:
 
+class TestTickerSweep:
     def test_three_tickers_produce_three_specs(self):
         specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX VGTSX VBMFX"])
         assert len(specs) == 3
@@ -471,15 +477,14 @@ class TestTickerSweep:
     def test_cross_product_ticker_and_numeric(self):
         """2 tickers x 2 lbp values = 4 specs."""
         specs = _expand_sweeps(
-            "TDM",
-            ["offensive_tickers=SPY EFA", "lbp_lengths=[6-12:6]"]
+            "TDM", ["offensive_tickers=SPY EFA", "lbp_lengths=[6-12:6]"]
         )
         assert len(specs) == 4
         raw_tickers = [s.overrides["offensive_tickers"][0] for s in specs]
-        lbps        = [s.overrides["lbp_lengths"] for s in specs]
+        lbps = [s.overrides["lbp_lengths"] for s in specs]
         assert "SPY" in raw_tickers
         assert "EFA" in raw_tickers
-        assert [6]  in lbps
+        assert [6] in lbps
         assert [12] in lbps
 
     def test_single_ticker_produces_one_spec(self):
@@ -492,9 +497,10 @@ class TestTickerSweep:
         assert all(s.model_name == "ASSET-PV" for s in specs)
 
     def test_base_overrides_present_in_all_specs(self):
-        base  = {"start_balance": 50000.0}
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"],
-                               base_overrides=base)
+        base = {"start_balance": 50000.0}
+        specs = _expand_sweeps(
+            "ASSET-PV", ["offensive_tickers=SPY EFA"], base_overrides=base
+        )
         for spec in specs:
             assert spec.overrides["start_balance"] == 50000.0
 
@@ -516,6 +522,7 @@ class TestTickerSweep:
 # resolved model) instead.
 # ---------------------------------------------------------------------------
 
+
 def _write_ini(path, content: str):
     path.write_text(content)
     return path
@@ -525,19 +532,25 @@ def _write_ini(path, content: str):
 def multi_config_dir(tmp_path):
     """A config_dir with a multi-section file, an ambiguous bare name spread
     across two files, and one unambiguous solo model."""
-    _write_ini(tmp_path / "multi.ini", (
-        "[A]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n\n"
-        "[B]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
-    ))
-    _write_ini(tmp_path / "file_a.ini", (
-        "[DUPLICATE]\nstrategy: ASSET\ndescription: dup a\ntickers: SPY\n"
-    ))
-    _write_ini(tmp_path / "file_b.ini", (
-        "[DUPLICATE]\nstrategy: ASSET\ndescription: dup b\ntickers: VOO\n"
-    ))
-    _write_ini(tmp_path / "solo.ini", (
-        "[SOLO]\nstrategy: ASSET\ndescription: solo\ntickers: SPY\n"
-    ))
+    _write_ini(
+        tmp_path / "multi.ini",
+        (
+            "[A]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n\n"
+            "[B]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n"
+        ),
+    )
+    _write_ini(
+        tmp_path / "file_a.ini",
+        ("[DUPLICATE]\nstrategy: ASSET\ndescription: dup a\ntickers: SPY\n"),
+    )
+    _write_ini(
+        tmp_path / "file_b.ini",
+        ("[DUPLICATE]\nstrategy: ASSET\ndescription: dup b\ntickers: VOO\n"),
+    )
+    _write_ini(
+        tmp_path / "solo.ini",
+        ("[SOLO]\nstrategy: ASSET\ndescription: solo\ntickers: SPY\n"),
+    )
     return tmp_path
 
 
@@ -547,7 +560,6 @@ def _run_cli(monkeypatch, argv: list[str]) -> None:
 
 
 class TestLogLevelResolution:
-
     @pytest.mark.parametrize(
         ("debug_flag", "info_flag", "env", "expected"),
         [
@@ -562,7 +574,11 @@ class TestLogLevelResolution:
         ],
     )
     def test_resolves_combined_precedence(
-        self, debug_flag, info_flag, env, expected,
+        self,
+        debug_flag,
+        info_flag,
+        env,
+        expected,
     ):
         assert _resolve_log_level(debug_flag, info_flag, env) == expected
 
@@ -577,13 +593,26 @@ class TestLogLevelResolution:
         ],
     )
     def test_config_default_is_no_flag_fallback(
-        self, debug_flag, info_flag, env, config_default, expected,
+        self,
+        debug_flag,
+        info_flag,
+        env,
+        config_default,
+        expected,
     ):
-        assert _resolve_log_level(
-            debug_flag, info_flag, env, config_default,
-        ) == expected
+        assert (
+            _resolve_log_level(
+                debug_flag,
+                info_flag,
+                env,
+                config_default,
+            )
+            == expected
+        )
 
-    @pytest.mark.parametrize("value", [None, "", " ", "0", "false", "FALSE", "no", "off"])
+    @pytest.mark.parametrize(
+        "value", [None, "", " ", "0", "false", "FALSE", "no", "off"]
+    )
     def test_env_truthy_false_values(self, value):
         assert _env_truthy(value) is False
 
@@ -596,7 +625,10 @@ class TestMainArgValidation:
     """main()'s argparse-level validation errors (exit code 2 + stderr)."""
 
     def test_malformed_app_config_is_clean_parser_error(
-        self, monkeypatch, tmp_path, capsys,
+        self,
+        monkeypatch,
+        tmp_path,
+        capsys,
     ):
         monkeypatch.chdir(tmp_path)
         (tmp_path / "tassall.toml").write_text("[paths", encoding="utf-8")
@@ -608,9 +640,13 @@ class TestMainArgValidation:
         assert "invalid TOML" in err
         assert "Traceback" not in err
 
-    def test_all_with_explicit_target_errors(self, monkeypatch, multi_config_dir, capsys):
+    def test_all_with_explicit_target_errors(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
         with pytest.raises(SystemExit):
-            _run_cli(monkeypatch, ["SOLO", "--all", "--config-dir", str(multi_config_dir)])
+            _run_cli(
+                monkeypatch, ["SOLO", "--all", "--config-dir", str(multi_config_dir)]
+            )
         assert "Cannot combine explicit target(s) with --all" in capsys.readouterr().err
 
     def test_no_targets_errors(self, monkeypatch, multi_config_dir, capsys):
@@ -620,63 +656,115 @@ class TestMainArgValidation:
 
     def test_malformed_set_arg_errors(self, monkeypatch, multi_config_dir, capsys):
         with pytest.raises(SystemExit):
-            _run_cli(monkeypatch, [
-                "SOLO", "--config-dir", str(multi_config_dir),
-                "--set", "start_date1872-01-01",
-            ])
+            _run_cli(
+                monkeypatch,
+                [
+                    "SOLO",
+                    "--config-dir",
+                    str(multi_config_dir),
+                    "--set",
+                    "start_date1872-01-01",
+                ],
+            )
         assert "Expected format" in capsys.readouterr().err
 
 
 class TestSweepSingleModelRestriction:
-
-    def test_sweep_with_filename_target_errors(self, monkeypatch, multi_config_dir, capsys):
+    def test_sweep_with_filename_target_errors(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
         with pytest.raises(SystemExit):
-            _run_cli(monkeypatch, [
-                "multi.ini", "--config-dir", str(multi_config_dir),
-                "--sweep", "num_assets=[1-2]", "--dry-run",
-            ])
+            _run_cli(
+                monkeypatch,
+                [
+                    "multi.ini",
+                    "--config-dir",
+                    str(multi_config_dir),
+                    "--sweep",
+                    "num_assets=[1-2]",
+                    "--dry-run",
+                ],
+            )
         assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
 
     def test_sweep_with_all_errors(self, monkeypatch, multi_config_dir, capsys):
         with pytest.raises(SystemExit):
-            _run_cli(monkeypatch, [
-                "--all", "--config-dir", str(multi_config_dir),
-                "--sweep", "num_assets=[1-2]", "--dry-run",
-            ])
+            _run_cli(
+                monkeypatch,
+                [
+                    "--all",
+                    "--config-dir",
+                    str(multi_config_dir),
+                    "--sweep",
+                    "num_assets=[1-2]",
+                    "--dry-run",
+                ],
+            )
         assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
 
-    def test_sweep_with_ambiguous_bare_name_errors(self, monkeypatch, multi_config_dir, capsys):
+    def test_sweep_with_ambiguous_bare_name_errors(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
         with pytest.raises(SystemExit):
-            _run_cli(monkeypatch, [
-                "DUPLICATE", "--config-dir", str(multi_config_dir),
-                "--sweep", "num_assets=[1-2]", "--dry-run",
-            ])
+            _run_cli(
+                monkeypatch,
+                [
+                    "DUPLICATE",
+                    "--config-dir",
+                    str(multi_config_dir),
+                    "--sweep",
+                    "num_assets=[1-2]",
+                    "--dry-run",
+                ],
+            )
         assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
 
-    def test_sweep_with_file_section_still_works(self, monkeypatch, multi_config_dir, capsys):
+    def test_sweep_with_file_section_still_works(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
         """file.ini:SECTION disambiguates even when the bare name is
         ambiguous elsewhere in the same scan scope."""
         target = f"{(multi_config_dir / 'file_a.ini').as_posix()}:DUPLICATE"
-        _run_cli(monkeypatch, [
-            target, "--config-dir", str(multi_config_dir),
-            "--sweep", "num_assets=[1-2]", "--dry-run",
-        ])
+        _run_cli(
+            monkeypatch,
+            [
+                target,
+                "--config-dir",
+                str(multi_config_dir),
+                "--sweep",
+                "num_assets=[1-2]",
+                "--dry-run",
+            ],
+        )
         out = capsys.readouterr().out
         assert "2 run(s) would be executed." in out
 
-    def test_sweep_with_single_bare_name_still_works(self, monkeypatch, multi_config_dir, capsys):
-        _run_cli(monkeypatch, [
-            "SOLO", "--config-dir", str(multi_config_dir),
-            "--sweep", "num_assets=[1-2]", "--dry-run",
-        ])
+    def test_sweep_with_single_bare_name_still_works(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "SOLO",
+                "--config-dir",
+                str(multi_config_dir),
+                "--sweep",
+                "num_assets=[1-2]",
+                "--dry-run",
+            ],
+        )
         out = capsys.readouterr().out
         assert "2 run(s) would be executed." in out
 
 
 class TestDryRun:
-
-    def test_prints_resolved_list_and_total_count(self, monkeypatch, multi_config_dir, capsys):
-        _run_cli(monkeypatch, ["multi.ini", "--config-dir", str(multi_config_dir), "--dry-run"])
+    def test_prints_resolved_list_and_total_count(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
+        _run_cli(
+            monkeypatch,
+            ["multi.ini", "--config-dir", str(multi_config_dir), "--dry-run"],
+        )
         out = capsys.readouterr().out
         assert "A [multi.ini]" in out
         assert "B [multi.ini]" in out
@@ -690,22 +778,35 @@ class TestDryRun:
                 constructed["count"] += 1
 
         monkeypatch.setattr(cli_module, "Orchestrator", BoomOrchestrator)
-        _run_cli(monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir), "--dry-run"])
+        _run_cli(
+            monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir), "--dry-run"]
+        )
         assert constructed["count"] == 0
 
     def test_does_not_call_run_batch(self, monkeypatch, multi_config_dir):
         mock_orchestrator = MagicMock()
-        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
-        _run_cli(monkeypatch, ["--all", "--config-dir", str(multi_config_dir), "--dry-run"])
+        monkeypatch.setattr(
+            cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator
+        )
+        _run_cli(
+            monkeypatch, ["--all", "--config-dir", str(multi_config_dir), "--dry-run"]
+        )
         mock_orchestrator.run_batch.assert_not_called()
 
     def test_works_with_all(self, monkeypatch, multi_config_dir, capsys):
-        _run_cli(monkeypatch, ["--all", "--config-dir", str(multi_config_dir), "--dry-run"])
+        _run_cli(
+            monkeypatch, ["--all", "--config-dir", str(multi_config_dir), "--dry-run"]
+        )
         out = capsys.readouterr().out
-        assert "5 run(s) would be executed."  in out
+        assert "5 run(s) would be executed." in out
 
-    def test_works_with_ambiguous_bare_name(self, monkeypatch, multi_config_dir, capsys):
-        _run_cli(monkeypatch, ["DUPLICATE", "--config-dir", str(multi_config_dir), "--dry-run"])
+    def test_works_with_ambiguous_bare_name(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
+        _run_cli(
+            monkeypatch,
+            ["DUPLICATE", "--config-dir", str(multi_config_dir), "--dry-run"],
+        )
         out = capsys.readouterr().out
         assert "DUPLICATE [file_a.ini]" in out
         assert "DUPLICATE [file_b.ini]" in out
@@ -720,10 +821,14 @@ class TestRunSpecEncodingThroughOrchestrator:
     model_store.load(model_name, config_dir) resolves unambiguously.
     """
 
-    def test_single_target_produces_one_explicit_run_spec(self, monkeypatch, multi_config_dir):
+    def test_single_target_produces_one_explicit_run_spec(
+        self, monkeypatch, multi_config_dir
+    ):
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
-        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        monkeypatch.setattr(
+            cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator
+        )
         _run_cli(monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir)])
         mock_orchestrator.run_batch.assert_called_once()
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
@@ -738,7 +843,9 @@ class TestRunSpecEncodingThroughOrchestrator:
         variant stays empty — it is a sweep-permutation label only."""
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
-        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        monkeypatch.setattr(
+            cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator
+        )
         _run_cli(monkeypatch, ["DUPLICATE", "--config-dir", str(multi_config_dir)])
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
         assert len(runs) == 2
@@ -753,7 +860,9 @@ class TestRunSpecEncodingThroughOrchestrator:
         """Unique section names (filename expansion) get no folded suffix."""
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
-        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
+        monkeypatch.setattr(
+            cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator
+        )
         _run_cli(monkeypatch, ["multi.ini", "--config-dir", str(multi_config_dir)])
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
         assert len(runs) == 2
@@ -762,9 +871,10 @@ class TestRunSpecEncodingThroughOrchestrator:
 
 
 class TestAppConfigWiring:
-
     def test_cli_injects_tier_a_paths_from_isolated_cwd(
-        self, monkeypatch, tmp_path,
+        self,
+        monkeypatch,
+        tmp_path,
     ):
         monkeypatch.chdir(tmp_path)
         (tmp_path / "tassall.toml").write_text(
@@ -818,31 +928,37 @@ default_level = "quiet"
 # --summary-excel flag
 # ---------------------------------------------------------------------------
 
-class TestSummaryExcelFlag:
 
+class TestSummaryExcelFlag:
     def _run_and_capture_kwargs(self, monkeypatch, multi_config_dir, argv_extra):
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
-        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator)
-        _run_cli(monkeypatch,
-                 ["SOLO", "--config-dir", str(multi_config_dir)] + argv_extra)
+        monkeypatch.setattr(
+            cli_module, "Orchestrator", lambda **kwargs: mock_orchestrator
+        )
+        _run_cli(
+            monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir)] + argv_extra
+        )
         return mock_orchestrator.run_batch.call_args.kwargs
 
     def test_summary_excel_alone(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
-            monkeypatch, multi_config_dir, ["--summary-excel"])
+            monkeypatch, multi_config_dir, ["--summary-excel"]
+        )
         assert kwargs["summary_excel"] is True
         assert kwargs["generate_excel"] is False
 
     def test_generate_excel_alone(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
-            monkeypatch, multi_config_dir, ["--generate-excel"])
+            monkeypatch, multi_config_dir, ["--generate-excel"]
+        )
         assert kwargs["summary_excel"] is False
         assert kwargs["generate_excel"] is True
 
     def test_both_flags_together(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
-            monkeypatch, multi_config_dir, ["--summary-excel", "--generate-excel"])
+            monkeypatch, multi_config_dir, ["--summary-excel", "--generate-excel"]
+        )
         assert kwargs["summary_excel"] is True
         assert kwargs["generate_excel"] is True
 
@@ -851,15 +967,27 @@ class TestSummaryExcelFlag:
         assert kwargs["summary_excel"] is False
         assert kwargs["generate_excel"] is False
 
-    def test_dry_run_short_circuits_before_any_excel(self, monkeypatch, multi_config_dir):
+    def test_dry_run_short_circuits_before_any_excel(
+        self, monkeypatch, multi_config_dir
+    ):
         """--dry-run exits before the Orchestrator is even constructed, so no
         Excel of any kind (summary or per-model) can be written."""
+
         class BoomOrchestrator:
             def __init__(self, *args, **kwargs):
-                raise AssertionError("Orchestrator must not be constructed on --dry-run")
+                raise AssertionError(
+                    "Orchestrator must not be constructed on --dry-run"
+                )
 
         monkeypatch.setattr(cli_module, "Orchestrator", BoomOrchestrator)
-        _run_cli(monkeypatch, [
-            "SOLO", "--config-dir", str(multi_config_dir),
-            "--summary-excel", "--generate-excel", "--dry-run",
-        ])
+        _run_cli(
+            monkeypatch,
+            [
+                "SOLO",
+                "--config-dir",
+                str(multi_config_dir),
+                "--summary-excel",
+                "--generate-excel",
+                "--dry-run",
+            ],
+        )

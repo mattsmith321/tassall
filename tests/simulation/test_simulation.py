@@ -54,7 +54,6 @@ from tassall.simulation.simulation import (
     _compute_all_annual_returns,
     _compute_all_drawdowns,
     _compute_all_period_returns,
-    _compute_all_portfolio_values,
     _compute_asset_returns,
     _compute_drawdown_series,
     _compute_period_prices,
@@ -65,7 +64,6 @@ from tassall.simulation.simulation import (
     _truncate_weights,
     _window_shortfalls,
 )
-
 
 # ===========================================================================
 # Shared test fixtures and helpers
@@ -286,7 +284,6 @@ class TestWarmupTruncation:
     def test_start_date_row_is_included(self):
         """Row on start_date (or first period >= start_date) must be present."""
         index = pd.DatetimeIndex(["1997-12-31", "1998-01-31", "1998-02-28"])
-        tickers = ["SPY"]
         weights = pd.DataFrame(
             {"SPY": [float("nan"), 1.0, 1.0]}, index=index, dtype=float
         )
@@ -350,7 +347,14 @@ class TestWarmupTruncation:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = layer.run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
         assert result.portfolio_value.index[0].date() >= model.start_date
 
@@ -371,9 +375,7 @@ class TestPeriodReturns:
         period_prices = pd.DataFrame(
             {"SPY": [100.0, 105.0, 102.0]}, index=index, dtype=float
         )
-        weights = pd.DataFrame(
-            {"SPY": [1.0, 1.0, 1.0]}, index=index, dtype=float
-        )
+        weights = pd.DataFrame({"SPY": [1.0, 1.0, 1.0]}, index=index, dtype=float)
 
         asset_returns = _compute_asset_returns(period_prices, index)
         period_returns = _compute_period_returns(weights, asset_returns)
@@ -554,9 +556,9 @@ class TestWeightAlignment:
         with caplog.at_level(logging.DEBUG, logger="tassall.simulation"):
             _compute_asset_returns(period_prices, weights_index)
 
-        assert any(
-            "ffill" in record.message.lower() for record in caplog.records
-        ), "Expected a DEBUG log mentioning ffill for misaligned dates"
+        assert any("ffill" in record.message.lower() for record in caplog.records), (
+            "Expected a DEBUG log mentioning ffill for misaligned dates"
+        )
 
 
 # ===========================================================================
@@ -686,9 +688,9 @@ class TestEdgeCases:
         with caplog.at_level(logging.WARNING, logger="tassall.simulation"):
             _compute_period_returns(weights, asset_returns)
 
-        assert any(
-            record.levelno == logging.WARNING for record in caplog.records
-        ), "Expected a WARNING log for NaN period return"
+        assert any(record.levelno == logging.WARNING for record in caplog.records), (
+            "Expected a WARNING log for NaN period return"
+        )
 
     def test_single_period_backtest(self):
         """A one-period backtest produces a single-row BacktestResult."""
@@ -712,7 +714,14 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = layer.run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
         assert len(result.portfolio_value) == 1
         assert len(result.period_returns) == 1
@@ -733,7 +742,14 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = layer.run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
         # All period returns should be 0.0
         assert np.allclose(result.period_returns.values, 0.0, atol=1e-10)
@@ -756,7 +772,14 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = layer.run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
         assert isinstance(result, BacktestResult)
         assert isinstance(result.portfolio_value, pd.Series)
@@ -809,7 +832,14 @@ class TestEdgeCases:
         decisions = _make_passthrough_decisions(index)
 
         layer = SimulationLayer()
-        result = layer.run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = layer.run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
         assert not result.portfolio_value.isna().any()
         assert not result.period_returns.isna().any()
@@ -825,7 +855,7 @@ class TestComputeDrawdownSeries:
 
     def _make_pv(self, values: list[float]) -> pd.Series:
         idx = _make_monthly_index(len(values))
-        pv  = pd.Series(values, index=idx, name="portfolio_value")
+        pv = pd.Series(values, index=idx, name="portfolio_value")
         return pv
 
     def test_always_non_positive(self):
@@ -838,9 +868,9 @@ class TestComputeDrawdownSeries:
         """Drawdown is exactly 0.0 at each new equity peak."""
         pv = self._make_pv([10_000, 11_000, 10_500, 12_000, 11_000])
         dd = _compute_drawdown_series(pv)
-        assert np.isclose(dd.iloc[0], 0.0)   # first point is always a peak
-        assert np.isclose(dd.iloc[1], 0.0)   # new high at 11,000
-        assert np.isclose(dd.iloc[3], 0.0)   # new high at 12,000
+        assert np.isclose(dd.iloc[0], 0.0)  # first point is always a peak
+        assert np.isclose(dd.iloc[1], 0.0)  # new high at 11,000
+        assert np.isclose(dd.iloc[3], 0.0)  # new high at 12,000
 
     def test_correct_drawdown_value(self):
         """drawdown = (current - peak) / peak."""
@@ -882,39 +912,38 @@ class TestComputeDrawdownSeries:
 
 
 class TestUnifiedNaNBehavior:
-
     def test_all_nan_year_is_nan_not_zero(self):
         """A column with NO valid periods in a year must produce a NaN annual
         return — not the empty-product 0.0% (min_count=1 regression guard)."""
-        idx = _make_monthly_index(24, start="1998-01-31")   # 1998 + 1999
-        col = [float("nan")] * 12 + [0.01] * 12             # 1998 all-NaN
+        idx = _make_monthly_index(24, start="1998-01-31")  # 1998 + 1999
+        col = [float("nan")] * 12 + [0.01] * 12  # 1998 all-NaN
         df = pd.DataFrame({"GSG": col, "SPY": [0.02] * 24}, index=idx)
 
         annual = _compute_all_annual_returns(df)
 
-        assert pd.isna(annual.loc[1998, "GSG"]), \
+        assert pd.isna(annual.loc[1998, "GSG"]), (
             "All-NaN year must be NaN, not a fabricated 0.0%"
-        assert np.isclose(annual.loc[1999, "GSG"], (1.01 ** 12) - 1, rtol=1e-6)
-        assert np.isclose(annual.loc[1998, "SPY"], (1.02 ** 12) - 1, rtol=1e-6)
+        )
+        assert np.isclose(annual.loc[1999, "GSG"], (1.01**12) - 1, rtol=1e-6)
+        assert np.isclose(annual.loc[1998, "SPY"], (1.02**12) - 1, rtol=1e-6)
 
     def test_partial_year_compounds_valid_periods_only(self):
         """Mid-year inception: the inception year compounds over the valid
         months only (partial-year return), matching prior behavior."""
         idx = _make_monthly_index(12, start="1998-01-31")
-        col = [float("nan")] * 6 + [0.01] * 6               # starts in July
+        col = [float("nan")] * 6 + [0.01] * 6  # starts in July
         df = pd.DataFrame({"GSG": col}, index=idx)
 
         annual = _compute_all_annual_returns(df)
 
-        assert np.isclose(annual.loc[1998, "GSG"], (1.01 ** 6) - 1, rtol=1e-6)
+        assert np.isclose(annual.loc[1998, "GSG"], (1.01**6) - 1, rtol=1e-6)
 
     def test_drawdown_all_nan_column_stays_nan(self):
         """A portfolio-values column with no valid data yields an all-NaN
         drawdown column (the valid.empty branch)."""
         idx = _make_monthly_index(4)
         pv = pd.DataFrame(
-            {"model": [100.0, 110.0, 105.0, 120.0],
-             "GSG":   [float("nan")] * 4},
+            {"model": [100.0, 110.0, 105.0, 120.0], "GSG": [float("nan")] * 4},
             index=idx,
         )
         dd = _compute_all_drawdowns(pv)
@@ -932,9 +961,9 @@ class TestUnifiedNaNBehavior:
         )
         dd = _compute_all_drawdowns(pv)
         assert dd["GSG"].iloc[:2].isna().all()
-        assert np.isclose(dd["GSG"].iloc[2], 0.0)          # first valid = peak
-        assert np.isclose(dd["GSG"].iloc[3], -0.10)        # 90 vs 100 peak
-        assert np.isclose(dd["GSG"].iloc[4], 0.0)          # new peak
+        assert np.isclose(dd["GSG"].iloc[2], 0.0)  # first valid = peak
+        assert np.isclose(dd["GSG"].iloc[3], -0.10)  # 90 vs 100 peak
+        assert np.isclose(dd["GSG"].iloc[4], 0.0)  # new peak
 
     def test_benchmark_nan_filled_zero(self):
         """The benchmark column in period_returns_df fills NaN with 0.0 so it
@@ -943,8 +972,10 @@ class TestUnifiedNaNBehavior:
         # the gap and the period after it.
         idx = pd.date_range("1997-12-31", periods=4, freq="ME")
         pp = pd.DataFrame(
-            {"SPY": [100.0, 102.0, float("nan"), 104.0],
-             "AGG": [100.0, 101.0, 102.0, 103.0]},
+            {
+                "SPY": [100.0, 102.0, float("nan"), 104.0],
+                "AGG": [100.0, 101.0, 102.0, 103.0],
+            },
             index=idx,
         )
         weights_index = idx[1:]
@@ -961,17 +992,18 @@ class TestUnifiedNaNBehavior:
             model_period_returns=model_rets,
         )
 
-        assert not df["SPY"].isna().any(), \
+        assert not df["SPY"].isna().any(), (
             "Benchmark column must be gap-free (NaN filled with 0.0)"
+        )
         assert np.isclose(df["SPY"].iloc[0], 0.02)
-        assert np.isclose(df["SPY"].iloc[1], 0.0)   # the filled gap
+        assert np.isclose(df["SPY"].iloc[1], 0.0)  # the filled gap
 
     def test_empty_signal_universes_omit_hypothetical_columns(self):
         """Buy-and-hold stub SignalData (no next_asset_1 columns) → the
         offensive/defensive hypothetical columns are absent, no crash."""
-        idx = _make_monthly_index(3)
-        pp = _make_period_prices(["SPY", "AGG"], {"SPY": [0.01, 0.01], "AGG": [0.0, 0.0]},
-                                 start="1997-12-31")
+        pp = _make_period_prices(
+            ["SPY", "AGG"], {"SPY": [0.01, 0.01], "AGG": [0.0, 0.0]}, start="1997-12-31"
+        )
         weights_index = pp.index[1:]
         model = _make_model(benchmark="SPY", offensive=["SPY"], defensive=["AGG"])
         stub_signals = SignalData(
@@ -1012,10 +1044,10 @@ class TestUnifiedNaNBehavior:
 
         result = _lookup_per_period_returns(picks, aligned)
 
-        assert pd.isna(result.iloc[0])                     # NaN ticker
-        assert pd.isna(result.iloc[1])                     # unknown ticker
-        assert np.isclose(result.iloc[2], 0.03)            # valid lookup
-        assert pd.isna(result.iloc[3])                     # date not in aligned
+        assert pd.isna(result.iloc[0])  # NaN ticker
+        assert pd.isna(result.iloc[1])  # unknown ticker
+        assert np.isclose(result.iloc[2], 0.03)  # valid lookup
+        assert pd.isna(result.iloc[3])  # date not in aligned
 
 
 # ===========================================================================
@@ -1032,26 +1064,33 @@ class TestUnifiedDataFrames:
     def _run(self, n: int = 12, benchmark: str = "SPY") -> BacktestResult:
         """Run SimulationLayer with minimal synthetic data."""
         tickers = ["SPY", "AGG"]
-        index   = _make_monthly_index(n)
-        daily   = pd.date_range("1997-01-01", periods=600, freq="B")
+        index = _make_monthly_index(n)
+        daily = pd.date_range("1997-01-01", periods=600, freq="B")
 
-        spy_prices = [100.0 * (1.001 ** i) for i in range(len(daily))]
-        agg_prices = [100.0 * (1.0005 ** i) for i in range(len(daily))]
+        spy_prices = [100.0 * (1.001**i) for i in range(len(daily))]
+        agg_prices = [100.0 * (1.0005**i) for i in range(len(daily))]
         prices = _make_prices(tickers, daily, {"SPY": spy_prices, "AGG": agg_prices})
 
         rows = [[1.0, 0.0]] * n
         allocation = _make_allocation(index, tickers, rows)
-        model      = _make_model(
+        model = _make_model(
             start_date=date(1998, 1, 1),
             end_date=date(1998, 12, 31),
             offensive=["SPY"],
             defensive=["AGG"],
             benchmark=benchmark,
         )
-        signals   = _make_passthrough_signals(index)
+        signals = _make_passthrough_signals(index)
         decisions = _make_passthrough_decisions(index)
 
-        return SimulationLayer().run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        return SimulationLayer().run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
     # --- period_returns_df columns ---
 
@@ -1119,11 +1158,11 @@ class TestUnifiedDataFrames:
         period_returns_df[COL_KEY_OFFENSIVE] must be NaN for that period.
         """
         n = 6
-        index   = _make_monthly_index(n)
+        index = _make_monthly_index(n)
         tickers = ["SPY", "AGG"]
-        daily   = pd.date_range("1997-01-01", periods=300, freq="B")
-        spy_prices = [100.0 * (1.001 ** i) for i in range(len(daily))]
-        agg_prices = [100.0 * (1.0005 ** i) for i in range(len(daily))]
+        daily = pd.date_range("1997-01-01", periods=300, freq="B")
+        spy_prices = [100.0 * (1.001**i) for i in range(len(daily))]
+        agg_prices = [100.0 * (1.0005**i) for i in range(len(daily))]
         prices = _make_prices(tickers, daily, {"SPY": spy_prices, "AGG": agg_prices})
 
         rows = [[1.0, 0.0]] * n
@@ -1146,14 +1185,19 @@ class TestUnifiedDataFrames:
                 "offensive": pd.DataFrame(
                     {"next_asset_1": off_picks}, index=index, dtype=object
                 ),
-                "defensive": pd.DataFrame(
-                    {"next_asset_1": ["AGG"] * n}, index=index
-                ),
+                "defensive": pd.DataFrame({"next_asset_1": ["AGG"] * n}, index=index),
             },
             trading_frequency="ME",
         )
 
-        result = SimulationLayer().run(allocation, prices, _make_passthrough_indicators(allocation.weights.index), signals, decisions, model)
+        result = SimulationLayer().run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(allocation.weights.index),
+            signals,
+            decisions,
+            model,
+        )
 
         # Period at index[2] should be NaN in the offensive column
         assert pd.isna(result.period_returns_df.loc[index[2], COL_KEY_OFFENSIVE])
@@ -1164,7 +1208,9 @@ class TestUnifiedDataFrames:
 
     def test_asset_tickers_deduped_sorted(self):
         """_resolve_asset_tickers returns sorted, de-duplicated tickers."""
-        model = _make_model(offensive=["SPY", "QQQ"], defensive=["AGG", "SPY"], benchmark="SPY")
+        model = _make_model(
+            offensive=["SPY", "QQQ"], defensive=["AGG", "SPY"], benchmark="SPY"
+        )
         tickers = _resolve_asset_tickers(model)
         # De-duped: SPY, QQQ, AGG, SPY (benchmark) → {AGG, CASH, QQQ, SPY}
         assert tickers == sorted(set(tickers))
@@ -1180,16 +1226,20 @@ class TestUnifiedDataFrames:
         traded ticker appears nowhere else when the benchmark differs.
         """
         import dataclasses
+
         model = _make_model(offensive=[], defensive=[], benchmark="VFINX")
         model = dataclasses.replace(
             model,
-            tickers=[TickerConfig(ticker="GSG", source="YF"),
-                     TickerConfig(ticker="DBC", source="YF")],
+            tickers=[
+                TickerConfig(ticker="GSG", source="YF"),
+                TickerConfig(ticker="DBC", source="YF"),
+            ],
         )
         tickers = _resolve_asset_tickers(model)
         assert "GSG" in tickers
         assert "DBC" in tickers
-        assert "VFINX" in tickers   # benchmark still included
+        assert "VFINX" in tickers  # benchmark still included
+
 
 # ===========================================================================
 # TestDeadZoneClipping — effective-window bugfix (2026-07-19)
@@ -1207,9 +1257,9 @@ def _make_gapped_prices(
     availability is the pre-ffill notna mask - mirroring MarketData.
     """
     raw = pd.DataFrame(
-        {t: [100.0 * (1.001 ** i) for i in range(len(daily_index))]
-         for t in tickers},
-        index=daily_index, dtype=float,
+        {t: [100.0 * (1.001**i) for i in range(len(daily_index))] for t in tickers},
+        index=daily_index,
+        dtype=float,
     )
     for ticker, (first, last) in (dead_ranges or {}).items():
         if first is not None:
@@ -1237,14 +1287,19 @@ class TestDeadZoneClipping:
 
     _DAILY = pd.date_range("1997-12-01", "1999-12-31", freq="D")
 
-    def _run(self, prices: PriceData, tickers: list[str],
-             rows: list[list[float]] | None = None) -> BacktestResult:
-        index = _make_monthly_index(24)          # 1998-01-31 .. 1999-12-31
+    def _run(
+        self,
+        prices: PriceData,
+        tickers: list[str],
+        rows: list[list[float]] | None = None,
+    ) -> BacktestResult:
+        index = _make_monthly_index(24)  # 1998-01-31 .. 1999-12-31
         rows = rows or [[1.0 / len(tickers)] * len(tickers)] * 24
         allocation = _make_allocation(index, tickers, rows)
         model = _make_model(end_date=date(1999, 12, 31), offensive=tickers)
         return SimulationLayer().run(
-            allocation, prices,
+            allocation,
+            prices,
             _make_passthrough_indicators(index),
             _make_passthrough_signals(index),
             _make_passthrough_decisions(index),
@@ -1263,8 +1318,9 @@ class TestDeadZoneClipping:
     def test_leading_dead_zone_clipped(self):
         """Single traded asset with data starting 1998-07-15: Jan-Jun 1998
         are dead periods - clipped, not zero-filled."""
-        prices = _make_gapped_prices(["SPY"], self._DAILY,
-                                     {"SPY": ("1998-07-15", None)})
+        prices = _make_gapped_prices(
+            ["SPY"], self._DAILY, {"SPY": ("1998-07-15", None)}
+        )
         result = self._run(prices, ["SPY"])
         assert result.portfolio_value.index[0].date() == date(1998, 7, 31)
         assert len(result.portfolio_value) == 18
@@ -1277,8 +1333,9 @@ class TestDeadZoneClipping:
     def test_trailing_dead_zone_clipped(self):
         """Data ends 1999-06-15 but the daily index (and ffilled prices)
         continue - availability exposes the stale tail and it is clipped."""
-        prices = _make_gapped_prices(["SPY"], self._DAILY,
-                                     {"SPY": (None, "1999-06-15")})
+        prices = _make_gapped_prices(
+            ["SPY"], self._DAILY, {"SPY": (None, "1999-06-15")}
+        )
         result = self._run(prices, ["SPY"])
         assert result.portfolio_value.index[-1].date() == date(1999, 6, 30)
         assert result.effective_end == date(1999, 6, 30)
@@ -1288,8 +1345,9 @@ class TestDeadZoneClipping:
     def test_late_joiner_does_not_clip_when_other_asset_alive(self):
         """Late-join feature preserved: one live traded asset keeps the
         whole window."""
-        prices = _make_gapped_prices(["SPY", "AGG"], self._DAILY,
-                                     {"AGG": ("1999-01-15", None)})
+        prices = _make_gapped_prices(
+            ["SPY", "AGG"], self._DAILY, {"AGG": ("1999-01-15", None)}
+        )
         result = self._run(prices, ["SPY", "AGG"])
         assert len(result.portfolio_value) == 24
         assert result.start_shortfall is False
@@ -1306,8 +1364,9 @@ class TestDeadZoneClipping:
 
     def test_all_dead_raises(self):
         """No traded asset has data anywhere in the window -> fail fast."""
-        prices = _make_gapped_prices(["SPY"], self._DAILY,
-                                     {"SPY": ("2005-01-01", None)})
+        prices = _make_gapped_prices(
+            ["SPY"], self._DAILY, {"SPY": ("2005-01-01", None)}
+        )
         with pytest.raises(ValueError, match="no coverage inside"):
             self._run(prices, ["SPY"])
 
@@ -1325,11 +1384,12 @@ class TestDeadZoneClipping:
 
 
 class TestWindowShortfalls:
-
     def test_me_same_month_no_flags(self):
         model = _make_model(end_date=date(1999, 12, 31))
-        assert _window_shortfalls(
-            model, date(1998, 1, 31), date(1999, 12, 31)) == (False, False)
+        assert _window_shortfalls(model, date(1998, 1, 31), date(1999, 12, 31)) == (
+            False,
+            False,
+        )
 
     def test_me_later_month_flags_start(self):
         model = _make_model(end_date=date(1999, 12, 31))
@@ -1342,24 +1402,32 @@ class TestWindowShortfalls:
         assert short is True
 
     def test_weekly_same_iso_week_no_flags(self):
-        model = _make_model(start_date=date(2018, 1, 1),
-                            end_date=date(2018, 6, 30),
-                            trading_frequency="W-FRI")
-        assert _window_shortfalls(
-            model, date(2018, 1, 5), date(2018, 6, 29)) == (False, False)
+        model = _make_model(
+            start_date=date(2018, 1, 1),
+            end_date=date(2018, 6, 30),
+            trading_frequency="W-FRI",
+        )
+        assert _window_shortfalls(model, date(2018, 1, 5), date(2018, 6, 29)) == (
+            False,
+            False,
+        )
 
     def test_daily_weekend_tolerance(self):
         """<= 4 calendar days of slack (weekend/holiday) must not flag."""
-        model = _make_model(start_date=date(2018, 1, 6),   # Saturday
-                            end_date=date(2018, 6, 30),
-                            trading_frequency="D")
+        model = _make_model(
+            start_date=date(2018, 1, 6),  # Saturday
+            end_date=date(2018, 6, 30),
+            trading_frequency="D",
+        )
         start_short, _ = _window_shortfalls(model, date(2018, 1, 8), date(2018, 6, 29))
         assert start_short is False
 
     def test_daily_beyond_tolerance_flags(self):
-        model = _make_model(start_date=date(2018, 1, 1),
-                            end_date=date(2018, 6, 30),
-                            trading_frequency="D")
+        model = _make_model(
+            start_date=date(2018, 1, 1),
+            end_date=date(2018, 6, 30),
+            trading_frequency="D",
+        )
         start_short, _ = _window_shortfalls(model, date(2018, 1, 15), date(2018, 6, 30))
         assert start_short is True
 

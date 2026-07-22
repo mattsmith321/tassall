@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tassall.config import AppConfigError, _DEFAULTS, load_app_config
+from tassall.config import _DEFAULTS, AppConfigError, load_app_config
 
 
 def _write_toml(path: Path, content: str) -> Path:
@@ -17,12 +17,13 @@ def _write_toml(path: Path, content: str) -> Path:
 
 
 class TestLoadAppConfig:
-
     def test_absent_file_returns_defaults(self, tmp_path):
         assert load_app_config(tmp_path / "missing.toml") == _DEFAULTS
 
     def test_full_file_reads_all_fields(self, tmp_path):
-        path = _write_toml(tmp_path / "app.toml", """
+        path = _write_toml(
+            tmp_path / "app.toml",
+            """
 [paths]
 output_dir = "custom/output"
 cache_dir = "custom/cache"
@@ -36,7 +37,8 @@ max_age_hours = 48
 
 [logging]
 default_level = "debug"
-""")
+""",
+        )
 
         config = load_app_config(path)
 
@@ -63,14 +65,17 @@ default_level = "debug"
         assert config.default_log_level == _DEFAULTS.default_log_level
 
     def test_unknown_key_and_section_warn_without_failing(self, tmp_path, caplog):
-        path = _write_toml(tmp_path / "app.toml", """
+        path = _write_toml(
+            tmp_path / "app.toml",
+            """
 [paths]
 output_dir = "elsewhere"
 ouput_dir = "typo"
 
 [future]
 enabled = true
-""")
+""",
+        )
 
         with caplog.at_level(logging.WARNING, logger="tassall.config"):
             config = load_app_config(path)
@@ -122,7 +127,13 @@ enabled = true
         ],
     )
     def test_out_of_range_warns_and_falls_back(
-        self, tmp_path, caplog, content, field, expected, warning,
+        self,
+        tmp_path,
+        caplog,
+        content,
+        field,
+        expected,
+        warning,
     ):
         path = _write_toml(tmp_path / "app.toml", content)
         with caplog.at_level(logging.WARNING, logger="tassall.config"):
@@ -134,7 +145,11 @@ enabled = true
         config = load_app_config(tmp_path / "missing.toml")
         assert isinstance(config.cache_max_age_hours, int)
         for field in (
-            "output_dir", "cache_dir", "pv_dir", "lzp_dir", "config_dir",
+            "output_dir",
+            "cache_dir",
+            "pv_dir",
+            "lzp_dir",
+            "config_dir",
             "private_dir",
         ):
             assert isinstance(getattr(config, field), Path)

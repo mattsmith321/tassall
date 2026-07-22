@@ -16,10 +16,10 @@ from typing import Any
 
 import pandas as pd
 
-
 # ---------------------------------------------------------------------------
 # Shared enums
 # ---------------------------------------------------------------------------
+
 
 class Universe(Enum):
     """
@@ -28,13 +28,14 @@ class Universe(Enum):
     Values are lowercase strings used as INI key prefixes for per-universe
     LBP overrides (e.g. "offensive_lbp_lengths").
     """
+
     POSSESSION = "possession"
-    OFFENSIVE  = "offensive"
-    DEFENSIVE  = "defensive"
+    OFFENSIVE = "offensive"
+    DEFENSIVE = "defensive"
 
 
 POSSESSION_MODE_ABSOLUTE = "ABSOLUTE"
-POSSESSION_MODE_BREADTH  = "BREADTH"
+POSSESSION_MODE_BREADTH = "BREADTH"
 
 ALLOWED_MODEL_STATUSES = frozenset({"excluded", "benchmark"})
 
@@ -46,17 +47,19 @@ class DecisionReason(Enum):
     Signal layer produces a recommended reason; Decision layer confirms
     or overrides it and records the final reason.
     """
-    BEST_ASSET   = "best_asset"    # clean case, no fallback needed
+
+    BEST_ASSET = "best_asset"  # clean case, no fallback needed
     SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
-    AUDIBLE      = "audible"       # stayed with possession asset
-    PUNT         = "punt"          # fell to defensive/offensive cross
-    TIMEOUT      = "timeout"       # cash
-    TURNOVER     = "turnover"      # defensive → offensive cross
+    AUDIBLE = "audible"  # stayed with possession asset
+    PUNT = "punt"  # fell to defensive/offensive cross
+    TIMEOUT = "timeout"  # cash
+    TURNOVER = "turnover"  # defensive → offensive cross
 
 
 # ---------------------------------------------------------------------------
 # Application Configuration
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class AppConfig:
@@ -69,19 +72,21 @@ class AppConfig:
 
     Relative paths retain their CWD-relative meaning.
     """
-    output_dir:          Path
-    cache_dir:           Path
-    pv_dir:              Path
-    lzp_dir:             Path
-    config_dir:          Path
-    private_dir:         Path
+
+    output_dir: Path
+    cache_dir: Path
+    pv_dir: Path
+    lzp_dir: Path
+    config_dir: Path
+    private_dir: Path
     cache_max_age_hours: int
-    default_log_level:   str
+    default_log_level: str
 
 
 # ---------------------------------------------------------------------------
 # Market Data Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class TickerConfig:
@@ -96,12 +101,13 @@ class TickerConfig:
     replacement windows). backfill is a recursive chain the Fetcher
     traverses and splices into one continuous, ratio-adjusted series.
     """
-    ticker:     str
-    source:     str                   # source registry key, e.g. "YF", "PV", "FRED"
-                                      # always resolved at parse time — never None downstream
-    valid_from: date | None = None    # None = use full available history
-    valid_to:   date | None = None    # None = use full available history
-    backfill:   TickerConfig | None = None   # recursive backfill chain
+
+    ticker: str
+    source: str  # source registry key, e.g. "YF", "PV", "FRED"
+    # always resolved at parse time — never None downstream
+    valid_from: date | None = None  # None = use full available history
+    valid_to: date | None = None  # None = use full available history
+    backfill: TickerConfig | None = None  # recursive backfill chain
 
 
 @dataclass
@@ -123,15 +129,16 @@ class CoverageGap:
     simulation window (not the full history).
     window_start / window_end: model.start_date / model.end_date.
     """
-    ticker:       str
-    gap_type:     str             # "leading" | "trailing" | "internal"
-    data_start:   date            # first non-NaN date within simulation window
-    data_end:     date            # last non-NaN date within simulation window
-    window_start: date            # model.start_date
-    window_end:   date            # model.end_date
-    gap_start:    date | None = None   # internal gaps only: first NaN date
-    gap_end:      date | None = None   # internal gaps only: last NaN date
-    gap_days:     int  = 0             # internal gaps only: calendar days in gap
+
+    ticker: str
+    gap_type: str  # "leading" | "trailing" | "internal"
+    data_start: date  # first non-NaN date within simulation window
+    data_end: date  # last non-NaN date within simulation window
+    window_start: date  # model.start_date
+    window_end: date  # model.end_date
+    gap_start: date | None = None  # internal gaps only: first NaN date
+    gap_end: date | None = None  # internal gaps only: last NaN date
+    gap_days: int = 0  # internal gaps only: calendar days in gap
 
 
 @dataclass
@@ -162,9 +169,10 @@ class RunSpec:
         files, folding the source file into the name (e.g.
         "VFINX (assets.ini)"). Empty string = use the hydrated Model.name.
     """
-    model_name:   str
-    overrides:    dict[str, Any] = field(default_factory=dict)
-    variant:      str = ""
+
+    model_name: str
+    overrides: dict[str, Any] = field(default_factory=dict)
+    variant: str = ""
     display_name: str = ""
 
 
@@ -187,28 +195,31 @@ class RunSummaryRecord:
     are retained when Model hydration completed before the failure, and are
     empty only when loading failed before a Model was available.
     """
-    model_name:    str
-    variant:       str    # sweep-permutation label only; empty when not a sweep run
-    start_date:    str    # "YYYY-MM-DD"; "*YYYY-MM-DD" = effective start, later than requested
-    end_date:      str    # "YYYY-MM-DD"; "YYYY-MM-DD*" = effective end, earlier than requested
+
+    model_name: str
+    variant: str  # sweep-permutation label only; empty when not a sweep run
+    start_date: (
+        str  # "YYYY-MM-DD"; "*YYYY-MM-DD" = effective start, later than requested
+    )
+    end_date: str  # "YYYY-MM-DD"; "YYYY-MM-DD*" = effective end, earlier than requested
     start_balance: float
-    end_balance:   float
-    cagr:          float
-    stdev:         float
-    best_year:     float
-    worst_year:    float
-    max_drawdown:  float
-    sharpe:        float
-    sortino:       float
-    market_corr:   float
-    ulcer_index:   float
-    upi:           float
-    strategy:      str  = ""   # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"
-    status:        str  = ""   # "excluded" | "benchmark" | "" (undocumented)
-    data_source:   str  = ""   # config.source   — e.g. "YF", "PV", "TIINGO", "LZP"
-    notes:         str  = ""   # freeform model annotation; Excel summary only
-    failed:        bool = False
-    error_msg:     str  = ""
+    end_balance: float
+    cagr: float
+    stdev: float
+    best_year: float
+    worst_year: float
+    max_drawdown: float
+    sharpe: float
+    sortino: float
+    market_corr: float
+    ulcer_index: float
+    upi: float
+    strategy: str = ""  # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"
+    status: str = ""  # "excluded" | "benchmark" | "" (undocumented)
+    data_source: str = ""  # config.source   — e.g. "YF", "PV", "TIINGO", "LZP"
+    notes: str = ""  # freeform model annotation; Excel summary only
+    failed: bool = False
+    error_msg: str = ""
 
 
 @dataclass
@@ -229,28 +240,32 @@ class PriceData:
     data that day), then valid_from/valid_to bounds are applied; prices are
     ffilled afterward and returns are pct_change of the ffilled prices.
     """
-    prices:            pd.DataFrame        # date × ticker, daily adj_close
-    returns:           pd.DataFrame        # date × ticker, daily period returns (pct_change of adj_close)
-    availability:      pd.DataFrame        # date × ticker, bool mask
-                                           # False = ticker not eligible this period
-    date_range:        tuple[date, date]
-    tickers:           list[str]
-    source_frequencies: dict[str, str]     # ticker → native frequency of its source
-                                           # "D" = daily, "ME" = monthly
-                                           # populated by MarketData from source registry
-    coverage_gaps:     list["CoverageGap"] = field(default_factory=list)
-                                           # leading/trailing gaps for model-universe tickers
-                                           # empty = all tickers have full simulation window coverage
-    source_tickers:    pd.DataFrame | None = None
-                                           # date × canonical_ticker DataFrame; values = actual source
-                                           # ticker per row. Same index and columns as prices.
-                                           # None when no backfill chains contributed rows with a
-                                           # different ticker symbol (the common case).
+
+    prices: pd.DataFrame  # date × ticker, daily adj_close
+    returns: (
+        pd.DataFrame
+    )  # date × ticker, daily period returns (pct_change of adj_close)
+    availability: pd.DataFrame  # date × ticker, bool mask
+    # False = ticker not eligible this period
+    date_range: tuple[date, date]
+    tickers: list[str]
+    source_frequencies: dict[str, str]  # ticker → native frequency of its source
+    # "D" = daily, "ME" = monthly
+    # populated by MarketData from source registry
+    coverage_gaps: list["CoverageGap"] = field(default_factory=list)
+    # leading/trailing gaps for model-universe tickers
+    # empty = all tickers have full simulation window coverage
+    source_tickers: pd.DataFrame | None = None
+    # date × canonical_ticker DataFrame; values = actual source
+    # ticker per row. Same index and columns as prices.
+    # None when no backfill chains contributed rows with a
+    # different ticker symbol (the common case).
 
 
 # ---------------------------------------------------------------------------
 # Model Store Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class LbpConfig:
@@ -260,9 +275,10 @@ class LbpConfig:
     lengths, units, weights must have the same length.
     weights must sum to 100.
     """
-    lengths:   list[int]
-    units:     list[str]    # "M" or "D" per entry
-    weights:   list[int]    # must sum to 100
+
+    lengths: list[int]
+    units: list[str]  # "M" or "D" per entry
+    weights: list[int]  # must sum to 100
     weighting: str = "PERF"  # "PERF" or "RANK"
 
 
@@ -274,13 +290,14 @@ class TaaConfig:
     Per-universe LBP configs override default_lbp; None falls back to default_lbp.
     At least default_lbp must be non-None for any indicator computation to work.
     """
-    possession_mode:              str = "ABSOLUTE"  # "ABSOLUTE" | "BREADTH"
+
+    possession_mode: str = "ABSOLUTE"  # "ABSOLUTE" | "BREADTH"
     possession_breadth_threshold: int = 1
 
-    default_lbp:    LbpConfig | None = None
+    default_lbp: LbpConfig | None = None
     possession_lbp: LbpConfig | None = None  # None → use default_lbp
-    offensive_lbp:  LbpConfig | None = None  # None → use default_lbp
-    defensive_lbp:  LbpConfig | None = None  # None → use default_lbp
+    offensive_lbp: LbpConfig | None = None  # None → use default_lbp
+    defensive_lbp: LbpConfig | None = None  # None → use default_lbp
 
     def lbp(self, universe: Universe) -> LbpConfig:
         """
@@ -304,7 +321,8 @@ class PortfolioConfig:
     Strategy-specific config for PORTFOLIO strategy.
     len(weights) must equal len(model.tickers); weights must sum to 100.
     """
-    weights:             list[int]
+
+    weights: list[int]
     rebalance_frequency: str = "YE"
 
 
@@ -329,29 +347,30 @@ class Model:
     Exactly one of taa_config / portfolio_config is non-None for TAA /
     PORTFOLIO models respectively; both are None for ASSET.
     """
+
     # Identity — all strategies
-    name:        str
+    name: str
     description: str
-    strategy:    str           # registry key e.g. "XDM" — resolves to a strategy class
-    link:        str | None = None
-    status:      str = ""      # "excluded" | "benchmark" | "" (undocumented)
-    notes:       str = ""      # freeform annotation; no validation
+    strategy: str  # registry key e.g. "XDM" — resolves to a strategy class
+    link: str | None = None
+    status: str = ""  # "excluded" | "benchmark" | "" (undocumented)
+    notes: str = ""  # freeform annotation; no validation
 
     # Tickers — ASSET and PORTFOLIO use tickers; TAA uses the three universe lists
-    tickers:            list[TickerConfig] = field(default_factory=list)
-    offensive_tickers:  list[TickerConfig] = field(default_factory=list)
-    defensive_tickers:  list[TickerConfig] = field(default_factory=list)
+    tickers: list[TickerConfig] = field(default_factory=list)
+    offensive_tickers: list[TickerConfig] = field(default_factory=list)
+    defensive_tickers: list[TickerConfig] = field(default_factory=list)
     possession_tickers: list[TickerConfig] = field(default_factory=list)
 
     # Execution — all strategies
-    trading_frequency:  str   = "ME"
-    num_assets:         int   = 1
-    warmup_periods:     int   = 0     # derived from max indicator lookback
-    start_date:         date  = field(default_factory=lambda: date(1998, 1, 1))
-    end_date:           date  = field(default_factory=lambda: date(2026, 4, 30))
-    start_balance:      float = 10_000.0
-    source:             str   = "YF"
-    timestamp_format:   str   = "%Y%m%d_%H%M%S"
+    trading_frequency: str = "ME"
+    num_assets: int = 1
+    warmup_periods: int = 0  # derived from max indicator lookback
+    start_date: date = field(default_factory=lambda: date(1998, 1, 1))
+    end_date: date = field(default_factory=lambda: date(2026, 4, 30))
+    start_balance: float = 10_000.0
+    source: str = "YF"
+    timestamp_format: str = "%Y%m%d_%H%M%S"
 
     # Risk-free and benchmark — all strategies
     risk_free_ticker: TickerConfig = field(
@@ -366,7 +385,7 @@ class Model:
 
     # Strategy-specific sub-configs — exactly one is non-None for TAA/PORTFOLIO;
     # both are None for ASSET
-    taa_config:       TaaConfig       | None = None
+    taa_config: TaaConfig | None = None
     portfolio_config: PortfolioConfig | None = None
 
     def indicator_config(self, universe: Universe, indicator: str):
@@ -385,6 +404,7 @@ class Model:
 # ---------------------------------------------------------------------------
 # Indicator Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class IndicatorData:
@@ -405,13 +425,15 @@ class IndicatorData:
     NaN score = ticker unavailable that period (availability mask applied);
     the Signal layer treats NaN as ineligible for ranking.
     """
-    by_universe:       dict[str, pd.DataFrame]
-    trading_frequency: str    # carried forward
+
+    by_universe: dict[str, pd.DataFrame]
+    trading_frequency: str  # carried forward
 
 
 # ---------------------------------------------------------------------------
 # Signal Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class SignalData:
@@ -433,13 +455,15 @@ class SignalData:
     no shift applied here (Allocation's job). Selections only: scores stay
     in IndicatorData; DecisionReason is entirely a Decision layer concern.
     """
-    by_universe:       dict[str, pd.DataFrame]
-    trading_frequency: str    # carried forward
+
+    by_universe: dict[str, pd.DataFrame]
+    trading_frequency: str  # carried forward
 
 
 # ---------------------------------------------------------------------------
 # Decision Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class PeriodDecision:
@@ -448,10 +472,11 @@ class PeriodDecision:
     constructs instances today — the decisions frame stores these fields
     as columns (string enum values, object dtype).
     """
-    signal_reason:  DecisionReason    # what Signal recommended
-    final_reason:   DecisionReason    # what Decision actually chose
-    overridden:     bool              # did Decision override Signal?
-    override_cause: str | None        # "model_dd_threshold", "asset_dd_threshold", etc.
+
+    signal_reason: DecisionReason  # what Signal recommended
+    final_reason: DecisionReason  # what Decision actually chose
+    overridden: bool  # did Decision override Signal?
+    override_cause: str | None  # "model_dd_threshold", "asset_dd_threshold", etc.
 
 
 @dataclass
@@ -469,19 +494,21 @@ class DecisionData:
     round-trips stay clean. NaN possession propagates NaN across all
     decision columns.
     """
-    decisions:         pd.DataFrame   # date × {signal_reason, final_reason,
-                                      #          overridden, override_cause}
-                                      # one row per rebalance period
-    final_assets:      pd.DataFrame   # date × slot (final_asset_1..N)
-    final_possession:  pd.Series      # date → "offensive"|"defensive"|NaN
-                                      # confirmed possession stance after any overrides
-                                      # currently mirrors SignalData (pass-through)
+
+    decisions: pd.DataFrame  # date × {signal_reason, final_reason,
+    #          overridden, override_cause}
+    # one row per rebalance period
+    final_assets: pd.DataFrame  # date × slot (final_asset_1..N)
+    final_possession: pd.Series  # date → "offensive"|"defensive"|NaN
+    # confirmed possession stance after any overrides
+    # currently mirrors SignalData (pass-through)
     trading_frequency: str
 
 
 # ---------------------------------------------------------------------------
 # Allocation Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class AllocationSeries:
@@ -500,11 +527,12 @@ class AllocationSeries:
     equally across FILLED slots only (no cash remainder for unfilled
     slots). Warmup rows are all-NaN; truncation happens in Simulation.
     """
-    weights:        pd.DataFrame   # date × ticker, sums to 1.0 per row
-    possession:     pd.Series      # date → "offensive"|"defensive"|NaN
-                                   # ("cash" arrives when Decision's TIMEOUT lands)
-    chosen_assets:  pd.DataFrame   # date × slot (up to num_assets), shifted
-    signal_period:  pd.Series      # date → date (audit trail: which signal drove this)
+
+    weights: pd.DataFrame  # date × ticker, sums to 1.0 per row
+    possession: pd.Series  # date → "offensive"|"defensive"|NaN
+    # ("cash" arrives when Decision's TIMEOUT lands)
+    chosen_assets: pd.DataFrame  # date × slot (up to num_assets), shifted
+    signal_period: pd.Series  # date → date (audit trail: which signal drove this)
 
 
 # ---------------------------------------------------------------------------
@@ -514,7 +542,7 @@ class AllocationSeries:
 # Column key constants for BacktestResult unified DataFrames.
 # Benchmark key is always model.benchmark_ticker.ticker — no constant.
 # Asset keys are bare ticker strings (e.g. "VFINX", "CASH").
-COL_KEY_MODEL     = "model"
+COL_KEY_MODEL = "model"
 COL_KEY_OFFENSIVE = "offensive"
 COL_KEY_DEFENSIVE = "defensive"
 
@@ -549,25 +577,26 @@ class BacktestResult:
     periods in a column compounds over just those periods (partial-year
     return); a year with no valid periods is NaN, never a fabricated 0.0.
     """
+
     # Strategy — named fields, load-bearing, touched by every layer
-    portfolio_value:      pd.Series           # date → float, model compounded value
-    period_returns:       pd.Series           # date → float, model period returns
+    portfolio_value: pd.Series  # date → float, model compounded value
+    period_returns: pd.Series  # date → float, model period returns
 
     # Carried-forward layer outputs (unchanged)
-    allocations:          AllocationSeries
-    price_data:           PriceData
-    indicator_data:       IndicatorData         # carried forward for Presentation layer
-                                                # (LBP scores used by Possession tab)
-    signal_data:          SignalData
-    decision_data:        DecisionData
+    allocations: AllocationSeries
+    price_data: PriceData
+    indicator_data: IndicatorData  # carried forward for Presentation layer
+    # (LBP scores used by Possession tab)
+    signal_data: SignalData
+    decision_data: DecisionData
 
     # Unified derived DataFrames (all default None — populated by SimulationLayer)
     # Column keys: COL_KEY_MODEL, COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE,
     #              bm_ticker string, per-asset ticker strings
-    period_returns_df:    pd.DataFrame | None = None
-    portfolio_values_df:  pd.DataFrame | None = None
-    drawdown_df:          pd.DataFrame | None = None
-    annual_returns_df:    pd.DataFrame | None = None
+    period_returns_df: pd.DataFrame | None = None
+    portfolio_values_df: pd.DataFrame | None = None
+    drawdown_df: pd.DataFrame | None = None
+    annual_returns_df: pd.DataFrame | None = None
 
     # Effective simulation window (populated by SimulationLayer after
     # dead-zone clipping). effective_start/effective_end are the first/last
@@ -575,15 +604,16 @@ class BacktestResult:
     # effective bound falls short of the model's requested window at
     # trading-frequency granularity (ME: year-month; W-*: ISO year-week;
     # D/B: > 4 calendar days). Presentation reads these — never recomputes.
-    effective_start:      date | None = None
-    effective_end:        date | None = None
-    start_shortfall:      bool = False
-    end_shortfall:        bool = False
+    effective_start: date | None = None
+    effective_end: date | None = None
+    start_shortfall: bool = False
+    end_shortfall: bool = False
 
 
 # ---------------------------------------------------------------------------
 # Run Metadata
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class RunContext:
@@ -603,13 +633,15 @@ class RunContext:
         Wall-clock time at the start of this run (UTC). Stored as a
         datetime object; the Presentation layer formats it for display.
     """
-    run_id:    str
+
+    run_id: str
     timestamp: datetime
 
 
 # ---------------------------------------------------------------------------
 # Analytics Layer
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class AllocationStats:
@@ -635,10 +667,11 @@ class AllocationStats:
     average_loss         : mean of negative held-period returns (negative float; 0.0 if none)
     geometric_mean_period: per-period geometric mean of held-period returns
     """
-    periods_held:          int
-    pct_of_periods:        float
-    average_gain:          float   # positive
-    average_loss:          float   # negative, or 0.0 if no losing periods
+
+    periods_held: int
+    pct_of_periods: float
+    average_gain: float  # positive
+    average_loss: float  # negative, or 0.0 if no losing periods
     geometric_mean_period: float
 
 
@@ -655,76 +688,77 @@ class MetricsResult:
     portfolio. It is None on the benchmark MetricsResult itself (no
     recursive benchmark-of-benchmark).
     """
-    model_name:                  str
-    run_context:                 RunContext      # execution metadata — run_id, timestamp
+
+    model_name: str
+    run_context: RunContext  # execution metadata — run_id, timestamp
     # Core returns
-    cagr:                        float           # annualised geometric mean of period returns
-    total_return:                float           # (end_balance / start_balance) - 1
-    simple_return:               float           # arithmetic sum of period returns
+    cagr: float  # annualised geometric mean of period returns
+    total_return: float  # (end_balance / start_balance) - 1
+    simple_return: float  # arithmetic sum of period returns
 
     # Mean returns
-    arithmetic_mean_period:      float           # mean(period_returns)
-    arithmetic_mean_annual:      float           # (1 + arith_mean_period)^ppy - 1
-    geometric_mean_period:       float           # prod(1+r)^(1/N) - 1
-    geometric_mean_annual:       float           # (1 + gm_period)^ppy - 1
+    arithmetic_mean_period: float  # mean(period_returns)
+    arithmetic_mean_annual: float  # (1 + arith_mean_period)^ppy - 1
+    geometric_mean_period: float  # prod(1+r)^(1/N) - 1
+    geometric_mean_annual: float  # (1 + gm_period)^ppy - 1
 
     # Risk-adjusted ratios
-    sharpe:                      float           # annualised Sharpe ratio
-    sortino:                     float           # annualised Sortino ratio (PV-matching)
-    calmar_ratio:                float           # CAGR(36m) / abs(max_dd(36m))
-    ulcer_performance_index:     float           # CAGR / ulcer_index
-    treynor_ratio:               float           # (CAGR - rf) / beta, annualised %
+    sharpe: float  # annualised Sharpe ratio
+    sortino: float  # annualised Sortino ratio (PV-matching)
+    calmar_ratio: float  # CAGR(36m) / abs(max_dd(36m))
+    ulcer_performance_index: float  # CAGR / ulcer_index
+    treynor_ratio: float  # (CAGR - rf) / beta, annualised %
 
     # Volatility / dispersion
-    annualised_volatility:       float           # std(period_returns, ddof=1) * sqrt(ppy)
-    volatility_period:           float           # std(period_returns, ddof=1)
-    downside_deviation_period:   float           # sqrt(mean(min(0, r)^2))
-    max_drawdown:                float           # negative float, e.g. -0.35
-    gain_loss_ratio:             float           # avg_gain / avg_loss
+    annualised_volatility: float  # std(period_returns, ddof=1) * sqrt(ppy)
+    volatility_period: float  # std(period_returns, ddof=1)
+    downside_deviation_period: float  # sqrt(mean(min(0, r)^2))
+    max_drawdown: float  # negative float, e.g. -0.35
+    gain_loss_ratio: float  # avg_gain / avg_loss
 
     # Drawdown detail
-    ulcer_index:                 float           # RMS of drawdown series
-    max_drawdown_start:          date            # first period of the max drawdown decline
-    max_drawdown_end:            date            # trough of max drawdown
-    max_drawdown_duration:       int             # periods from peak to trough
+    ulcer_index: float  # RMS of drawdown series
+    max_drawdown_start: date  # first period of the max drawdown decline
+    max_drawdown_end: date  # trough of max drawdown
+    max_drawdown_duration: int  # periods from peak to trough
 
     # Period statistics
-    num_periods:                 int
-    positive_periods:            int
-    negative_periods:            int
-    win_rate:                    float           # positive_periods / num_periods
-    average_gain:                float           # mean of positive returns
-    average_loss:                float           # mean of abs(negative returns)
-    best_period_return:          float
-    worst_period_return:         float
-    best_period_date:            date
-    worst_period_date:           date
+    num_periods: int
+    positive_periods: int
+    negative_periods: int
+    win_rate: float  # positive_periods / num_periods
+    average_gain: float  # mean of positive returns
+    average_loss: float  # mean of abs(negative returns)
+    best_period_return: float
+    worst_period_return: float
+    best_period_date: date
+    worst_period_date: date
 
     # Annual statistics
-    best_year_return:            float
-    worst_year_return:           float
-    best_year:                   int
-    worst_year:                  int
+    best_year_return: float
+    worst_year_return: float
+    best_year: int
+    worst_year: int
 
     # Benchmark-relative metrics
-    active_return:               float           # annualised geometric excess return vs benchmark
-    beta:                        float           # systematic risk vs benchmark
-    alpha:                       float           # annualised Jensen's alpha
-    r_squared:                   float           # fraction of variance explained by benchmark
-    market_correlation:          float           # Pearson correlation with benchmark returns
-    tracking_error:              float           # annualised std of active returns
-    information_ratio:           float           # active_return / tracking_error
+    active_return: float  # annualised geometric excess return vs benchmark
+    beta: float  # systematic risk vs benchmark
+    alpha: float  # annualised Jensen's alpha
+    r_squared: float  # fraction of variance explained by benchmark
+    market_correlation: float  # Pearson correlation with benchmark returns
+    tracking_error: float  # annualised std of active returns
+    information_ratio: float  # active_return / tracking_error
 
     # Per-universe and per-asset MetricsResult (computed by AnalyticsLayer)
     # Keys match BacktestResult DataFrame column keys.
     # benchmark_metrics remains a separate named field (established contract).
-    universe_metrics:            dict[str, MetricsResult] | None = None
-    asset_metrics:               dict[str, MetricsResult] | None = None
+    universe_metrics: dict[str, MetricsResult] | None = None
+    asset_metrics: dict[str, MetricsResult] | None = None
 
     # Held-period selection statistics — scoped to periods actually held.
     # Keys: bare ticker strings for assets, COL_KEY_OFFENSIVE/COL_KEY_DEFENSIVE for universes.
     # Ordered: possession tickers → offensive tickers → defensive tickers → universe keys.
-    allocation_stats:            dict[str, AllocationStats] | None = None
+    allocation_stats: dict[str, AllocationStats] | None = None
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)
-    benchmark_metrics:           MetricsResult | None = None
+    benchmark_metrics: MetricsResult | None = None

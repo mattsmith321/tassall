@@ -52,9 +52,9 @@ from tassall.contracts import DecisionData, DecisionReason, Model, SignalData
 logger = logging.getLogger("tassall.decisions")
 
 # Column names in DecisionData.decisions DataFrame
-_COL_SIGNAL_REASON  = "signal_reason"
-_COL_FINAL_REASON   = "final_reason"
-_COL_OVERRIDDEN     = "overridden"
+_COL_SIGNAL_REASON = "signal_reason"
+_COL_FINAL_REASON = "final_reason"
+_COL_OVERRIDDEN = "overridden"
 _COL_OVERRIDE_CAUSE = "override_cause"
 
 # Possession string values — mirror Signal layer constants
@@ -165,16 +165,16 @@ def _build_decisions_df(possession_series: pd.Series) -> pd.DataFrame:
     # Object-dtype Series constructed from Python lists hold all types cleanly.
     best_asset = DecisionReason.BEST_ASSET.value
 
-    reason_col       = [float("nan") if nan else best_asset for nan in is_nan]
-    overridden_col   = [float("nan") if nan else False      for nan in is_nan]
-    cause_col        = [float("nan") if nan else None       for nan in is_nan]
+    reason_col = [float("nan") if nan else best_asset for nan in is_nan]
+    overridden_col = [float("nan") if nan else False for nan in is_nan]
+    cause_col = [float("nan") if nan else None for nan in is_nan]
 
     decisions = pd.DataFrame(
         {
-            _COL_SIGNAL_REASON:  pd.Series(reason_col,     index=index, dtype=object),
-            _COL_FINAL_REASON:   pd.Series(reason_col,     index=index, dtype=object),
-            _COL_OVERRIDDEN:     pd.Series(overridden_col, index=index, dtype=object),
-            _COL_OVERRIDE_CAUSE: pd.Series(cause_col,      index=index, dtype=object),
+            _COL_SIGNAL_REASON: pd.Series(reason_col, index=index, dtype=object),
+            _COL_FINAL_REASON: pd.Series(reason_col, index=index, dtype=object),
+            _COL_OVERRIDDEN: pd.Series(overridden_col, index=index, dtype=object),
+            _COL_OVERRIDE_CAUSE: pd.Series(cause_col, index=index, dtype=object),
         },
     )
 
@@ -207,7 +207,7 @@ def _build_final_assets(
     pd.DataFrame, date × final_asset_1..N
     """
     n = model.num_assets
-    slot_cols   = [f"next_asset_{i + 1}"  for i in range(n)]
+    slot_cols = [f"next_asset_{i + 1}" for i in range(n)]
     output_cols = [f"final_asset_{i + 1}" for i in range(n)]
 
     off_df = signals.by_universe["offensive"]
@@ -223,10 +223,18 @@ def _build_final_assets(
         if pd.isna(possession):
             rows.append([None] * n)
         elif possession == _POSSESSION_OFFENSIVE:
-            row_data = off_df.loc[date, slot_cols].tolist() if date in off_df.index else [None] * n
+            row_data = (
+                off_df.loc[date, slot_cols].tolist()
+                if date in off_df.index
+                else [None] * n
+            )
             rows.append(row_data)
         elif possession == _POSSESSION_DEFENSIVE:
-            row_data = def_df.loc[date, slot_cols].tolist() if date in def_df.index else [None] * n
+            row_data = (
+                def_df.loc[date, slot_cols].tolist()
+                if date in def_df.index
+                else [None] * n
+            )
             rows.append(row_data)
         else:
             # Unknown possession value — treat as NaN, log warning

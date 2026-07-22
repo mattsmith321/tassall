@@ -4,31 +4,64 @@ import dataclasses
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from tassall.contracts import AllocationSeries, DecisionData, IndicatorData, Model, PriceData, RunContext, RunSpec, RunSummaryRecord, SignalData
-from tassall.market_data import build_registry, build_fetcher, DataCoverageError, MarketData
+from tassall.allocation.allocation import AllocationLayer
+from tassall.analytics.analytics import AnalyticsLayer
+from tassall.contracts import (
+    AllocationSeries,
+    DecisionData,
+    IndicatorData,
+    Model,
+    PriceData,
+    RunContext,
+    RunSpec,
+    RunSummaryRecord,
+    SignalData,
+)
+from tassall.decisions.decisions import DecisionLayer
+from tassall.indicators.indicators import IndicatorLayer
+from tassall.market_data import (
+    MarketData,
+    build_fetcher,
+    build_registry,
+)
 from tassall.model_store.model_store import ModelStore, validate_model_status
+from tassall.presentation.excel import (
+    ExcelPresenter,
+    format_effective_window,
+    write_batch_summary,
+)
+from tassall.signals.signals import SignalLayer
+from tassall.simulation.simulation import SimulationLayer
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.strategies.base_strategy import BaseStrategy
-from tassall.indicators.indicators import IndicatorLayer
-from tassall.signals.signals import SignalLayer
-from tassall.decisions.decisions import DecisionLayer
-from tassall.allocation.allocation import AllocationLayer
-from tassall.simulation.simulation import SimulationLayer
-from tassall.analytics.analytics import AnalyticsLayer
-from tassall.presentation.excel import ExcelPresenter, format_effective_window, write_batch_summary
+
+if TYPE_CHECKING:
+    # pandas is imported locally inside the Excel helpers below; this block
+    # only exists so the module-level type annotations referencing `pd`
+    # resolve for static tooling.
+    import pandas as pd
 
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Sub-monthly trading frequency aliases.
 # ---------------------------------------------------------------------------
-_SUB_MONTHLY_FREQUENCIES: frozenset[str] = frozenset({
-    "D", "B",
-    "W", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI",
-    "QS", "Q",
-})
+_SUB_MONTHLY_FREQUENCIES: frozenset[str] = frozenset(
+    {
+        "D",
+        "B",
+        "W",
+        "W-MON",
+        "W-TUE",
+        "W-WED",
+        "W-THU",
+        "W-FRI",
+        "QS",
+        "Q",
+    }
+)
 
 _SUB_MONTHLY_LBP_UNITS: frozenset[str] = frozenset({"D", "B", "W"})
 
@@ -150,7 +183,7 @@ class Orchestrator:
 
         for run_number, spec in enumerate(runs, 1):
             model_name = spec.model_name
-            variant    = spec.variant
+            variant = spec.variant
             # Pre-load label — the hydrated Model.name is not available yet.
             # Rebuilt from config.name immediately after load; this form is
             # only ever shown if the load itself fails. summary_name follows
@@ -168,9 +201,9 @@ class Orchestrator:
                 # "file.ini:SECTION" lookup token containing path separators
                 # and colons — it is a ModelStore lookup key only and must
                 # never reach a filename or log label.
-                label     = config.name + (f" [{variant}]" if variant else "")
+                label = config.name + (f" [{variant}]" if variant else "")
                 timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-                run_id    = f"{config.name}_Results_{timestamp}"
+                run_id = f"{config.name}_Results_{timestamp}"
                 logger.info("[%s] run_id=%s", label, run_id)
                 print(f"[{run_number:>{counter_width}}/{total_runs}] {config.name}")
 
@@ -179,17 +212,28 @@ class Orchestrator:
 
                 summary_records.append(
                     self._execute_loaded_run(
-                        spec, config, label, variant, run_id,
-                        dump_excel, generate_excel, output_dir,
+                        spec,
+                        config,
+                        label,
+                        variant,
+                        run_id,
+                        dump_excel,
+                        generate_excel,
+                        output_dir,
                     )
                 )
 
             except Exception as e:
                 logger.debug("[%s] failed", label, exc_info=True)
                 print(f"ERROR [{label}]: {e}")
-                summary_records.append(_build_failure_record(
-                    config, summary_name, variant, str(e),
-                ))
+                summary_records.append(
+                    _build_failure_record(
+                        config,
+                        summary_name,
+                        variant,
+                        str(e),
+                    )
+                )
                 continue
 
         if summary_excel:
@@ -224,12 +268,12 @@ class Orchestrator:
         Orchestrator.validate_frequency_compatibility(prices, config)
 
         strategy = self._build_strategy(strategy_class)
-        result   = strategy.run(prices=prices, model=config)
+        result = strategy.run(prices=prices, model=config)
 
         # Read layer outputs from result for logging and debug Excel.
         indicators = result.indicator_data
-        signals    = result.signal_data
-        decisions  = result.decision_data
+        signals = result.signal_data
+        decisions = result.decision_data
         allocation = result.allocations
 
         run_context = RunContext(
@@ -256,10 +300,16 @@ class Orchestrator:
 
         if generate_excel:
             output_dir.mkdir(parents=True, exist_ok=True)
-            self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
+            self.excel_presenter.render(
+                result, metrics, model=config, output_dir=output_dir
+            )
 
         return _build_summary_record(
-            config, result, metrics, variant, display_name=spec.display_name,
+            config,
+            result,
+            metrics,
+            variant,
+            display_name=spec.display_name,
         )
 
     def _log_coverage_gaps(self, prices, label: str) -> None:
@@ -268,75 +318,105 @@ class Orchestrator:
             if gap.gap_type == "trailing":
                 months_short = (
                     (gap.window_end.year - gap.data_end.year) * 12
-                    + gap.window_end.month - gap.data_end.month
+                    + gap.window_end.month
+                    - gap.data_end.month
                 )
                 logger.warning(
                     "[%s] ⚠  DATA GAP (trailing): %s data ends %s, "
                     "model end_date %s (%d month(s) short)",
-                    label, gap.ticker, gap.data_end, gap.window_end, months_short,
+                    label,
+                    gap.ticker,
+                    gap.data_end,
+                    gap.window_end,
+                    months_short,
                 )
             elif gap.gap_type == "leading":
                 months_late = (
                     (gap.data_start.year - gap.window_start.year) * 12
-                    + gap.data_start.month - gap.window_start.month
+                    + gap.data_start.month
+                    - gap.window_start.month
                 )
                 logger.warning(
                     "[%s] ⚠  DATA GAP (leading): %s data starts %s, "
                     "model start_date %s (%d month(s) late)",
-                    label, gap.ticker, gap.data_start, gap.window_start, months_late,
+                    label,
+                    gap.ticker,
+                    gap.data_start,
+                    gap.window_start,
+                    months_late,
                 )
 
     def _log_run_layers(self, label: str, prices, result, metrics) -> None:
         """Log the per-layer run summary (prices, indicators, signals, decisions,
         allocation, simulation, analytics)."""
         indicators = result.indicator_data
-        signals    = result.signal_data
-        decisions  = result.decision_data
+        signals = result.signal_data
+        decisions = result.decision_data
         allocation = result.allocations
-        logger.debug(f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
-                     f"{prices.date_range[0]} -> {prices.date_range[1]}, "
-                     f"{len(prices.prices)} rows")
+        logger.debug(
+            f"[{label}] PriceData:    {len(prices.tickers)} tickers, "
+            f"{prices.date_range[0]} -> {prices.date_range[1]}, "
+            f"{len(prices.prices)} rows"
+        )
         if indicators.by_universe:
             for universe, df in indicators.by_universe.items():
                 n_valid = df.dropna().shape[0] if not df.empty else 0
-                logger.info(f"[{label}] Indicators [{universe}]: "
-                            f"{df.shape[1]} columns, {n_valid} non-warmup rows")
+                logger.info(
+                    f"[{label}] Indicators [{universe}]: "
+                    f"{df.shape[1]} columns, {n_valid} non-warmup rows"
+                )
         else:
             logger.info(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
         _off = signals.by_universe.get("offensive")
         if _off is not None and "next_asset_1" in _off.columns:
             poss_df = signals.by_universe["possession"]
-            off_df  = signals.by_universe["offensive"]
-            def_df  = signals.by_universe["defensive"]
-            logger.info(f"[{label}] Signals [possession]: "
-                        f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
-                        f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods")
-            logger.info(f"[{label}] Signals [offensive]:  "
-                        f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
-            logger.info(f"[{label}] Signals [defensive]:  "
-                        f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected")
+            off_df = signals.by_universe["offensive"]
+            def_df = signals.by_universe["defensive"]
+            logger.info(
+                f"[{label}] Signals [possession]: "
+                f"offensive={(poss_df['next_possession'] == 'offensive').sum()}, "
+                f"defensive={(poss_df['next_possession'] == 'defensive').sum()} periods"
+            )
+            logger.info(
+                f"[{label}] Signals [offensive]:  "
+                f"{off_df['next_asset_1'].dropna().nunique()} unique asset(s) selected"
+            )
+            logger.info(
+                f"[{label}] Signals [defensive]:  "
+                f"{def_df['next_asset_1'].dropna().nunique()} unique asset(s) selected"
+            )
             n_overrides = decisions.decisions["overridden"].eq(True).sum()
-            logger.info(f"[{label}] Decisions:    "
-                        f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
-                        f"overrides={n_overrides} periods")
+            logger.info(
+                f"[{label}] Decisions:    "
+                f"best_asset={decisions.decisions['final_reason'].eq('best_asset').sum()}, "
+                f"overrides={n_overrides} periods"
+            )
         else:
             logger.info(f"[{label}] Signals:   N/A (buy-and-hold strategy)")
             logger.info(f"[{label}] Decisions: N/A (buy-and-hold strategy)")
 
         live_weights = allocation.weights.dropna(how="all")
-        n_offensive  = (allocation.possession == "offensive").sum()
-        n_defensive  = (allocation.possession == "defensive").sum()
-        first_weight_date = live_weights.index[0].date() if not live_weights.empty else "n/a"
-        logger.info(f"[{label}] Allocation:   "
-                    f"offensive={n_offensive}, defensive={n_defensive} periods, "
-                    f"first weight date={first_weight_date}")
+        n_offensive = (allocation.possession == "offensive").sum()
+        n_defensive = (allocation.possession == "defensive").sum()
+        first_weight_date = (
+            live_weights.index[0].date() if not live_weights.empty else "n/a"
+        )
+        logger.info(
+            f"[{label}] Allocation:   "
+            f"offensive={n_offensive}, defensive={n_defensive} periods, "
+            f"first weight date={first_weight_date}"
+        )
 
-        logger.info(f"[{label}] Simulation:   "
-                    f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
-                    f"periods={len(result.portfolio_value)}")
-        logger.info(f"[{label}] Analytics:    "
-                    f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
-                    f"MaxDD={metrics.max_drawdown:.4f}")
+        logger.info(
+            f"[{label}] Simulation:   "
+            f"portfolio end={result.portfolio_value.iloc[-1]:.2f}, "
+            f"periods={len(result.portfolio_value)}"
+        )
+        logger.info(
+            f"[{label}] Analytics:    "
+            f"CAGR={metrics.cagr:.4f}, Sharpe={metrics.sharpe:.4f}, "
+            f"MaxDD={metrics.max_drawdown:.4f}"
+        )
 
     def _build_strategy(self, strategy_class: type) -> "BaseStrategy":
         """
@@ -363,9 +443,7 @@ class Orchestrator:
         Raises FrequencyCompatibilityError if any incompatibility is detected.
         """
         monthly_tickers = [
-            ticker
-            for ticker, freq in prices.source_frequencies.items()
-            if freq == "ME"
+            ticker for ticker, freq in prices.source_frequencies.items() if freq == "ME"
         ]
 
         if not monthly_tickers:
@@ -380,6 +458,7 @@ class Orchestrator:
             )
 
         from tassall.contracts import Universe
+
         all_lbp_units: set[str] = set()
         if model.taa_config is not None:
             for universe in Universe:
@@ -395,17 +474,14 @@ class Orchestrator:
             )
 
 
-
 # ---------------------------------------------------------------------------
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
 
-_TICKER_LIST_FIELDS = frozenset({
-    "offensive_tickers", "defensive_tickers", "possession_tickers"
-})
-_TICKER_SINGLE_FIELDS = frozenset({
-    "risk_free_ticker", "benchmark_ticker"
-})
+_TICKER_LIST_FIELDS = frozenset(
+    {"offensive_tickers", "defensive_tickers", "possession_tickers"}
+)
+_TICKER_SINGLE_FIELDS = frozenset({"risk_free_ticker", "benchmark_ticker"})
 
 
 def _build_failure_record(
@@ -422,9 +498,16 @@ def _build_failure_record(
         end_date="",
         start_balance=0.0,
         end_balance=0.0,
-        cagr=0.0, stdev=0.0, best_year=0.0, worst_year=0.0,
-        max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
-        ulcer_index=0.0, upi=0.0,
+        cagr=0.0,
+        stdev=0.0,
+        best_year=0.0,
+        worst_year=0.0,
+        max_drawdown=0.0,
+        sharpe=0.0,
+        sortino=0.0,
+        market_corr=0.0,
+        ulcer_index=0.0,
+        upi=0.0,
         strategy="",
         status=config.status if config is not None else "",
         data_source="",
@@ -435,14 +518,20 @@ def _build_failure_record(
 
 
 def _resolve_override_value(
-    key: str, value: Any, model: Model, model_store: ModelStore,
+    key: str,
+    value: Any,
+    model: Model,
+    model_store: ModelStore,
 ) -> Any:
     """Resolve one model override value to its contract-level type."""
-    if (key in _TICKER_LIST_FIELDS and isinstance(value, list)
-            and value and isinstance(value[0], str)):
+    if (
+        key in _TICKER_LIST_FIELDS
+        and isinstance(value, list)
+        and value
+        and isinstance(value[0], str)
+    ):
         return [
-            model_store._parse_ticker(t, default_source=model.source)
-            for t in value
+            model_store._parse_ticker(t, default_source=model.source) for t in value
         ]
     elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
         return model_store._parse_ticker(value, default_source=model.source)
@@ -451,7 +540,9 @@ def _resolve_override_value(
     return value
 
 
-def _apply_overrides(model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore") -> "Model":
+def _apply_overrides(
+    model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore"
+) -> "Model":
     """
     Return a new Model with the given field overrides applied via dataclasses.replace().
 
@@ -492,8 +583,8 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"], model_store: "
 
 def _build_summary_record(
     config: "Model",
-    result: "Any",          # BacktestResult — avoid circular import at module level
-    metrics: "Any",         # MetricsResult
+    result: "Any",  # BacktestResult — avoid circular import at module level
+    metrics: "Any",  # MetricsResult
     variant: str,
     display_name: str = "",
 ) -> "RunSummaryRecord":
@@ -575,8 +666,10 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     print(_SUMMARY_HEADER)
     for r in records:
         if r.failed:
-            print(f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
-                  f"ERROR: {r.error_msg}")
+            print(
+                f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
+                f"ERROR: {r.error_msg}"
+            )
         else:
             print(
                 f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
@@ -598,6 +691,7 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
 # File name: {run_id}_Debug.xlsx
 # ---------------------------------------------------------------------------
 
+
 def _collect_debug_sheets(
     prices: PriceData,
     indicators: IndicatorData,
@@ -610,8 +704,8 @@ def _collect_debug_sheets(
     sheets: dict[str, pd.DataFrame] = {}
 
     # Market Data layer
-    sheets["prices"]       = prices.prices
-    sheets["returns"]      = prices.returns
+    sheets["prices"] = prices.prices
+    sheets["returns"] = prices.returns
     sheets["availability"] = prices.availability.astype(int)
     if prices.source_tickers is not None:
         sheets["source_tickers"] = prices.source_tickers
@@ -627,19 +721,25 @@ def _collect_debug_sheets(
         sheets[f"sig_{universe}"] = df
 
     # Decision layer
-    sheets["dec_decisions"]  = decisions.decisions
-    sheets["dec_assets"]     = decisions.final_assets
-    sheets["dec_possession"] = decisions.final_possession.rename("final_possession").to_frame()
+    sheets["dec_decisions"] = decisions.decisions
+    sheets["dec_assets"] = decisions.final_assets
+    sheets["dec_possession"] = decisions.final_possession.rename(
+        "final_possession"
+    ).to_frame()
 
     # Allocation layer
-    sheets["alloc_weights"]       = allocation.weights
-    sheets["alloc_possession"]    = allocation.possession.rename("possession").to_frame()
-    sheets["alloc_assets"]        = allocation.chosen_assets
-    sheets["alloc_signal_period"] = allocation.signal_period.rename("signal_period").to_frame()
+    sheets["alloc_weights"] = allocation.weights
+    sheets["alloc_possession"] = allocation.possession.rename("possession").to_frame()
+    sheets["alloc_assets"] = allocation.chosen_assets
+    sheets["alloc_signal_period"] = allocation.signal_period.rename(
+        "signal_period"
+    ).to_frame()
 
     # Simulation layer
-    sheets["sim_portfolio"]  = result.portfolio_value.rename("portfolio_value").to_frame()
-    sheets["sim_returns"]    = result.period_returns.rename("period_return").to_frame()
+    sheets["sim_portfolio"] = result.portfolio_value.rename(
+        "portfolio_value"
+    ).to_frame()
+    sheets["sim_returns"] = result.period_returns.rename("period_return").to_frame()
     if result.period_returns_df is not None:
         sheets["sim_period_returns"] = result.period_returns_df
     if result.portfolio_values_df is not None:
@@ -660,7 +760,7 @@ def _dump_debug_excel(
     signals: SignalData,
     decisions: DecisionData,
     allocation: AllocationSeries,
-    result,              # BacktestResult — imported locally to avoid circular
+    result,  # BacktestResult — imported locally to avoid circular
     output_dir: Path,
 ) -> None:
     """
@@ -684,7 +784,12 @@ def _dump_debug_excel(
     path = output_dir / f"{run_id}_Debug.xlsx"
 
     sheets = _collect_debug_sheets(
-        prices, indicators, signals, decisions, allocation, result,
+        prices,
+        indicators,
+        signals,
+        decisions,
+        allocation,
+        result,
     )
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
@@ -703,6 +808,7 @@ def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":
     Non-DatetimeIndex objects are returned unchanged.
     """
     import pandas as pd
+
     if isinstance(df.index, pd.DatetimeIndex):
         out = df.copy()
         out.index = df.index.date
@@ -711,7 +817,9 @@ def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":
     return df
 
 
-def _autofit_columns(writer: "pd.ExcelWriter", sheet_name: str, df: "pd.DataFrame") -> None:
+def _autofit_columns(
+    writer: "pd.ExcelWriter", sheet_name: str, df: "pd.DataFrame"
+) -> None:
     """
     Set each column width to the maximum content length in that column,
     capped at 50 characters. Freeze the top row and index column.

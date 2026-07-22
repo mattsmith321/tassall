@@ -19,8 +19,8 @@ openpyxl problems still surface.
 from __future__ import annotations
 
 import warnings
-from contextlib import contextmanager
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 # Substring of the openpyxl message; ``warnings`` treats the ``message`` filter
 # as a regex anchored at the start, so this matches the full warning text.

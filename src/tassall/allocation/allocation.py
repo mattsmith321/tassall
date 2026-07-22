@@ -106,7 +106,9 @@ class AllocationLayer:
 
         # Step 2 — derive the fixed column set for weights.
         ticker_columns = _build_ticker_columns(model)
-        logger.debug("weights column set (%d tickers): %s", len(ticker_columns), ticker_columns)
+        logger.debug(
+            "weights column set (%d tickers): %s", len(ticker_columns), ticker_columns
+        )
 
         # Step 3 — build the weights DataFrame from the shifted chosen_assets.
         weights = _build_weights(chosen_assets, ticker_columns)

@@ -13,10 +13,10 @@ import pytest
 
 from tassall.contracts import LbpConfig, Model, TaaConfig, TickerConfig
 
-
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
+
 
 def make_daily_prices(
     ticker: str,
@@ -37,12 +37,12 @@ def make_daily_prices(
     adj_close = [start_price + i * step for i in range(n)]
     return pd.DataFrame(
         {
-            "ticker":    ticker,
-            "open":      adj_close,
-            "high":      [p + 0.5 for p in adj_close],
-            "low":       [p - 0.5 for p in adj_close],
-            "close":     adj_close,
-            "volume":    [100_000] * n,
+            "ticker": ticker,
+            "open": adj_close,
+            "high": [p + 0.5 for p in adj_close],
+            "low": [p - 0.5 for p in adj_close],
+            "close": adj_close,
+            "volume": [100_000] * n,
             "adj_close": adj_close,
         },
         index=pd.DatetimeIndex(idx, name="date"),
@@ -52,6 +52,7 @@ def make_daily_prices(
 # ---------------------------------------------------------------------------
 # Model fixture
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def basic_model() -> Model:

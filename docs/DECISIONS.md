@@ -5,6 +5,27 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-21] Ruff as Linter and Formatter
+
+### ruff format owns line width; the linter enforces E,F,I and ignores E501
+**Decision:** ruff is the project's single lint-and-format tool, configured in
+`[tool.ruff]` in `pyproject.toml` at `line-length = 88`. The linter selects
+`E, F, I` (pycodestyle errors, Pyflakes, import sorting) and **ignores `E501`
+(line-too-long)** because `ruff format` already governs line width. There are
+no per-file rule exemptions — the same rules apply to `src/`, `tests/`, and
+`utilities/`. Both `ruff format --check` and `ruff check` run as a CI gate
+(`.github/workflows/lint.yml`) on every PR into `main` and push to `main`.
+**Rationale:** Pairing the formatter with the linter and disabling `E501` is
+ruff's own recommended setup: the formatter wraps code deterministically, and
+leaving `E501` on would only nag about strings/comments/URLs it deliberately
+cannot break. `E, F, I` is a conservative, high-signal starter set. Adopting
+`ruff format` closed the separate black/PEP-8 chore (#23) as not-planned —
+ruff owns formatting.
+**Rejected:** Enforcing `E501` (would require hand-wrapping ~640 lines or
+fighting the formatter); per-file test exemptions (the test-tree violations
+resolved cleanly — a redundant fixture import, unused locals, pandas-safe
+comparison rewrites — so uniform rules cost nothing).
+
 ## [2026-07-21] Application-Level Operational Config
 
 ### Root tassall.toml is distinct from model INIs

@@ -55,10 +55,10 @@ class PortfolioVisualizerSource(BaseSource):
     """
 
     api_key_required = False
-    source_frequency = "ME"    # Monthly-native source. _fetch_raw produces true month-end
-                               # dates; BaseSource._normalize step 5 is a no-op for PV
-                               # but source_frequency is required for MarketData to
-                               # populate PriceData.source_frequencies correctly.
+    source_frequency = "ME"  # Monthly-native source. _fetch_raw produces true month-end
+    # dates; BaseSource._normalize step 5 is a no-op for PV
+    # but source_frequency is required for MarketData to
+    # populate PriceData.source_frequencies correctly.
 
     # No column renaming needed — _fetch_raw builds the final column names directly.
     COLUMN_MAPPINGS: dict[str, str] = {}

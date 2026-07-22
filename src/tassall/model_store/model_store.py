@@ -30,8 +30,12 @@ from datetime import date
 from pathlib import Path
 
 from tassall.contracts import (
-    ALLOWED_MODEL_STATUSES, LbpConfig, Model, PortfolioConfig, TaaConfig,
-    TickerConfig, Universe,
+    ALLOWED_MODEL_STATUSES,
+    LbpConfig,
+    Model,
+    PortfolioConfig,
+    TaaConfig,
+    TickerConfig,
 )
 from tassall.model_store.backfill_registry import BackfillRegistry
 
@@ -105,9 +109,7 @@ class ModelStore:
         self._config_dir = Path(config_dir)
         self._private_dir = Path(private_dir)
         self._defaults_path = self._config_dir / "defaults.ini"
-        self._backfill_registry = BackfillRegistry(
-            self._config_dir / "backfills.ini"
-        )
+        self._backfill_registry = BackfillRegistry(self._config_dir / "backfills.ini")
         # Index cache keyed by config_dir (None = default scan dirs).
         # Built lazily on first resolve() call for a given key and kept
         # for the lifetime of this ModelStore instance.
@@ -153,9 +155,7 @@ class ModelStore:
         config.read([self._defaults_path, file_path])
 
         if section_name not in config:
-            raise ModelError(
-                f"Section '[{section_name}]' not found in '{file_path}'"
-            )
+            raise ModelError(f"Section '[{section_name}]' not found in '{file_path}'")
 
         return self._hydrate(section_name, config[section_name])
 
@@ -163,7 +163,9 @@ class ModelStore:
     # Resolution — bare name / filename / file:section grammar
     # ------------------------------------------------------------------
 
-    def resolve(self, target: str, config_dir: Path | None = None) -> list[tuple[Path, str]]:
+    def resolve(
+        self, target: str, config_dir: Path | None = None
+    ) -> list[tuple[Path, str]]:
         """
         Resolve a target string to a list of (file_path, section_name) pairs.
 
@@ -195,11 +197,9 @@ class ModelStore:
         if delim_idx != -1:
             split_at = delim_idx + len(".ini")
             file_part = target[:split_at]
-            section_part = target[split_at + 1:].strip()
+            section_part = target[split_at + 1 :].strip()
             if not section_part:
-                raise ModelError(
-                    f"Target '{target}': empty section name after ':'"
-                )
+                raise ModelError(f"Target '{target}': empty section name after ':'")
             file_path = self._resolve_file_path(file_part, config_dir)
             section_name = self._lookup_section_in_file(file_path, section_part)
             return [(file_path, section_name)]
@@ -228,7 +228,9 @@ class ModelStore:
         """
         index = self._get_index(config_dir)
         all_matches = [pair for matches in index.values() for pair in matches]
-        return sorted(all_matches, key=lambda pair: (pair[0].as_posix(), pair[1].lower()))
+        return sorted(
+            all_matches, key=lambda pair: (pair[0].as_posix(), pair[1].lower())
+        )
 
     # ------------------------------------------------------------------
     # Index construction (bare-name resolution) and file lookup
@@ -240,14 +242,18 @@ class ModelStore:
             self._index_cache[config_dir] = self._build_index(config_dir)
         return self._index_cache[config_dir]
 
-    def _build_index(self, config_dir: Path | None) -> dict[str, list[tuple[Path, str]]]:
+    def _build_index(
+        self, config_dir: Path | None
+    ) -> dict[str, list[tuple[Path, str]]]:
         if config_dir is None:
             scan_files = _default_scan_files(
-                self._config_dir, self._private_dir,
+                self._config_dir,
+                self._private_dir,
             )
         elif config_dir.exists():
             scan_files = [
-                p for p in sorted(config_dir.rglob("*.ini"))
+                p
+                for p in sorted(config_dir.rglob("*.ini"))
                 if p.name.lower() not in _INDEX_SKIP_FILENAMES
             ]
         else:
@@ -295,10 +301,13 @@ class ModelStore:
             raise ModelError(f"File '{file_part}' not found")
 
         if config_dir is not None:
-            candidates = sorted(config_dir.rglob("*.ini")) if config_dir.exists() else []
+            candidates = (
+                sorted(config_dir.rglob("*.ini")) if config_dir.exists() else []
+            )
         else:
             candidates = _default_scan_files(
-                self._config_dir, self._private_dir,
+                self._config_dir,
+                self._private_dir,
             )
         target_lower = file_part.lower()
         for candidate_path in candidates:
@@ -365,8 +374,8 @@ class ModelStore:
     def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> Model:
         try:
             description = self._require(raw, "description", model_name)
-            strategy    = self._require(raw, "strategy", model_name).upper()
-            source      = raw.get("source", "YF").strip().upper()
+            strategy = self._require(raw, "strategy", model_name).upper()
+            source = raw.get("source", "YF").strip().upper()
 
             core = self._parse_core(model_name, raw, source)
             # Uppercased at parse time — indicator keys are stable contracts
@@ -385,14 +394,17 @@ class ModelStore:
                     )
                 if core["tickers"]:
                     raise ModelError(
-                        f"Model '{model_name}': specify 'ticker' or "
-                        f"'tickers', not both"
+                        f"Model '{model_name}': specify 'ticker' or 'tickers', not both"
                     )
                 core["tickers"] = [self._parse_ticker(singular_ticker, source)]
 
             taa_config, portfolio_config, warmup_periods = (
                 self._parse_strategy_specific(
-                    model_name, raw, strategy, indicators, core,
+                    model_name,
+                    raw,
+                    strategy,
+                    indicators,
+                    core,
                 )
             )
 
@@ -415,7 +427,9 @@ class ModelStore:
                 f"Model '{model_name}': unexpected error during hydration — {exc}"
             ) from exc
 
-    def _parse_core(self, model_name: str, raw: configparser.SectionProxy, source: str) -> dict:
+    def _parse_core(
+        self, model_name: str, raw: configparser.SectionProxy, source: str
+    ) -> dict:
         """Parse fields common to all strategies."""
         status = raw.get("status", "").strip().lower()
         return dict(
@@ -425,7 +439,9 @@ class ModelStore:
             tickers=self._parse_ticker_list(raw, "tickers", source),
             offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
             defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),
-            possession_tickers=self._parse_ticker_list(raw, "possession_tickers", source),
+            possession_tickers=self._parse_ticker_list(
+                raw, "possession_tickers", source
+            ),
             trading_frequency=raw.get("trading_frequency", "ME").strip(),
             num_assets=int(raw.get("num_assets", 1)),
             start_date=self._parse_date(raw, "start_date", model_name),
@@ -451,9 +467,9 @@ class ModelStore:
         Returns None if no lengths are found (field absent or empty).
         prefix: "" for model-level default, "possession_" / "offensive_" / "defensive_"
         """
-        lengths   = self._parse_int_list_optional(raw, f"{prefix}lbp_lengths", model_name)
-        units     = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
-        weights   = self._parse_int_list_optional(raw, f"{prefix}lbp_weights", model_name)
+        lengths = self._parse_int_list_optional(raw, f"{prefix}lbp_lengths", model_name)
+        units = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
+        weights = self._parse_int_list_optional(raw, f"{prefix}lbp_weights", model_name)
         weighting = raw.get(f"{prefix}lbp_weighting") or None
 
         if lengths is None:
@@ -488,11 +504,13 @@ class ModelStore:
             x is not None for x in (possession_lbp, offensive_lbp, defensive_lbp)
         ):
             missing = [
-                u for u, cfg in [
+                u
+                for u, cfg in [
                     ("possession", possession_lbp),
-                    ("offensive",  offensive_lbp),
-                    ("defensive",  defensive_lbp),
-                ] if cfg is None
+                    ("offensive", offensive_lbp),
+                    ("defensive", defensive_lbp),
+                ]
+                if cfg is None
             ]
             if missing:
                 raise ModelError(
@@ -526,7 +544,9 @@ class ModelStore:
                     f"model would never go defensive"
                 )
 
-    def _parse_taa_config(self, model_name: str, raw: configparser.SectionProxy) -> TaaConfig:
+    def _parse_taa_config(
+        self, model_name: str, raw: configparser.SectionProxy
+    ) -> TaaConfig:
         possession_mode = raw.get("possession_mode", "ABSOLUTE").strip().upper()
         if possession_mode not in ("ABSOLUTE", "BREADTH"):
             raise ModelError(
@@ -540,17 +560,24 @@ class ModelStore:
                 f"got {threshold}"
             )
 
-        default_lbp    = self._parse_lbp_config(raw, model_name, prefix="")
+        default_lbp = self._parse_lbp_config(raw, model_name, prefix="")
         possession_lbp = self._parse_lbp_config(raw, model_name, prefix="possession_")
-        offensive_lbp  = self._parse_lbp_config(raw, model_name, prefix="offensive_")
-        defensive_lbp  = self._parse_lbp_config(raw, model_name, prefix="defensive_")
+        offensive_lbp = self._parse_lbp_config(raw, model_name, prefix="offensive_")
+        defensive_lbp = self._parse_lbp_config(raw, model_name, prefix="defensive_")
 
         self._validate_lbp_override_completeness(
-            model_name, default_lbp, possession_lbp, offensive_lbp, defensive_lbp,
+            model_name,
+            default_lbp,
+            possession_lbp,
+            offensive_lbp,
+            defensive_lbp,
         )
 
         self._validate_breadth_not_rank(
-            model_name, possession_mode, possession_lbp, default_lbp,
+            model_name,
+            possession_mode,
+            possession_lbp,
+            default_lbp,
         )
 
         return TaaConfig(
@@ -568,7 +595,7 @@ class ModelStore:
         raw: configparser.SectionProxy,
         tickers: list,
     ) -> PortfolioConfig:
-        weights             = self._parse_int_list(raw, "portfolio_weights", model_name)
+        weights = self._parse_int_list(raw, "portfolio_weights", model_name)
         rebalance_frequency = raw.get("rebalance_frequency", "YE").strip()
 
         if not weights:
@@ -702,7 +729,9 @@ class ModelStore:
         return [self._parse_ticker(token, default_source) for token in value.split()]
 
     def _parse_valid_dates(
-        self, parts: list[str], token: str,
+        self,
+        parts: list[str],
+        token: str,
     ) -> tuple[date | None, date | None]:
         """Parse optional valid_from and valid_to bounds from a ticker token."""
         valid_from: date | None = None
@@ -729,10 +758,7 @@ class ModelStore:
         return valid_from, valid_to
 
     def _parse_ticker(
-        self, 
-        token: str, 
-        default_source: str, 
-        _from_registry: bool = False
+        self, token: str, default_source: str, _from_registry: bool = False
     ) -> TickerConfig:
         """
         Parse a ticker token into a TickerConfig with source and backfill resolved.
@@ -770,12 +796,14 @@ class ModelStore:
                 primary_ticker = head.split("|")[-1].split(":")[0].strip().upper()
                 registered_tail = self._backfill_registry.lookup(primary_ticker)
                 if registered_tail:
-                    backfill = self._parse_ticker(registered_tail, default_source, _from_registry=True)
+                    backfill = self._parse_ticker(
+                        registered_tail, default_source, _from_registry=True
+                    )
                 else:
                     backfill = None
             else:
                 backfill = None
-                
+
         # --- Step 2: Parse head token ---
         if "|" in head:
             source_part, ticker_part = head.split("|", 1)

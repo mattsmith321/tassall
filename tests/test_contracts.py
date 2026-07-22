@@ -1,13 +1,11 @@
-from datetime import date
-
 import pytest
 
 from tassall.contracts import (
+    DecisionReason,
     LbpConfig,
     Model,
     TaaConfig,
     TickerConfig,
-    DecisionReason,
     Universe,
 )
 
@@ -54,7 +52,7 @@ def test_decision_reason_values():
 def test_taa_config_lbp_raises_without_default_or_override():
     """TaaConfig.lbp() with neither a default nor a per-universe config is
     a configuration hole — must raise, never return None."""
-    taa = TaaConfig()   # no default_lbp, no overrides
+    taa = TaaConfig()  # no default_lbp, no overrides
     with pytest.raises(ValueError, match="no LBP config"):
         taa.lbp(Universe.OFFENSIVE)
 

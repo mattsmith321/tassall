@@ -27,29 +27,32 @@ _DEFAULT_STYLE_WARNING = "Workbook contains no default style, apply openpyxl's d
 
 
 class TestPortfolioVisualizerConfiguredPath:
-
     def test_reads_configured_directory_and_logs_path(self, tmp_path, caplog):
         file_path = tmp_path / "SPY.xlsx"
         file_path.touch()
         raw = pd.DataFrame({0: ["Monthly Returns", "Year", 2020, None]})
-        monthly = pd.DataFrame({
-            "Year": [2020],
-            "Month": [1],
-            "Unused 1": [0],
-            "Unused 2": [0],
-            "Return": [0.01],
-        })
+        monthly = pd.DataFrame(
+            {
+                "Year": [2020],
+                "Month": [1],
+                "Unused 1": [0],
+                "Unused 2": [0],
+                "Return": [0.01],
+            }
+        )
         source = PortfolioVisualizerSource(data_dir=tmp_path)
 
-        with patch(
-            "tassall.market_data.sources.private.portfoliovisualizer_source."
-            "pd.read_excel",
-            side_effect=[raw, monthly],
-        ) as read_excel, caplog.at_level(
-            logging.DEBUG,
-            logger=(
-                "tassall.market_data.sources.private."
-                "portfoliovisualizer_source"
+        with (
+            patch(
+                "tassall.market_data.sources.private.portfoliovisualizer_source."
+                "pd.read_excel",
+                side_effect=[raw, monthly],
+            ) as read_excel,
+            caplog.at_level(
+                logging.DEBUG,
+                logger=(
+                    "tassall.market_data.sources.private.portfoliovisualizer_source"
+                ),
             ),
         ):
             result = source._fetch_raw("SPY")
@@ -68,32 +71,46 @@ class TestPortfolioVisualizerConfiguredPath:
 
 
 class TestLazyPortfolioETFConfiguredPath:
-
     def test_reads_configured_directory_and_logs_path(self, tmp_path, caplog):
         file_path = tmp_path / "LazyPortfolioETF.xlsx"
         file_path.touch()
         workbook = MagicMock()
         workbook.sheet_names = ["SPY"]
-        workbook.parse.return_value = pd.DataFrame({
-            "Year": [2020],
-            "Return": [0],
-            "Drawdown": [0],
-            **{month: [1.0] for month in (
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            )},
-        })
+        workbook.parse.return_value = pd.DataFrame(
+            {
+                "Year": [2020],
+                "Return": [0],
+                "Drawdown": [0],
+                **{
+                    month: [1.0]
+                    for month in (
+                        "Jan",
+                        "Feb",
+                        "Mar",
+                        "Apr",
+                        "May",
+                        "Jun",
+                        "Jul",
+                        "Aug",
+                        "Sep",
+                        "Oct",
+                        "Nov",
+                        "Dec",
+                    )
+                },
+            }
+        )
         source = LazyPortfolioETFSource(data_dir=tmp_path)
 
-        with patch(
-            "tassall.market_data.sources.private.lazyportfolioetf_source."
-            "pd.ExcelFile",
-            return_value=workbook,
-        ) as excel_file, caplog.at_level(
-            logging.DEBUG,
-            logger=(
-                "tassall.market_data.sources.private."
-                "lazyportfolioetf_source"
+        with (
+            patch(
+                "tassall.market_data.sources.private.lazyportfolioetf_source."
+                "pd.ExcelFile",
+                return_value=workbook,
+            ) as excel_file,
+            caplog.at_level(
+                logging.DEBUG,
+                logger=("tassall.market_data.sources.private.lazyportfolioetf_source"),
             ),
         ):
             result = source._fetch_raw("SPY")
@@ -118,11 +135,14 @@ class TestLazyPortfolioETFConfiguredPath:
         workbook.sheet_names = []
         source = LazyPortfolioETFSource(data_dir=tmp_path)
 
-        with patch(
-            "tassall.market_data.sources.private.lazyportfolioetf_source."
-            "pd.ExcelFile",
-            return_value=workbook,
-        ), pytest.raises(FileNotFoundError) as exc_info:
+        with (
+            patch(
+                "tassall.market_data.sources.private.lazyportfolioetf_source."
+                "pd.ExcelFile",
+                return_value=workbook,
+            ),
+            pytest.raises(FileNotFoundError) as exc_info,
+        ):
             source._fetch_raw("MISSING")
 
         assert str(file_path) in str(exc_info.value)
@@ -157,13 +177,15 @@ class TestDefaultStyleWarningSuppressedAtReadSites:
         file_path = tmp_path / "SPY.xlsx"
         file_path.touch()
         raw = pd.DataFrame({0: ["Monthly Returns", "Year", 2020, None]})
-        monthly = pd.DataFrame({
-            "Year": [2020],
-            "Month": [1],
-            "Unused 1": [0],
-            "Unused 2": [0],
-            "Return": [0.01],
-        })
+        monthly = pd.DataFrame(
+            {
+                "Year": [2020],
+                "Month": [1],
+                "Unused 1": [0],
+                "Unused 2": [0],
+                "Return": [0.01],
+            }
+        )
         returns = iter([raw, monthly])
 
         def emit_then_return(*args, **kwargs):
@@ -172,32 +194,48 @@ class TestDefaultStyleWarningSuppressedAtReadSites:
 
         source = PortfolioVisualizerSource(data_dir=tmp_path)
 
-        with patch(
-            "tassall.market_data.sources.private.portfoliovisualizer_source."
-            "pd.read_excel",
-            side_effect=emit_then_return,
-        ), warnings.catch_warnings(record=True) as recorded:
+        with (
+            patch(
+                "tassall.market_data.sources.private.portfoliovisualizer_source."
+                "pd.read_excel",
+                side_effect=emit_then_return,
+            ),
+            warnings.catch_warnings(record=True) as recorded,
+        ):
             warnings.simplefilter("always")
             source._fetch_raw("SPY")
 
-        assert not any(
-            _DEFAULT_STYLE_WARNING in str(w.message) for w in recorded
-        )
+        assert not any(_DEFAULT_STYLE_WARNING in str(w.message) for w in recorded)
 
     def test_lazyportfolioetf_read_suppresses_warning(self, tmp_path):
         file_path = tmp_path / "LazyPortfolioETF.xlsx"
         file_path.touch()
         workbook = MagicMock()
         workbook.sheet_names = ["SPY"]
-        workbook.parse.return_value = pd.DataFrame({
-            "Year": [2020],
-            "Return": [0],
-            "Drawdown": [0],
-            **{month: [1.0] for month in (
-                "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-            )},
-        })
+        workbook.parse.return_value = pd.DataFrame(
+            {
+                "Year": [2020],
+                "Return": [0],
+                "Drawdown": [0],
+                **{
+                    month: [1.0]
+                    for month in (
+                        "Jan",
+                        "Feb",
+                        "Mar",
+                        "Apr",
+                        "May",
+                        "Jun",
+                        "Jul",
+                        "Aug",
+                        "Sep",
+                        "Oct",
+                        "Nov",
+                        "Dec",
+                    )
+                },
+            }
+        )
 
         def emit_then_return(*args, **kwargs):
             warnings.warn(_DEFAULT_STYLE_WARNING, UserWarning)
@@ -205,31 +243,34 @@ class TestDefaultStyleWarningSuppressedAtReadSites:
 
         source = LazyPortfolioETFSource(data_dir=tmp_path)
 
-        with patch(
-            "tassall.market_data.sources.private.lazyportfolioetf_source."
-            "pd.ExcelFile",
-            side_effect=emit_then_return,
-        ), warnings.catch_warnings(record=True) as recorded:
+        with (
+            patch(
+                "tassall.market_data.sources.private.lazyportfolioetf_source."
+                "pd.ExcelFile",
+                side_effect=emit_then_return,
+            ),
+            warnings.catch_warnings(record=True) as recorded,
+        ):
             warnings.simplefilter("always")
             source._fetch_raw("SPY")
 
-        assert not any(
-            _DEFAULT_STYLE_WARNING in str(w.message) for w in recorded
-        )
+        assert not any(_DEFAULT_STYLE_WARNING in str(w.message) for w in recorded)
 
 
 class TestPrivateSourceRegistration:
-
     def test_configured_dirs_are_forwarded(self, tmp_path):
         registry = {}
         pv_dir = tmp_path / "pv"
         lzp_dir = tmp_path / "lzp"
 
-        with patch(
-            "tassall.market_data.sources.private.PortfolioVisualizerSource"
-        ) as pv_source, patch(
-            "tassall.market_data.sources.private.LazyPortfolioETFSource"
-        ) as lzp_source:
+        with (
+            patch(
+                "tassall.market_data.sources.private.PortfolioVisualizerSource"
+            ) as pv_source,
+            patch(
+                "tassall.market_data.sources.private.LazyPortfolioETFSource"
+            ) as lzp_source,
+        ):
             register_private_sources(
                 registry,
                 pv_dir=pv_dir,

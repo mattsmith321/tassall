@@ -55,10 +55,10 @@ import numpy as np
 import pandas as pd
 
 from tassall.contracts import (
-    AllocationStats,
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    AllocationStats,
     BacktestResult,
     MetricsResult,
     Model,
@@ -73,18 +73,18 @@ logger = logging.getLogger("tassall.analytics")
 # ===========================================================================
 
 _PERIODS_PER_YEAR: dict[str, float] = {
-    "ME":    12.0,
-    "MS":    12.0,
+    "ME": 12.0,
+    "MS": 12.0,
     "W-MON": 52.0,
     "W-TUE": 52.0,
     "W-WED": 52.0,
     "W-THU": 52.0,
     "W-FRI": 52.0,
-    "W":     52.0,
-    "QS":     4.0,
-    "Q":      4.0,
-    "D":    252.0,
-    "B":    252.0,
+    "W": 52.0,
+    "QS": 4.0,
+    "Q": 4.0,
+    "D": 252.0,
+    "B": 252.0,
 }
 
 
@@ -103,8 +103,12 @@ class AnalyticsLayer:
     No side effects. No I/O.
     """
 
-    def compute(self, result: BacktestResult, model: Model,
-                run_context: "RunContext | None" = None) -> MetricsResult:
+    def compute(
+        self,
+        result: BacktestResult,
+        model: Model,
+        run_context: "RunContext | None" = None,
+    ) -> MetricsResult:
         """
         Main entry point. Called by the Orchestrator after SimulationLayer.run().
 
@@ -130,7 +134,11 @@ class AnalyticsLayer:
         )
 
         ppy = _get_periods_per_year(model.trading_frequency)
-        logger.debug("periods_per_year=%.1f for trading_frequency=%s", ppy, model.trading_frequency)
+        logger.debug(
+            "periods_per_year=%.1f for trading_frequency=%s",
+            ppy,
+            model.trading_frequency,
+        )
 
         # --- Risk-free returns ---
         rf_ticker = model.risk_free_ticker.ticker
@@ -140,12 +148,16 @@ class AnalyticsLayer:
             trading_frequency=model.trading_frequency,
             weights_index=result.portfolio_value.index,
         )
-        logger.debug("RF returns computed: %d periods, mean=%.6f", len(rf_returns), rf_returns.mean())
+        logger.debug(
+            "RF returns computed: %d periods, mean=%.6f",
+            len(rf_returns),
+            rf_returns.mean(),
+        )
 
         # --- Benchmark portfolio value and returns (pre-computed in SimulationLayer) ---
         bm_ticker = model.benchmark_ticker.ticker
         bm_portfolio_value = result.portfolio_values_df[bm_ticker]
-        bm_period_returns  = result.period_returns_df[bm_ticker]
+        bm_period_returns = result.period_returns_df[bm_ticker]
         logger.debug(
             "Benchmark '%s' portfolio value: start=%.2f, end=%.2f",
             bm_ticker,
@@ -156,6 +168,7 @@ class AnalyticsLayer:
         # --- RunContext — supplied by Orchestrator; synthesise minimal fallback for tests ---
         if run_context is None:
             from datetime import datetime as _dt
+
             run_context = RunContext(
                 run_id=f"{model.name}_Results",
                 timestamp=_dt.now(),
@@ -181,7 +194,7 @@ class AnalyticsLayer:
             portfolio_value=bm_portfolio_value,
             period_returns=bm_period_returns,
             rf_returns=rf_returns,
-            benchmark_returns=bm_period_returns,   # benchmark vs itself — active_return/beta = 0
+            benchmark_returns=bm_period_returns,  # benchmark vs itself — active_return/beta = 0
             periods_per_year=ppy,
             start_balance=model.start_balance,
             model_name=bm_name,
@@ -318,7 +331,6 @@ def _compute_rf_period_returns(
     return rf_aligned
 
 
-
 def _compute_cagr(period_returns: pd.Series, periods_per_year: float) -> float:
     """
     Compound Annual Growth Rate — PV-matching formulation.
@@ -412,7 +424,7 @@ def _compute_sortino(
         return 0.0
     excess = period_returns - rf_returns
     L_i = np.minimum(0.0, excess.values)
-    downside_dev = np.sqrt(np.mean(L_i ** 2))
+    downside_dev = np.sqrt(np.mean(L_i**2))
     if downside_dev == 0.0:
         return 0.0
     return (excess.mean() / downside_dev) * np.sqrt(periods_per_year)
@@ -547,7 +559,7 @@ def _compute_ulcer_index(portfolio_value: pd.Series) -> float:
     """
     running_max = portfolio_value.cummax()
     drawdowns = (running_max - portfolio_value) / running_max
-    return float(np.sqrt(np.mean(drawdowns.values ** 2)))
+    return float(np.sqrt(np.mean(drawdowns.values**2)))
 
 
 def _compute_yearly_returns(
@@ -625,12 +637,14 @@ def _compute_active_return(
     -------
     float
     """
+
     def _geo_mean_annual(r: pd.Series, ppy: float) -> float:
         gm_period = float(np.prod(1 + r) ** (1.0 / len(r)) - 1)
         return (1 + gm_period) ** ppy - 1
 
-    return _geo_mean_annual(portfolio_returns, periods_per_year) - \
-           _geo_mean_annual(benchmark_returns, periods_per_year)
+    return _geo_mean_annual(portfolio_returns, periods_per_year) - _geo_mean_annual(
+        benchmark_returns, periods_per_year
+    )
 
 
 def _compute_beta(
@@ -656,9 +670,10 @@ def _compute_beta(
     bm_var = float(np.var(benchmark_returns.values, ddof=1))
     if bm_var == 0.0:
         return 0.0
-    cov = float(np.cov(portfolio_returns.values, benchmark_returns.values, ddof=1)[0, 1])
+    cov = float(
+        np.cov(portfolio_returns.values, benchmark_returns.values, ddof=1)[0, 1]
+    )
     return cov / bm_var
-
 
 
 def _compute_alpha_treynor(
@@ -775,7 +790,7 @@ def _tier1_metrics(
     arith_mean_annual = (1.0 + arith_mean_period) ** periods_per_year - 1.0
     vol_period = float(period_returns.std(ddof=1)) if n >= 2 else 0.0
     L_i = np.minimum(0.0, period_returns.values)
-    dd_period = float(np.sqrt(np.mean(L_i ** 2))) if n > 0 else 0.0
+    dd_period = float(np.sqrt(np.mean(L_i**2))) if n > 0 else 0.0
     gl_ratio = avg_gain / avg_loss if avg_loss > 0.0 else 0.0
     return arith_mean_period, arith_mean_annual, vol_period, dd_period, gl_ratio
 
@@ -791,18 +806,28 @@ def _benchmark_relative_metrics(
     if is_benchmark:
         return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
-    active_ret = _compute_active_return(period_returns, benchmark_returns, periods_per_year)
+    active_ret = _compute_active_return(
+        period_returns, benchmark_returns, periods_per_year
+    )
     beta_val = _compute_beta(period_returns, benchmark_returns)
     alpha_val, treynor_val = _compute_alpha_treynor(
         period_returns, benchmark_returns, rf_returns, periods_per_year
     )
     r2_val = _compute_r_squared(period_returns, benchmark_returns)
     corr_val = _compute_market_correlation(period_returns, benchmark_returns)
-    te_val = _compute_tracking_error(period_returns, benchmark_returns, periods_per_year)
+    te_val = _compute_tracking_error(
+        period_returns, benchmark_returns, periods_per_year
+    )
     ir_val = active_ret / te_val if abs(te_val) > 1e-14 else 0.0
     return (
-        active_ret, beta_val, alpha_val, treynor_val,
-        r2_val, corr_val, te_val, ir_val,
+        active_ret,
+        beta_val,
+        alpha_val,
+        treynor_val,
+        r2_val,
+        corr_val,
+        te_val,
+        ir_val,
     )
 
 
@@ -844,11 +869,13 @@ def _compute_metrics(
     n = int(len(period_returns))
 
     # --- Geometric mean — computed first; cagr derives from it ---
-    gm_period = float(np.prod(1 + period_returns.values) ** (1.0 / n) - 1) if n > 0 else 0.0
+    gm_period = (
+        float(np.prod(1 + period_returns.values) ** (1.0 / n) - 1) if n > 0 else 0.0
+    )
     gm_annual = (1 + gm_period) ** periods_per_year - 1
 
     # --- Core returns ---
-    cagr = gm_annual   # PV-matching: CAGR = annualised geometric mean of period returns
+    cagr = gm_annual  # PV-matching: CAGR = annualised geometric mean of period returns
     total_ret = (end_val / start_balance) - 1.0
     simple_ret = float(period_returns.sum())
 
@@ -860,8 +887,11 @@ def _compute_metrics(
     upi = cagr / ui if ui != 0.0 else 0.0
 
     # --- Volatility ---
-    ann_vol = (float(period_returns.std(ddof=1)) * np.sqrt(periods_per_year)
-               if len(period_returns) >= 2 else 0.0)
+    ann_vol = (
+        float(period_returns.std(ddof=1)) * np.sqrt(periods_per_year)
+        if len(period_returns) >= 2
+        else 0.0
+    )
     max_dd = _compute_max_drawdown(portfolio_value)
 
     # --- Drawdown detail ---
@@ -874,7 +904,9 @@ def _compute_metrics(
     neg = int((period_returns < 0).sum())
     win = pos / n if n > 0 else 0.0
     avg_gain = float(period_returns[period_returns > 0].mean()) if pos > 0 else 0.0
-    avg_loss = float(period_returns[period_returns < 0].abs().mean()) if neg > 0 else 0.0
+    avg_loss = (
+        float(period_returns[period_returns < 0].abs().mean()) if neg > 0 else 0.0
+    )
     best_ret = float(period_returns.max())
     worst_ret = float(period_returns.min())
     best_date = period_returns.idxmax().date()
@@ -888,17 +920,32 @@ def _compute_metrics(
     worst_yr = int(yr_returns.idxmin().year)
 
     # --- Tier 1 additions ---
-    arith_mean_period, arith_mean_annual, vol_period, dd_period, gl_ratio = _tier1_metrics(
-        period_returns, n, avg_gain, avg_loss, periods_per_year,
+    arith_mean_period, arith_mean_annual, vol_period, dd_period, gl_ratio = (
+        _tier1_metrics(
+            period_returns,
+            n,
+            avg_gain,
+            avg_loss,
+            periods_per_year,
+        )
     )
 
     # --- Benchmark-relative (Tier 2) ---
     (
-        active_ret, beta_val, alpha_val, treynor_val,
-        r2_val, corr_val, te_val, ir_val,
+        active_ret,
+        beta_val,
+        alpha_val,
+        treynor_val,
+        r2_val,
+        corr_val,
+        te_val,
+        ir_val,
     ) = _benchmark_relative_metrics(
-        is_benchmark, period_returns, benchmark_returns,
-        rf_returns, periods_per_year,
+        is_benchmark,
+        period_returns,
+        benchmark_returns,
+        rf_returns,
+        periods_per_year,
     )
 
     return MetricsResult(
@@ -946,7 +993,7 @@ def _compute_metrics(
         market_correlation=corr_val,
         tracking_error=te_val,
         information_ratio=ir_val,
-        benchmark_metrics=None,   # caller sets this
+        benchmark_metrics=None,  # caller sets this
     )
 
 
@@ -1077,6 +1124,7 @@ def _compute_asset_metrics(
 
     return asset_metrics
 
+
 def _compute_allocation_stats(
     result: BacktestResult,
     model: Model,
@@ -1125,15 +1173,13 @@ def _compute_allocation_stats(
     stats: dict[str, AllocationStats] = {}
     safe_denom = num_periods if num_periods > 0 else 1
 
-    chosen    = result.allocations.chosen_assets   # date × slot, NaN = not held / warmup
-    possession = result.allocations.possession      # date → "offensive"|"defensive"|NaN
+    chosen = result.allocations.chosen_assets  # date × slot, NaN = not held / warmup
+    possession = result.allocations.possession  # date → "offensive"|"defensive"|NaN
 
     # --- Asset rows: possession → offensive → defensive, model order, deduplicated ---
     seen: set[str] = set()
     all_tickers = (
-        model.possession_tickers
-        + model.offensive_tickers
-        + model.defensive_tickers
+        model.possession_tickers + model.offensive_tickers + model.defensive_tickers
     )
     for tc in all_tickers:
         ticker = tc.ticker
@@ -1145,8 +1191,8 @@ def _compute_allocation_stats(
             continue
 
         # Boolean mask: True for dates where ticker appears in any chosen_assets slot
-        held_mask    = chosen.isin([ticker]).any(axis=1)
-        raw_returns  = result.period_returns_df[ticker]
+        held_mask = chosen.isin([ticker]).any(axis=1)
+        raw_returns = result.period_returns_df[ticker]
         held_returns = raw_returns[held_mask].dropna()
 
         if held_returns.empty:
@@ -1162,8 +1208,8 @@ def _compute_allocation_stats(
         if col_key not in result.period_returns_df.columns:
             continue
 
-        held_mask    = possession == poss_label
-        raw_returns  = result.period_returns_df[col_key]
+        held_mask = possession == poss_label
+        raw_returns = result.period_returns_df[col_key]
         held_returns = raw_returns[held_mask].dropna()
 
         if held_returns.empty:

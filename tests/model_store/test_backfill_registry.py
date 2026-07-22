@@ -14,8 +14,6 @@ Covers:
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
-
 from tassall.model_store.backfill_registry import BackfillRegistry
 
 
@@ -42,7 +40,9 @@ class TestBackfillRegistry:
         assert registry.lookup("UNKNOWNXYZ") is None
 
     def test_lookup_returns_none_when_file_missing(self):
-        with patch.object(BackfillRegistry, "REGISTRY_PATH", Path("nonexistent/path/backfills.ini")):
+        with patch.object(
+            BackfillRegistry, "REGISTRY_PATH", Path("nonexistent/path/backfills.ini")
+        ):
             registry = BackfillRegistry()
         assert registry.lookup("SPY") is None
 
@@ -57,11 +57,7 @@ class TestBackfillRegistry:
         assert registry.lookup("SPY") is None
 
     def test_commented_out_entry_not_loaded(self, tmp_path):
-        content = (
-            "[BACKFILLS]\n"
-            "SPY = SPY>VFINX\n"
-            "; BIL = BIL>^IRX\n"
-        )
+        content = "[BACKFILLS]\nSPY = SPY>VFINX\n; BIL = BIL>^IRX\n"
         registry = _make_registry(content, tmp_path)
         assert registry.lookup("BIL") is None
 

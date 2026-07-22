@@ -70,6 +70,7 @@ LBP_SCORE_COL: str = "lbp_score"
 # Public entry point
 # ---------------------------------------------------------------------------
 
+
 def _accumulate_weighted_scores(
     compute_prices: pd.DataFrame,
     config: LbpConfig,
@@ -179,20 +180,25 @@ def compute_lbp(
     compute_tickers, output_tickers = _resolve_ticker_scope(model, universe)
 
     # Slice to only the tickers we need for computation
-    compute_prices = prices[
-        [t for t in compute_tickers if t in prices.columns]
-    ].copy()
+    compute_prices = prices[[t for t in compute_tickers if t in prices.columns]].copy()
 
     weighted_perf, weighted_rank, rank_tie_breaker, tie_breaker_weight = (
         _accumulate_weighted_scores(
-            compute_prices, config, source_frequency, trading_frequency,
+            compute_prices,
+            config,
+            source_frequency,
+            trading_frequency,
         )
     )
 
     # Select output path based on weighting
     scores = _select_scores(
-        weighting, weighted_perf, weighted_rank, output_tickers,
-        rank_tie_breaker, tie_breaker_weight,
+        weighting,
+        weighted_perf,
+        weighted_rank,
+        output_tickers,
+        rank_tie_breaker,
+        tie_breaker_weight,
     )
 
     # Resample scores to trading_frequency (may already be at the right frequency
@@ -207,6 +213,7 @@ def compute_lbp(
 # ---------------------------------------------------------------------------
 # Period performance computation (frequency matrix)
 # ---------------------------------------------------------------------------
+
 
 def _compute_period_perf(
     prices: pd.DataFrame,
@@ -313,16 +320,25 @@ def _compute_period_perf(
 
 def _is_sub_monthly(trading_frequency: str) -> bool:
     """Return True if trading_frequency is finer than monthly."""
-    _SUB_MONTHLY = frozenset({
-        "D", "B",
-        "W", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI",
-    })
+    _SUB_MONTHLY = frozenset(
+        {
+            "D",
+            "B",
+            "W",
+            "W-MON",
+            "W-TUE",
+            "W-WED",
+            "W-THU",
+            "W-FRI",
+        }
+    )
     return trading_frequency in _SUB_MONTHLY
 
 
 # ---------------------------------------------------------------------------
 # Ticker scope resolution
 # ---------------------------------------------------------------------------
+
 
 def _resolve_ticker_scope(
     model: Model,
@@ -350,18 +366,18 @@ def _resolve_ticker_scope(
     """
     rf = model.risk_free_ticker.ticker
     poss = [tc.ticker for tc in model.possession_tickers]
-    off  = [tc.ticker for tc in model.offensive_tickers]
+    off = [tc.ticker for tc in model.offensive_tickers]
     defn = [tc.ticker for tc in model.defensive_tickers]
 
     if universe == Universe.POSSESSION:
         compute = list(dict.fromkeys([rf] + poss + off))  # deduplicated, ordered
-        output  = list(dict.fromkeys([rf] + (poss if poss else off)))
+        output = list(dict.fromkeys([rf] + (poss if poss else off)))
     elif universe == Universe.OFFENSIVE:
         compute = list(dict.fromkeys([rf] + poss + off))
-        output  = off
+        output = off
     elif universe == Universe.DEFENSIVE:
         compute = defn
-        output  = defn
+        output = defn
     else:
         raise ValueError(f"Unknown universe: {universe}")
 
@@ -371,6 +387,7 @@ def _resolve_ticker_scope(
 # ---------------------------------------------------------------------------
 # Tie-breaking (RANK mode only)
 # ---------------------------------------------------------------------------
+
 
 def _break_ranking_ties(
     rankings: pd.DataFrame,

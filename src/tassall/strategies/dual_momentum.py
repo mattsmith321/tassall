@@ -1,4 +1,4 @@
-from tassall.contracts import Model, IndicatorData, SignalData, DecisionData
+from tassall.contracts import DecisionData, IndicatorData, Model, SignalData
 from tassall.strategies.base_strategy import TAABaseStrategy
 
 
@@ -10,12 +10,8 @@ class ExtendedDualMomentum(TAABaseStrategy):
     Signal and Decision logic is delegated to the injected layers.
     """
 
-    def compute_signals(
-        self, indicators: IndicatorData, model: Model
-    ) -> SignalData:
+    def compute_signals(self, indicators: IndicatorData, model: Model) -> SignalData:
         return self.signal_layer.compute(indicators, model)
 
-    def compute_decisions(
-        self, signals: SignalData, model: Model
-    ) -> DecisionData:
+    def compute_decisions(self, signals: SignalData, model: Model) -> DecisionData:
         return self.decision_layer.compute(signals, model)

@@ -1,4 +1,4 @@
-﻿"""
+"""
 tests/market_data/test_cache.py
 
 Unit tests for tassall.market_data.cache.CacheUtil.
@@ -18,13 +18,12 @@ import pytest
 from tassall.market_data.cache import CacheUtil
 from tests.conftest import make_daily_prices
 
-
 # ---------------------------------------------------------------------------
 # cache_path()
 # ---------------------------------------------------------------------------
 
-class TestCachePath:
 
+class TestCachePath:
     def test_path_structure(self, tmp_path):
         """Source registry keys ("YF", "FRED") are the cache subdirectories —
         the Fetcher passes TickerConfig.source, matching data/cache/YF/ etc."""
@@ -51,8 +50,8 @@ class TestCachePath:
 # exists()
 # ---------------------------------------------------------------------------
 
-class TestExists:
 
+class TestExists:
     def test_returns_false_when_no_file(self, tmp_path):
         path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         assert CacheUtil.exists(path) is False
@@ -68,8 +67,8 @@ class TestExists:
 # save() and load() round-trip
 # ---------------------------------------------------------------------------
 
-class TestSaveLoad:
 
+class TestSaveLoad:
     def test_round_trip_preserves_shape(self, tmp_path):
         df = make_daily_prices("SPY", "2020-01-02", "2020-12-31")
         path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
@@ -95,7 +94,9 @@ class TestSaveLoad:
         loaded = CacheUtil.load(path)
         float_cols = loaded.select_dtypes(include=["float"]).columns
         for col in float_cols:
-            assert loaded[col].dtype == "float64", f"Column {col} has dtype {loaded[col].dtype}"
+            assert loaded[col].dtype == "float64", (
+                f"Column {col} has dtype {loaded[col].dtype}"
+            )
 
     def test_round_trip_index_name_is_date(self, tmp_path):
         df = make_daily_prices("SPY", "2020-01-02", "2020-06-30")
@@ -129,8 +130,8 @@ class TestSaveLoad:
 # is_stale()
 # ---------------------------------------------------------------------------
 
-class TestIsStale:
 
+class TestIsStale:
     def test_fresh_file_is_not_stale(self, tmp_path):
         df = make_daily_prices("SPY", "2020-01-02", "2020-03-31")
         path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
@@ -146,6 +147,7 @@ class TestIsStale:
         # Backdate the file's mtime by 25 hours
         old_time = (datetime.now() - timedelta(hours=25)).timestamp()
         import os
+
         os.utime(path, (old_time, old_time))
 
         assert CacheUtil.is_stale(path, max_age_hours=12) is True
@@ -158,6 +160,7 @@ class TestIsStale:
 
         two_hours_ago = (datetime.now() - timedelta(hours=2)).timestamp()
         import os
+
         os.utime(path, (two_hours_ago, two_hours_ago))
 
         assert CacheUtil.is_stale(path, max_age_hours=1) is True

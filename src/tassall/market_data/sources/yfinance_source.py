@@ -32,12 +32,12 @@ class YFinanceSource(BaseSource):
     api_key_required = False
 
     COLUMN_MAPPINGS: dict[str, str] = {
-        "Open":      "open",
-        "High":      "high",
-        "Low":       "low",
-        "Close":     "close",
+        "Open": "open",
+        "High": "high",
+        "Low": "low",
+        "Close": "close",
         "Adj Close": "adj_close",
-        "Volume":    "volume",
+        "Volume": "volume",
     }
 
     COLUMN_ORDER: list[str] = [

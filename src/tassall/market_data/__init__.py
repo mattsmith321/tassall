@@ -23,12 +23,12 @@ import logging
 import os
 from pathlib import Path
 
-from tassall.market_data.sources.base_source import BaseSource
-from tassall.market_data.sources.yfinance_source import YFinanceSource
-from tassall.market_data.sources.tiingo_source import TiingoSource
-from tassall.market_data.sources.fredapi_source import FredApiSource
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import DataCoverageError, MarketData
+from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.fredapi_source import FredApiSource
+from tassall.market_data.sources.tiingo_source import TiingoSource
+from tassall.market_data.sources.yfinance_source import YFinanceSource
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,7 @@ def build_registry(
     # installations that omit it, but never hide defects inside the package.
     try:
         from tassall.market_data.sources.private import register_private_sources
+
         register_private_sources(registry, pv_dir=pv_dir, lzp_dir=lzp_dir)
         logger.debug("Private sources registered.")
     except ModuleNotFoundError as exc:

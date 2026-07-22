@@ -211,6 +211,22 @@ live in the layer docs. These are the rules that apply everywhere:
 
 ---
 
+## Lint & Format (ruff)
+
+- ruff is the single lint-and-format tool; config lives in `[tool.ruff]` in
+  `pyproject.toml` (`line-length = 88`, lint selects `E, F, I`, ignores
+  `E501` because `ruff format` owns line width). See `docs/DECISIONS.md` →
+  "Ruff as Linter and Formatter" for rationale.
+- Before committing, run `ruff format .` then `ruff check .` — both must be
+  clean across `src/`, `tests/`, and `utilities/` (no per-file exemptions).
+  CI enforces both via `.github/workflows/lint.yml`.
+- ruff's generic autofix is not always right for pandas: `== False` on a
+  Series stays `.eq(False)` (not `not`/`~`), and dtype checks use
+  `pd.api.types.is_bool_dtype` (not `is`). Fix by hand, don't blind-apply
+  `--unsafe-fixes`.
+
+---
+
 ## What To Do When Uncertain
 
 1. Read `docs/ARCHITECTURE.md`, then the relevant `docs/layers/*.md`.
