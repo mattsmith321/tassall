@@ -542,9 +542,14 @@ def _compute_period_returns(
     nan_periods = returns_aligned.index[nan_mask]
     if len(nan_periods) > 0:
         logger.warning(
-            "_compute_period_returns: NaN asset return(s) in %d live period(s) — "
-            "treating as 0.0 (hold at prior value). Periods: %s",
+            "_compute_period_returns: NaN asset return(s) in %d live period(s), "
+            "%s..%s — treating as 0.0 (hold at prior value).",
             len(nan_periods),
+            nan_periods[0].date(),
+            nan_periods[-1].date(),
+        )
+        logger.debug(
+            "_compute_period_returns: NaN periods filled with 0.0: %s",
             [d.date() for d in nan_periods],
         )
         returns_aligned = returns_aligned.fillna(0.0)
