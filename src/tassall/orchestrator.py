@@ -177,79 +177,18 @@ class Orchestrator:
                 if spec.overrides:
                     config = _apply_overrides(config, spec.overrides, self.model_store)
 
-                strategy_class = STRATEGY_REGISTRY.get(config.strategy)
-                if strategy_class is None:
-                    raise ValueError(
-                        f"Unknown strategy: '{config.strategy}'. "
-                        f"Registered: {list(STRATEGY_REGISTRY.keys())}"
-                    )
-
-                prices = self.market_data.fetch(config)
-
-                # Log coverage warnings immediately after fetch, before any downstream layer.
-                self._log_coverage_gaps(prices, label)
-
-                Orchestrator.validate_frequency_compatibility(prices, config)
-
-                strategy = self._build_strategy(strategy_class)
-                result   = strategy.run(prices=prices, model=config)
-
-                # Read layer outputs from result for logging and debug Excel.
-                indicators = result.indicator_data
-                signals    = result.signal_data
-                decisions  = result.decision_data
-                allocation = result.allocations
-
-                run_context = RunContext(
-                    run_id=run_id,
-                    timestamp=datetime.now(),
-                )
-
-                metrics = self.analytics_layer.compute(result, config, run_context)
-
-                self._log_run_layers(label, prices, result, metrics)
-
-                if dump_excel:
-                    _dump_debug_excel(
-                        run_id=run_id,
-                        model_name=config.name,
-                        prices=prices,
-                        indicators=indicators,
-                        signals=signals,
-                        decisions=decisions,
-                        allocation=allocation,
-                        result=result,
-                        output_dir=output_dir,
-                    )
-
-                if generate_excel:
-                    output_dir.mkdir(parents=True, exist_ok=True)
-                    self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
-
                 summary_records.append(
-                    _build_summary_record(config, result, metrics,
-                                          variant, display_name=spec.display_name)
+                    self._execute_loaded_run(
+                        spec, config, label, variant, run_id,
+                        dump_excel, generate_excel, output_dir,
+                    )
                 )
 
             except Exception as e:
                 logger.debug("[%s] failed", label, exc_info=True)
                 print(f"ERROR [{label}]: {e}")
-                summary_records.append(RunSummaryRecord(
-                    model_name=summary_name,
-                    variant=variant,
-                    start_date="",
-                    end_date="",
-                    start_balance=0.0,
-                    end_balance=0.0,
-                    cagr=0.0, stdev=0.0, best_year=0.0, worst_year=0.0,
-                    max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
-                    ulcer_index=0.0, upi=0.0,
-                    strategy="",
-                    status=config.status if config is not None else "",
-                    data_source="",
-                    notes=config.notes if config is not None else "",
-                    failed=True,
-                    error_msg=str(e),
+                summary_records.append(_build_failure_record(
+                    config, summary_name, variant, str(e),
                 ))
                 continue
 
@@ -257,6 +196,71 @@ class Orchestrator:
             write_batch_summary(summary_records, batch_run_id, output_dir)
 
         return summary_records
+
+    def _execute_loaded_run(
+        self,
+        spec: RunSpec,
+        config: Model,
+        label: str,
+        variant: str,
+        run_id: str,
+        dump_excel: bool,
+        generate_excel: bool,
+        output_dir: Path,
+    ) -> RunSummaryRecord:
+        """Execute one loaded, overridden model and build its success record."""
+        strategy_class = STRATEGY_REGISTRY.get(config.strategy)
+        if strategy_class is None:
+            raise ValueError(
+                f"Unknown strategy: '{config.strategy}'. "
+                f"Registered: {list(STRATEGY_REGISTRY.keys())}"
+            )
+
+        prices = self.market_data.fetch(config)
+
+        # Log coverage warnings immediately after fetch, before any downstream layer.
+        self._log_coverage_gaps(prices, label)
+
+        Orchestrator.validate_frequency_compatibility(prices, config)
+
+        strategy = self._build_strategy(strategy_class)
+        result   = strategy.run(prices=prices, model=config)
+
+        # Read layer outputs from result for logging and debug Excel.
+        indicators = result.indicator_data
+        signals    = result.signal_data
+        decisions  = result.decision_data
+        allocation = result.allocations
+
+        run_context = RunContext(
+            run_id=run_id,
+            timestamp=datetime.now(),
+        )
+
+        metrics = self.analytics_layer.compute(result, config, run_context)
+
+        self._log_run_layers(label, prices, result, metrics)
+
+        if dump_excel:
+            _dump_debug_excel(
+                run_id=run_id,
+                model_name=config.name,
+                prices=prices,
+                indicators=indicators,
+                signals=signals,
+                decisions=decisions,
+                allocation=allocation,
+                result=result,
+                output_dir=output_dir,
+            )
+
+        if generate_excel:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            self.excel_presenter.render(result, metrics, model=config, output_dir=output_dir)
+
+        return _build_summary_record(
+            config, result, metrics, variant, display_name=spec.display_name,
+        )
 
     def _log_coverage_gaps(self, prices, label: str) -> None:
         """Log leading/trailing data-coverage gap warnings for a fetched price set."""
@@ -404,6 +408,49 @@ _TICKER_SINGLE_FIELDS = frozenset({
 })
 
 
+def _build_failure_record(
+    config: Model | None,
+    summary_name: str,
+    variant: str,
+    error_msg: str,
+) -> RunSummaryRecord:
+    """Build the summary record for one failed model run."""
+    return RunSummaryRecord(
+        model_name=summary_name,
+        variant=variant,
+        start_date="",
+        end_date="",
+        start_balance=0.0,
+        end_balance=0.0,
+        cagr=0.0, stdev=0.0, best_year=0.0, worst_year=0.0,
+        max_drawdown=0.0, sharpe=0.0, sortino=0.0, market_corr=0.0,
+        ulcer_index=0.0, upi=0.0,
+        strategy="",
+        status=config.status if config is not None else "",
+        data_source="",
+        notes=config.notes if config is not None else "",
+        failed=True,
+        error_msg=error_msg,
+    )
+
+
+def _resolve_override_value(
+    key: str, value: Any, model: Model, model_store: ModelStore,
+) -> Any:
+    """Resolve one model override value to its contract-level type."""
+    if (key in _TICKER_LIST_FIELDS and isinstance(value, list)
+            and value and isinstance(value[0], str)):
+        return [
+            model_store._parse_ticker(t, default_source=model.source)
+            for t in value
+        ]
+    elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
+        return model_store._parse_ticker(value, default_source=model.source)
+    elif key == "status" and isinstance(value, str):
+        return validate_model_status(model.name, value)
+    return value
+
+
 def _apply_overrides(model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore") -> "Model":
     """
     Return a new Model with the given field overrides applied via dataclasses.replace().
@@ -435,15 +482,10 @@ def _apply_overrides(model: "Model", overrides: dict[str, "Any"], model_store: "
             f"Valid fields: {sorted(valid_fields)}"
         )
 
-    resolved: dict[str, Any] = {}
-    for key, value in overrides.items():
-        if key in _TICKER_LIST_FIELDS and isinstance(value, list) and value and isinstance(value[0], str):
-            value = [model_store._parse_ticker(t, default_source=model.source) for t in value]
-        elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
-            value = model_store._parse_ticker(value, default_source=model.source)
-        elif key == "status" and isinstance(value, str):
-            value = validate_model_status(model.name, value)
-        resolved[key] = value
+    resolved = {
+        key: _resolve_override_value(key, value, model, model_store)
+        for key, value in overrides.items()
+    }
 
     return dataclasses.replace(model, **resolved)
 
@@ -556,37 +598,15 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
 # File name: {run_id}_Debug.xlsx
 # ---------------------------------------------------------------------------
 
-def _dump_debug_excel(
-    run_id: str,
-    model_name: str,
+def _collect_debug_sheets(
     prices: PriceData,
     indicators: IndicatorData,
     signals: SignalData,
     decisions: DecisionData,
     allocation: AllocationSeries,
-    result,              # BacktestResult — imported locally to avoid circular
-    output_dir: Path,
-) -> None:
-    """
-    Write a single .xlsx file containing raw DataFrame output from every
-    completed layer. One sheet per DataFrame. No formatting, no aggregation.
-
-    File name: {run_id}_Debug.xlsx
-    """
-    try:
-        import xlsxwriter  # noqa: F401 — presence check before doing any work
-    except ImportError:
-        logger.error(
-            "xlsxwriter is required for --dump-excel. "
-            "Install with: python -m pip install xlsxwriter"
-        )
-        return
-
-    import pandas as pd
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / f"{run_id}_Debug.xlsx"
-
+    result,
+) -> "dict[str, pd.DataFrame]":
+    """Collect raw layer DataFrames for the debug workbook."""
     sheets: dict[str, pd.DataFrame] = {}
 
     # Market Data layer
@@ -628,6 +648,44 @@ def _dump_debug_excel(
         sheets["sim_drawdowns"] = result.drawdown_df
     if result.annual_returns_df is not None:
         sheets["sim_annual_returns"] = result.annual_returns_df
+
+    return sheets
+
+
+def _dump_debug_excel(
+    run_id: str,
+    model_name: str,
+    prices: PriceData,
+    indicators: IndicatorData,
+    signals: SignalData,
+    decisions: DecisionData,
+    allocation: AllocationSeries,
+    result,              # BacktestResult — imported locally to avoid circular
+    output_dir: Path,
+) -> None:
+    """
+    Write a single .xlsx file containing raw DataFrame output from every
+    completed layer. One sheet per DataFrame. No formatting, no aggregation.
+
+    File name: {run_id}_Debug.xlsx
+    """
+    try:
+        import xlsxwriter  # noqa: F401 — presence check before doing any work
+    except ImportError:
+        logger.error(
+            "xlsxwriter is required for --dump-excel. "
+            "Install with: python -m pip install xlsxwriter"
+        )
+        return
+
+    import pandas as pd
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / f"{run_id}_Debug.xlsx"
+
+    sheets = _collect_debug_sheets(
+        prices, indicators, signals, decisions, allocation, result,
+    )
 
     with pd.ExcelWriter(path, engine="xlsxwriter") as writer:
         for sheet_name, df in sheets.items():
