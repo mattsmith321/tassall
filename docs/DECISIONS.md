@@ -5,6 +5,37 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-22] SAVINGS cash-like asset via a tracked `CUSTOM` return-series source
+
+### `CUSTOM` source + `custom_data/` tracked root
+**Decision:** Added a `CUSTOM` market-data source (`CustomSource`) that loads
+committed `custom_data/{ticker}.csv` files of per-period returns (`date,return`)
+and synthesizes `adj_close` via `cumprod(1 + return)` — the PV/LZP technique in
+CSV form. `custom_data/` is a new tracked top-level root (configurable via
+`custom_data_dir`, mirroring `pv_dir`/`lzp_dir`), so CUSTOM-backed models run on
+a clean checkout. First consumer: `[SAVINGS]` (`ticker: CUSTOM|SAVINGS`), an
+`ASSET` buy-and-hold of the FDIC national savings rate.
+**Rationale:** SAVINGS demonstrates the opportunity cost of parking cash. Its
+data is public/editorial (not proprietary like PV/LZP), so it belongs in the
+repo, not under gitignored `data/`. A tiny CSV loader is the simplest home.
+**Rejected — a live FRED backfill chain** (`FRED|SNDR > FRED|SAVNRNJ > …`): the
+FDIC series `SNDR` (2021-04+) and `SAVNRNJ` (2009-2021) do **not** overlap, and
+`splice()` needs an overlapping date to anchor levels, so index-level splicing
+produced a large discontinuity. The full history (editorial pre-2009 + SAVNRNJ +
+SNDR) is instead baked once into the static CSV as a single continuous return
+series — no splice, no overlap problem. Freshness is irrelevant for a ~0% cash
+line, so the loss of live updates (refresh = re-run the one-time generator) is
+an acceptable trade for the large drop in complexity.
+
+### `frequency_for(ticker)` per-ticker frequency hook
+**Decision:** Added `BaseSource.frequency_for(ticker)` (defaulting to
+`source_frequency`); `MarketData._build_source_frequencies` now calls it instead
+of reading the class attribute. `CustomSource` overrides it to infer monthly vs
+daily from each file's median date spacing.
+**Rationale:** `CUSTOM` serves files of mixed frequency, so a single class-level
+`source_frequency` cannot describe it; the compat guard needs the true per-ticker
+value. Backward-compatible — every other adapter inherits the default.
+
 ## [2026-07-22] Quieter default logging for expected data gaps
 
 ### NaN-fill message moved to DEBUG; `⚠` dropped from DATA GAP

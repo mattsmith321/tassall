@@ -26,6 +26,7 @@ from pathlib import Path
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import DataCoverageError, MarketData
 from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.custom_source import CustomSource
 from tassall.market_data.sources.fredapi_source import FredApiSource
 from tassall.market_data.sources.tiingo_source import TiingoSource
 from tassall.market_data.sources.yfinance_source import YFinanceSource
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 def build_registry(
     pv_dir: Path | None = None,
     lzp_dir: Path | None = None,
+    custom_data_dir: Path | None = None,
 ) -> dict[str, BaseSource]:
     """
     Construct the SOURCE_REGISTRY with fully-instantiated sources.
@@ -54,6 +56,7 @@ def build_registry(
     Args:
         pv_dir: Optional PortfolioVisualizer data root.
         lzp_dir: Optional LazyPortfolioETF data root.
+        custom_data_dir: Optional root for tracked CUSTOM return-series CSVs.
 
     Returns:
         dict mapping source key strings to BaseDataSource instances.
@@ -62,6 +65,12 @@ def build_registry(
 
     # YF: no API key required
     registry["YF"] = YFinanceSource()
+
+    # CUSTOM: tracked local-file loader for our own committed return series.
+    # No API key; not proprietary, so registered here rather than as a private source.
+    registry["CUSTOM"] = (
+        CustomSource() if custom_data_dir is None else CustomSource(data_dir=custom_data_dir)
+    )
 
     # TIINGO: API key required
     tiingo_key = os.environ.get("TIINGO_API_KEY")

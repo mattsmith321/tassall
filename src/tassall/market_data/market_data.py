@@ -323,7 +323,7 @@ class MarketData:
                 )
                 result[ticker] = "D"
             else:
-                result[ticker] = source.source_frequency
+                result[ticker] = source.frequency_for(ticker)
         return result
 
     def _build_availability_mask(

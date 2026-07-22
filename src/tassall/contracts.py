@@ -77,6 +77,7 @@ class AppConfig:
     cache_dir: Path
     pv_dir: Path
     lzp_dir: Path
+    custom_data_dir: Path
     config_dir: Path
     private_dir: Path
     cache_max_age_hours: int

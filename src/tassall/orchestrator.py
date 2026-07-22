@@ -86,13 +86,16 @@ class Orchestrator:
         private_dir: Path = Path("configs/private"),
         pv_dir: Path = Path("data/custom/PV"),
         lzp_dir: Path = Path("data/custom/LZP"),
+        custom_data_dir: Path = Path("custom_data"),
     ) -> None:
         self.model_store = ModelStore(
             config_dir=config_dir,
             private_dir=private_dir,
         )
 
-        self._registry = build_registry(pv_dir=pv_dir, lzp_dir=lzp_dir)
+        self._registry = build_registry(
+            pv_dir=pv_dir, lzp_dir=lzp_dir, custom_data_dir=custom_data_dir
+        )
         fetcher = build_fetcher(
             registry=self._registry,
             cache_dir=cache_dir,

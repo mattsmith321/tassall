@@ -21,6 +21,7 @@ _DEFAULTS = AppConfig(
     cache_dir=Path("data/cache"),
     pv_dir=Path("data/custom/PV"),
     lzp_dir=Path("data/custom/LZP"),
+    custom_data_dir=Path("custom_data"),
     config_dir=Path("configs"),
     private_dir=Path("configs/private"),
     cache_max_age_hours=12,
@@ -34,6 +35,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "cache_dir",
             "pv_dir",
             "lzp_dir",
+            "custom_data_dir",
             "config_dir",
             "private_dir",
         }
@@ -141,6 +143,12 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         cache_dir=_path_value(paths, "cache_dir", _DEFAULTS.cache_dir, config_path),
         pv_dir=_path_value(paths, "pv_dir", _DEFAULTS.pv_dir, config_path),
         lzp_dir=_path_value(paths, "lzp_dir", _DEFAULTS.lzp_dir, config_path),
+        custom_data_dir=_path_value(
+            paths,
+            "custom_data_dir",
+            _DEFAULTS.custom_data_dir,
+            config_path,
+        ),
         config_dir=_path_value(
             paths,
             "config_dir",
