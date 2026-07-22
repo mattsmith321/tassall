@@ -112,6 +112,11 @@ def _extract_scores(universe_df: pd.DataFrame) -> pd.DataFrame:
     return universe_df.xs("lbp_score", axis=1, level="indicator")
 
 
+def _missing_tickers(scores: pd.DataFrame, tickers: list[str]) -> list[str]:
+    """Return requested tickers absent from the score columns."""
+    return [t for t in tickers if t not in scores.columns]
+
+
 def _compute_possession_signal(
     indicators: IndicatorData, model: Model
 ) -> pd.DataFrame:
@@ -147,7 +152,7 @@ def _compute_possession_signal(
         asset_tickers = [tc.ticker for tc in model.offensive_tickers]
 
     if model.taa_config.possession_mode == "BREADTH":
-        missing = [t for t in asset_tickers if t not in scores.columns]
+        missing = _missing_tickers(scores, asset_tickers)
         if missing:
             raise ValueError(
                 f"Possession signal (BREADTH): tickers missing from "
@@ -162,7 +167,7 @@ def _compute_possession_signal(
         )
     else:
         # ABSOLUTE mode — existing behavior
-        missing = [t for t in asset_tickers + [rf_ticker] if t not in scores.columns]
+        missing = _missing_tickers(scores, asset_tickers + [rf_ticker])
         if missing:
             raise ValueError(
                 f"Possession signal: expected tickers missing from IndicatorData: {missing}"
