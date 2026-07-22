@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: "pip"          # reads pyproject.toml deps
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore"
+      include: "scope"                # -> chore(deps): / chore(deps-dev):
+    groups:
+      python-deps:                    # minor+patch batched into one PR
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      github-actions:                 # all action bumps in one PR
+        patterns: ["*"]
