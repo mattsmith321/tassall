@@ -1,0 +1,40 @@
+name: audit
+
+# Report-only supply-chain scan: pip-audit checks the installed dependency
+# tree against the PyPI advisory database on every PR into main and push to
+# main. It is deliberately NON-BLOCKING (continue-on-error) — today's
+# advisories are all in transitive networking deps (curl-cffi, requests,
+# urllib3, ...) pulled by the market-data libraries, which can't be pinned
+# without a lockfile. This runs for visibility, not as a hard gate; it
+# graduates to blocking-on-PR once dependencies are locked.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+env:
+  PIP_AUDIT_VERSION: "2.10.1"
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the package (runtime deps only)
+        run: python -m pip install -e .
+
+      - name: Install pip-audit
+        run: python -m pip install "pip-audit==${PIP_AUDIT_VERSION}"
+
+      - name: Audit dependencies (report-only)
+        continue-on-error: true
+        run: python -m pip_audit --desc

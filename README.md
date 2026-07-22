@@ -4,6 +4,7 @@
 [![secret-scan](https://github.com/mattsmith321/tassall/actions/workflows/secret-scan.yml/badge.svg)](https://github.com/mattsmith321/tassall/actions/workflows/secret-scan.yml)
 [![complexity](https://github.com/mattsmith321/tassall/actions/workflows/complexity.yml/badge.svg)](https://github.com/mattsmith321/tassall/actions/workflows/complexity.yml)
 [![lint](https://github.com/mattsmith321/tassall/actions/workflows/lint.yml/badge.svg)](https://github.com/mattsmith321/tassall/actions/workflows/lint.yml)
+[![audit](https://github.com/mattsmith321/tassall/actions/workflows/audit.yml/badge.svg)](https://github.com/mattsmith321/tassall/actions/workflows/audit.yml)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![code style: ruff](https://img.shields.io/badge/code%20style-ruff-D7FF64.svg)](https://github.com/astral-sh/ruff)
 
