@@ -763,6 +763,49 @@ def _compute_tracking_error(
     return float(active.std(ddof=1)) * np.sqrt(periods_per_year)
 
 
+def _tier1_metrics(
+    period_returns: pd.Series,
+    n: int,
+    avg_gain: float,
+    avg_loss: float,
+    periods_per_year: float,
+) -> tuple[float, float, float, float, float]:
+    """Compute Tier 1 arithmetic, volatility, downside, and gain/loss metrics."""
+    arith_mean_period = float(period_returns.mean()) if n > 0 else 0.0
+    arith_mean_annual = (1.0 + arith_mean_period) ** periods_per_year - 1.0
+    vol_period = float(period_returns.std(ddof=1)) if n >= 2 else 0.0
+    L_i = np.minimum(0.0, period_returns.values)
+    dd_period = float(np.sqrt(np.mean(L_i ** 2))) if n > 0 else 0.0
+    gl_ratio = avg_gain / avg_loss if avg_loss > 0.0 else 0.0
+    return arith_mean_period, arith_mean_annual, vol_period, dd_period, gl_ratio
+
+
+def _benchmark_relative_metrics(
+    is_benchmark: bool,
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    rf_returns: pd.Series,
+    periods_per_year: float,
+) -> tuple[float, float, float, float, float, float, float, float]:
+    """Compute Tier 2 benchmark-relative metrics."""
+    if is_benchmark:
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+
+    active_ret = _compute_active_return(period_returns, benchmark_returns, periods_per_year)
+    beta_val = _compute_beta(period_returns, benchmark_returns)
+    alpha_val, treynor_val = _compute_alpha_treynor(
+        period_returns, benchmark_returns, rf_returns, periods_per_year
+    )
+    r2_val = _compute_r_squared(period_returns, benchmark_returns)
+    corr_val = _compute_market_correlation(period_returns, benchmark_returns)
+    te_val = _compute_tracking_error(period_returns, benchmark_returns, periods_per_year)
+    ir_val = active_ret / te_val if abs(te_val) > 1e-14 else 0.0
+    return (
+        active_ret, beta_val, alpha_val, treynor_val,
+        r2_val, corr_val, te_val, ir_val,
+    )
+
+
 def _compute_metrics(
     portfolio_value: pd.Series,
     period_returns: pd.Series,
@@ -845,33 +888,18 @@ def _compute_metrics(
     worst_yr = int(yr_returns.idxmin().year)
 
     # --- Tier 1 additions ---
-    arith_mean_period = float(period_returns.mean()) if n > 0 else 0.0
-    arith_mean_annual = (1.0 + arith_mean_period) ** periods_per_year - 1.0
-    vol_period = float(period_returns.std(ddof=1)) if n >= 2 else 0.0
-    L_i = np.minimum(0.0, period_returns.values)
-    dd_period = float(np.sqrt(np.mean(L_i ** 2))) if n > 0 else 0.0
-    gl_ratio = avg_gain / avg_loss if avg_loss > 0.0 else 0.0
+    arith_mean_period, arith_mean_annual, vol_period, dd_period, gl_ratio = _tier1_metrics(
+        period_returns, n, avg_gain, avg_loss, periods_per_year,
+    )
 
     # --- Benchmark-relative (Tier 2) ---
-    if is_benchmark:
-        active_ret = 0.0
-        beta_val = 0.0
-        alpha_val = 0.0
-        treynor_val = 0.0
-        r2_val = 0.0
-        corr_val = 0.0
-        te_val = 0.0
-        ir_val = 0.0
-    else:
-        active_ret = _compute_active_return(period_returns, benchmark_returns, periods_per_year)
-        beta_val = _compute_beta(period_returns, benchmark_returns)
-        alpha_val, treynor_val = _compute_alpha_treynor(
-            period_returns, benchmark_returns, rf_returns, periods_per_year
-        )
-        r2_val = _compute_r_squared(period_returns, benchmark_returns)
-        corr_val = _compute_market_correlation(period_returns, benchmark_returns)
-        te_val = _compute_tracking_error(period_returns, benchmark_returns, periods_per_year)
-        ir_val = active_ret / te_val if abs(te_val) > 1e-14 else 0.0
+    (
+        active_ret, beta_val, alpha_val, treynor_val,
+        r2_val, corr_val, te_val, ir_val,
+    ) = _benchmark_relative_metrics(
+        is_benchmark, period_returns, benchmark_returns,
+        rf_returns, periods_per_year,
+    )
 
     return MetricsResult(
         model_name=model_name,
