@@ -3,7 +3,7 @@ name: complexity
 # Gate cyclomatic complexity so functions can't grow unboundedly. xenon wraps
 # radon and exits non-zero when complexity exceeds the thresholds below. The
 # thresholds are a ratchet set at the current worst case (see PR): they pass
-# today and only trip on a regression beyond it — a block reaching D (21+), a
+# today and only trip on a regression beyond it — a block reaching C (11+), a
 # module average reaching C, or the overall average slipping to B.
 on:
   pull_request:
@@ -31,4 +31,4 @@ jobs:
         run: python -m pip install "xenon==${XENON_VERSION}"
 
       - name: Check cyclomatic complexity
-        run: python -m xenon --max-absolute C --max-modules B --max-average A src/
+        run: python -m xenon --max-absolute B --max-modules B --max-average A src/
