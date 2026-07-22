@@ -42,6 +42,12 @@ tests still pass — the guards codify invariants, they do not change behavior.
 lowest-value, highest-effort layer — not worth it yet); `utilities/` remains
 out of scope (`src/` first).
 
+**Implementation addendum (2026-07-22, #62):** The deferred Excel tail is now
+complete. `presentation.excel` has full strict annotations, its
+`ignore_errors` override has been removed, and `mypy src/` is strict-clean
+with no module exceptions. `utilities/` remains outside the CI type-check
+scope.
+
 ## [2026-07-21] Locked Dependencies via a Compiled requirements.txt
 
 ### Pin the runtime tree; keep abstract `>=` floors in pyproject
