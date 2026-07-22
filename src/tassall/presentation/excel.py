@@ -2645,11 +2645,14 @@ def _write_allocation_table(
 
     _write_alloc_rows(ws, alloc_df, _ALLOC_START_COL, _ALLOC_COLS, styles)
 
+    # xlsxwriter tables need at least one data row — pad when empty. ASSET
+    # (single buy-and-hold) models have no allocation breakdown, so alloc_df is
+    # empty; without the pad add_table() warns "Must have at least one data row".
     _add_table(
         ws,
         0,
         _ALLOC_START_COL,
-        na,
+        max(na, 1),
         _ALLOC_START_COL + len(_ALLOC_COLS) - 1,
         _ALLOC_COLS,
         name="tbl_allocation",

@@ -857,6 +857,26 @@ class TestExcelFileOutput:
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1, f"Expected 1 xlsx file, found: {files}"
 
+    def test_empty_allocation_does_not_warn(self):
+        """ASSET (single buy-and-hold) models have no allocation breakdown, so
+        the allocation table renders with zero data rows. It must still be padded
+        so xlsxwriter does not warn 'Must have at least one data row' (regression
+        for the warning seen on SAVINGS/CD/VFINX --generate-excel)."""
+        import warnings
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            metrics.allocation_stats = {}  # -> build_allocation_table returns 0 rows
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                ExcelPresenter().render(
+                    result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+                )
+            assert not any("at least one data row" in str(w.message) for w in caught), [
+                str(w.message) for w in caught
+            ]
+
     def test_filename_matches_run_id(self):
         run_id = "TestModel_Results_20260319T120000"
         with tempfile.TemporaryDirectory() as tmpdir:

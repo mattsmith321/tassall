@@ -5,6 +5,27 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-22] CHECKING and CD cash-like assets; empty-allocation Excel fix
+
+### CHECKING (0%) and CD (12-month) as `CUSTOM` assets
+**Decision:** Added `[CHECKING]` (constant 0% via all-zero
+`custom_data/CHECKING.csv`) and `[CD]` (`custom_data/CD.csv` = FDIC `CD12NRNJ` →
+`NDR12MCD` plus an editorial pre-2009 tail), both `ASSET` models on the `CUSTOM`
+loader landed with SAVINGS. Completes the opportunity-cost trio — CD 6.7× >
+savings 2.8× > checking 1.0× flat (1980→2026).
+**Rationale:** Direct reuse of the SAVINGS pattern; no new mechanism. Same
+editorial-pre-2009 disclosure applies to CD.
+
+### Empty-allocation Excel table padded (fix)
+**Decision:** `_write_allocation_table` pads its xlsxwriter table to
+`max(len(alloc_df), 1)` rows.
+**Rationale:** Single-asset `ASSET` models have no allocation breakdown, so the
+table had zero data rows and xlsxwriter warned "Must have at least one data row"
+on every `--generate-excel` — pre-existing, affecting all `ASSET` models (VFINX
+included), not just the new cash-like ones. Mirrors the existing pad on the
+batch-summary table. Added the first full-`render()` regression test; prior Excel
+tests only exercised the `build_*` helper functions, which is why this slipped through.
+
 ## [2026-07-22] SAVINGS cash-like asset via a tracked `CUSTOM` return-series source
 
 ### `CUSTOM` source + `custom_data/` tracked root
