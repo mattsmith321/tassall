@@ -227,6 +227,20 @@ live in the layer docs. These are the rules that apply everywhere:
 
 ---
 
+## Dependencies & Lockfile
+
+- Runtime deps are declared with `>=` floors in `pyproject.toml` and pinned
+  in the committed root `requirements.txt` (compiled with `uv pip compile`).
+  See `docs/DECISIONS.md` → "Locked Dependencies via a Compiled
+  requirements.txt".
+- **After adding or changing a runtime dependency, regenerate the lock:**
+  `uv pip compile pyproject.toml -o requirements.txt` — and commit it.
+- CI installs against the lock (`pip install -c requirements.txt ...`;
+  `pip-audit -r requirements.txt`), so a stale lock can turn CI red. The
+  audit gate is blocking: a dependency with a known advisory fails the build.
+
+---
+
 ## What To Do When Uncertain
 
 1. Read `docs/ARCHITECTURE.md`, then the relevant `docs/layers/*.md`.
