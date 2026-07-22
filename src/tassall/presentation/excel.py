@@ -153,6 +153,30 @@ _MONTHLY_COLS = ["Date", "Return", "Cumulative Return", "Compound Return", "Bala
 
 _ALLOC_PCT_COLS = frozenset({"% of Periods", "Avg Return", "Avg Gain", "Avg Loss"})
 _ALLOC_INT_COLS = frozenset({"Periods Held"})
+_ALLOC_SECTION_MARKERS = frozenset({"-- Assets --", "-- Universes --"})
+
+_METRIC_SECTION_MARKERS = frozenset({
+    "-- Portfolio Performance --", "-- Risk and Return Metrics --",
+    "-- Drawdown Detail --", "-- Period Statistics --",
+    "-- Annual Statistics --",
+})
+_METRIC_PCT_METRICS = frozenset({
+    "Annualized Return (CAGR)", "Standard Deviation (annualized)",
+    "Maximum Drawdown", "Arithmetic Mean (monthly)",
+    "Arithmetic Mean (annualized)", "Geometric Mean (monthly)",
+    "Geometric Mean (annualized)", "Standard Deviation (monthly)",
+    "Downside Deviation (monthly)", "Total Return", "Simple Return",
+    "Alpha (annualized)", "R Squared", "Active Return", "Tracking Error",
+    "Win Rate", "Average Gain", "Average Loss", "Best Period Return",
+    "Worst Period Return", "Best Year Return", "Worst Year Return",
+    "Market Correlation",
+})
+_METRIC_CURRENCY_METRICS = frozenset({"Start Balance", "End Balance"})
+_METRIC_INTEGER_METRICS = frozenset({
+    "Number of Periods", "Positive Periods", "Negative Periods",
+    "Max Drawdown Duration (periods)",
+})
+_METRIC_YEAR_METRICS = frozenset({"Best Year", "Worst Year"})
 
 # ---------------------------------------------------------------------------
 # Batch summary workbook (write_batch_summary) layout
@@ -719,6 +743,34 @@ def _possession_asset_signal_col_letter(model: Model) -> str:
     return _xl_col(asset_sig_idx)
 
 
+def _build_possession_scores(
+    result: BacktestResult,
+    ticker_cols: list[str],
+    full_index: pd.DatetimeIndex,
+) -> dict[str, pd.Series]:
+    """Build the first-available per-ticker LBP score series."""
+    score_series: dict[str, pd.Series] = {}
+    for universe in ("possession", "offensive", "defensive"):
+        ind_df = result.indicator_data.by_universe.get(universe)
+        if ind_df is None or ind_df.empty:
+            continue
+        for ticker in ticker_cols:
+            if ticker in score_series:
+                continue   # already sourced from a higher-priority universe
+            if ticker not in ind_df.columns.get_level_values(0):
+                continue
+            ticker_slice = ind_df[ticker]
+            if isinstance(ticker_slice, pd.DataFrame):
+                if "LBP" in ticker_slice.columns:
+                    raw = ticker_slice["LBP"]
+                else:
+                    raw = ticker_slice.iloc[:, 0]   # fallback: first column
+            else:
+                raw = ticker_slice   # already a Series
+            score_series[ticker] = raw.reindex(full_index)
+    return score_series
+
+
 def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame | None:
     """
     Build the Possession tab data table.
@@ -794,26 +846,7 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     # (possession → offensive → defensive); take each ticker from the first universe
     # that provides it to avoid duplicates.
     ticker_cols = _possession_ticker_order(model)
-    score_series: dict[str, pd.Series] = {}
-
-    for universe in ("possession", "offensive", "defensive"):
-        ind_df = result.indicator_data.by_universe.get(universe)
-        if ind_df is None or ind_df.empty:
-            continue
-        for ticker in ticker_cols:
-            if ticker in score_series:
-                continue   # already sourced from a higher-priority universe
-            if ticker not in ind_df.columns.get_level_values(0):
-                continue
-            ticker_slice = ind_df[ticker]
-            if isinstance(ticker_slice, pd.DataFrame):
-                if "LBP" in ticker_slice.columns:
-                    raw = ticker_slice["LBP"]
-                else:
-                    raw = ticker_slice.iloc[:, 0]   # fallback: first column
-            else:
-                raw = ticker_slice   # already a Series
-            score_series[ticker] = raw.reindex(full_index)
+    score_series = _build_possession_scores(result, ticker_cols, full_index)
 
     # ---------- Signal columns ----------
     poss_signal  = dec_poss.reindex(full_index)
@@ -1124,6 +1157,24 @@ def _write_summary_cell(ws, row, col, col_name, val, date_warn_fmt, styles):
         ws.write(row, col, val if val is not None else "", styles["default"])
 
 
+def _write_summary_rows(
+    ws, rows: list[dict[str, Any]], hdr_row: int,
+    start_shortfall: bool, end_shortfall: bool,
+    has_leading: bool, has_trailing: bool, styles: dict,
+) -> None:
+    """Write all Performance Summary data rows."""
+    for row_offset, row_dict in enumerate(rows):
+        excel_row = hdr_row + 1 + row_offset
+        for col_idx, col_name in enumerate(_SUMMARY_COLS):
+            val = row_dict.get(col_name)
+            date_warn_fmt = _summary_date_fmt(
+                col_name, start_shortfall, end_shortfall,
+                has_leading, has_trailing, styles,
+            )
+            _write_summary_cell(ws, excel_row, col_idx, col_name, val,
+                                date_warn_fmt, styles)
+
+
 def _write_summary_section(ws, tab_metrics: MetricsResult,
                             bm_metrics: MetricsResult | None,
                             model: Model, styles: dict,
@@ -1161,16 +1212,10 @@ def _write_summary_section(ws, tab_metrics: MetricsResult,
     if bm_metrics is not None:
         rows.append(build_summary_row(bm_metrics, model, start_str, end_str))
 
-    for row_offset, row_dict in enumerate(rows):
-        excel_row = hdr_row + 1 + row_offset
-        for col_idx, col_name in enumerate(_SUMMARY_COLS):
-            val = row_dict.get(col_name)
-            date_warn_fmt = _summary_date_fmt(
-                col_name, start_shortfall, end_shortfall,
-                has_leading, has_trailing, styles,
-            )
-            _write_summary_cell(ws, excel_row, col_idx, col_name, val,
-                                date_warn_fmt, styles)
+    _write_summary_rows(
+        ws, rows, hdr_row, start_shortfall, end_shortfall,
+        has_leading, has_trailing, styles,
+    )
 
     n_data = len(rows)
     last_table_row = hdr_row + n_data
@@ -1230,45 +1275,11 @@ def _write_annual_section(ws, annual_df: pd.DataFrame,
     return n_years
 
 
-def _write_monthly_section(ws, monthly_df: pd.DataFrame,
-                            start_row: int, styles: dict,
-                            winner_cf_formula: str | None = None) -> int:
-    """
-    Write 'Monthly Returns' heading + long-format table starting at start_row.
-
-    Columns: Date | [Ticker |] Return | Cumulative Return | Compound Return | Balance | Drawdown
-    The Ticker column is present when monthly_df has a "Ticker" column (backfill active).
-    Returns number of data rows written (0 if empty/None).
-
-    winner_cf_formula : str | None
-        If provided, applied as a formula-based CF on the Return column to highlight
-        rows where this tab was the selected possession/asset.
-    """
-    if monthly_df is None or monthly_df.empty:
-        return 0
-
-    has_ticker   = "Ticker" in monthly_df.columns
-    ticker_shift = 1 if has_ticker else 0
-
-    col_return   = 1 + ticker_shift
-    col_cum_ret  = 2 + ticker_shift
-    col_comp_ret = 3 + ticker_shift
-    col_balance  = 4 + ticker_shift
-    col_drawdown = 5 + ticker_shift
-
-    col_headers = (
-        ["Date", "Ticker"] + ["Return", "Cumulative Return", "Compound Return",
-                               "Balance", "Drawdown"]
-        if has_ticker else _MONTHLY_COLS
-    )
-
-    ws.write(start_row, 0, "Monthly Returns", styles["heading1"])
-    hdr_row = start_row + 1
-
-    for col_idx, col_name in enumerate(col_headers):
-        ws.write(hdr_row, col_idx, col_name, styles["header"])
-
-    n_periods = len(monthly_df)
+def _write_monthly_data_rows(
+    ws, monthly_df: pd.DataFrame, hdr_row: int, has_ticker: bool,
+    col_return: int, col_balance: int, col_drawdown: int, styles: dict,
+) -> None:
+    """Write all Monthly Returns table data rows."""
     for row_offset, (dt, row) in enumerate(monthly_df.iterrows()):
         excel_row = hdr_row + 1 + row_offset
 
@@ -1309,9 +1320,13 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
         else:
             ws.write_blank(excel_row, col_drawdown, None, styles["percent"])
 
-    last_data_row = hdr_row + n_periods
-    _add_table(ws, hdr_row, 0, last_data_row, len(col_headers) - 1, col_headers)
 
+def _write_monthly_cf(
+    ws, n_periods: int, hdr_row: int, last_data_row: int,
+    col_return: int, col_cum_ret: int, col_comp_ret: int, col_drawdown: int,
+    winner_cf_formula: str | None, styles: dict,
+) -> None:
+    """Apply sign and winner conditional formatting to Monthly Returns."""
     if n_periods > 0:
         # Sign CF on Return, Cumulative Return, Compound Return, Drawdown
         for col_idx in (col_return, col_cum_ret, col_comp_ret, col_drawdown):
@@ -1330,6 +1345,60 @@ def _write_monthly_section(ws, monthly_df: pd.DataFrame,
                 "criteria": winner_cf_formula,
                 "format":   styles["cf_winner"],
             })
+
+
+def _write_monthly_section(ws, monthly_df: pd.DataFrame,
+                            start_row: int, styles: dict,
+                            winner_cf_formula: str | None = None) -> int:
+    """
+    Write 'Monthly Returns' heading + long-format table starting at start_row.
+
+    Columns: Date | [Ticker |] Return | Cumulative Return | Compound Return | Balance | Drawdown
+    The Ticker column is present when monthly_df has a "Ticker" column (backfill active).
+    Returns number of data rows written (0 if empty/None).
+
+    winner_cf_formula : str | None
+        If provided, applied as a formula-based CF on the Return column to highlight
+        rows where this tab was the selected possession/asset.
+    """
+    if monthly_df is None or monthly_df.empty:
+        return 0
+
+    has_ticker   = "Ticker" in monthly_df.columns
+    ticker_shift = 1 if has_ticker else 0
+
+    col_return   = 1 + ticker_shift
+    col_cum_ret  = 2 + ticker_shift
+    col_comp_ret = 3 + ticker_shift
+    col_balance  = 4 + ticker_shift
+    col_drawdown = 5 + ticker_shift
+
+    col_headers = (
+        ["Date", "Ticker"] + ["Return", "Cumulative Return", "Compound Return",
+                               "Balance", "Drawdown"]
+        if has_ticker else _MONTHLY_COLS
+    )
+
+    ws.write(start_row, 0, "Monthly Returns", styles["heading1"])
+    hdr_row = start_row + 1
+
+    for col_idx, col_name in enumerate(col_headers):
+        ws.write(hdr_row, col_idx, col_name, styles["header"])
+
+    n_periods = len(monthly_df)
+    _write_monthly_data_rows(
+        ws, monthly_df, hdr_row, has_ticker,
+        col_return, col_balance, col_drawdown, styles,
+    )
+
+    last_data_row = hdr_row + n_periods
+    _add_table(ws, hdr_row, 0, last_data_row, len(col_headers) - 1, col_headers)
+
+    _write_monthly_cf(
+        ws, n_periods, hdr_row, last_data_row,
+        col_return, col_cum_ret, col_comp_ret, col_drawdown,
+        winner_cf_formula, styles,
+    )
 
     return n_periods
 
@@ -1417,6 +1486,54 @@ def _write_hub_charts(wb, ws, sheet_name: str, col_key: str, bm_ticker: str,
 # Sheet writers
 # ===========================================================================
 
+def _compute_winner_formula(col_key: str, row_offset: int) -> str | None:
+    """Return the Possession-sheet winner formula for a hub tab."""
+    poss_col   = "B"   # Possession column on Possession tab (col index 1, hold value)
+    asset_col  = "C"   # Asset column on Possession tab (col index 2, hold value)
+
+    if col_key == COL_KEY_OFFENSIVE:
+        return f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="offensive"'
+    elif col_key == COL_KEY_DEFENSIVE:
+        return f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="defensive"'
+    elif col_key == COL_KEY_MODEL:
+        return None   # Model tab shows aggregate — no single-winner highlight
+    else:
+        # Asset tab — col_key is the bare ticker string (e.g. "VFINX").
+        # Key on Asset (col C) — the hold-era column — not Asset Signal.
+        # Asset Signal is the decision made at period T, driving the hold at T+1.
+        # Asset is the hold in effect at T, matching the Return on this tab at T.
+        return f'=INDIRECT("Possession!${asset_col}"&(ROW()-{row_offset}))="{col_key}"'
+
+
+def _set_hub_column_widths(ws, ticker_shift: int) -> None:
+    """Set shared summary, annual, and monthly hub-table column widths."""
+    ws.set_column(0, 0, 20)                                          # Name / Year / Date
+    if ticker_shift:
+        ws.set_column(1, 1, 10)                                      # Ticker (new)
+    ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)           # Return
+    ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)           # Cumulative Return
+    ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)           # Compound Return
+    ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)           # Balance
+    ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)           # Drawdown
+    ws.set_column(6 + ticker_shift, 12 + ticker_shift, 14)          # Std Dev .. Market Correlation
+
+
+def _write_hub_charts_if_available(
+    wb, ws, sheet_name: str, col_key: str, model: Model,
+    bm_metrics: MetricsResult | None, hub_sheet_names: set[str] | None,
+    monthly_hdr_row: int, n_periods: int, styles: dict, ticker_shift: int,
+) -> None:
+    """Write hub charts when monthly data is available."""
+    bm_ticker = model.benchmark_ticker.ticker
+    # Benchmark cross-sheet series is only safe when bm_ticker has its own hub sheet.
+    bm_sheet_exists = (hub_sheet_names is not None and bm_ticker in hub_sheet_names)
+    has_bm_series = bm_metrics is not None and bm_sheet_exists and col_key != bm_ticker
+    if n_periods > 0:
+        _write_hub_charts(wb, ws, sheet_name, col_key, bm_ticker,
+                          monthly_hdr_row, n_periods, has_bm_series, styles,
+                          ticker_shift=ticker_shift)
+
+
 def write_hub_sheet(
     wb,
     sheet_name: str,
@@ -1485,22 +1602,7 @@ def write_hub_sheet(
         # monthly_hdr_row = monthly_start + 1 (heading at monthly_start, header at +1)
         monthly_hdr_row_local = monthly_start + 1
         row_offset = monthly_hdr_row_local - _POSSESSION_DATA_ROW
-
-        poss_col   = "B"   # Possession column on Possession tab (col index 1, hold value)
-        asset_col  = "C"   # Asset column on Possession tab (col index 2, hold value)
-
-        if col_key == COL_KEY_OFFENSIVE:
-            winner_formula = f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="offensive"'
-        elif col_key == COL_KEY_DEFENSIVE:
-            winner_formula = f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="defensive"'
-        elif col_key == COL_KEY_MODEL:
-            winner_formula = None   # Model tab shows aggregate — no single-winner highlight
-        else:
-            # Asset tab — col_key is the bare ticker string (e.g. "VFINX").
-            # Key on Asset (col C) — the hold-era column — not Asset Signal.
-            # Asset Signal is the decision made at period T, driving the hold at T+1.
-            # Asset is the hold in effect at T, matching the Return on this tab at T.
-            winner_formula = f'=INDIRECT("Possession!${asset_col}"&(ROW()-{row_offset}))="{col_key}"'
+        winner_formula = _compute_winner_formula(col_key, row_offset)
 
         n_periods = _write_monthly_section(ws, monthly_df, monthly_start, styles,
                                            winner_cf_formula=winner_formula)
@@ -1509,25 +1611,13 @@ def write_hub_sheet(
     monthly_hdr_row = monthly_start + 1   # heading1 at monthly_start, header at +1
 
     # 4. Charts (sourced from monthly table)
-    bm_ticker = model.benchmark_ticker.ticker
-    # Benchmark cross-sheet series is only safe when bm_ticker has its own hub sheet.
-    bm_sheet_exists = (hub_sheet_names is not None and bm_ticker in hub_sheet_names)
-    has_bm_series   = bm_metrics is not None and bm_sheet_exists and col_key != bm_ticker
-    if n_periods > 0:
-        _write_hub_charts(wb, ws, sheet_name, col_key, bm_ticker,
-                          monthly_hdr_row, n_periods, has_bm_series, styles,
-                          ticker_shift=ticker_shift)
+    _write_hub_charts_if_available(
+        wb, ws, sheet_name, col_key, model, bm_metrics, hub_sheet_names,
+        monthly_hdr_row, n_periods, styles, ticker_shift,
+    )
 
     # Column widths (covers summary, annual, and monthly columns)
-    ws.set_column(0, 0, 20)                                          # Name / Year / Date
-    if ticker_shift:
-        ws.set_column(1, 1, 10)                                      # Ticker (new)
-    ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)           # Return
-    ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)           # Cumulative Return
-    ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)           # Compound Return
-    ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)           # Balance
-    ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)           # Drawdown
-    ws.set_column(6 + ticker_shift, 12 + ticker_shift, 14)          # Std Dev .. Market Correlation
+    _set_hub_column_widths(ws, ticker_shift)
 
 
 def write_asset_sheet(wb, ticker: str, result: BacktestResult,
@@ -1565,6 +1655,106 @@ def write_parameters_sheet(wb, model: Model, styles: dict) -> None:
 
     ws.set_column(0, 0, 30)
     ws.set_column(1, 1, 60)
+
+
+def _write_possession_score_cell(ws, row: int, col: int, val, styles: dict) -> None:
+    """Write one Possession-table indicator score cell."""
+    if val is None or (not isinstance(val, str) and pd.isna(val)):
+        ws.write_blank(row, col, None, styles["percent"])
+    else:
+        ws.write_number(row, col, float(val), styles["percent"])
+
+
+def _write_possession_data_rows(
+    ws, df: pd.DataFrame, data_row: int,
+    poss_col_idx: int, asset_col_idx: int,
+    ticker_cols: list[str], ticker_start: int,
+    poss_sig_idx: int, asset_sig_idx: int, styles: dict,
+) -> None:
+    """Write all Possession-table data rows."""
+    for row_offset, (dt, row) in enumerate(df.iterrows()):
+        excel_row = data_row + row_offset
+
+        # Date — write as real Excel date, display as yyyy-mm
+        ws.write_datetime(
+            excel_row, 0,
+            dt.to_pydatetime() if hasattr(dt, "to_pydatetime") else dt,
+            styles["date_ym"],
+        )
+
+        # Possession (col 1)
+        poss_val = row.get("Possession", "")
+        ws.write(excel_row, poss_col_idx, poss_val if poss_val else "", styles["default"])
+
+        # Asset (col 2)
+        asset_val = row.get("Asset", "")
+        ws.write(excel_row, asset_col_idx, asset_val if asset_val else "", styles["default"])
+
+        # Indicator score columns
+        for col_offset, ticker in enumerate(ticker_cols):
+            col_idx = ticker_start + col_offset
+            val = row.get(ticker)
+            _write_possession_score_cell(ws, excel_row, col_idx, val, styles)
+
+        # Possession Signal
+        ps_val = row.get("Possession Signal", "")
+        ws.write(excel_row, poss_sig_idx, ps_val if ps_val else "", styles["default"])
+
+        # Asset Signal
+        as_val = row.get("Asset Signal", "")
+        ws.write(excel_row, asset_sig_idx, as_val if as_val else "", styles["default"])
+
+
+def _write_possession_cf(
+    ws, n_rows: int, poss_col_idx: int, asset_sig_idx: int,
+    ticker_cols: list[str], ticker_start: int, ticker_end: int,
+    data_row: int, last_row: int, hdr_row: int, styles: dict,
+) -> None:
+    """Apply Possession-table winner, state, and sign conditional formatting."""
+    if n_rows > 0:
+        poss_col_letter     = _xl_col(poss_col_idx)     # "B"
+        asset_sig_col_letter = _xl_col(asset_sig_idx)   # dynamic — depends on ticker count
+
+        # 1. Possession column only: orange = offensive, blue = defensive.
+        poss_range = f"{poss_col_letter}{data_row + 1}:{poss_col_letter}{last_row + 1}"
+        ws.conditional_format(poss_range, {
+            "type":     "formula",
+            "criteria": f'=${poss_col_letter}{data_row + 1}="offensive"',
+            "format":   styles["cf_off_bg"],
+        })
+        ws.conditional_format(poss_range, {
+            "type":     "formula",
+            "criteria": f'=${poss_col_letter}{data_row + 1}="defensive"',
+            "format":   styles["cf_def_bg"],
+        })
+
+        # 2. Winner highlight on each indicator score cell where the column's
+        #    ticker matches Asset Signal for that row.
+        #    Formula per score column: =$<asset_sig_col><data_row+1>=<ticker_col_letter>$<hdr_row+1>
+        #    i.e. "does Asset Signal on this row equal this column's header value?"
+        for col_offset, ticker in enumerate(ticker_cols):
+            score_col_idx    = ticker_start + col_offset
+            score_col_letter = _xl_col(score_col_idx)
+            score_range      = (
+                f"{score_col_letter}{data_row + 1}:"
+                f"{score_col_letter}{last_row + 1}"
+            )
+            ws.conditional_format(score_range, {
+                "type":     "formula",
+                "criteria": (
+                    f'=${asset_sig_col_letter}{data_row + 1}'
+                    f'={score_col_letter}${hdr_row + 1}'
+                ),
+                "format":   styles["cf_winner"],
+            })
+
+        # 3. Sign CF on all indicator score columns (layered after winner highlight).
+        if ticker_cols:
+            score_range = (
+                f"{_xl_col(ticker_start)}{data_row + 1}:"
+                f"{_xl_col(ticker_end)}{last_row + 1}"
+            )
+            _apply_sign_cf(ws, score_range, styles)
 
 
 def write_possession_sheet(wb, result: BacktestResult, model: Model,
@@ -1631,40 +1821,10 @@ def write_possession_sheet(wb, result: BacktestResult, model: Model,
         ws.write(hdr_row, col_idx, col_name, styles["header"])
 
     # --- Data rows ---
-    for row_offset, (dt, row) in enumerate(df.iterrows()):
-        excel_row = data_row + row_offset
-
-        # Date — write as real Excel date, display as yyyy-mm
-        ws.write_datetime(
-            excel_row, 0,
-            dt.to_pydatetime() if hasattr(dt, "to_pydatetime") else dt,
-            styles["date_ym"],
-        )
-
-        # Possession (col 1)
-        poss_val = row.get("Possession", "")
-        ws.write(excel_row, poss_col_idx, poss_val if poss_val else "", styles["default"])
-
-        # Asset (col 2)
-        asset_val = row.get("Asset", "")
-        ws.write(excel_row, asset_col_idx, asset_val if asset_val else "", styles["default"])
-
-        # Indicator score columns
-        for col_offset, ticker in enumerate(ticker_cols):
-            col_idx = ticker_start + col_offset
-            val = row.get(ticker)
-            if val is None or (not isinstance(val, str) and pd.isna(val)):
-                ws.write_blank(excel_row, col_idx, None, styles["percent"])
-            else:
-                ws.write_number(excel_row, col_idx, float(val), styles["percent"])
-
-        # Possession Signal
-        ps_val = row.get("Possession Signal", "")
-        ws.write(excel_row, poss_sig_idx, ps_val if ps_val else "", styles["default"])
-
-        # Asset Signal
-        as_val = row.get("Asset Signal", "")
-        ws.write(excel_row, asset_sig_idx, as_val if as_val else "", styles["default"])
+    _write_possession_data_rows(
+        ws, df, data_row, poss_col_idx, asset_col_idx,
+        ticker_cols, ticker_start, poss_sig_idx, asset_sig_idx, styles,
+    )
 
     # --- Named table ---
     _add_table(ws, hdr_row, 0, last_row, n_cols - 1, headers, name="tbl_possession")
@@ -1679,50 +1839,11 @@ def write_possession_sheet(wb, result: BacktestResult, model: Model,
     ws.set_column(asset_sig_idx, asset_sig_idx, 14)  # Asset Signal
 
     # --- Conditional formatting ---
-    if n_rows > 0:
-        poss_col_letter     = _xl_col(poss_col_idx)     # "B"
-        asset_sig_col_letter = _xl_col(asset_sig_idx)   # dynamic — depends on ticker count
-
-        # 1. Possession column only: orange = offensive, blue = defensive.
-        poss_range = f"{poss_col_letter}{data_row + 1}:{poss_col_letter}{last_row + 1}"
-        ws.conditional_format(poss_range, {
-            "type":     "formula",
-            "criteria": f'=${poss_col_letter}{data_row + 1}="offensive"',
-            "format":   styles["cf_off_bg"],
-        })
-        ws.conditional_format(poss_range, {
-            "type":     "formula",
-            "criteria": f'=${poss_col_letter}{data_row + 1}="defensive"',
-            "format":   styles["cf_def_bg"],
-        })
-
-        # 2. Winner highlight on each indicator score cell where the column's
-        #    ticker matches Asset Signal for that row.
-        #    Formula per score column: =$<asset_sig_col><data_row+1>=<ticker_col_letter>$<hdr_row+1>
-        #    i.e. "does Asset Signal on this row equal this column's header value?"
-        for col_offset, ticker in enumerate(ticker_cols):
-            score_col_idx    = ticker_start + col_offset
-            score_col_letter = _xl_col(score_col_idx)
-            score_range      = (
-                f"{score_col_letter}{data_row + 1}:"
-                f"{score_col_letter}{last_row + 1}"
-            )
-            ws.conditional_format(score_range, {
-                "type":     "formula",
-                "criteria": (
-                    f'=${asset_sig_col_letter}{data_row + 1}'
-                    f'={score_col_letter}${hdr_row + 1}'
-                ),
-                "format":   styles["cf_winner"],
-            })
-
-        # 3. Sign CF on all indicator score columns (layered after winner highlight).
-        if ticker_cols:
-            score_range = (
-                f"{_xl_col(ticker_start)}{data_row + 1}:"
-                f"{_xl_col(ticker_end)}{last_row + 1}"
-            )
-            _apply_sign_cf(ws, score_range, styles)
+    _write_possession_cf(
+        ws, n_rows, poss_col_idx, asset_sig_idx,
+        ticker_cols, ticker_start, ticker_end,
+        data_row, last_row, hdr_row, styles,
+    )
 
     logger.debug(
         "write_possession_sheet: %d rows written, %d ticker columns, "
@@ -1731,6 +1852,63 @@ def write_possession_sheet(wb, result: BacktestResult, model: Model,
     )
 
     return _POSSESSION_DATA_ROW
+
+
+def _write_metric_cell(
+    ws, row: int, col: int, metric_name: str, val: Any, styles: dict,
+) -> None:
+    """Write one tbl_metrics value cell with type-appropriate formatting."""
+    if val == "N/A" or val == "" or val is None:
+        ws.write(row, col, val if val is not None else "", styles["default"])
+    elif not isinstance(val, (int, float)):
+        ws.write(row, col, str(val), styles["default"])
+    elif metric_name in _METRIC_CURRENCY_METRICS:
+        ws.write_number(row, col, val, styles["currency"])
+    elif metric_name in _METRIC_YEAR_METRICS:
+        ws.write_number(row, col, int(val), styles["integer"])
+    elif metric_name in _METRIC_INTEGER_METRICS:
+        ws.write_number(row, col, int(val), styles["integer"])
+    elif metric_name in _METRIC_PCT_METRICS:
+        _write_pct(ws, row, col, val,
+                   styles["percent"], styles["pct_pos"], styles["pct_neg"])
+    else:
+        ws.write_number(row, col, val, styles["ratio"])
+
+
+def _write_metrics_left_table(ws, df: pd.DataFrame, styles: dict) -> None:
+    """Write the Metric / Strategy / Benchmark table on the Metrics sheet."""
+    n = len(df)
+    headers = ["Metric", "Strategy", "Benchmark"]
+
+    for col_idx, col_name in enumerate(headers):
+        ws.write(0, col_idx, col_name, styles["header"])
+
+    for row_idx in range(n):
+        excel_row = row_idx + 1
+        metric_name = df.iloc[row_idx]["Metric"]
+        strat_val = df.iloc[row_idx]["Strategy"]
+        bm_val = df.iloc[row_idx]["Benchmark"]
+
+        if metric_name in _METRIC_SECTION_MARKERS:
+            ws.write(excel_row, 0, metric_name, styles["heading2"])
+            ws.write_blank(excel_row, 1, None, styles["default"])
+            ws.write_blank(excel_row, 2, None, styles["default"])
+            continue
+
+        if not metric_name:
+            ws.write_blank(excel_row, 0, None, styles["default"])
+            ws.write_blank(excel_row, 1, None, styles["default"])
+            ws.write_blank(excel_row, 2, None, styles["default"])
+            continue
+
+        ws.write(excel_row, 0, metric_name, styles["default"])
+        for col_idx, val in ((1, strat_val), (2, bm_val)):
+            _write_metric_cell(ws, excel_row, col_idx, metric_name, val, styles)
+
+    _add_table(ws, 0, 0, n, 2, headers, name="tbl_metrics")
+    ws.set_column(0, 0, 36)
+    ws.set_column(1, 1, 22)
+    ws.set_column(2, 2, 22)
 
 
 def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,
@@ -1746,80 +1924,11 @@ def write_metrics_sheet(wb, metrics: MetricsResult, model: Model,
     """
     ws  = wb.add_worksheet("Metrics")
     df  = build_metrics_table(metrics, model)
-    n   = len(df)
 
     # ---------------------------------------------------------------------------
     # Left table — Metric / Strategy / Benchmark
     # ---------------------------------------------------------------------------
-    section_markers = {
-        "-- Portfolio Performance --", "-- Risk and Return Metrics --",
-        "-- Drawdown Detail --", "-- Period Statistics --",
-        "-- Annual Statistics --",
-    }
-    pct_metrics = {
-        "Annualized Return (CAGR)", "Standard Deviation (annualized)",
-        "Maximum Drawdown",
-        "Arithmetic Mean (monthly)", "Arithmetic Mean (annualized)",
-        "Geometric Mean (monthly)", "Geometric Mean (annualized)",
-        "Standard Deviation (monthly)", "Downside Deviation (monthly)",
-        "Total Return", "Simple Return", "Alpha (annualized)",
-        "R Squared", "Active Return", "Tracking Error", "Win Rate",
-        "Average Gain", "Average Loss", "Best Period Return",
-        "Worst Period Return", "Best Year Return", "Worst Year Return",
-        "Market Correlation",
-    }
-    currency_metrics = {"Start Balance", "End Balance"}
-    integer_metrics  = {"Number of Periods", "Positive Periods", "Negative Periods",
-                        "Max Drawdown Duration (periods)"}
-    year_metrics     = {"Best Year", "Worst Year"}
-
-    for col_idx, col_name in enumerate(["Metric", "Strategy", "Benchmark"]):
-        ws.write(0, col_idx, col_name, styles["header"])
-
-    for row_idx in range(n):
-        excel_row   = row_idx + 1
-        metric_name = df.iloc[row_idx]["Metric"]
-        strat_val   = df.iloc[row_idx]["Strategy"]
-        bm_val      = df.iloc[row_idx]["Benchmark"]
-
-        if metric_name in section_markers:
-            ws.write(excel_row, 0, metric_name, styles["heading2"])
-            ws.write_blank(excel_row, 1, None, styles["default"])
-            ws.write_blank(excel_row, 2, None, styles["default"])
-            continue
-
-        if not metric_name:
-            ws.write_blank(excel_row, 0, None, styles["default"])
-            ws.write_blank(excel_row, 1, None, styles["default"])
-            ws.write_blank(excel_row, 2, None, styles["default"])
-            continue
-
-        ws.write(excel_row, 0, metric_name, styles["default"])
-
-        for col_idx, val in ((1, strat_val), (2, bm_val)):
-            if val == "N/A" or val == "" or val is None:
-                ws.write(excel_row, col_idx,
-                         val if val is not None else "", styles["default"])
-            elif metric_name in currency_metrics and isinstance(val, (int, float)):
-                ws.write_number(excel_row, col_idx, val, styles["currency"])
-            elif metric_name in year_metrics and isinstance(val, (int, float)):
-                ws.write_number(excel_row, col_idx, int(val), styles["integer"])
-            elif metric_name in integer_metrics and isinstance(val, (int, float)):
-                ws.write_number(excel_row, col_idx, int(val), styles["integer"])
-            elif metric_name in pct_metrics and isinstance(val, (int, float)):
-                _write_pct(ws, excel_row, col_idx, val,
-                           styles["percent"], styles["pct_pos"], styles["pct_neg"])
-            elif isinstance(val, (int, float)):
-                ws.write_number(excel_row, col_idx, val, styles["ratio"])
-            else:
-                ws.write(excel_row, col_idx, str(val), styles["default"])
-
-    _add_table(ws, 0, 0, n, 2, ["Metric", "Strategy", "Benchmark"],
-               name="tbl_metrics")
-
-    ws.set_column(0, 0, 36)
-    ws.set_column(1, 1, 22)
-    ws.set_column(2, 2, 22)
+    _write_metrics_left_table(ws, df, styles)
 
     # ---------------------------------------------------------------------------
     # Right table — Asset / Universe allocation summary (starts at col 4 = "E")
@@ -1844,6 +1953,48 @@ def _write_alloc_cell(
         ws.write(row, col, str(val), styles["default"])
 
 
+def _write_alloc_rows(
+    ws, alloc_df: pd.DataFrame, start_col: int, cols: list[str], styles: dict,
+) -> None:
+    """Write the section, separator, and data rows for tbl_allocation."""
+    for row_idx in range(len(alloc_df)):
+        excel_row = row_idx + 1
+        asset_val = alloc_df.iloc[row_idx]["Asset"]
+
+        if asset_val in _ALLOC_SECTION_MARKERS:
+            # Section marker: write in heading2 style, blank remaining columns
+            ws.write(excel_row, start_col, asset_val, styles["heading2"])
+            for ci in range(1, len(cols)):
+                ws.write_blank(excel_row, start_col + ci, None, styles["heading2"])
+            continue
+
+        if not asset_val:
+            # Blank separator row
+            for ci in range(len(cols)):
+                ws.write_blank(excel_row, start_col + ci, None, styles["default"])
+            continue
+
+        # Data row
+        for ci, col_name in enumerate(cols):
+            val = alloc_df.iloc[row_idx][col_name]
+            _write_alloc_cell(ws, excel_row, start_col + ci, col_name, val, styles)
+
+
+def _alloc_row_counts(alloc_df: pd.DataFrame) -> tuple[int, int]:
+    """Return the asset-row and universe-row counts for debug logging."""
+    n_assets = sum(
+        1 for i in range(len(alloc_df))
+        if alloc_df.iloc[i]["Asset"] not in _ALLOC_SECTION_MARKERS
+        and alloc_df.iloc[i]["Asset"] != ""
+        and alloc_df.iloc[i]["Universe"] != "—"
+    )
+    n_universe = sum(
+        1 for i in range(len(alloc_df))
+        if alloc_df.iloc[i]["Universe"] == "—"
+    )
+    return n_assets, n_universe
+
+
 def _write_allocation_table(
     wb, ws, metrics: MetricsResult,
     model: Model, styles: dict,
@@ -1861,7 +2012,6 @@ def _write_allocation_table(
     _ALLOC_START_COL = 4   # col E (0-based)
     _ALLOC_COLS = ["Asset", "Universe", "Periods Held", "% of Periods",
                    "Avg Return", "Avg Gain", "Avg Loss"]
-    _ALLOC_SECTION_MARKERS = {"-- Assets --", "-- Universes --"}
 
     alloc_df = build_allocation_table(metrics, model)
     na = len(alloc_df)
@@ -1870,27 +2020,7 @@ def _write_allocation_table(
     for ci, col_name in enumerate(_ALLOC_COLS):
         ws.write(0, _ALLOC_START_COL + ci, col_name, styles["header"])
 
-    for row_idx in range(na):
-        excel_row = row_idx + 1
-        asset_val = alloc_df.iloc[row_idx]["Asset"]
-
-        if asset_val in _ALLOC_SECTION_MARKERS:
-            # Section marker: write in heading2 style, blank remaining columns
-            ws.write(excel_row, _ALLOC_START_COL, asset_val, styles["heading2"])
-            for ci in range(1, len(_ALLOC_COLS)):
-                ws.write_blank(excel_row, _ALLOC_START_COL + ci, None, styles["heading2"])
-            continue
-
-        if not asset_val:
-            # Blank separator row
-            for ci in range(len(_ALLOC_COLS)):
-                ws.write_blank(excel_row, _ALLOC_START_COL + ci, None, styles["default"])
-            continue
-
-        # Data row
-        for ci, col_name in enumerate(_ALLOC_COLS):
-            val = alloc_df.iloc[row_idx][col_name]
-            _write_alloc_cell(ws, excel_row, _ALLOC_START_COL + ci, col_name, val, styles)
+    _write_alloc_rows(ws, alloc_df, _ALLOC_START_COL, _ALLOC_COLS, styles)
 
     _add_table(ws, 0, _ALLOC_START_COL, na, _ALLOC_START_COL + len(_ALLOC_COLS) - 1,
                _ALLOC_COLS, name="tbl_allocation")
@@ -1904,15 +2034,70 @@ def _write_allocation_table(
     ws.set_column(_ALLOC_START_COL + 5, _ALLOC_START_COL + 5, 12)  # Avg Gain
     ws.set_column(_ALLOC_START_COL + 6, _ALLOC_START_COL + 6, 12)  # Avg Loss
 
+    n_assets, n_universe = _alloc_row_counts(alloc_df)
     logger.debug(
         "_write_allocation_table: %d rows written (%d assets, %d universe rows)",
-        na,
-        sum(1 for i in range(na)
-            if alloc_df.iloc[i]["Asset"] not in _ALLOC_SECTION_MARKERS
-            and alloc_df.iloc[i]["Asset"] != ""
-            and alloc_df.iloc[i]["Universe"] != "—"),
-        sum(1 for i in range(na) if alloc_df.iloc[i]["Universe"] == "—"),
+        na, n_assets, n_universe,
     )
+
+
+def _write_batch_cell(
+    ws, row: int, col: int, col_name: str, val: Any,
+    failed: bool, styles: dict,
+) -> None:
+    """Write one batch-summary cell with type-appropriate formatting."""
+    if val is None:
+        ws.write_blank(row, col, None, styles["default"])
+    elif col_name == "Notes":
+        ws.write_string(row, col, str(val), styles["default"])
+    elif col_name in _BATCH_PCT_COLS:
+        _write_pct(ws, row, col, val,
+                   styles["percent"], styles["pct_pos"], styles["pct_neg"])
+    elif col_name in _BATCH_CURR_COLS:
+        ws.write_number(row, col, val, styles["currency"])
+    elif col_name in _BATCH_RATIO_COLS:
+        ws.write_number(row, col, val, styles["ratio"])
+    elif col_name in ("Start Date", "End Date") and not failed and "*" in str(val):
+        # Asterisk-decorated effective date — the run's data window
+        # fell short of the requested model window.
+        ws.write(row, col, str(val), styles["exception_date"])
+    else:
+        ws.write(row, col, str(val), styles["default"])
+
+
+def _write_batch_cf(ws, records: list[RunSummaryRecord], hdr_row: int,
+                    styles: dict) -> None:
+    """Apply live conditional formatting to populated batch-summary rows."""
+    if records:
+        first_data = hdr_row + 2            # 1-based first data row
+        last_data = hdr_row + 1 + len(records)   # 1-based last data row
+        for col_name, high_is_good in _BATCH_CF_DIRECTIONS.items():
+            col_letter = _xl_col(_BATCH_SUMMARY_COLS.index(col_name))
+            cell_range = f"{col_letter}{first_data}:{col_letter}{last_data}"
+            _apply_batch_3color_scale(ws, cell_range, high_is_good)
+
+        status_letter = _xl_col(_BATCH_SUMMARY_COLS.index("Status"))
+        identity_start = _xl_col(_BATCH_SUMMARY_COLS.index("Model"))
+        identity_end = _xl_col(_BATCH_SUMMARY_COLS.index("Variant"))
+
+        # Benchmark rows highlight the contiguous identity block Model:Variant
+        # (A:E). Start/End Date and everything to their right are excluded so
+        # the block stays contiguous and the red shortfall-date marker survives.
+        identity_range = (
+            f"{identity_start}{first_data}:{identity_end}{last_data}"
+        )
+        ws.conditional_format(identity_range, {
+            "type": "formula",
+            "criteria": f'=${status_letter}{first_data}="benchmark"',
+            "format": styles["cf_neutral"],
+        })
+
+        status_range = f"{status_letter}{first_data}:{status_letter}{last_data}"
+        ws.conditional_format(status_range, {
+            "type": "formula",
+            "criteria": f'=${status_letter}{first_data}="excluded"',
+            "format": styles["cf_bad"],
+        })
 
 
 def write_batch_summary(
@@ -1993,60 +2178,16 @@ def write_batch_summary(
 
         for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
             val = values.get(col_name)
-            if val is None:
-                ws.write_blank(excel_row, col_idx, None, styles["default"])
-            elif col_name == "Notes":
-                ws.write_string(excel_row, col_idx, str(val), styles["default"])
-            elif col_name in _BATCH_PCT_COLS:
-                _write_pct(ws, excel_row, col_idx, val,
-                           styles["percent"], styles["pct_pos"], styles["pct_neg"])
-            elif col_name in _BATCH_CURR_COLS:
-                ws.write_number(excel_row, col_idx, val, styles["currency"])
-            elif col_name in _BATCH_RATIO_COLS:
-                ws.write_number(excel_row, col_idx, val, styles["ratio"])
-            elif (col_name in ("Start Date", "End Date")
-                  and not r.failed and "*" in str(val)):
-                # Asterisk-decorated effective date — the run's data window
-                # fell short of the requested model window.
-                ws.write(excel_row, col_idx, str(val), styles["exception_date"])
-            else:
-                ws.write(excel_row, col_idx, str(val), styles["default"])
+            _write_batch_cell(
+                ws, excel_row, col_idx, col_name, val, r.failed, styles,
+            )
 
     # xlsxwriter tables need at least one data row — pad when records is empty.
     last_row = hdr_row + max(len(records), 1)
     _add_table(ws, hdr_row, 0, last_row, len(_BATCH_SUMMARY_COLS) - 1,
                _BATCH_SUMMARY_COLS, name="tbl_batch_summary")
 
-    if records:
-        first_data = hdr_row + 2            # 1-based first data row
-        last_data  = hdr_row + 1 + len(records)   # 1-based last data row
-        for col_name, high_is_good in _BATCH_CF_DIRECTIONS.items():
-            col_letter = _xl_col(_BATCH_SUMMARY_COLS.index(col_name))
-            cell_range = f"{col_letter}{first_data}:{col_letter}{last_data}"
-            _apply_batch_3color_scale(ws, cell_range, high_is_good)
-
-        status_letter = _xl_col(_BATCH_SUMMARY_COLS.index("Status"))
-        identity_start = _xl_col(_BATCH_SUMMARY_COLS.index("Model"))
-        identity_end = _xl_col(_BATCH_SUMMARY_COLS.index("Variant"))
-
-        # Benchmark rows highlight the contiguous identity block Model:Variant
-        # (A:E). Start/End Date and everything to their right are excluded so
-        # the block stays contiguous and the red shortfall-date marker survives.
-        identity_range = (
-            f"{identity_start}{first_data}:{identity_end}{last_data}"
-        )
-        ws.conditional_format(identity_range, {
-            "type": "formula",
-            "criteria": f'=${status_letter}{first_data}="benchmark"',
-            "format": styles["cf_neutral"],
-        })
-
-        status_range = f"{status_letter}{first_data}:{status_letter}{last_data}"
-        ws.conditional_format(status_range, {
-            "type": "formula",
-            "criteria": f'=${status_letter}{first_data}="excluded"',
-            "format": styles["cf_bad"],
-        })
+    _write_batch_cf(ws, records, hdr_row, styles)
 
     ws.set_column(0, 0, 24)   # Model
     ws.set_column(1, 3, 12)   # Strategy, Status, Data Source
