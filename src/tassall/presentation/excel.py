@@ -75,6 +75,7 @@ from tassall.contracts import (
     MetricsResult,
     Model,
     RunSummaryRecord,
+    TickerConfig,
 )
 
 logger = logging.getLogger("tassall.presentation")
@@ -410,10 +411,10 @@ class ExcelPresenter:
 # ===========================================================================
 
 
-def _make_styles(wb) -> dict[str, Any]:
+def _make_styles(wb: Any) -> dict[str, Any]:
     """Register all xlsxwriter formats on the workbook and return them as a dict."""
 
-    def _fmt(**kw) -> Any:
+    def _fmt(**kw: Any) -> Any:
         defaults = {"font_name": "Arial", "font_size": 10}
         defaults.update(kw)
         return wb.add_format(defaults)
@@ -514,7 +515,7 @@ def _make_styles(wb) -> dict[str, Any]:
 # ===========================================================================
 
 
-def _apply_sign_cf(ws, cell_range: str, styles: dict) -> None:
+def _apply_sign_cf(ws: Any, cell_range: str, styles: dict[str, Any]) -> None:
     """Green (>0) / red (<0) font CF on a cell range."""
     ws.conditional_format(
         cell_range,
@@ -536,7 +537,7 @@ def _apply_sign_cf(ws, cell_range: str, styles: dict) -> None:
     )
 
 
-def _apply_batch_3color_scale(ws, cell_range: str, high_is_good: bool) -> None:
+def _apply_batch_3color_scale(ws: Any, cell_range: str, high_is_good: bool) -> None:
     """
     Red -> white -> green (or reversed) 3-colour scale across a column's
     actual value range in the batch. No fixed midpoint — Excel's default
@@ -567,7 +568,7 @@ def _apply_batch_3color_scale(ws, cell_range: str, high_is_good: bool) -> None:
 
 
 def _add_table(
-    ws,
+    ws: Any,
     first_row: int,
     first_col: int,
     last_row: int,
@@ -655,7 +656,15 @@ def _show_risk_free_tab(result: BacktestResult, model: Model, bm_ticker: str) ->
     return pipeline_ran and absolute_mode
 
 
-def _write_pct(ws, row: int, col: int, val, fmt_pct, fmt_pos, fmt_neg) -> None:
+def _write_pct(
+    ws: Any,
+    row: int,
+    col: int,
+    val: Any,
+    fmt_pct: Any,
+    fmt_pos: Any,
+    fmt_neg: Any,
+) -> None:
     """Write a percentage value with explicit green/red colour."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         ws.write_blank(row, col, None, fmt_pct)
@@ -671,7 +680,7 @@ def _xl_col(col_idx: int) -> str:
     """Convert 0-based column index to Excel column letter(s)."""
     from xlsxwriter.utility import xl_col_to_name
 
-    return xl_col_to_name(col_idx)
+    return str(xl_col_to_name(col_idx))
 
 
 # ===========================================================================
@@ -762,7 +771,7 @@ def build_summary_row(
     model: Model,
     start_date_str: str | None = None,
     end_date_str: str | None = None,
-) -> dict:
+) -> dict[str, object]:
     """
     Build a single-row dict for the Performance Summary table.
 
@@ -801,10 +810,10 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     def _sec(title: str) -> None:
         rows.append((title, "", True))
 
-    def _row(key: str, val) -> None:
+    def _row(key: str, val: object) -> None:
         rows.append((str(key), str(val) if val is not None else "", False))
 
-    def _tc_str(tc_list) -> str:
+    def _tc_str(tc_list: list[TickerConfig]) -> str:
         parts = []
         for tc in tc_list:
             s = f"{tc.source}|{tc.ticker}"
@@ -1185,7 +1194,7 @@ def build_allocation_table(
     # Asset rows — iterate allocation_stats keys in their computed order,
     # skipping universe keys (COL_KEY_OFFENSIVE / COL_KEY_DEFENSIVE)
     universe_keys = {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}
-    ticker_rows = []
+    ticker_rows: list[dict[str, object]] = []
     for key, s in allocation_stats.items():
         if key in universe_keys:
             continue
@@ -1202,14 +1211,15 @@ def build_allocation_table(
         )
 
     # Universe rows
-    universe_rows = []
+    universe_rows: list[dict[str, object]] = []
     for col_key, label in (
         (COL_KEY_OFFENSIVE, "Offensive"),
         (COL_KEY_DEFENSIVE, "Defensive"),
     ):
-        s = allocation_stats.get(col_key)
-        if s is None:
+        maybe_s = allocation_stats.get(col_key)
+        if maybe_s is None:
             continue
+        s = maybe_s
         universe_rows.append(
             {
                 "Asset": label,
@@ -1222,11 +1232,15 @@ def build_allocation_table(
             }
         )
 
-    section_asset = dict(zip(cols, ["-- Assets --", "", "", "", "", "", ""]))
-    section_universe = dict(zip(cols, ["-- Universes --", "", "", "", "", "", ""]))
-    blank = dict(zip(cols, ["", "", "", "", "", "", ""]))
+    section_asset: dict[str, object] = dict(
+        zip(cols, ["-- Assets --", "", "", "", "", "", ""])
+    )
+    section_universe: dict[str, object] = dict(
+        zip(cols, ["-- Universes --", "", "", "", "", "", ""])
+    )
+    blank: dict[str, object] = dict(zip(cols, ["", "", "", "", "", "", ""]))
 
-    rows = [section_asset] + ticker_rows
+    rows: list[dict[str, object]] = [section_asset] + ticker_rows
     if universe_rows:
         rows += [blank, section_universe] + universe_rows
 
@@ -1238,10 +1252,10 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
     bm = metrics.benchmark_metrics
     start_bal = model.start_balance
 
-    def _bm(attr, default=None):
+    def _bm(attr: str, default: Any = None) -> Any:
         return getattr(bm, attr, default) if bm is not None else "N/A"
 
-    rows = [
+    rows: list[dict[str, object]] = [
         {"Metric": "-- Portfolio Performance --", "Strategy": "", "Benchmark": ""},
         {"Metric": "Start Balance", "Strategy": start_bal, "Benchmark": start_bal},
         {
@@ -1483,8 +1497,13 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
 
 
 def _summary_date_fmt(
-    col_name, start_shortfall, end_shortfall, has_leading, has_trailing, styles
-):
+    col_name: str,
+    start_shortfall: bool,
+    end_shortfall: bool,
+    has_leading: bool,
+    has_trailing: bool,
+    styles: dict[str, Any],
+) -> Any:
     """Return the date-cell decoration format, or None.
 
     Red exception_date for a model-level window shortfall; otherwise
@@ -1503,7 +1522,15 @@ def _summary_date_fmt(
     return None
 
 
-def _write_summary_cell(ws, row, col, col_name, val, date_warn_fmt, styles):
+def _write_summary_cell(
+    ws: Any,
+    row: int,
+    col: int,
+    col_name: str,
+    val: object,
+    date_warn_fmt: Any,
+    styles: dict[str, Any],
+) -> None:
     """Write one summary-table cell with type-appropriate formatting."""
     if val is None:
         ws.write_blank(row, col, None, date_warn_fmt or styles["default"])
@@ -1522,14 +1549,14 @@ def _write_summary_cell(ws, row, col, col_name, val, date_warn_fmt, styles):
 
 
 def _write_summary_rows(
-    ws,
-    rows: list[dict[str, Any]],
+    ws: Any,
+    rows: list[dict[str, object]],
     hdr_row: int,
     start_shortfall: bool,
     end_shortfall: bool,
     has_leading: bool,
     has_trailing: bool,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write all Performance Summary data rows."""
     for row_offset, row_dict in enumerate(rows):
@@ -1550,11 +1577,11 @@ def _write_summary_rows(
 
 
 def _write_summary_section(
-    ws,
+    ws: Any,
     tab_metrics: MetricsResult,
     bm_metrics: MetricsResult | None,
     model: Model,
-    styles: dict,
+    styles: dict[str, Any],
     coverage_gaps: "list[CoverageGap] | None" = None,
     result: "BacktestResult | None" = None,
 ) -> int:
@@ -1608,7 +1635,7 @@ def _write_summary_section(
 
 
 def _write_annual_section(
-    ws, annual_df: pd.DataFrame, start_row: int, styles: dict
+    ws: Any, annual_df: pd.DataFrame, start_row: int, styles: dict[str, Any]
 ) -> int:
     """
     Write 'Annual Returns' heading + table starting at start_row.
@@ -1663,14 +1690,14 @@ def _write_annual_section(
 
 
 def _write_monthly_data_rows(
-    ws,
+    ws: Any,
     monthly_df: pd.DataFrame,
     hdr_row: int,
     has_ticker: bool,
     col_return: int,
     col_balance: int,
     col_drawdown: int,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write all Monthly Returns table data rows."""
     for row_offset, (dt, row) in enumerate(monthly_df.iterrows()):
@@ -1721,7 +1748,7 @@ def _write_monthly_data_rows(
 
 
 def _write_monthly_cf(
-    ws,
+    ws: Any,
     n_periods: int,
     hdr_row: int,
     last_data_row: int,
@@ -1730,7 +1757,7 @@ def _write_monthly_cf(
     col_comp_ret: int,
     col_drawdown: int,
     winner_cf_formula: str | None,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Apply sign and winner conditional formatting to Monthly Returns."""
     if n_periods > 0:
@@ -1760,10 +1787,10 @@ def _write_monthly_cf(
 
 
 def _write_monthly_section(
-    ws,
+    ws: Any,
     monthly_df: pd.DataFrame,
     start_row: int,
-    styles: dict,
+    styles: dict[str, Any],
     winner_cf_formula: str | None = None,
 ) -> int:
     """
@@ -1834,15 +1861,15 @@ def _write_monthly_section(
 
 
 def _write_hub_charts(
-    wb,
-    ws,
+    wb: Any,
+    ws: Any,
     sheet_name: str,
     col_key: str,
     bm_ticker: str,
     monthly_hdr_row: int,
     n_periods: int,
     has_bm_tab: bool,
-    styles: dict,
+    styles: dict[str, Any],
     ticker_shift: int = 0,
 ) -> None:
     """
@@ -1968,7 +1995,7 @@ def _compute_winner_formula(col_key: str, row_offset: int) -> str | None:
         return f'=INDIRECT("Possession!${asset_col}"&(ROW()-{row_offset}))="{col_key}"'
 
 
-def _set_hub_column_widths(ws, ticker_shift: int) -> None:
+def _set_hub_column_widths(ws: Any, ticker_shift: int) -> None:
     """Set shared summary, annual, and monthly hub-table column widths."""
     ws.set_column(0, 0, 20)  # Name / Year / Date
     if ticker_shift:
@@ -1984,8 +2011,8 @@ def _set_hub_column_widths(ws, ticker_shift: int) -> None:
 
 
 def _write_hub_charts_if_available(
-    wb,
-    ws,
+    wb: Any,
+    ws: Any,
     sheet_name: str,
     col_key: str,
     model: Model,
@@ -1993,7 +2020,7 @@ def _write_hub_charts_if_available(
     hub_sheet_names: set[str] | None,
     monthly_hdr_row: int,
     n_periods: int,
-    styles: dict,
+    styles: dict[str, Any],
     ticker_shift: int,
 ) -> None:
     """Write hub charts when monthly data is available."""
@@ -2017,13 +2044,13 @@ def _write_hub_charts_if_available(
 
 
 def write_hub_sheet(
-    wb,
+    wb: Any,
     sheet_name: str,
     col_key: str,
     tab_metrics: MetricsResult | None,
     result: BacktestResult,
     model: Model,
-    styles: dict,
+    styles: dict[str, Any],
     bm_metrics: MetricsResult | None = None,
     hub_sheet_names: set[str] | None = None,
     coverage_gaps: "list[CoverageGap] | None" = None,
@@ -2120,12 +2147,12 @@ def write_hub_sheet(
 
 
 def write_asset_sheet(
-    wb,
+    wb: Any,
     ticker: str,
     result: BacktestResult,
     metrics: MetricsResult,
     model: Model,
-    styles: dict,
+    styles: dict[str, Any],
     hub_sheet_names: set[str] | None = None,
 ) -> None:
     """Write a hub tab for a single asset ticker."""
@@ -2144,7 +2171,7 @@ def write_asset_sheet(
     )
 
 
-def write_parameters_sheet(wb, model: Model, styles: dict) -> None:
+def write_parameters_sheet(wb: Any, model: Model, styles: dict[str, Any]) -> None:
     """
     Write the Parameters tab.
 
@@ -2171,7 +2198,9 @@ def write_parameters_sheet(wb, model: Model, styles: dict) -> None:
     ws.set_column(1, 1, 60)
 
 
-def _write_possession_score_cell(ws, row: int, col: int, val, styles: dict) -> None:
+def _write_possession_score_cell(
+    ws: Any, row: int, col: int, val: Any, styles: dict[str, Any]
+) -> None:
     """Write one Possession-table indicator score cell."""
     if val is None or (not isinstance(val, str) and pd.isna(val)):
         ws.write_blank(row, col, None, styles["percent"])
@@ -2180,7 +2209,7 @@ def _write_possession_score_cell(ws, row: int, col: int, val, styles: dict) -> N
 
 
 def _write_possession_data_rows(
-    ws,
+    ws: Any,
     df: pd.DataFrame,
     data_row: int,
     poss_col_idx: int,
@@ -2189,7 +2218,7 @@ def _write_possession_data_rows(
     ticker_start: int,
     poss_sig_idx: int,
     asset_sig_idx: int,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write all Possession-table data rows."""
     for row_offset, (dt, row) in enumerate(df.iterrows()):
@@ -2231,7 +2260,7 @@ def _write_possession_data_rows(
 
 
 def _write_possession_cf(
-    ws,
+    ws: Any,
     n_rows: int,
     poss_col_idx: int,
     asset_sig_idx: int,
@@ -2241,7 +2270,7 @@ def _write_possession_cf(
     data_row: int,
     last_row: int,
     hdr_row: int,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Apply Possession-table winner, state, and sign conditional formatting."""
     if n_rows > 0:
@@ -2301,7 +2330,7 @@ def _write_possession_cf(
 
 
 def write_possession_sheet(
-    wb, result: BacktestResult, model: Model, styles: dict
+    wb: Any, result: BacktestResult, model: Model, styles: dict[str, Any]
 ) -> int:
     """
     Write the Possession tab.
@@ -2416,12 +2445,12 @@ def write_possession_sheet(
 
 
 def _write_metric_cell(
-    ws,
+    ws: Any,
     row: int,
     col: int,
     metric_name: str,
     val: Any,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write one tbl_metrics value cell with type-appropriate formatting."""
     if val == "N/A" or val == "" or val is None:
@@ -2442,7 +2471,9 @@ def _write_metric_cell(
         ws.write_number(row, col, val, styles["ratio"])
 
 
-def _write_metrics_left_table(ws, df: pd.DataFrame, styles: dict) -> None:
+def _write_metrics_left_table(
+    ws: Any, df: pd.DataFrame, styles: dict[str, Any]
+) -> None:
     """Write the Metric / Strategy / Benchmark table on the Metrics sheet."""
     n = len(df)
     headers = ["Metric", "Strategy", "Benchmark"]
@@ -2479,7 +2510,11 @@ def _write_metrics_left_table(ws, df: pd.DataFrame, styles: dict) -> None:
 
 
 def write_metrics_sheet(
-    wb, metrics: MetricsResult, model: Model, result: BacktestResult, styles: dict
+    wb: Any,
+    metrics: MetricsResult,
+    model: Model,
+    result: BacktestResult,
+    styles: dict[str, Any],
 ) -> None:
     """
     Write the Metrics sheet.
@@ -2505,12 +2540,12 @@ def write_metrics_sheet(
 
 
 def _write_alloc_cell(
-    ws,
+    ws: Any,
     row: int,
     col: int,
     col_name: str,
     val: Any,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write one tbl_allocation data cell with type-appropriate formatting."""
     if val == "" or val is None:
@@ -2528,11 +2563,11 @@ def _write_alloc_cell(
 
 
 def _write_alloc_rows(
-    ws,
+    ws: Any,
     alloc_df: pd.DataFrame,
     start_col: int,
     cols: list[str],
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write the section, separator, and data rows for tbl_allocation."""
     for row_idx in range(len(alloc_df)):
@@ -2574,11 +2609,11 @@ def _alloc_row_counts(alloc_df: pd.DataFrame) -> tuple[int, int]:
 
 
 def _write_allocation_table(
-    wb,
-    ws,
+    wb: Any,
+    ws: Any,
     metrics: MetricsResult,
     model: Model,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """
     Write the tbl_allocation table to the right of tbl_metrics on the Metrics sheet.
@@ -2639,13 +2674,13 @@ def _write_allocation_table(
 
 
 def _write_batch_cell(
-    ws,
+    ws: Any,
     row: int,
     col: int,
     col_name: str,
     val: Any,
     failed: bool,
-    styles: dict,
+    styles: dict[str, Any],
 ) -> None:
     """Write one batch-summary cell with type-appropriate formatting."""
     if val is None:
@@ -2669,7 +2704,10 @@ def _write_batch_cell(
 
 
 def _write_batch_cf(
-    ws, records: list[RunSummaryRecord], hdr_row: int, styles: dict
+    ws: Any,
+    records: list[RunSummaryRecord],
+    hdr_row: int,
+    styles: dict[str, Any],
 ) -> None:
     """Apply live conditional formatting to populated batch-summary rows."""
     if records:
@@ -2751,7 +2789,7 @@ def write_batch_summary(
         excel_row = hdr_row + 1 + row_offset
 
         if r.failed:
-            values = {
+            values: dict[str, object] = {
                 "Model": r.model_name,
                 "Strategy": r.strategy,
                 "Status": r.status,
