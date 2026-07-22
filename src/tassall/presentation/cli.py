@@ -26,6 +26,7 @@ from tassall.orchestrator import Orchestrator, _print_summary_block
 # get_type_hints() resolves forward references and PEP 563 string annotations,
 # which field.type alone cannot do under `from __future__ import annotations`.
 _MODEL_FIELD_TYPES: dict[str, Any] = {}
+_UNSET = object()
 
 
 def _model_field_types() -> dict[str, Any]:
@@ -59,25 +60,8 @@ def _unwrap_optional(hint):
     return hint, origin, args
 
 
-def _coerce_scalar(hint, origin, args, param: str, raw: str) -> Any:
-    """Coerce `raw` to the base type described by (hint, origin, args)."""
-    # list[TickerConfig] — return raw strings; resolved to TickerConfig
-    # in _apply_overrides() using model.source (not available at parse time)
-    from tassall.contracts import TickerConfig
-    if origin is list and args and args[0] is TickerConfig:
-        tokens = [t.strip() for t in raw.replace(",", " ").split() if t.strip()]
-        return tokens   # list[str] intentionally — not list[TickerConfig] yet
-
-    # Single TickerConfig (risk_free_ticker, benchmark_ticker)
-    # Return raw string; resolved in _apply_overrides()
-    if hint is TickerConfig:
-        return raw.strip()
-
-    # list[int] and other list types
-    if origin is list:
-        item_type = args[0] if args else str
-        return [item_type(v.strip()) for v in raw.split(",")]
-
+def _coerce_primitive(hint, param: str, raw: str) -> Any:
+    """Coerce date/float/int values, or return _UNSET for another type."""
     # date
     if hint is date:
         try:
@@ -102,6 +86,37 @@ def _coerce_scalar(hint, origin, args, param: str, raw: str) -> Any:
             return int(raw)
         except ValueError:
             raise ValueError(f"Cannot parse {raw!r} as int for field {param!r}.")
+
+    return _UNSET
+
+
+def _split_ticker_tokens(raw: str) -> list[str]:
+    """Split comma- or whitespace-separated ticker override values."""
+    return [t.strip() for t in raw.replace(",", " ").split() if t.strip()]
+
+
+def _coerce_scalar(hint, origin, args, param: str, raw: str) -> Any:
+    """Coerce `raw` to the base type described by (hint, origin, args)."""
+    # list[TickerConfig] — return raw strings; resolved to TickerConfig
+    # in _apply_overrides() using model.source (not available at parse time)
+    from tassall.contracts import TickerConfig
+    if origin is list and args and args[0] is TickerConfig:
+        tokens = _split_ticker_tokens(raw)
+        return tokens   # list[str] intentionally — not list[TickerConfig] yet
+
+    # Single TickerConfig (risk_free_ticker, benchmark_ticker)
+    # Return raw string; resolved in _apply_overrides()
+    if hint is TickerConfig:
+        return raw.strip()
+
+    # list[int] and other list types
+    if origin is list:
+        item_type = args[0] if args else str
+        return [item_type(v.strip()) for v in raw.split(",")]
+
+    result = _coerce_primitive(hint, param, raw)
+    if result is not _UNSET:
+        return result
 
     # str and anything else — pass through as-is
     return raw
@@ -299,6 +314,51 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     return param, groups
 
 
+def _normalize_sweep_combos(
+    parsed: list[tuple[str, list[Any]]],
+) -> list[tuple[str, list[Any]]]:
+    """Normalize ticker and numeric sweep values into per-parameter combos."""
+    per_param_combos: list[tuple[str, list[Any]]] = []
+    for param, groups in parsed:
+        if groups and isinstance(groups[0], str):
+            # Ticker sweep — each string is one combo value directly
+            per_param_combos.append((param, groups))
+        else:
+            # Numeric sweep — cross-product of glob groups
+            combos = [list(combo) for combo in itertools.product(*groups)]
+            per_param_combos.append((param, combos))
+    return per_param_combos
+
+
+def _build_sweep_spec(
+    model_name: str,
+    base: dict[str, Any],
+    param_names: list[str],
+    cross_combo: tuple[Any, ...],
+) -> RunSpec:
+    """Build one RunSpec from a cross-parameter sweep combination."""
+    # Start from base_overrides; sweep overrides win on conflict.
+    overrides: dict[str, Any] = dict(base)
+    variant_parts: list[str] = []
+    for param, value_list in zip(param_names, cross_combo):
+        if isinstance(value_list, str):
+            # Ticker sweep value — wrap in list[str] for _apply_overrides()
+            overrides[param] = [value_list]
+            label = f"{param}={value_list}"
+        else:
+            # Numeric sweep — existing behaviour (list[int])
+            overrides[param] = value_list
+            label = (f"{param}={value_list[0]}" if len(value_list) == 1
+                     else f"{param}={value_list}")
+        variant_parts.append(label)
+
+    return RunSpec(
+        model_name=model_name,
+        overrides=overrides,
+        variant=";".join(variant_parts),
+    )
+
+
 def _expand_sweeps(
     model_name: str,
     sweep_args: list[str],
@@ -347,40 +407,15 @@ def _expand_sweeps(
         param, groups = _parse_sweep_arg(arg)
         parsed.append((param, groups))
 
-    per_param_combos: list[tuple[str, list[Any]]] = []
-    for param, groups in parsed:
-        if groups and isinstance(groups[0], str):
-            # Ticker sweep — each string is one combo value directly
-            per_param_combos.append((param, groups))
-        else:
-            # Numeric sweep — cross-product of glob groups
-            combos = [list(combo) for combo in itertools.product(*groups)]
-            per_param_combos.append((param, combos))
+    per_param_combos = _normalize_sweep_combos(parsed)
 
     param_names       = [p for p, _ in per_param_combos]
     param_combo_lists = [combos for _, combos in per_param_combos]
 
     specs: list[RunSpec] = []
     for cross_combo in itertools.product(*param_combo_lists):
-        # Start from base_overrides; sweep overrides win on conflict.
-        overrides: dict[str, Any] = dict(base)
-        variant_parts: list[str] = []
-        for param, value_list in zip(param_names, cross_combo):
-            if isinstance(value_list, str):
-                # Ticker sweep value — wrap in list[str] for _apply_overrides()
-                overrides[param] = [value_list]
-                label = f"{param}={value_list}"
-            else:
-                # Numeric sweep — existing behaviour (list[int])
-                overrides[param] = value_list
-                label = (f"{param}={value_list[0]}" if len(value_list) == 1
-                         else f"{param}={value_list}")
-            variant_parts.append(label)
-
-        specs.append(RunSpec(
-            model_name=model_name,
-            overrides=overrides,
-            variant=";".join(variant_parts),
+        specs.append(_build_sweep_spec(
+            model_name, base, param_names, cross_combo,
         ))
 
     return specs
@@ -490,6 +525,63 @@ def _resolve_log_level(
         "info": logging.INFO,
         "debug": logging.DEBUG,
     }.get(config_default, logging.WARNING)
+
+
+def _collect_base_overrides(
+    set_args: list[str], parser: argparse.ArgumentParser,
+) -> dict[str, Any]:
+    """Parse fixed --set overrides, reporting user errors through argparse."""
+    base_overrides: dict[str, Any] = {}
+    for set_arg in set_args:
+        try:
+            param, value = _parse_set_arg(set_arg)
+            base_overrides[param] = value
+        except ValueError as e:
+            parser.error(str(e))
+    return base_overrides
+
+
+def _build_run_specs(
+    args: argparse.Namespace,
+    resolved: list[tuple[Path, str]],
+    base_overrides: dict[str, Any],
+    parser: argparse.ArgumentParser,
+) -> tuple[list[RunSpec], list[tuple[str, str, str]]]:
+    """Build executable RunSpecs and their dry-run display rows."""
+    all_specs: list[RunSpec] = []
+    display_rows: list[tuple[str, str, str]] = []
+
+    if args.sweep:
+        file_path, section_name = resolved[0]
+        model_name = _encode_target(file_path, section_name)
+        try:
+            specs = _expand_sweeps(model_name, args.sweep, base_overrides)
+        except ValueError as e:
+            parser.error(str(e))
+        all_specs.extend(specs)
+        for spec in specs:
+            display_rows.append((section_name, _file_label(file_path), spec.variant))
+    else:
+        # Variant stays empty for non-sweep runs — it is a sweep-permutation
+        # label only. When the same section name appears more than once in
+        # the resolved set (ambiguous bare name, or the same name in multiple
+        # files under --all), the source file is folded into the summary's
+        # Model column via RunSpec.display_name: "NAME (file.ini)".
+        name_counts = Counter(sec.lower() for _, sec in resolved)
+        for file_path, section_name in resolved:
+            model_name = _encode_target(file_path, section_name)
+            # Short filename only (Path.name) — never a path fragment, and
+            # only when the same section name resolved in 2+ files.
+            display_name = (
+                f"{section_name} ({file_path.name})"
+                if name_counts[section_name.lower()] > 1 else ""
+            )
+            spec = RunSpec(model_name=model_name, overrides=dict(base_overrides),
+                           display_name=display_name)
+            all_specs.append(spec)
+            display_rows.append((section_name, _file_label(file_path), ""))
+
+    return all_specs, display_rows
 
 
 def main() -> None:
@@ -604,13 +696,7 @@ def main() -> None:
         parser.error("Specify at least one model/file/file:section target, or use --all.")
 
     # Parse --set args into base_overrides (applied to every run in the batch).
-    base_overrides: dict[str, Any] = {}
-    for set_arg in args.set_args:
-        try:
-            param, value = _parse_set_arg(set_arg)
-            base_overrides[param] = value
-        except ValueError as e:
-            parser.error(str(e))
+    base_overrides = _collect_base_overrides(args.set_args, parser)
 
     store = ModelStore(
         config_dir=app_config.config_dir,
@@ -633,38 +719,9 @@ def main() -> None:
     # target (enforced above); otherwise build one RunSpec per resolved
     # target, tagging variant with the source file when there is more than
     # one (ambiguous bare name / filename expansion / --all).
-    all_specs: list[RunSpec] = []
-    display_rows: list[tuple[str, str, str]] = []
-
-    if args.sweep:
-        file_path, section_name = resolved[0]
-        model_name = _encode_target(file_path, section_name)
-        try:
-            specs = _expand_sweeps(model_name, args.sweep, base_overrides)
-        except ValueError as e:
-            parser.error(str(e))
-        all_specs.extend(specs)
-        for spec in specs:
-            display_rows.append((section_name, _file_label(file_path), spec.variant))
-    else:
-        # Variant stays empty for non-sweep runs — it is a sweep-permutation
-        # label only. When the same section name appears more than once in
-        # the resolved set (ambiguous bare name, or the same name in multiple
-        # files under --all), the source file is folded into the summary's
-        # Model column via RunSpec.display_name: "NAME (file.ini)".
-        name_counts = Counter(sec.lower() for _, sec in resolved)
-        for file_path, section_name in resolved:
-            model_name = _encode_target(file_path, section_name)
-            # Short filename only (Path.name) — never a path fragment, and
-            # only when the same section name resolved in 2+ files.
-            display_name = (
-                f"{section_name} ({file_path.name})"
-                if name_counts[section_name.lower()] > 1 else ""
-            )
-            spec = RunSpec(model_name=model_name, overrides=dict(base_overrides),
-                           display_name=display_name)
-            all_specs.append(spec)
-            display_rows.append((section_name, _file_label(file_path), ""))
+    all_specs, display_rows = _build_run_specs(
+        args, resolved, base_overrides, parser,
+    )
 
     if args.dry_run:
         _print_dry_run(display_rows)
