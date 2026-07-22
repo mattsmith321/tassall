@@ -180,7 +180,6 @@ class Orchestrator:
                 summary_records.append(
                     self._execute_loaded_run(
                         spec, config, label, variant, run_id,
-                        run_number, total_runs, counter_width,
                         dump_excel, generate_excel, output_dir,
                     )
                 )
@@ -189,7 +188,7 @@ class Orchestrator:
                 logger.debug("[%s] failed", label, exc_info=True)
                 print(f"ERROR [{label}]: {e}")
                 summary_records.append(_build_failure_record(
-                    spec, config, summary_name, variant, str(e),
+                    config, summary_name, variant, str(e),
                 ))
                 continue
 
@@ -205,9 +204,6 @@ class Orchestrator:
         label: str,
         variant: str,
         run_id: str,
-        run_number: int,
-        total_runs: int,
-        counter_width: int,
         dump_excel: bool,
         generate_excel: bool,
         output_dir: Path,
@@ -413,7 +409,6 @@ _TICKER_SINGLE_FIELDS = frozenset({
 
 
 def _build_failure_record(
-    spec: RunSpec,
     config: Model | None,
     summary_name: str,
     variant: str,
