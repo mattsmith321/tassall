@@ -1,0 +1,36 @@
+name: typecheck
+
+# Static type checking with mypy, adopted gradually (see #57). The gate runs
+# mypy's default checks over src/ on every PR into main and push to main;
+# modules not yet type-clean are excluded via [tool.mypy] in pyproject.toml
+# and promoted one layer at a time.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+env:
+  MYPY_VERSION: "2.3.0"
+
+jobs:
+  mypy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the package (for import resolution)
+        run: python -m pip install -e .
+
+      - name: Install mypy
+        run: python -m pip install "mypy==${MYPY_VERSION}"
+
+      - name: Type-check src/
+        run: python -m mypy src/

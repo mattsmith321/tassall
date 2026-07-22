@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-21] Gradual Static Type Checking with mypy
+
+### mypy gate over src/, adopted one layer at a time
+**Decision:** mypy is the project's type checker, configured in `[tool.mypy]`
+in `pyproject.toml` (`python_version = 3.12`, `ignore_missing_imports = true`
+for the unstubbed market-data libraries). A CI gate
+(`.github/workflows/typecheck.yml`) runs `mypy src/` on every PR into `main`
+and push to `main`. Adoption is **gradual**: mypy's default checks apply to
+all of `src/` except a short list of not-yet-clean modules excluded via an
+`ignore_errors` override. The ratchet is to remove a module from that list,
+fix its errors, and later tighten it to strict — one layer at a time,
+mirroring how the complexity gate landed and was then ratcheted.
+**Rationale:** Static typing has high payoff for a numeric pipeline (contract
+and `None`-handling bugs the tests can miss), but making the whole codebase
+strict-clean in one pass is a large effort. A green lenient baseline lands
+the gate immediately and lets the codebase tighten incrementally without a
+big-bang PR.
+**Rejected:** Big-bang strict-everywhere adoption (too large; blocks the gate
+on a huge diff); astral's `ty` (fast and ruff-family but pre-1.0, config
+still shifting). Tests/utilities are out of scope for now — `src/` first.
+**Excluded at baseline (the ratchet TODO):** `allocation.allocation`,
+`signals.signals`, `analytics.analytics`, `strategies.buy_and_hold`,
+`presentation.excel`.
+
 ## [2026-07-21] Ruff as Linter and Formatter
 
 ### ruff format owns line width; the linter enforces E,F,I and ignores E501
