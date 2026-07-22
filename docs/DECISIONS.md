@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-21] Locked Dependencies via a Compiled requirements.txt
+
+### Pin the runtime tree; keep abstract `>=` floors in pyproject
+**Decision:** The runtime dependency tree is pinned in a committed root
+`requirements.txt`, compiled from `pyproject.toml` with
+`uv pip compile pyproject.toml -o requirements.txt`. The abstract `>=` floors
+stay in `[project.dependencies]` as the compatible-range spec; the lockfile
+records concrete resolved versions. Version pins only — no `--generate-hashes`
+for now. CI installs against the lock: the runtime gates (tests, typecheck)
+use `pip install -c requirements.txt ...`, and the audit gate runs
+`pip-audit -r requirements.txt` — now **blocking**.
+**Rationale:** TASSALL is an application, so reproducible installs matter.
+Pinning (a) makes the pip-audit gate deterministic and lets it become
+blocking — a fresh resolve already pulls the fixed transitives
+(curl-cffi/requests/urllib3/idna/soupsieve), so the audit is clean; (b)
+insulates the hardcoded golden-value PV tests from silent numpy/pandas
+drift; and (c) gives Dependabot's pip ecosystem concrete versions to bump.
+`uv` compiles the lock (fast, ruff-family) while CI and local dev stay on
+plain pip — no full uv-workflow adoption.
+**Rejected:** Full `uv` adoption (`uv.lock` + `uv sync`) — larger CI/local/doc
+change than #63 needs; hashes — Windows/editable-install friction for now, an
+easy future tightening. Dev tools (ruff/mypy/xenon/pytest) stay pinned
+per-workflow, not in this lock.
+
 ## [2026-07-21] Gradual Static Type Checking with mypy
 
 ### mypy gate over src/, adopted one layer at a time
