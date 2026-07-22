@@ -40,6 +40,7 @@ src/tassall/market_data/
         yfinance_source.py    ← YF  (no API key)
         tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
         fredapi_source.py     ← FRED (FRED_API_KEY env var)
+        custom_source.py      ← CUSTOM (tracked date,return CSVs in custom_data/)
         private/              ← tracked PV/LZP adapters; user data is gitignored
                                  register_private_sources(registry, ...)
 ```
@@ -135,6 +136,7 @@ Market-data code does not discover or read application configuration itself.
 | `YF`     | `YFinanceSource`           | nothing                   |
 | `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
 | `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
+| `CUSTOM` | `CustomSource`             | `custom_data_dir` (tracked, default `custom_data/`) |
 | `PV`, `LZP` | tracked local-file adapters | configured workbook directories |
 
 Missing API keys log a warning and omit the source (not an error). The tracked
@@ -143,6 +145,16 @@ PV and LZP adapters register via
 lzp_dir)`; their user-supplied workbook data remains gitignored. Registry keys
 are **stable external contracts** (INI prefixes, cache directory names) —
 never rename them.
+
+`CUSTOM` loads our own **committed** return series from
+`{custom_data_dir}/{ticker}.csv` (header `date,return`; `return` = per-period
+simple return, decimal). It synthesizes `adj_close` as `cumprod(1 + return)` —
+the same technique as PV/LZP, but CSV-format and tracked in the repo (so
+CUSTOM-backed models run on a clean checkout). A file may be monthly or daily;
+`CustomSource` infers the frequency from the median date spacing and reports it
+per-ticker via `frequency_for()`. Example consumer: the `[SAVINGS]` model
+(`ticker: CUSTOM|SAVINGS`), whose CSV is generated once from FDIC SNDR/SAVNRNJ
+plus an editorial pre-2009 tail.
 
 PV/LZP workbooks are exported without a stylesheet default style, so openpyxl
 emits a benign `UserWarning: Workbook contains no default style` on every read.
@@ -155,6 +167,10 @@ Each adapter extends `BaseSource` and declares:
   override. Monthly adapters get their index snapped to true calendar
   month-end by `BaseSource._normalize()` automatically — adapters must NOT
   do this themselves.
+- `frequency_for(ticker)` — optional per-ticker override of `source_frequency`,
+  for adapters that serve tickers of mixed frequency (e.g. `CUSTOM`). Defaults
+  to `source_frequency`; `MarketData` reads it (not the class attribute) when
+  building `PriceData.source_frequencies`.
 - `api_key_required` — bool, default `True`.
 - `COLUMN_MAPPINGS` / `COLUMN_ORDER` — raw→canonical column normalization.
 - `_fetch_raw(ticker)` — the only method a new adapter must implement.

@@ -9,6 +9,7 @@ config_dir = "configs"
 private_dir = "configs/private"
 pv_dir = "data/custom/PV"
 lzp_dir = "data/custom/LZP"
+custom_data_dir = "custom_data"
 
 [cache]
 max_age_hours = 12

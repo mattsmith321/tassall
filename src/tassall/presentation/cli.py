@@ -786,6 +786,7 @@ def main() -> None:
         private_dir=app_config.private_dir,
         pv_dir=app_config.pv_dir,
         lzp_dir=app_config.lzp_dir,
+        custom_data_dir=app_config.custom_data_dir,
     )
     records = orchestrator.run_batch(
         runs=all_specs,

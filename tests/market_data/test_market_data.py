@@ -637,6 +637,7 @@ class TestSourceFrequencies:
         """A source with source_frequency='D' must produce 'D' entries."""
         daily_source = MagicMock(spec=BaseSource)
         daily_source.source_frequency = "D"
+        daily_source.frequency_for.return_value = "D"
 
         registry = {"YF": daily_source, "FRED": daily_source}
         result = make_market_data(default_price_map(), registry=registry).fetch(
@@ -650,9 +651,11 @@ class TestSourceFrequencies:
         """A source with source_frequency='ME' must produce 'ME' entries."""
         monthly_source = MagicMock(spec=BaseSource)
         monthly_source.source_frequency = "ME"
+        monthly_source.frequency_for.return_value = "ME"
 
         daily_source = MagicMock(spec=BaseSource)
         daily_source.source_frequency = "D"
+        daily_source.frequency_for.return_value = "D"
 
         # basic_model: SPY/IEF/BIL on YF (daily), TB3MS on FRED (daily)
         # Override FRED to be monthly for this test
@@ -671,9 +674,11 @@ class TestSourceFrequencies:
         """
         monthly_source = MagicMock(spec=BaseSource)
         monthly_source.source_frequency = "ME"
+        monthly_source.frequency_for.return_value = "ME"
 
         daily_source = MagicMock(spec=BaseSource)
         daily_source.source_frequency = "D"
+        daily_source.frequency_for.return_value = "D"
 
         registry = {"PV": monthly_source, "YF": daily_source}
 

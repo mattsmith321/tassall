@@ -297,6 +297,13 @@ class TestTickerParsing:
         assert tc.source == "FRED"
         assert tc.ticker == "DTB3"
 
+    def test_custom_savings_token(self):
+        # The [SAVINGS] model's ticker: CUSTOM|SAVINGS
+        tc = self.store._parse_ticker("CUSTOM|SAVINGS", "YF")
+        assert tc.source == "CUSTOM"
+        assert tc.ticker == "SAVINGS"
+        assert tc.backfill is None
+
     def test_no_prefix_uses_default_source(self):
         tc = self.store._parse_ticker("VFINX", "YF")
         assert tc.source == "YF"

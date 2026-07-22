@@ -29,6 +29,7 @@ output_dir = "custom/output"
 cache_dir = "custom/cache"
 pv_dir = "custom/pv"
 lzp_dir = "custom/lzp"
+custom_data_dir = "custom/custom_data"
 config_dir = "custom/configs"
 private_dir = "custom/private"
 
@@ -46,6 +47,7 @@ default_level = "debug"
         assert config.cache_dir == Path("custom/cache")
         assert config.pv_dir == Path("custom/pv")
         assert config.lzp_dir == Path("custom/lzp")
+        assert config.custom_data_dir == Path("custom/custom_data")
         assert config.config_dir == Path("custom/configs")
         assert config.private_dir == Path("custom/private")
         assert config.cache_max_age_hours == 48
@@ -149,6 +151,7 @@ enabled = true
             "cache_dir",
             "pv_dir",
             "lzp_dir",
+            "custom_data_dir",
             "config_dir",
             "private_dir",
         ):
@@ -184,6 +187,7 @@ def test_committed_toml_has_exact_app_config_defaults():
             "private_dir": "configs/private",
             "pv_dir": "data/custom/PV",
             "lzp_dir": "data/custom/LZP",
+            "custom_data_dir": "custom_data",
         },
         "cache": {"max_age_hours": 12},
         "logging": {"default_level": "quiet"},
