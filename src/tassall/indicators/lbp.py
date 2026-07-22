@@ -70,45 +70,17 @@ LBP_SCORE_COL: str = "lbp_score"
 # Public entry point
 # ---------------------------------------------------------------------------
 
-def compute_lbp(
-    prices: pd.DataFrame,
+def _accumulate_weighted_scores(
+    compute_prices: pd.DataFrame,
     config: LbpConfig,
-    universe: Universe,
-    model: Model,
     source_frequency: str,
     trading_frequency: str,
-) -> pd.DataFrame:
-    """
-    Compute the LBP indicator scores for a single universe.
-
-    Args:
-        prices:            date × ticker adj_close prices (full window, daily or ME).
-                           Must include ALL tickers needed for this universe's
-                           computation scope (see module docstring).
-        config:            LbpConfig with lengths, units, weights, weighting.
-        universe:          Which universe to compute for (used for ticker scope).
-        model:             Model (used for ticker scope resolution only).
-        source_frequency:  "D" or "ME" — the native frequency of the price data.
-        trading_frequency: pandas offset alias (e.g. "ME").
-
-    Returns:
-        DataFrame with a single-level column index of ticker names,
-        indexed at trading_frequency dates.
-        Column values are lbp_score floats — higher is better for PERF,
-        lower is better for RANK.
-    """
-    lengths  = config.lengths
-    units    = config.units
-    weights  = config.weights
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame | None, float]:
+    """Accumulate weighted performance and rank scores for all LBP periods."""
+    lengths = config.lengths
+    units = config.units
+    weights = config.weights
     weighting = config.weighting
-
-    # Resolve ticker scope for this universe
-    compute_tickers, output_tickers = _resolve_ticker_scope(model, universe)
-
-    # Slice to only the tickers we need for computation
-    compute_prices = prices[
-        [t for t in compute_tickers if t in prices.columns]
-    ].copy()
 
     weighted_perf = pd.DataFrame(
         0.0, index=compute_prices.index, columns=compute_prices.columns
@@ -142,7 +114,18 @@ def compute_lbp(
             rank_tie_breaker = rank
             tie_breaker_weight = weight_fraction
 
-    # Select output path based on weighting
+    return weighted_perf, weighted_rank, rank_tie_breaker, tie_breaker_weight
+
+
+def _select_scores(
+    weighting: str,
+    weighted_perf: pd.DataFrame,
+    weighted_rank: pd.DataFrame,
+    output_tickers: list[str],
+    rank_tie_breaker: pd.DataFrame | None,
+    tie_breaker_weight: float,
+) -> pd.DataFrame:
+    """Select PERF scores or tie-broken RANK scores before resampling."""
     if weighting == "PERF":
         scores = weighted_perf
     else:
@@ -160,6 +143,57 @@ def compute_lbp(
         scores = _break_ranking_ties(
             filtered_rank, rank_tie_breaker, tie_breaker_weight
         )
+    return scores
+
+
+def compute_lbp(
+    prices: pd.DataFrame,
+    config: LbpConfig,
+    universe: Universe,
+    model: Model,
+    source_frequency: str,
+    trading_frequency: str,
+) -> pd.DataFrame:
+    """
+    Compute the LBP indicator scores for a single universe.
+
+    Args:
+        prices:            date × ticker adj_close prices (full window, daily or ME).
+                           Must include ALL tickers needed for this universe's
+                           computation scope (see module docstring).
+        config:            LbpConfig with lengths, units, weights, weighting.
+        universe:          Which universe to compute for (used for ticker scope).
+        model:             Model (used for ticker scope resolution only).
+        source_frequency:  "D" or "ME" — the native frequency of the price data.
+        trading_frequency: pandas offset alias (e.g. "ME").
+
+    Returns:
+        DataFrame with a single-level column index of ticker names,
+        indexed at trading_frequency dates.
+        Column values are lbp_score floats — higher is better for PERF,
+        lower is better for RANK.
+    """
+    weighting = config.weighting
+
+    # Resolve ticker scope for this universe
+    compute_tickers, output_tickers = _resolve_ticker_scope(model, universe)
+
+    # Slice to only the tickers we need for computation
+    compute_prices = prices[
+        [t for t in compute_tickers if t in prices.columns]
+    ].copy()
+
+    weighted_perf, weighted_rank, rank_tie_breaker, tie_breaker_weight = (
+        _accumulate_weighted_scores(
+            compute_prices, config, source_frequency, trading_frequency,
+        )
+    )
+
+    # Select output path based on weighting
+    scores = _select_scores(
+        weighting, weighted_perf, weighted_rank, output_tickers,
+        rank_tie_breaker, tie_breaker_weight,
+    )
 
     # Resample scores to trading_frequency (may already be at the right frequency
     # if prices were pre-resampled, but resample("ME").last() on ME data is a no-op)
