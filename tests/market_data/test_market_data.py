@@ -21,12 +21,12 @@ from tassall.contracts import LbpConfig, Model, PriceData, TaaConfig, TickerConf
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.market_data.sources.base_source import BaseSource
-from tests.conftest import make_daily_prices, basic_model
-
+from tests.conftest import make_daily_prices
 
 # ---------------------------------------------------------------------------
 # Stub Fetcher
 # ---------------------------------------------------------------------------
+
 
 def make_stub_fetcher(price_map: dict[str, pd.DataFrame]) -> Fetcher:
     """
@@ -50,7 +50,9 @@ def default_price_map() -> dict[str, pd.DataFrame]:
     }
 
 
-def make_market_data(price_map: dict[str, pd.DataFrame], registry: dict | None = None) -> MarketData:
+def make_market_data(
+    price_map: dict[str, pd.DataFrame], registry: dict | None = None
+) -> MarketData:
     """Build a MarketData instance with a stub fetcher and optional registry."""
     fetcher = make_stub_fetcher(price_map)
     return MarketData(fetcher=fetcher, registry=registry or {})
@@ -60,8 +62,8 @@ def make_market_data(price_map: dict[str, pd.DataFrame], registry: dict | None =
 # PriceData is returned with expected shape
 # ---------------------------------------------------------------------------
 
-class TestFetchReturnsValidPriceData:
 
+class TestFetchReturnsValidPriceData:
     def test_info_narrative_and_debug_processing_levels(self, basic_model, caplog):
         market_data = make_market_data(default_price_map())
 
@@ -70,8 +72,12 @@ class TestFetchReturnsValidPriceData:
 
         records = caplog.records
         fetching = next(r for r in records if "MarketData: fetching" in r.getMessage())
-        windowing = next(r for r in records if "MarketData: windowing" in r.getMessage())
-        processing = [r for r in records if "MarketData: processing ticker" in r.getMessage()]
+        windowing = next(
+            r for r in records if "MarketData: windowing" in r.getMessage()
+        )
+        processing = [
+            r for r in records if "MarketData: processing ticker" in r.getMessage()
+        ]
 
         assert fetching.levelno == logging.INFO
         assert windowing.levelno == logging.INFO
@@ -92,7 +98,7 @@ class TestFetchReturnsValidPriceData:
 
     def test_availability_is_boolean_dataframe(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)
-        assert result.availability.dtypes.apply(lambda d: d == bool).all()
+        assert result.availability.dtypes.apply(pd.api.types.is_bool_dtype).all()
 
     def test_tickers_list_matches_columns(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)
@@ -103,8 +109,8 @@ class TestFetchReturnsValidPriceData:
 # Deduplication: same ticker in multiple universes fetched once
 # ---------------------------------------------------------------------------
 
-class TestDeduplication:
 
+class TestDeduplication:
     def test_spy_in_offensive_and_benchmark_fetched_once(self, basic_model):
         """
         basic_model has SPY in offensive_tickers and as benchmark_ticker.
@@ -129,8 +135,8 @@ class TestDeduplication:
 # Windowing: prices are sliced to [warmup_start, end_date]
 # ---------------------------------------------------------------------------
 
-class TestWindowing:
 
+class TestWindowing:
     def test_prices_do_not_extend_past_end_date(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)
         assert result.prices.index.max().date() <= basic_model.end_date
@@ -150,8 +156,8 @@ class TestWindowing:
 # Availability mask
 # ---------------------------------------------------------------------------
 
-class TestAvailabilityMask:
 
+class TestAvailabilityMask:
     def test_mask_shape_matches_prices(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)
         assert result.availability.shape == result.prices.shape
@@ -168,8 +174,9 @@ class TestAvailabilityMask:
         result = make_market_data(prices).fetch(basic_model)
 
         ief_avail = result.availability["IEF"]
-        assert nan_date in ief_avail.index.strftime("%Y-%m-%d").tolist(), \
+        assert nan_date in ief_avail.index.strftime("%Y-%m-%d").tolist(), (
             "NaN injection date not present in windowed result"
+        )
         assert not ief_avail.at[pd.Timestamp(nan_date)]
 
     def test_valid_from_masks_early_dates(self):
@@ -192,7 +199,9 @@ class TestAvailabilityMask:
             num_assets=1,
             warmup_periods=3,
             indicators=["LBP"],
-            taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
+            ),
             start_date=date(2017, 1, 1),
             end_date=date(2020, 12, 31),
             start_balance=10_000.0,
@@ -210,7 +219,9 @@ class TestAvailabilityMask:
 
         spy_avail = result.availability["SPY"]
         before_valid_from = spy_avail[spy_avail.index < pd.Timestamp("2018-01-01")]
-        assert not before_valid_from.any(), "SPY should be unavailable before valid_from"
+        assert not before_valid_from.any(), (
+            "SPY should be unavailable before valid_from"
+        )
 
     def test_valid_to_masks_late_dates(self):
         """
@@ -232,7 +243,9 @@ class TestAvailabilityMask:
             num_assets=1,
             warmup_periods=3,
             indicators=["LBP"],
-            taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
+            ),
             start_date=date(2015, 1, 1),
             end_date=date(2020, 12, 31),
             start_balance=10_000.0,
@@ -257,8 +270,8 @@ class TestAvailabilityMask:
 # Returns computation
 # ---------------------------------------------------------------------------
 
-class TestReturnsComputation:
 
+class TestReturnsComputation:
     def test_returns_same_shape_as_prices(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)
         assert result.returns.shape == result.prices.shape
@@ -285,24 +298,26 @@ class TestReturnsComputation:
 # that equity tickers don't have, mimicking the FRED|DTB3 / equity join.
 # ---------------------------------------------------------------------------
 
-def _make_calendar_day_prices(ticker: str, start: str, end: str,
-                               start_price: float = 1.0) -> pd.DataFrame:
+
+def _make_calendar_day_prices(
+    ticker: str, start: str, end: str, start_price: float = 1.0
+) -> pd.DataFrame:
     """
     Like make_daily_prices() but indexed on ALL calendar days (not just
     business days).  Simulates a source like FRED DTB3 that includes
     holiday rows equity sources omit.
     """
-    idx = pd.date_range(start, end, freq="D")   # calendar days, not "B"
+    idx = pd.date_range(start, end, freq="D")  # calendar days, not "B"
     n = len(idx)
     adj_close = [start_price + i * 0.0001 for i in range(n)]
     return pd.DataFrame(
         {
-            "ticker":    ticker,
-            "open":      adj_close,
-            "high":      adj_close,
-            "low":       adj_close,
-            "close":     adj_close,
-            "volume":    [0] * n,
+            "ticker": ticker,
+            "open": adj_close,
+            "high": adj_close,
+            "low": adj_close,
+            "close": adj_close,
+            "volume": [0] * n,
             "adj_close": adj_close,
         },
         index=pd.DatetimeIndex(idx, name="date"),
@@ -327,7 +342,9 @@ def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
         num_assets=1,
         warmup_periods=3,
         indicators=["LBP"],
-        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
+        ),
         start_date=date(2018, 1, 1),
         end_date=date(2018, 12, 31),
         start_balance=10_000.0,
@@ -345,6 +362,7 @@ def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
 # so that injected NaN prices are still seen as unavailable.
 # ===========================================================================
 
+
 class TestAvailabilityMaskNaN:
     """
     A NaN price on a specific date must produce False in the availability
@@ -361,15 +379,17 @@ class TestAvailabilityMaskNaN:
         for that ticker on that date.
         """
         prices = default_price_map()
-        nan_date = "2016-06-01"   # Wednesday — present in the "B" index
+        nan_date = "2016-06-01"  # Wednesday — present in the "B" index
         prices["IEF"].loc[nan_date, "adj_close"] = float("nan")
 
         result = make_market_data(prices).fetch(basic_model)
 
-        assert nan_date in result.availability["IEF"].index.strftime("%Y-%m-%d").tolist(), \
-            "NaN injection date not present in windowed result"
-        assert not result.availability["IEF"].at[pd.Timestamp(nan_date)], \
+        assert (
+            nan_date in result.availability["IEF"].index.strftime("%Y-%m-%d").tolist()
+        ), "NaN injection date not present in windowed result"
+        assert not result.availability["IEF"].at[pd.Timestamp(nan_date)], (
             "IEF should be unavailable on the NaN-injected date"
+        )
 
     def test_nan_does_not_propagate_into_availability_neighbours(self, basic_model):
         """
@@ -389,11 +409,13 @@ class TestAvailabilityMaskNaN:
         # Find the positions immediately before and after the NaN date
         nan_pos = idx.get_loc(nan_date)
         if nan_pos > 0:
-            assert ief_avail.iloc[nan_pos - 1], \
+            assert ief_avail.iloc[nan_pos - 1], (
                 "Date before NaN injection should remain available"
+            )
         if nan_pos < len(idx) - 1:
-            assert ief_avail.iloc[nan_pos + 1], \
+            assert ief_avail.iloc[nan_pos + 1], (
                 "Date after NaN injection should remain available"
+            )
 
     def test_nan_price_still_filled_in_prices_df(self, basic_model):
         """
@@ -408,8 +430,9 @@ class TestAvailabilityMaskNaN:
         result = make_market_data(prices).fetch(basic_model)
 
         # The NaN must be filled in result.prices (ffill ran after mask capture)
-        assert not result.prices["IEF"].isna().any(), \
+        assert not result.prices["IEF"].isna().any(), (
             "prices['IEF'] must have no NaN after ffill — pct_change needs clean data"
+        )
 
     def test_multiple_nan_dates_all_marked_unavailable(self, basic_model):
         """
@@ -425,10 +448,12 @@ class TestAvailabilityMaskNaN:
 
         ief_avail = result.availability["IEF"]
         for d in nan_dates:
-            assert pd.Timestamp(d) in ief_avail.index, \
+            assert pd.Timestamp(d) in ief_avail.index, (
                 f"NaN injection date {d} must be inside the windowed result"
-            assert not ief_avail.at[pd.Timestamp(d)], \
+            )
+            assert not ief_avail.at[pd.Timestamp(d)], (
                 f"IEF should be unavailable on NaN-injected date {d}"
+            )
 
 
 # ===========================================================================
@@ -438,6 +463,7 @@ class TestAvailabilityMaskNaN:
 # holidays) introduces NaN rows for all other tickers after the outer join.
 # Those NaNs must be filled in the final prices DataFrame.
 # ===========================================================================
+
 
 class TestFfillCalendarMismatch:
     """
@@ -462,8 +488,12 @@ class TestFfillCalendarMismatch:
         in the DTB3 series but absent from the SPY/BIL business-day index.
         """
         return {
-            "SPY":  make_daily_prices("SPY",  "2014-01-02", "2018-12-31", start_price=100.0),
-            "BIL":  make_daily_prices("BIL",  "2014-01-02", "2018-12-31", start_price=50.0),
+            "SPY": make_daily_prices(
+                "SPY", "2014-01-02", "2018-12-31", start_price=100.0
+            ),
+            "BIL": make_daily_prices(
+                "BIL", "2014-01-02", "2018-12-31", start_price=50.0
+            ),
             "DTB3": _make_calendar_day_prices("DTB3", "2014-01-01", "2018-12-31"),
         }
 
@@ -472,12 +502,13 @@ class TestFfillCalendarMismatch:
         After fetching a model whose RF ticker has calendar-day rows,
         result.prices must contain no NaN values (ffill filled the gaps).
         """
-        model    = _make_model_with_rf("DTB3", "FRED")
+        model = _make_model_with_rf("DTB3", "FRED")
         price_map = self._make_price_map_with_calendar_rf()
-        result   = make_market_data(price_map).fetch(model)
+        result = make_market_data(price_map).fetch(model)
 
-        assert not result.prices.isna().any().any(), \
+        assert not result.prices.isna().any().any(), (
             "result.prices must have no NaN after calendar-mismatch ffill"
+        )
 
     def test_returns_has_no_interior_nan(self):
         """
@@ -485,13 +516,14 @@ class TestFfillCalendarMismatch:
         produces NaN at t=0).  No interior NaN should exist as a result of
         calendar-mismatch gaps.
         """
-        model     = _make_model_with_rf("DTB3", "FRED")
+        model = _make_model_with_rf("DTB3", "FRED")
         price_map = self._make_price_map_with_calendar_rf()
-        result    = make_market_data(price_map).fetch(model)
+        result = make_market_data(price_map).fetch(model)
 
-        interior_returns = result.returns.iloc[1:]   # skip the inevitable first-row NaN
-        assert not interior_returns.isna().any().any(), \
+        interior_returns = result.returns.iloc[1:]  # skip the inevitable first-row NaN
+        assert not interior_returns.isna().any().any(), (
             "result.returns must have no interior NaN caused by calendar-mismatch gaps"
+        )
 
     def test_business_day_equity_prices_unchanged_by_ffill(self):
         """
@@ -500,13 +532,14 @@ class TestFfillCalendarMismatch:
         of 2018 (2018-01-02) must carry the original SPY price, not a
         forward-filled holiday value.
         """
-        model     = _make_model_with_rf("DTB3", "FRED")
+        model = _make_model_with_rf("DTB3", "FRED")
         price_map = self._make_price_map_with_calendar_rf()
-        result    = make_market_data(price_map).fetch(model)
+        result = make_market_data(price_map).fetch(model)
 
         first_bday_2018 = pd.Timestamp("2018-01-02")
-        assert first_bday_2018 in result.prices.index, \
+        assert first_bday_2018 in result.prices.index, (
             "First business day of 2018 must be inside the windowed result"
+        )
         spy_price = result.prices.loc[first_bday_2018, "SPY"]
         # The synthetic series increments 1.0 per business day from
         # 2014-01-02 at 100.0 — compute the exact expected value and assert
@@ -514,8 +547,9 @@ class TestFfillCalendarMismatch:
         # with the holiday row's forward-filled value.
         n_bdays_before = len(pd.date_range("2014-01-02", "2018-01-01", freq="B"))
         expected = 100.0 + n_bdays_before
-        assert spy_price == pytest.approx(expected), \
+        assert spy_price == pytest.approx(expected), (
             "SPY price on a genuine trading day must be the original value, not an ffill overwrite"
+        )
 
 
 class TestSelectiveFfill:
@@ -534,39 +568,47 @@ class TestSelectiveFfill:
           - SPY's value on DTB3-only holiday rows is filled
         """
         prices = {
-            "SPY":  make_daily_prices("SPY",  "2014-01-02", "2018-12-31", start_price=100.0),
-            "BIL":  make_daily_prices("BIL",  "2014-01-02", "2018-12-31", start_price=50.0),
+            "SPY": make_daily_prices(
+                "SPY", "2014-01-02", "2018-12-31", start_price=100.0
+            ),
+            "BIL": make_daily_prices(
+                "BIL", "2014-01-02", "2018-12-31", start_price=50.0
+            ),
             "DTB3": _make_calendar_day_prices("DTB3", "2014-01-01", "2018-12-31"),
         }
         # Inject a genuine NaN on a native SPY trading day
         genuine_nan_date = "2018-06-01"
         prices["SPY"].loc[genuine_nan_date, "adj_close"] = float("nan")
 
-        model  = _make_model_with_rf("DTB3", "FRED")
+        model = _make_model_with_rf("DTB3", "FRED")
         result = make_market_data(prices).fetch(model)
 
         # Genuine NaN → availability False
         ts = pd.Timestamp(genuine_nan_date)
-        assert ts in result.availability.index, \
+        assert ts in result.availability.index, (
             "Genuine NaN date must be inside the windowed result"
-        assert not result.availability.loc[ts, "SPY"], \
+        )
+        assert not result.availability.loc[ts, "SPY"], (
             "SPY must be unavailable on genuine NaN date"
+        )
 
         # Calendar-mismatch rows → prices filled, no NaN for DTB3-origin rows
         native_spy_idx = pd.date_range("2014-01-02", "2018-12-31", freq="B")
         foreign_rows = result.prices.index[~result.prices.index.isin(native_spy_idx)]
-        assert len(foreign_rows) > 0, \
+        assert len(foreign_rows) > 0, (
             "The calendar-day RF ticker must contribute holiday rows to the join"
-        assert not result.prices.loc[foreign_rows, "SPY"].isna().any(), \
+        )
+        assert not result.prices.loc[foreign_rows, "SPY"].isna().any(), (
             "SPY must have no NaN on calendar-mismatch (foreign) rows"
-            
-            
+        )
+
+
 # ---------------------------------------------------------------------------
 # source_frequencies: populated on PriceData
 # ---------------------------------------------------------------------------
 
-class TestSourceFrequencies:
 
+class TestSourceFrequencies:
     def test_source_frequencies_present_on_price_data(self, basic_model):
         """PriceData must carry a source_frequencies dict."""
         result = make_market_data(default_price_map()).fetch(basic_model)
@@ -577,8 +619,9 @@ class TestSourceFrequencies:
         """Every ticker in PriceData.tickers must have an entry."""
         result = make_market_data(default_price_map()).fetch(basic_model)
         for ticker in result.tickers:
-            assert ticker in result.source_frequencies, \
+            assert ticker in result.source_frequencies, (
                 f"Ticker '{ticker}' missing from source_frequencies"
+            )
 
     def test_no_registry_defaults_all_to_D(self, basic_model):
         """
@@ -596,7 +639,9 @@ class TestSourceFrequencies:
         daily_source.source_frequency = "D"
 
         registry = {"YF": daily_source, "FRED": daily_source}
-        result = make_market_data(default_price_map(), registry=registry).fetch(basic_model)
+        result = make_market_data(default_price_map(), registry=registry).fetch(
+            basic_model
+        )
 
         assert result.source_frequencies["SPY"] == "D"
         assert result.source_frequencies["IEF"] == "D"
@@ -612,7 +657,9 @@ class TestSourceFrequencies:
         # basic_model: SPY/IEF/BIL on YF (daily), TB3MS on FRED (daily)
         # Override FRED to be monthly for this test
         registry = {"YF": daily_source, "FRED": monthly_source}
-        result = make_market_data(default_price_map(), registry=registry).fetch(basic_model)
+        result = make_market_data(default_price_map(), registry=registry).fetch(
+            basic_model
+        )
 
         assert result.source_frequencies["TB3MS"] == "ME"
         assert result.source_frequencies["SPY"] == "D"
@@ -631,7 +678,7 @@ class TestSourceFrequencies:
         registry = {"PV": monthly_source, "YF": daily_source}
 
         price_map = {
-            "SPY":  make_daily_prices("SPY",  "2010-01-04", "2023-12-31"),
+            "SPY": make_daily_prices("SPY", "2010-01-04", "2023-12-31"),
             "CASH": make_daily_prices("CASH", "2010-01-04", "2023-12-31"),
         }
 
@@ -655,6 +702,7 @@ class TestSourceFrequencies:
 # source_tickers: backfill provenance threading
 # ---------------------------------------------------------------------------
 
+
 def _make_spliced_price_df(
     canonical: str,
     backfill: str,
@@ -668,11 +716,11 @@ def _make_spliced_price_df(
     have ticker=canonical.
     """
     splice_ts = pd.Timestamp(splice_date)
-    pre_idx  = pd.date_range(start, splice_ts - pd.Timedelta(days=1), freq="B")
+    pre_idx = pd.date_range(start, splice_ts - pd.Timedelta(days=1), freq="B")
     post_idx = pd.date_range(splice_ts, end, freq="B")
     full_idx = pre_idx.append(post_idx)
     n = len(full_idx)
-    adj_close  = [100.0 + i for i in range(n)]
+    adj_close = [100.0 + i for i in range(n)]
     ticker_col = [backfill] * len(pre_idx) + [canonical] * len(post_idx)
     return pd.DataFrame(
         {"ticker": ticker_col, "adj_close": adj_close},
@@ -693,7 +741,9 @@ def _make_provenance_model() -> Model:
         num_assets=1,
         warmup_periods=3,
         indicators=["LBP"],
-        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])),
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
+        ),
         start_date=date(2010, 1, 1),
         end_date=date(2020, 12, 31),
         start_balance=10_000.0,
@@ -721,7 +771,6 @@ def _make_backfill_price_map() -> dict[str, pd.DataFrame]:
 
 
 class TestSourceTickerProvenance:
-
     def test_source_tickers_none_when_no_backfill(self, basic_model):
         result = make_market_data(default_price_map()).fetch(basic_model)
         assert result.source_tickers is None
@@ -733,9 +782,9 @@ class TestSourceTickerProvenance:
         assert result.source_tickers is not None
         spy_prov = result.source_tickers["SPY"]
         early = spy_prov[spy_prov.index < pd.Timestamp("2015-01-01")].dropna()
-        late  = spy_prov[spy_prov.index >= pd.Timestamp("2015-01-01")].dropna()
+        late = spy_prov[spy_prov.index >= pd.Timestamp("2015-01-01")].dropna()
         assert (early == "VFINX").all()
-        assert (late  == "SPY").all()
+        assert (late == "SPY").all()
 
     def test_source_tickers_matches_prices_index(self):
         model = _make_provenance_model()
@@ -767,6 +816,7 @@ class TestSourceTickerProvenance:
 # _warmup_start(): frequency-aware warmup window computation
 # ---------------------------------------------------------------------------
 
+
 class TestWarmupStart:
     """
     The fetch window must reach back (warmup_periods + 1) bars from
@@ -776,27 +826,32 @@ class TestWarmupStart:
 
     def _warmup_start(self, basic_model, freq: str, warmup: int = 12):
         from dataclasses import replace
+
         model = replace(basic_model, trading_frequency=freq, warmup_periods=warmup)
         md = make_market_data({})
         return md._warmup_start(model), model
 
     def test_monthly_uses_exact_calendar_months(self, basic_model):
         from dateutil.relativedelta import relativedelta
+
         result, model = self._warmup_start(basic_model, "ME", warmup=12)
         assert result == model.start_date - relativedelta(months=13)
 
     def test_weekly_uses_exact_weeks(self, basic_model):
         from datetime import timedelta
+
         result, model = self._warmup_start(basic_model, "W-FRI", warmup=12)
         assert result == model.start_date - timedelta(weeks=13)
 
     def test_daily_uses_exact_days(self, basic_model):
         from datetime import timedelta
+
         result, model = self._warmup_start(basic_model, "D", warmup=12)
         assert result == model.start_date - timedelta(days=13)
 
     def test_business_daily_uses_exact_days(self, basic_model):
         from datetime import timedelta
+
         result, model = self._warmup_start(basic_model, "B", warmup=12)
         assert result == model.start_date - timedelta(days=13)
 
@@ -804,6 +859,7 @@ class TestWarmupStart:
         """Unrecognised frequency → generous n×31-day fallback + WARNING."""
         import logging
         from datetime import timedelta
+
         with caplog.at_level(logging.WARNING, logger="tassall.market_data.market_data"):
             result, model = self._warmup_start(basic_model, "QE", warmup=12)
         assert result == model.start_date - timedelta(days=13 * 31)
@@ -814,10 +870,11 @@ class TestWarmupStart:
 # Ticker DataFrame missing adj_close: excluded with a warning
 # ---------------------------------------------------------------------------
 
-class TestMissingAdjClose:
 
+class TestMissingAdjClose:
     def test_ticker_without_adj_close_excluded_and_warned(self, basic_model, caplog):
         import logging
+
         prices = default_price_map()
         prices["IEF"] = prices["IEF"].drop(columns=["adj_close"])
 
@@ -842,8 +899,8 @@ class TestMissingAdjClose:
 # DataCoverageError propagates through MarketData.fetch()
 # ---------------------------------------------------------------------------
 
-class TestCoverageErrorThroughFetch:
 
+class TestCoverageErrorThroughFetch:
     def test_significant_internal_gap_aborts_fetch(self, basic_model):
         """
         A ~4-month NaN run on a universe ticker inside the simulation window

@@ -23,10 +23,10 @@ from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.sources.base_source import BaseSource
 from tests.conftest import make_daily_prices
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 def spy_df():
@@ -62,7 +62,6 @@ def make_fetcher(registry, tmp_path, force_refresh=False):
 
 
 class TestCacheOutcomeLogging:
-
     def test_no_cache_logs_at_info(self, registry, tmp_path, caplog):
         fetcher = make_fetcher(registry, tmp_path)
         with caplog.at_level(logging.INFO, logger="tassall.market_data.fetcher"):
@@ -84,7 +83,11 @@ class TestCacheOutcomeLogging:
         )
 
     def test_disk_cache_stale_logs_at_info(
-        self, registry, tmp_path, spy_df, caplog,
+        self,
+        registry,
+        tmp_path,
+        spy_df,
+        caplog,
     ):
         cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
@@ -94,7 +97,8 @@ class TestCacheOutcomeLogging:
         with caplog.at_level(logging.INFO, logger="tassall.market_data.fetcher"):
             fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         assert any(
-            record.levelno == logging.INFO and "Disk cache stale:" in record.getMessage()
+            record.levelno == logging.INFO
+            and "Disk cache stale:" in record.getMessage()
             for record in caplog.records
         )
 
@@ -112,8 +116,8 @@ class TestCacheOutcomeLogging:
 # Cache miss: fetches from source and writes to disk
 # ---------------------------------------------------------------------------
 
-class TestCacheMiss:
 
+class TestCacheMiss:
     def test_source_called_on_cache_miss(self, registry, mock_source, tmp_path):
         fetcher = make_fetcher(registry, tmp_path)
         fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
@@ -136,9 +140,11 @@ class TestCacheMiss:
 # Cache hit: reads from disk, skips source
 # ---------------------------------------------------------------------------
 
-class TestCacheHit:
 
-    def test_source_not_called_on_cache_hit(self, registry, mock_source, tmp_path, spy_df):
+class TestCacheHit:
+    def test_source_not_called_on_cache_hit(
+        self, registry, mock_source, tmp_path, spy_df
+    ):
         # Pre-populate the cache
         cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
@@ -162,17 +168,19 @@ class TestCacheHit:
 # Stale cache: older than max_cache_age_hours → re-fetch and rewrite
 # ---------------------------------------------------------------------------
 
-class TestStaleCache:
 
+class TestStaleCache:
     def _backdate(self, path, hours: int) -> None:
         old_time = (datetime.now() - timedelta(hours=hours)).timestamp()
         os.utime(path, (old_time, old_time))
 
-    def test_stale_cache_refetches_from_source(self, registry, mock_source, tmp_path, spy_df):
+    def test_stale_cache_refetches_from_source(
+        self, registry, mock_source, tmp_path, spy_df
+    ):
         """A cache file older than max_cache_age_hours must not be served."""
         cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
-        self._backdate(cache_path, hours=25)   # default max age is 12h
+        self._backdate(cache_path, hours=25)  # default max age is 12h
 
         fetcher = make_fetcher(registry, tmp_path)
         fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
@@ -206,9 +214,11 @@ class TestStaleCache:
 # force_refresh: bypasses cache read but still writes
 # ---------------------------------------------------------------------------
 
-class TestForceRefresh:
 
-    def test_source_called_even_with_valid_cache(self, registry, mock_source, tmp_path, spy_df):
+class TestForceRefresh:
+    def test_source_called_even_with_valid_cache(
+        self, registry, mock_source, tmp_path, spy_df
+    ):
         # Pre-populate a fresh cache
         cache_path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         CacheUtil.save(cache_path, spy_df)
@@ -230,9 +240,11 @@ class TestForceRefresh:
 # Session cache: same ticker not fetched twice in one run
 # ---------------------------------------------------------------------------
 
-class TestSessionCache:
 
-    def test_source_called_only_once_for_duplicate_tickers(self, registry, mock_source, tmp_path):
+class TestSessionCache:
+    def test_source_called_only_once_for_duplicate_tickers(
+        self, registry, mock_source, tmp_path
+    ):
         fetcher = make_fetcher(registry, tmp_path)
         fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
@@ -255,7 +267,9 @@ class TestSessionCache:
         pv_source.source_name = "PV"
         pv_source.fetch.return_value = spy_df
 
-        fetcher = Fetcher(registry={"YF": yf_source, "PV": pv_source}, cache_dir=tmp_path)
+        fetcher = Fetcher(
+            registry={"YF": yf_source, "PV": pv_source}, cache_dir=tmp_path
+        )
         fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
         fetcher.fetch(TickerConfig(ticker="SPY", source="PV"))
 
@@ -267,8 +281,8 @@ class TestSessionCache:
 # Per-ticker source override via TickerConfig.source
 # ---------------------------------------------------------------------------
 
-class TestPerTickerSourceOverride:
 
+class TestPerTickerSourceOverride:
     def test_uses_ticker_config_source_over_default(self, tmp_path, spy_df):
         fred_source = MagicMock(spec=BaseSource)
         fred_source.source_name = "FRED"
@@ -299,12 +313,14 @@ class TestPerTickerSourceOverride:
 # Backfill chain: recursive resolution and splice
 # ---------------------------------------------------------------------------
 
-class TestBackfillChain:
 
+class TestBackfillChain:
     def test_backfill_chain_fetches_both_tickers(self, tmp_path, spy_df, vfinx_df):
         source = MagicMock(spec=BaseSource)
         source.source_name = "YF"
-        source.fetch.side_effect = lambda ticker: spy_df if ticker == "SPY" else vfinx_df
+        source.fetch.side_effect = lambda ticker: (
+            spy_df if ticker == "SPY" else vfinx_df
+        )
 
         registry = {"YF": source}
         fetcher = Fetcher(
@@ -326,7 +342,9 @@ class TestBackfillChain:
     def test_backfill_extends_history(self, tmp_path, spy_df, vfinx_df):
         source = MagicMock(spec=BaseSource)
         source.source_name = "YF"
-        source.fetch.side_effect = lambda ticker: spy_df if ticker == "SPY" else vfinx_df
+        source.fetch.side_effect = lambda ticker: (
+            spy_df if ticker == "SPY" else vfinx_df
+        )
 
         registry = {"YF": source}
         fetcher = Fetcher(
@@ -334,7 +352,11 @@ class TestBackfillChain:
             cache_dir=tmp_path,
         )
 
-        config = TickerConfig(ticker="SPY", source="YF", backfill=TickerConfig(ticker="VFINX", source="YF"))
+        config = TickerConfig(
+            ticker="SPY",
+            source="YF",
+            backfill=TickerConfig(ticker="VFINX", source="YF"),
+        )
         result = fetcher.fetch(config)
 
         # Result should start earlier than spy_df alone
@@ -348,8 +370,9 @@ class TestBackfillChain:
     def test_multi_level_chain_resolves_recursively(self, tmp_path, spy_df, vfinx_df):
         """A three-link chain (SPY ← VFINX ← OLDFUND) fetches all three and
         extends history to the oldest link."""
-        oldfund_df = make_daily_prices("OLDFUND", "1990-01-02", "2000-06-30",
-                                       start_price=20.0)
+        oldfund_df = make_daily_prices(
+            "OLDFUND", "1990-01-02", "2000-06-30", start_price=20.0
+        )
         series = {"SPY": spy_df, "VFINX": vfinx_df, "OLDFUND": oldfund_df}
 
         source = MagicMock(spec=BaseSource)
@@ -358,9 +381,11 @@ class TestBackfillChain:
 
         fetcher = Fetcher(registry={"YF": source}, cache_dir=tmp_path)
         config = TickerConfig(
-            ticker="SPY", source="YF",
+            ticker="SPY",
+            source="YF",
             backfill=TickerConfig(
-                ticker="VFINX", source="YF",
+                ticker="VFINX",
+                source="YF",
                 backfill=TickerConfig(ticker="OLDFUND", source="YF"),
             ),
         )

@@ -17,7 +17,6 @@ from tassall.contracts import Model, RunSpec
 from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import Orchestrator, _print_summary_block
 
-
 # ---------------------------------------------------------------------------
 # Type coercion for --set values
 # ---------------------------------------------------------------------------
@@ -46,12 +45,16 @@ def _model_field_types() -> dict[str, Any]:
 def _unwrap_optional(hint):
     """Normalise Optional[X] / X | None → (base_hint, origin, args)."""
     import types as _types
+
     origin = getattr(hint, "__origin__", None)
     args = getattr(hint, "__args__", ())
     if isinstance(hint, _types.UnionType):
         origin = _types.UnionType
 
-    if origin is _types.UnionType or str(origin) in ("<class 'typing.Union'>", "typing.Union"):
+    if origin is _types.UnionType or str(origin) in (
+        "<class 'typing.Union'>",
+        "typing.Union",
+    ):
         non_none = [a for a in args if a is not type(None)]
         hint = non_none[0] if non_none else str
         origin = getattr(hint, "__origin__", None)
@@ -100,9 +103,10 @@ def _coerce_scalar(hint, origin, args, param: str, raw: str) -> Any:
     # list[TickerConfig] — return raw strings; resolved to TickerConfig
     # in _apply_overrides() using model.source (not available at parse time)
     from tassall.contracts import TickerConfig
+
     if origin is list and args and args[0] is TickerConfig:
         tokens = _split_ticker_tokens(raw)
-        return tokens   # list[str] intentionally — not list[TickerConfig] yet
+        return tokens  # list[str] intentionally — not list[TickerConfig] yet
 
     # Single TickerConfig (risk_free_ticker, benchmark_ticker)
     # Return raw string; resolved in _apply_overrides()
@@ -153,10 +157,7 @@ def _coerce_value(param: str, raw: str) -> Any:
     hints = _model_field_types()
     if param not in hints:
         valid = sorted(f.name for f in dataclasses.fields(Model))
-        raise ValueError(
-            f"Unknown Model field: {param!r}. "
-            f"Valid fields: {valid}"
-        )
+        raise ValueError(f"Unknown Model field: {param!r}. Valid fields: {valid}")
 
     hint, origin, args = _unwrap_optional(hints[param])
     return _coerce_scalar(hint, origin, args, param, raw)
@@ -196,15 +197,16 @@ def _parse_set_arg(arg: str) -> tuple[str, Any]:
         raise ValueError(
             f"Invalid --set argument: {arg!r}. Expected format: param_name=value"
         )
-    eq    = arg.index("=")
+    eq = arg.index("=")
     param = arg[:eq].strip().replace("-", "_")
-    raw   = arg[eq + 1:]
+    raw = arg[eq + 1 :]
     return param, _coerce_value(param, raw)
 
 
 # ---------------------------------------------------------------------------
 # Sweep parsing and expansion
 # ---------------------------------------------------------------------------
+
 
 def _parse_glob(s: str) -> list[int]:
     """
@@ -242,8 +244,8 @@ def _parse_glob(s: str) -> list[int]:
     # Range: [lo-hi] or [lo-hi:step]
     m = re.fullmatch(r"\[(\d+)-(\d+)(?::(\d+))?\]", s)
     if m:
-        lo   = int(m.group(1))
-        hi   = int(m.group(2))
+        lo = int(m.group(1))
+        hi = int(m.group(2))
         step = int(m.group(3)) if m.group(3) else 1
         return list(range(lo, hi + 1, step))
 
@@ -253,9 +255,9 @@ def _parse_glob(s: str) -> list[int]:
     )
 
 
-_TICKER_LIST_FIELD_NAMES = frozenset({
-    "offensive_tickers", "defensive_tickers", "possession_tickers"
-})
+_TICKER_LIST_FIELD_NAMES = frozenset(
+    {"offensive_tickers", "defensive_tickers", "possession_tickers"}
+)
 
 
 def _is_ticker_list_field(param: str) -> bool:
@@ -296,11 +298,11 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     """
     eq = arg.index("=")
     param = arg[:eq].strip().replace("-", "_")
-    raw = arg[eq + 1:].strip()
+    raw = arg[eq + 1 :].strip()
 
     if _is_ticker_list_field(param):
         tokens = [t.strip() for t in raw.split() if t.strip()]
-        return param, tokens   # list[str] — one value per variant
+        return param, tokens  # list[str] — one value per variant
 
     globs_str = raw
     glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
@@ -348,8 +350,11 @@ def _build_sweep_spec(
         else:
             # Numeric sweep — existing behaviour (list[int])
             overrides[param] = value_list
-            label = (f"{param}={value_list[0]}" if len(value_list) == 1
-                     else f"{param}={value_list}")
+            label = (
+                f"{param}={value_list[0]}"
+                if len(value_list) == 1
+                else f"{param}={value_list}"
+            )
         variant_parts.append(label)
 
     return RunSpec(
@@ -409,14 +414,19 @@ def _expand_sweeps(
 
     per_param_combos = _normalize_sweep_combos(parsed)
 
-    param_names       = [p for p, _ in per_param_combos]
+    param_names = [p for p, _ in per_param_combos]
     param_combo_lists = [combos for _, combos in per_param_combos]
 
     specs: list[RunSpec] = []
     for cross_combo in itertools.product(*param_combo_lists):
-        specs.append(_build_sweep_spec(
-            model_name, base, param_names, cross_combo,
-        ))
+        specs.append(
+            _build_sweep_spec(
+                model_name,
+                base,
+                param_names,
+                cross_combo,
+            )
+        )
 
     return specs
 
@@ -437,6 +447,7 @@ def _expand_sweeps(
 # in a batch — folded into the summary's Model column via RunSpec.display_name
 # as "NAME (file.ini)". RunSpec.variant is reserved for sweep labels only.
 
+
 def _resolve_targets(
     models: list[str],
     all_flag: bool,
@@ -456,7 +467,9 @@ def _resolve_targets(
     return resolved
 
 
-def _check_sweep_restriction(sweep_args: list[str], resolved: list[tuple[Path, str]]) -> None:
+def _check_sweep_restriction(
+    sweep_args: list[str], resolved: list[tuple[Path, str]]
+) -> None:
     """
     --sweep requires the resolved target set to contain exactly one model,
     regardless of *why* there were multiple targets (ambiguous bare name,
@@ -502,6 +515,7 @@ def _print_dry_run(rows: list[tuple[str, str, str]]) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
+
 def _env_truthy(value: object | None) -> bool:
     """Return whether an environment value enables its boolean setting."""
     if value is None:
@@ -528,7 +542,8 @@ def _resolve_log_level(
 
 
 def _collect_base_overrides(
-    set_args: list[str], parser: argparse.ArgumentParser,
+    set_args: list[str],
+    parser: argparse.ArgumentParser,
 ) -> dict[str, Any]:
     """Parse fixed --set overrides, reporting user errors through argparse."""
     base_overrides: dict[str, Any] = {}
@@ -574,10 +589,14 @@ def _build_run_specs(
             # only when the same section name resolved in 2+ files.
             display_name = (
                 f"{section_name} ({file_path.name})"
-                if name_counts[section_name.lower()] > 1 else ""
+                if name_counts[section_name.lower()] > 1
+                else ""
             )
-            spec = RunSpec(model_name=model_name, overrides=dict(base_overrides),
-                           display_name=display_name)
+            spec = RunSpec(
+                model_name=model_name,
+                overrides=dict(base_overrides),
+                display_name=display_name,
+            )
             all_specs.append(spec)
             display_rows.append((section_name, _file_label(file_path), ""))
 
@@ -626,33 +645,57 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "models", nargs="*",
+        "models",
+        nargs="*",
         help="Model target(s): bare NAME, file.ini, or file.ini:SECTION",
     )
-    parser.add_argument("--all", action="store_true",
-                        help="Run every model in every scanned config/private file")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Resolve and print the run list without executing")
-    parser.add_argument("--config-dir", type=Path, default=None,
-                        help="Directory to search for model INI files")
-    parser.add_argument("--force-refresh", action="store_true",
-                        help="Bypass market data cache")
-    parser.add_argument("--debug", action="store_true",
-                        help="Enable DEBUG level logging")
-    parser.add_argument("--info", action="store_true",
-                        help="Enable INFO level logging")
-    parser.add_argument("--dump-excel", action="store_true",
-                        help="Write raw layer DataFrames to Excel for debugging "
-                             "(outputs/{model}_debug_{timestamp}.xlsx)")
-    parser.add_argument("--generate-excel", action="store_true",
-                        help="Write formatted presentation Excel output "
-                             "(outputs/{model}_Results_{timestamp}.xlsx)")
-    parser.add_argument("--summary-excel", action="store_true",
-                        help="Write one consolidated summary workbook for "
-                             "the whole batch, one row per run "
-                             "(outputs/{batch_run_id}_Summary.xlsx)")
     parser.add_argument(
-        "--sweep", action="append", default=[], metavar="PARAM=GLOB [GLOB ...]",
+        "--all",
+        action="store_true",
+        help="Run every model in every scanned config/private file",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Resolve and print the run list without executing",
+    )
+    parser.add_argument(
+        "--config-dir",
+        type=Path,
+        default=None,
+        help="Directory to search for model INI files",
+    )
+    parser.add_argument(
+        "--force-refresh", action="store_true", help="Bypass market data cache"
+    )
+    parser.add_argument(
+        "--debug", action="store_true", help="Enable DEBUG level logging"
+    )
+    parser.add_argument("--info", action="store_true", help="Enable INFO level logging")
+    parser.add_argument(
+        "--dump-excel",
+        action="store_true",
+        help="Write raw layer DataFrames to Excel for debugging "
+        "(outputs/{model}_debug_{timestamp}.xlsx)",
+    )
+    parser.add_argument(
+        "--generate-excel",
+        action="store_true",
+        help="Write formatted presentation Excel output "
+        "(outputs/{model}_Results_{timestamp}.xlsx)",
+    )
+    parser.add_argument(
+        "--summary-excel",
+        action="store_true",
+        help="Write one consolidated summary workbook for "
+        "the whole batch, one row per run "
+        "(outputs/{batch_run_id}_Summary.xlsx)",
+    )
+    parser.add_argument(
+        "--sweep",
+        action="append",
+        default=[],
+        metavar="PARAM=GLOB [GLOB ...]",
         help=(
             "Sweep a model parameter over a range of values. "
             "Format: param_name=<glob> [<glob> ...] where glob is [lo-hi], "
@@ -662,7 +705,10 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--set", action="append", default=[], metavar="PARAM=VALUE",
+        "--set",
+        action="append",
+        default=[],
+        metavar="PARAM=VALUE",
         dest="set_args",
         help=(
             "Override a single model parameter for all runs in this batch. "
@@ -693,7 +739,9 @@ def main() -> None:
     if args.all and args.models:
         parser.error("Cannot combine explicit target(s) with --all.")
     if not args.all and not args.models:
-        parser.error("Specify at least one model/file/file:section target, or use --all.")
+        parser.error(
+            "Specify at least one model/file/file:section target, or use --all."
+        )
 
     # Parse --set args into base_overrides (applied to every run in the batch).
     base_overrides = _collect_base_overrides(args.set_args, parser)
@@ -720,7 +768,10 @@ def main() -> None:
     # target, tagging variant with the source file when there is more than
     # one (ambiguous bare name / filename expansion / --all).
     all_specs, display_rows = _build_run_specs(
-        args, resolved, base_overrides, parser,
+        args,
+        resolved,
+        base_overrides,
+        parser,
     )
 
     if args.dry_run:

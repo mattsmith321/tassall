@@ -29,8 +29,8 @@ import pandas as pd
 
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
-from tassall.market_data.splice import splice
 from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.splice import splice
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,9 @@ class Fetcher:
                 self._session_cache[session_key] = df
                 return df
             else:
-                logger.info("Disk cache stale: %s / %s — re-fetching", source_key, ticker)
+                logger.info(
+                    "Disk cache stale: %s / %s — re-fetching", source_key, ticker
+                )
         elif self._force_refresh:
             logger.info("Force refresh: %s / %s", source_key, ticker)
         else:

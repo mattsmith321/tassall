@@ -1,17 +1,17 @@
 from abc import ABC, abstractmethod
 
+from tassall.allocation.allocation import AllocationLayer
 from tassall.contracts import (
+    BacktestResult,
+    DecisionData,
+    IndicatorData,
     Model,
     PriceData,
-    BacktestResult,
-    IndicatorData,
     SignalData,
-    DecisionData,
 )
+from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.signals.signals import SignalLayer
-from tassall.decisions.decisions import DecisionLayer
-from tassall.allocation.allocation import AllocationLayer
 from tassall.simulation.simulation import SimulationLayer
 
 
@@ -59,17 +59,17 @@ class TAABaseStrategy(BaseStrategy):
         allocation_layer: AllocationLayer,
         simulation_layer: SimulationLayer,
     ) -> None:
-        self.indicator_layer  = indicator_layer
-        self.signal_layer     = signal_layer
-        self.decision_layer   = decision_layer
+        self.indicator_layer = indicator_layer
+        self.signal_layer = signal_layer
+        self.decision_layer = decision_layer
         self.allocation_layer = allocation_layer
         self.simulation_layer = simulation_layer
 
     def run(self, prices: PriceData, model: Model) -> BacktestResult:
         """Execute the full TAA pipeline."""
         indicators = self.indicator_layer.compute(prices, model)
-        signals    = self.compute_signals(indicators, model)
-        decisions  = self.compute_decisions(signals, model)
+        signals = self.compute_signals(indicators, model)
+        decisions = self.compute_decisions(signals, model)
         allocation = self.allocation_layer.compute(decisions, model)
         return self.simulation_layer.run(
             allocation=allocation,
@@ -81,13 +81,9 @@ class TAABaseStrategy(BaseStrategy):
         )
 
     @abstractmethod
-    def compute_signals(
-        self, indicators: IndicatorData, model: Model
-    ) -> SignalData:
+    def compute_signals(self, indicators: IndicatorData, model: Model) -> SignalData:
         raise NotImplementedError
 
     @abstractmethod
-    def compute_decisions(
-        self, signals: SignalData, model: Model
-    ) -> DecisionData:
+    def compute_decisions(self, signals: SignalData, model: Model) -> DecisionData:
         raise NotImplementedError

@@ -14,10 +14,10 @@ import pytest
 
 from tassall.market_data.sources.base_source import BaseSource
 
-
 # ---------------------------------------------------------------------------
 # Minimal concrete stubs for testing BaseDataSource behavior
 # ---------------------------------------------------------------------------
+
 
 class StubSource(BaseSource):
     """Minimal concrete subclass. _fetch_raw is never called in these tests."""
@@ -25,12 +25,12 @@ class StubSource(BaseSource):
     api_key_required = False
 
     COLUMN_MAPPINGS = {
-        "RawOpen":      "open",
-        "RawHigh":      "high",
-        "RawLow":       "low",
-        "RawClose":     "close",
-        "RawAdjClose":  "adj_close",
-        "RawVolume":    "volume",
+        "RawOpen": "open",
+        "RawHigh": "high",
+        "RawLow": "low",
+        "RawClose": "close",
+        "RawAdjClose": "adj_close",
+        "RawVolume": "volume",
     }
 
     COLUMN_ORDER = [
@@ -44,7 +44,9 @@ class StubSource(BaseSource):
     ]
 
     def _fetch_raw(self, ticker: str) -> pd.DataFrame:
-        raise NotImplementedError("StubSource._fetch_raw should not be called in unit tests")
+        raise NotImplementedError(
+            "StubSource._fetch_raw should not be called in unit tests"
+        )
 
 
 class MonthlyStubSource(BaseSource):
@@ -64,6 +66,7 @@ class MonthlyStubSource(BaseSource):
 # Shared raw DataFrame factories
 # ---------------------------------------------------------------------------
 
+
 def make_raw_df(n: int = 5, tz: str | None = None) -> pd.DataFrame:
     """Build a raw DataFrame with StubSource's pre-mapping column names."""
     idx = pd.date_range("2020-01-02", periods=n, freq="B")
@@ -71,12 +74,12 @@ def make_raw_df(n: int = 5, tz: str | None = None) -> pd.DataFrame:
         idx = idx.tz_localize(tz)
     return pd.DataFrame(
         {
-            "RawOpen":     [100.0 + i for i in range(n)],
-            "RawHigh":     [101.0 + i for i in range(n)],
-            "RawLow":      [99.0  + i for i in range(n)],
-            "RawClose":    [100.5 + i for i in range(n)],
+            "RawOpen": [100.0 + i for i in range(n)],
+            "RawHigh": [101.0 + i for i in range(n)],
+            "RawLow": [99.0 + i for i in range(n)],
+            "RawClose": [100.5 + i for i in range(n)],
             "RawAdjClose": [100.5 + i for i in range(n)],
-            "RawVolume":   [1_000_000] * n,
+            "RawVolume": [1_000_000] * n,
         },
         index=idx,
     )
@@ -95,21 +98,24 @@ def make_monthly_raw_df(dates: list[str]) -> pd.DataFrame:
 # source_name auto-derivation
 # ---------------------------------------------------------------------------
 
-class TestSourceName:
 
+class TestSourceName:
     def test_stub_source_name(self):
         assert StubSource.source_name == "Stub"
 
     def test_yfinance_source_name(self):
         from tassall.market_data.sources.yfinance_source import YFinanceSource
+
         assert YFinanceSource.source_name == "YFinance"
 
     def test_fred_source_name(self):
         from tassall.market_data.sources.fredapi_source import FredApiSource
+
         assert FredApiSource.source_name == "FredApi"
 
     def test_tiingo_source_name(self):
         from tassall.market_data.sources.tiingo_source import TiingoSource
+
         assert TiingoSource.source_name == "Tiingo"
 
     def test_source_name_is_class_variable(self):
@@ -122,8 +128,8 @@ class TestSourceName:
 # _normalize(): column renaming
 # ---------------------------------------------------------------------------
 
-class TestNormalizeColumnRename:
 
+class TestNormalizeColumnRename:
     def test_raw_columns_renamed(self):
         source = StubSource()
         raw = make_raw_df()
@@ -142,9 +148,16 @@ class TestNormalizeColumnRename:
         """If the raw data already has a 'ticker' column, it should be preserved."""
         source = StubSource()
         raw = make_raw_df()
-        raw = raw.rename(columns={"RawOpen": "open", "RawHigh": "high",
-                                   "RawLow": "low", "RawClose": "close",
-                                   "RawAdjClose": "adj_close", "RawVolume": "volume"})
+        raw = raw.rename(
+            columns={
+                "RawOpen": "open",
+                "RawHigh": "high",
+                "RawLow": "low",
+                "RawClose": "close",
+                "RawAdjClose": "adj_close",
+                "RawVolume": "volume",
+            }
+        )
         raw["ticker"] = "ALREADY_SET"
         result = source._normalize("SPY", raw)
         assert (result["ticker"] == "ALREADY_SET").all()
@@ -154,8 +167,8 @@ class TestNormalizeColumnRename:
 # _normalize(): column ordering
 # ---------------------------------------------------------------------------
 
-class TestNormalizeColumnOrder:
 
+class TestNormalizeColumnOrder:
     def test_columns_in_correct_order(self):
         source = StubSource()
         result = source._normalize("SPY", make_raw_df())
@@ -173,8 +186,8 @@ class TestNormalizeColumnOrder:
 # _normalize(): index handling
 # ---------------------------------------------------------------------------
 
-class TestNormalizeIndex:
 
+class TestNormalizeIndex:
     def test_index_name_is_date(self):
         source = StubSource()
         result = source._normalize("SPY", make_raw_df())
@@ -205,8 +218,8 @@ class TestNormalizeIndex:
 # fetch(): public composition of _fetch_raw + _normalize
 # ---------------------------------------------------------------------------
 
-class TestFetch:
 
+class TestFetch:
     def test_fetch_returns_normalized_frame(self):
         """fetch() must run _fetch_raw output through _normalize."""
 
@@ -236,11 +249,12 @@ class TestFetch:
 # so no library or network is needed)
 # ---------------------------------------------------------------------------
 
-class TestTiingoKeyResolution:
 
+class TestTiingoKeyResolution:
     def test_no_key_no_env_raises(self, monkeypatch):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         from tassall.market_data.sources.tiingo_source import TiingoSource
+
         with pytest.raises(ValueError, match="TIINGO_API_KEY"):
             TiingoSource()
 
@@ -249,8 +263,8 @@ class TestTiingoKeyResolution:
 # api_key_required default
 # ---------------------------------------------------------------------------
 
-class TestApiKeyRequired:
 
+class TestApiKeyRequired:
     def test_default_is_true(self):
         """BaseDataSource defaults api_key_required=True; subclasses opt out."""
         assert BaseSource.api_key_required is True
@@ -263,22 +277,25 @@ class TestApiKeyRequired:
 # source_frequency — class variable default and overrides
 # ---------------------------------------------------------------------------
 
-class TestNativeFrequency:
 
+class TestNativeFrequency:
     def test_default_source_frequency_is_daily(self):
         """BaseSource default is daily. Daily sources need not override."""
         assert StubSource.source_frequency == "D"
 
     def test_yfinance_source_frequency_is_daily(self):
         from tassall.market_data.sources.yfinance_source import YFinanceSource
+
         assert YFinanceSource.source_frequency == "D"
 
     def test_fred_source_frequency_is_daily(self):
         from tassall.market_data.sources.fredapi_source import FredApiSource
+
         assert FredApiSource.source_frequency == "D"
 
     def test_tiingo_source_frequency_is_daily(self):
         from tassall.market_data.sources.tiingo_source import TiingoSource
+
         assert TiingoSource.source_frequency == "D"
 
     def test_source_frequency_is_class_variable(self):
@@ -290,6 +307,7 @@ class TestNativeFrequency:
 # ---------------------------------------------------------------------------
 # Monthly source normalization — month-end date snapping
 # ---------------------------------------------------------------------------
+
 
 class TestMonthlySourceNormalization:
     """

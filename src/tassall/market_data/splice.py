@@ -24,7 +24,9 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
-def splice(primary: pd.DataFrame, backfill: pd.DataFrame, column: str = "adj_close") -> pd.DataFrame:
+def splice(
+    primary: pd.DataFrame, backfill: pd.DataFrame, column: str = "adj_close"
+) -> pd.DataFrame:
     """
     Splice a backfill series into a primary series to extend history.
 

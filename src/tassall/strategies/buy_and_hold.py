@@ -10,6 +10,7 @@ BuyAndHoldPortfolio: multi-ticker fixed weights, periodic rebalance.
   Registry key: "PORTFOLIO"
   Config: tickers = <tickers>, portfolio_weights = <int list summing to 100>
 """
+
 from __future__ import annotations
 
 import logging
@@ -45,9 +46,9 @@ class BuyAndHoldAsset(BaseStrategy):
     def __init__(
         self,
         simulation_layer: SimulationLayer,
-        indicator_layer=None,   # accepted but unused — required by _build_strategy()
-        signal_layer=None,      # accepted but unused
-        decision_layer=None,    # accepted but unused
+        indicator_layer=None,  # accepted but unused — required by _build_strategy()
+        signal_layer=None,  # accepted but unused
+        decision_layer=None,  # accepted but unused
         allocation_layer=None,  # accepted but unused
     ) -> None:
         self.simulation_layer = simulation_layer
@@ -65,10 +66,10 @@ class BuyAndHoldAsset(BaseStrategy):
 
         index = _build_trading_index(prices, model)
 
-        allocation    = _build_allocation(ticker, index)
+        allocation = _build_allocation(ticker, index)
         indicator_data = _build_indicator_stub(model)
-        signal_data    = _build_signal_stub(index, model)
-        decision_data  = _build_decision_stub(ticker, index, model)
+        signal_data = _build_signal_stub(index, model)
+        decision_data = _build_decision_stub(ticker, index, model)
 
         return self.simulation_layer.run(
             allocation=allocation,
@@ -107,16 +108,20 @@ class BuyAndHoldPortfolio(BaseStrategy):
         self.simulation_layer = simulation_layer
 
     def run(self, prices: PriceData, model: Model) -> BacktestResult:
-        tickers      = [tc.ticker for tc in model.tickers]
+        tickers = [tc.ticker for tc in model.tickers]
         weights_frac = [w / 100.0 for w in model.portfolio_config.weights]
-        logger.debug("BuyAndHoldPortfolio.run(): tickers=%s, model=%s", tickers, model.name)
+        logger.debug(
+            "BuyAndHoldPortfolio.run(): tickers=%s, model=%s", tickers, model.name
+        )
 
         index = _build_trading_index(prices, model)
 
-        allocation    = _build_portfolio_allocation(tickers, weights_frac, index, model, prices)
+        allocation = _build_portfolio_allocation(
+            tickers, weights_frac, index, model, prices
+        )
         indicator_data = _build_indicator_stub(model)
-        signal_data    = _build_signal_stub(index, model)
-        decision_data  = _build_portfolio_decision_stub(tickers, index, model)
+        signal_data = _build_signal_stub(index, model)
+        decision_data = _build_portfolio_decision_stub(tickers, index, model)
 
         return self.simulation_layer.run(
             allocation=allocation,
@@ -133,8 +138,8 @@ def _build_trading_index(prices: PriceData, model: Model) -> pd.DatetimeIndex:
 
 
 def _build_allocation(ticker: str, index: pd.DatetimeIndex) -> AllocationSeries:
-    weights       = pd.DataFrame({ticker: 1.0}, index=index)
-    possession    = pd.Series("offensive", index=index, dtype=object)
+    weights = pd.DataFrame({ticker: 1.0}, index=index)
+    possession = pd.Series("offensive", index=index, dtype=object)
     chosen_assets = pd.DataFrame({"final_asset_1": ticker}, index=index)
     signal_period = pd.Series(index, index=index)
     return AllocationSeries(
@@ -211,12 +216,12 @@ def _build_portfolio_allocation(
             .dropna()
             .values
         )
-        rebal_dates.add(index[0])   # always start at target weights
+        rebal_dates.add(index[0])  # always start at target weights
 
     # Append-before-update: weights[t] = beginning-of-period weights.
     # Reset to target on rebalance dates, then append, then drift using
     # this period's return to prepare weights for the next period.
-    weights_rows    = []
+    weights_rows = []
     current_weights = weights_frac.copy()
 
     for i, (date, ret_row) in enumerate(asset_returns.iterrows()):
@@ -231,10 +236,10 @@ def _build_portfolio_allocation(
             if total > 0:
                 current_weights = [g / total for g in grown]
 
-    weights       = pd.DataFrame(weights_rows, index=index, columns=tickers)
-    possession    = pd.Series("offensive", index=index, dtype=object)
+    weights = pd.DataFrame(weights_rows, index=index, columns=tickers)
+    possession = pd.Series("offensive", index=index, dtype=object)
     chosen_assets = pd.DataFrame(
-        {f"final_asset_{i+1}": ticker for i, ticker in enumerate(tickers)},
+        {f"final_asset_{i + 1}": ticker for i, ticker in enumerate(tickers)},
         index=index,
     )
     signal_period = pd.Series(index, index=index)
@@ -254,7 +259,7 @@ def _build_portfolio_decision_stub(
 ) -> DecisionData:
     """Minimal DecisionData stub for B&H portfolio — all assets held always."""
     final_assets = pd.DataFrame(
-        {f"final_asset_{i+1}": ticker for i, ticker in enumerate(tickers)},
+        {f"final_asset_{i + 1}": ticker for i, ticker in enumerate(tickers)},
         index=index,
     )
     return DecisionData(

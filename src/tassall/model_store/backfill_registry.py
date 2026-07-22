@@ -24,9 +24,7 @@ class BackfillRegistry:
 
     def __init__(self, registry_path: Path | None = None) -> None:
         self._registry_path = (
-            Path(registry_path)
-            if registry_path is not None
-            else self.REGISTRY_PATH
+            Path(registry_path) if registry_path is not None else self.REGISTRY_PATH
         )
         self._tails: dict[str, str] = {}
         self._load()

@@ -33,11 +33,8 @@ from tassall.contracts import (
 )
 from tassall.decisions.decisions import (
     DecisionLayer,
-    _build_decisions_df,
     _build_final_assets,
-    _extract_possession,
 )
-
 
 # ===========================================================================
 # Shared test helpers
@@ -50,9 +47,9 @@ def _make_monthly_index(n: int, start: str = "2020-01-31") -> pd.DatetimeIndex:
 
 
 def _make_signal_data(
-    possession: list,          # "offensive" | "defensive" | None (NaN)
-    offensive_assets: list,    # list of ticker strings or None per period
-    defensive_assets: list,    # list of ticker strings or None per period
+    possession: list,  # "offensive" | "defensive" | None (NaN)
+    offensive_assets: list,  # list of ticker strings or None per period
+    defensive_assets: list,  # list of ticker strings or None per period
     num_assets: int = 1,
 ) -> SignalData:
     """
@@ -88,14 +85,14 @@ def _make_signal_data(
                 rows.append([entry] + [None] * (num_assets - 1))
         return pd.DataFrame(rows, columns=cols, index=index, dtype=object)
 
-    off_df  = _build_asset_df(offensive_assets, num_assets)
-    def_df  = _build_asset_df(defensive_assets, num_assets)
+    off_df = _build_asset_df(offensive_assets, num_assets)
+    def_df = _build_asset_df(defensive_assets, num_assets)
 
     return SignalData(
         by_universe={
             "possession": poss_df,
-            "offensive":  off_df,
-            "defensive":  def_df,
+            "offensive": off_df,
+            "defensive": def_df,
         },
         trading_frequency="ME",
     )
@@ -115,7 +112,9 @@ def _make_model(num_assets: int = 1) -> Model:
             TickerConfig(ticker="AGG", source="YF"),
         ],
         indicators=["LBP"],
-        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])),
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])
+        ),
         num_assets=num_assets,
     )
 
@@ -143,7 +142,7 @@ class TestPassThrough:
 
         dr = result.decisions
         assert (dr["final_reason"] == DecisionReason.BEST_ASSET.value).all()
-        assert (dr["overridden"] == False).all()
+        assert dr["overridden"].eq(False).all()
         assert dr["override_cause"].isna().all()
 
     def test_all_defensive_best_asset(self):
@@ -157,7 +156,7 @@ class TestPassThrough:
 
         dr = result.decisions
         assert (dr["final_reason"] == DecisionReason.BEST_ASSET.value).all()
-        assert (dr["overridden"] == False).all()
+        assert dr["overridden"].eq(False).all()
 
     def test_signal_reason_equals_final_reason(self):
         """signal_reason and final_reason are identical in pass-through mode."""
@@ -194,7 +193,7 @@ class TestPassThrough:
 
     def test_mixed_possession_sequence(self):
         """Spot-check a longer alternating sequence."""
-        seq = ["offensive", "defensive"] * 6   # 12 periods
+        seq = ["offensive", "defensive"] * 6  # 12 periods
         signals = _make_signal_data(
             possession=seq,
             offensive_assets=["SPY"] * 12,
@@ -204,7 +203,9 @@ class TestPassThrough:
         result = DecisionLayer().compute(signals, model)
 
         assert len(result.decisions) == 12
-        assert (result.decisions["final_reason"] == DecisionReason.BEST_ASSET.value).all()
+        assert (
+            result.decisions["final_reason"] == DecisionReason.BEST_ASSET.value
+        ).all()
 
 
 # ===========================================================================
@@ -254,8 +255,9 @@ class TestNaNPassthrough:
         model = _make_model()
         result = DecisionLayer().compute(signals, model)
 
-        assert result.final_assets["final_asset_1"].iloc[0] is None \
-               or pd.isna(result.final_assets["final_asset_1"].iloc[0])
+        assert result.final_assets["final_asset_1"].iloc[0] is None or pd.isna(
+            result.final_assets["final_asset_1"].iloc[0]
+        )
         assert result.final_assets["final_asset_1"].iloc[1] == "SPY"
 
     def test_all_nan_produces_all_nan(self):
@@ -327,9 +329,9 @@ class TestFinalAssets:
         result = DecisionLayer().compute(signals, model)
 
         fa = result.final_assets["final_asset_1"]
-        assert fa.iloc[0] == "SPY"    # offensive
-        assert fa.iloc[1] == "TLT"    # defensive
-        assert fa.iloc[2] == "EFA"    # offensive
+        assert fa.iloc[0] == "SPY"  # offensive
+        assert fa.iloc[1] == "TLT"  # defensive
+        assert fa.iloc[2] == "EFA"  # offensive
 
     def test_nan_possession_produces_nan_final_asset(self):
         signals = _make_signal_data(
@@ -375,7 +377,12 @@ class TestDecisionsSchema:
         model = _make_model()
         result = DecisionLayer().compute(signals, model)
 
-        expected_cols = {"signal_reason", "final_reason", "overridden", "override_cause"}
+        expected_cols = {
+            "signal_reason",
+            "final_reason",
+            "overridden",
+            "override_cause",
+        }
         assert expected_cols.issubset(set(result.decisions.columns))
 
     def test_decisions_index_matches_signal_index(self):
@@ -400,7 +407,7 @@ class TestDecisionsSchema:
         result = DecisionLayer().compute(signals, model)
 
         non_nan = result.decisions.dropna(subset=["overridden"])
-        assert (non_nan["overridden"] == False).all()
+        assert non_nan["overridden"].eq(False).all()
 
     def test_override_cause_none_for_all_passthrough(self):
         signals = _make_signal_data(
@@ -467,7 +474,7 @@ class TestEdgeCases:
         """If Signal only filled slot 1 (slot 2 NaN), final_assets preserves that."""
         signals = _make_signal_data(
             possession=["offensive"],
-            offensive_assets=[["SPY", None]],   # only one asset available
+            offensive_assets=[["SPY", None]],  # only one asset available
             defensive_assets=[["AGG", None]],
             num_assets=2,
         )
@@ -490,7 +497,9 @@ class TestEdgeCases:
         assert len(result.decisions) == 1
         assert len(result.final_assets) == 1
         assert len(result.final_possession) == 1
-        assert result.decisions["final_reason"].iloc[0] == DecisionReason.BEST_ASSET.value
+        assert (
+            result.decisions["final_reason"].iloc[0] == DecisionReason.BEST_ASSET.value
+        )
 
     def test_output_row_count_matches_input(self):
         n = 24
@@ -530,6 +539,7 @@ class TestDefensiveBranches:
         """A possession value that is neither offensive/defensive/NaN hits
         the else branch: WARNING logged, all slots None."""
         import logging
+
         signals = _make_signal_data(
             possession=["sideways", "offensive"],
             offensive_assets=["SPY", "SPY"],
@@ -591,10 +601,12 @@ class TestReasonsReexport:
     no internal consumers yet — keep it wired for the future feature path."""
 
     def test_reexport_is_the_contracts_enum(self):
-        from tassall.decisions import reasons
         from tassall import contracts
+        from tassall.decisions import reasons
+
         assert reasons.DecisionReason is contracts.DecisionReason
 
     def test_reexport_in_all(self):
         from tassall.decisions import reasons
+
         assert "DecisionReason" in reasons.__all__

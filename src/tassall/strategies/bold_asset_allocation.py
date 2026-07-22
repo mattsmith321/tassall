@@ -9,6 +9,7 @@ Registry key: "BAA"
 
 Reference: Wouter Keller, "Bold Asset Allocation" (2022), SSRN.
 """
+
 from __future__ import annotations
 
 from tassall.contracts import DecisionData, IndicatorData, Model, SignalData
@@ -29,12 +30,8 @@ class BoldAssetAllocation(TAABaseStrategy):
     BAA-Aggressive are two Model configs pointing at this class.
     """
 
-    def compute_signals(
-        self, indicators: IndicatorData, model: Model
-    ) -> SignalData:
+    def compute_signals(self, indicators: IndicatorData, model: Model) -> SignalData:
         return self.signal_layer.compute(indicators, model)
 
-    def compute_decisions(
-        self, signals: SignalData, model: Model
-    ) -> DecisionData:
+    def compute_decisions(self, signals: SignalData, model: Model) -> DecisionData:
         return self.decision_layer.compute(signals, model)

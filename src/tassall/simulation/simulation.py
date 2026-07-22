@@ -181,20 +181,26 @@ class SimulationLayer:
 
         # Effective simulation window + shortfall flags vs the requested
         # model window, at trading-frequency granularity.
-        effective_start = live_weights.index[0].date() if not live_weights.empty else None
-        effective_end   = live_weights.index[-1].date() if not live_weights.empty else None
+        effective_start = (
+            live_weights.index[0].date() if not live_weights.empty else None
+        )
+        effective_end = (
+            live_weights.index[-1].date() if not live_weights.empty else None
+        )
         start_shortfall, end_shortfall = _window_shortfalls(
             model, effective_start, effective_end
         )
         if start_shortfall:
             logger.warning(
                 "Effective window starts %s — later than requested start_date %s",
-                effective_start, model.start_date,
+                effective_start,
+                model.start_date,
             )
         if end_shortfall:
             logger.warning(
                 "Effective window ends %s — earlier than requested end_date %s",
-                effective_end, model.end_date,
+                effective_end,
+                model.end_date,
             )
 
         # Step 4 — Dot product of weights × asset returns → portfolio period returns.
@@ -220,9 +226,11 @@ class SimulationLayer:
             asset_tickers=asset_tickers,
             model_period_returns=period_returns,
         )
-        portfolio_vals = _compute_all_portfolio_values(period_ret_df, model.start_balance)
-        drawdown_df    = _compute_all_drawdowns(portfolio_vals)
-        annual_ret_df  = _compute_all_annual_returns(period_ret_df)
+        portfolio_vals = _compute_all_portfolio_values(
+            period_ret_df, model.start_balance
+        )
+        drawdown_df = _compute_all_drawdowns(portfolio_vals)
+        annual_ret_df = _compute_all_annual_returns(period_ret_df)
 
         logger.debug(
             "Unified DataFrames: period_returns_df=%s cols, portfolio_values_df=%s cols, "
@@ -367,7 +375,7 @@ def _clip_dead_periods(
 
     alive_positions = alive.to_numpy().nonzero()[0]
     first, last = alive_positions[0], alive_positions[-1]
-    n_leading  = first
+    n_leading = first
     n_trailing = len(weights) - 1 - last
     if n_leading or n_trailing:
         logger.warning(
@@ -378,7 +386,7 @@ def _clip_dead_periods(
             weights.index[first].date(),
             weights.index[last].date(),
         )
-    return weights.iloc[first:last + 1], asset_returns.iloc[first:last + 1]
+    return weights.iloc[first : last + 1], asset_returns.iloc[first : last + 1]
 
 
 def _window_shortfalls(
@@ -414,18 +422,22 @@ def _window_shortfalls(
 
     freq = model.trading_frequency
     if freq == "ME":
-        start_short = ((effective_start.year, effective_start.month)
-                       > (model.start_date.year, model.start_date.month))
-        end_short   = ((effective_end.year, effective_end.month)
-                       < (model.end_date.year, model.end_date.month))
+        start_short = (effective_start.year, effective_start.month) > (
+            model.start_date.year,
+            model.start_date.month,
+        )
+        end_short = (effective_end.year, effective_end.month) < (
+            model.end_date.year,
+            model.end_date.month,
+        )
     elif freq.startswith("W"):
-        start_short = (effective_start.isocalendar()[:2]
-                       > model.start_date.isocalendar()[:2])
-        end_short   = (effective_end.isocalendar()[:2]
-                       < model.end_date.isocalendar()[:2])
+        start_short = (
+            effective_start.isocalendar()[:2] > model.start_date.isocalendar()[:2]
+        )
+        end_short = effective_end.isocalendar()[:2] < model.end_date.isocalendar()[:2]
     else:  # D / B
         start_short = (effective_start - model.start_date).days > 4
-        end_short   = (model.end_date - effective_end).days > 4
+        end_short = (model.end_date - effective_end).days > 4
 
     return start_short, end_short
 

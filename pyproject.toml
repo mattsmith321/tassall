@@ -21,6 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "ruff>=0.15",
 ]
 
 [project.scripts]
@@ -31,3 +32,12 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "utilities/tests"]
+
+[tool.ruff]
+# The formatter owns line width (88, its default); the linter therefore
+# ignores E501 and only E,F,I are enforced. See docs/DECISIONS.md.
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]

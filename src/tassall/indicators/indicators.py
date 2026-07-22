@@ -67,9 +67,7 @@ def _debug_df(label: str, df: pd.DataFrame) -> None:
         return
     rows, cols = df.shape
     logger.debug(
-        "\n--- %s (%d rows × %d cols) ---\n"
-        "HEAD:\n%s\n"
-        "TAIL:\n%s",
+        "\n--- %s (%d rows × %d cols) ---\nHEAD:\n%s\nTAIL:\n%s",
         label,
         rows,
         cols,
@@ -131,9 +129,7 @@ class IndicatorLayer:
                 )
 
                 # Apply availability mask: NaN out unavailable (date, ticker) cells
-                lbp_scores = self._apply_availability(
-                    lbp_scores, prices.availability
-                )
+                lbp_scores = self._apply_availability(lbp_scores, prices.availability)
                 _debug_df(
                     f"[{model.name}] lbp_scores [{universe.value}] (post-mask)",
                     lbp_scores,

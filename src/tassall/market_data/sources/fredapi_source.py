@@ -88,6 +88,7 @@ class FredApiSource(BaseSource):
             )
 
         from fredapi import Fred
+
         self._client = Fred(api_key=api_key)
 
     def _fetch_raw(self, ticker: str) -> pd.DataFrame:
@@ -139,12 +140,12 @@ class FredApiSource(BaseSource):
 
         # Build DataFrame matching COLUMN_ORDER
         df = pd.DataFrame(index=cum_index.index)
-        df["ticker"]    = ticker
-        df["open"]      = float("nan")
-        df["high"]      = float("nan")
-        df["low"]       = float("nan")
-        df["close"]     = cum_index.values
-        df["volume"]    = 0
+        df["ticker"] = ticker
+        df["open"] = float("nan")
+        df["high"] = float("nan")
+        df["low"] = float("nan")
+        df["close"] = cum_index.values
+        df["volume"] = 0
         df["adj_close"] = cum_index.values
 
         return df

@@ -90,9 +90,13 @@ class CacheUtil:
             df = pd.read_csv(cache_path, index_col=0, parse_dates=True)
             # Cast float-like columns to float64 to undo CSV type drift
             float_cols = df.select_dtypes(include=["float"]).columns
-            df[float_cols] = df[float_cols].apply(pd.to_numeric, errors="coerce").astype("float64")
+            df[float_cols] = (
+                df[float_cols].apply(pd.to_numeric, errors="coerce").astype("float64")
+            )
             df.index.name = "date"
-            logger.debug("Cache load complete: %d rows in %.3fs", len(df), time.monotonic() - t0)
+            logger.debug(
+                "Cache load complete: %d rows in %.3fs", len(df), time.monotonic() - t0
+            )
             return df
         except Exception:
             logger.exception("Failed to load cache: %s", cache_path)

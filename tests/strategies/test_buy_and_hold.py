@@ -11,13 +11,13 @@ Tests use synthetic price data only — no live data fetched.
   TestPortfolioBehavior — rebalance frequencies (ME/QE/YE/none), drift, sums
   TestUnifiedDataFramesIncludeTradedTickers — the GSG missing-tab regression
 """
+
 from __future__ import annotations
 
 from datetime import date
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from tassall.contracts import (
     BacktestResult,
@@ -29,7 +29,6 @@ from tassall.contracts import (
 from tassall.simulation.simulation import SimulationLayer
 from tassall.strategies import STRATEGY_REGISTRY
 from tassall.strategies.buy_and_hold import BuyAndHoldAsset, BuyAndHoldPortfolio
-
 
 # ===========================================================================
 # Shared helpers
@@ -107,10 +106,10 @@ class TestRegistry:
 
 class TestStructure:
     def setup_method(self):
-        self.model    = _make_model()
-        self.prices   = _make_prices(["VFINX", "CASH"], start="2003-01-01", periods=365)
+        self.model = _make_model()
+        self.prices = _make_prices(["VFINX", "CASH"], start="2003-01-01", periods=365)
         self.strategy = _make_strategy()
-        self.result   = self.strategy.run(prices=self.prices, model=self.model)
+        self.result = self.strategy.run(prices=self.prices, model=self.model)
 
     def test_returns_backtest_result(self):
         assert isinstance(self.result, BacktestResult)
@@ -119,7 +118,9 @@ class TestStructure:
         assert len(self.result.portfolio_value) > 0
 
     def test_period_returns_same_index(self):
-        assert self.result.period_returns.index.equals(self.result.portfolio_value.index)
+        assert self.result.period_returns.index.equals(
+            self.result.portfolio_value.index
+        )
 
     def test_weights_single_column(self):
         assert list(self.result.allocations.weights.columns) == ["VFINX"]
@@ -150,18 +151,18 @@ class TestStructure:
 
 class TestBehavior:
     def test_flat_prices_zero_returns(self):
-        model    = _make_model()
-        prices   = _make_prices(["VFINX", "CASH"], start="2003-01-01", periods=365)
+        model = _make_model()
+        prices = _make_prices(["VFINX", "CASH"], start="2003-01-01", periods=365)
         strategy = _make_strategy()
-        result   = strategy.run(prices=prices, model=model)
+        result = strategy.run(prices=prices, model=model)
         # Flat prices → all period returns are 0 (except possibly first period)
         assert np.allclose(result.period_returns.values, 0.0, atol=1e-10)
 
     def test_flat_prices_portfolio_stays_at_start_balance(self):
-        model    = _make_model(start_balance=10_000.0)
-        prices   = _make_prices(["VFINX", "CASH"], start="2003-01-01", periods=365)
+        model = _make_model(start_balance=10_000.0)
+        prices = _make_prices(["VFINX", "CASH"], start="2003-01-01", periods=365)
         strategy = _make_strategy()
-        result   = strategy.run(prices=prices, model=model)
+        result = strategy.run(prices=prices, model=model)
         assert np.allclose(result.portfolio_value.values, 10_000.0, atol=1e-6)
 
     def test_rising_prices_positive_portfolio_growth(self):
@@ -175,18 +176,22 @@ class TestBehavior:
         daily_index = pd.date_range(start="2002-12-01", periods=n, freq="D")
         # Steadily rising prices: 1% per month ≈ ~0.033% per day compounded
         prices_arr = [100.0 * (1.0003302) ** i for i in range(n)]
-        prices_df = pd.DataFrame({"VFINX": prices_arr, "CASH": [100.0] * n}, index=daily_index)
+        prices_df = pd.DataFrame(
+            {"VFINX": prices_arr, "CASH": [100.0] * n}, index=daily_index
+        )
         returns_df = prices_df.pct_change(1)
         prices = PriceData(
             prices=prices_df,
             returns=returns_df,
-            availability=pd.DataFrame(True, index=daily_index, columns=["VFINX", "CASH"]),
+            availability=pd.DataFrame(
+                True, index=daily_index, columns=["VFINX", "CASH"]
+            ),
             date_range=(daily_index[0].date(), daily_index[-1].date()),
             tickers=["VFINX", "CASH"],
             source_frequencies={"VFINX": "D", "CASH": "D"},
         )
         strategy = _make_strategy()
-        result   = strategy.run(prices=prices, model=model)
+        result = strategy.run(prices=prices, model=model)
         assert result.portfolio_value.iloc[-1] > 10_000.0
 
     def test_single_period_backtest(self):
@@ -199,10 +204,10 @@ class TestBehavior:
         assert len(result.portfolio_value) == 1
 
     def test_correct_ticker_used(self):
-        model    = _make_model(ticker="CASH")
-        prices   = _make_prices(["CASH"], start="2003-01-01", periods=365)
+        model = _make_model(ticker="CASH")
+        prices = _make_prices(["CASH"], start="2003-01-01", periods=365)
         strategy = _make_strategy()
-        result   = strategy.run(prices=prices, model=model)
+        result = strategy.run(prices=prices, model=model)
         assert list(result.allocations.weights.columns) == ["CASH"]
 
     def test_unused_layers_accepted(self):
@@ -246,7 +251,9 @@ def _make_portfolio_model(
         risk_free_ticker=TickerConfig("CASH", source="PV"),
         benchmark_ticker=TickerConfig("A", source="PV"),
         num_assets=len(tickers),
-        portfolio_config=PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency),
+        portfolio_config=PortfolioConfig(
+            weights=weights, rebalance_frequency=rebalance_frequency
+        ),
     )
 
 
@@ -274,10 +281,10 @@ class TestPortfolioRegistry:
 
 class TestPortfolioStructure:
     def setup_method(self):
-        self.model    = _make_portfolio_model()
-        self.prices   = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        self.model = _make_portfolio_model()
+        self.prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
         self.strategy = _make_portfolio_strategy()
-        self.result   = self.strategy.run(prices=self.prices, model=self.model)
+        self.result = self.strategy.run(prices=self.prices, model=self.model)
 
     def test_returns_backtest_result(self):
         assert isinstance(self.result, BacktestResult)
@@ -312,36 +319,38 @@ class TestPortfolioStructure:
 
 class TestPortfolioBehavior:
     def test_flat_prices_portfolio_stays_at_start_balance(self):
-        model    = _make_portfolio_model(start_balance=10_000.0)
-        prices   = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
-        result   = _make_portfolio_strategy().run(prices=prices, model=model)
+        model = _make_portfolio_model(start_balance=10_000.0)
+        prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        result = _make_portfolio_strategy().run(prices=prices, model=model)
         assert np.allclose(result.portfolio_value.values, 10_000.0, atol=1e-6)
 
     def test_equal_weight_flat_equivalent_to_any_weight(self):
         """With identical flat prices, weights don't affect the outcome."""
         model_a = _make_portfolio_model(weights=[50, 30, 20])
         model_b = _make_portfolio_model(weights=[33, 33, 34])
-        prices  = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
+        prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
         result_a = _make_portfolio_strategy().run(prices=prices, model=model_a)
         result_b = _make_portfolio_strategy().run(prices=prices, model=model_b)
-        assert np.allclose(result_a.portfolio_value.values, result_b.portfolio_value.values)
+        assert np.allclose(
+            result_a.portfolio_value.values, result_b.portfolio_value.values
+        )
 
     def test_weights_sum_to_one_every_period(self):
-        model  = _make_portfolio_model()
+        model = _make_portfolio_model()
         prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
         result = _make_portfolio_strategy().run(prices=prices, model=model)
         row_sums = result.allocations.weights.sum(axis=1)
         assert np.allclose(row_sums.values, 1.0)
 
     def test_monthly_rebalance_resets_weights_each_period(self):
-        model  = _make_portfolio_model(rebalance_frequency="ME")
+        model = _make_portfolio_model(rebalance_frequency="ME")
         prices = _make_prices(["A", "B", "CASH"], start="2003-01-01", periods=365)
         result = _make_portfolio_strategy().run(prices=prices, model=model)
         assert np.allclose(result.allocations.weights.iloc[0].values, [0.5, 0.3, 0.2])
         assert np.allclose(result.allocations.weights.iloc[-1].values, [0.5, 0.3, 0.2])
 
     def test_quarterly_rebalance_carries_weights_forward(self):
-        model  = _make_portfolio_model(
+        model = _make_portfolio_model(
             trading_frequency="ME",
             rebalance_frequency="QE",
         )
@@ -355,8 +364,8 @@ class TestPortfolioBehavior:
         """Annual rebalance produces different weights mid-year than monthly."""
         n = 730
         daily_index = pd.date_range(start="2003-01-01", periods=n, freq="D")
-        prices_a = [100.0 * (1.002 ** i) for i in range(n)]
-        prices_b = [100.0 * (1.0003 ** i) for i in range(n)]
+        prices_a = [100.0 * (1.002**i) for i in range(n)]
+        prices_b = [100.0 * (1.0003**i) for i in range(n)]
         prices_df = pd.DataFrame(
             {"A": prices_a, "B": prices_b, "CASH": [100.0] * n},
             index=daily_index,
@@ -364,24 +373,32 @@ class TestPortfolioBehavior:
         prices = PriceData(
             prices=prices_df,
             returns=prices_df.pct_change(1),
-            availability=pd.DataFrame(True, index=daily_index, columns=["A", "B", "CASH"]),
+            availability=pd.DataFrame(
+                True, index=daily_index, columns=["A", "B", "CASH"]
+            ),
             date_range=(daily_index[0].date(), daily_index[-1].date()),
             tickers=["A", "B", "CASH"],
             source_frequencies={"A": "D", "B": "D", "CASH": "D"},
         )
         model_monthly = _make_portfolio_model(
-            tickers=["A", "B"], weights=[50, 50],
-            trading_frequency="ME", rebalance_frequency="ME",
-            start_date=date(2003, 1, 1), end_date=date(2004, 12, 31),
+            tickers=["A", "B"],
+            weights=[50, 50],
+            trading_frequency="ME",
+            rebalance_frequency="ME",
+            start_date=date(2003, 1, 1),
+            end_date=date(2004, 12, 31),
         )
         model_annual = _make_portfolio_model(
-            tickers=["A", "B"], weights=[50, 50],
-            trading_frequency="ME", rebalance_frequency="YE",
-            start_date=date(2003, 1, 1), end_date=date(2004, 12, 31),
+            tickers=["A", "B"],
+            weights=[50, 50],
+            trading_frequency="ME",
+            rebalance_frequency="YE",
+            start_date=date(2003, 1, 1),
+            end_date=date(2004, 12, 31),
         )
         strat = _make_portfolio_strategy()
         result_monthly = strat.run(prices=prices, model=model_monthly)
-        result_annual  = strat.run(prices=prices, model=model_annual)
+        result_annual = strat.run(prices=prices, model=model_annual)
 
         assert np.allclose(result_monthly.allocations.weights["A"].values, 0.5)
 
@@ -395,7 +412,7 @@ class TestPortfolioBehavior:
         """With rebalance_frequency='none', weights drift throughout."""
         n = 730
         daily_index = pd.date_range(start="2003-01-01", periods=n, freq="D")
-        prices_a = [100.0 * (1.001 ** i) for i in range(n)]
+        prices_a = [100.0 * (1.001**i) for i in range(n)]
         prices_b = [100.0] * n
         prices_df = pd.DataFrame(
             {"A": prices_a, "B": prices_b, "CASH": [100.0] * n},
@@ -404,15 +421,20 @@ class TestPortfolioBehavior:
         prices = PriceData(
             prices=prices_df,
             returns=prices_df.pct_change(1),
-            availability=pd.DataFrame(True, index=daily_index, columns=["A", "B", "CASH"]),
+            availability=pd.DataFrame(
+                True, index=daily_index, columns=["A", "B", "CASH"]
+            ),
             date_range=(daily_index[0].date(), daily_index[-1].date()),
             tickers=["A", "B", "CASH"],
             source_frequencies={"A": "D", "B": "D", "CASH": "D"},
         )
         model = _make_portfolio_model(
-            tickers=["A", "B"], weights=[50, 50],
-            trading_frequency="ME", rebalance_frequency="none",
-            start_date=date(2003, 1, 1), end_date=date(2004, 12, 31),
+            tickers=["A", "B"],
+            weights=[50, 50],
+            trading_frequency="ME",
+            rebalance_frequency="none",
+            start_date=date(2003, 1, 1),
+            end_date=date(2004, 12, 31),
         )
         result = _make_portfolio_strategy().run(prices=prices, model=model)
 
@@ -431,8 +453,8 @@ class TestPortfolioBehavior:
         daily_index = pd.date_range(start="2003-01-01", periods=n, freq="D")
         prices_df = pd.DataFrame(
             {
-                "A":    [100.0 * (1.001 ** i) for i in range(n)],
-                "B":    [100.0 * (1.0005 ** i) for i in range(n)],
+                "A": [100.0 * (1.001**i) for i in range(n)],
+                "B": [100.0 * (1.0005**i) for i in range(n)],
                 "CASH": [100.0] * n,
             },
             index=daily_index,
@@ -440,16 +462,21 @@ class TestPortfolioBehavior:
         prices = PriceData(
             prices=prices_df,
             returns=prices_df.pct_change(1),
-            availability=pd.DataFrame(True, index=daily_index, columns=["A", "B", "CASH"]),
+            availability=pd.DataFrame(
+                True, index=daily_index, columns=["A", "B", "CASH"]
+            ),
             date_range=(daily_index[0].date(), daily_index[-1].date()),
             tickers=["A", "B", "CASH"],
             source_frequencies={"A": "D", "B": "D", "CASH": "D"},
         )
         for rebal_freq in ["ME", "QE", "YE", "none"]:
             model = _make_portfolio_model(
-                tickers=["A", "B"], weights=[60, 40],
-                trading_frequency="ME", rebalance_frequency=rebal_freq,
-                start_date=date(2003, 1, 1), end_date=date(2005, 12, 31),
+                tickers=["A", "B"],
+                weights=[60, 40],
+                trading_frequency="ME",
+                rebalance_frequency=rebal_freq,
+                start_date=date(2003, 1, 1),
+                end_date=date(2005, 12, 31),
             )
             result = _make_portfolio_strategy().run(prices=prices, model=model)
             row_sums = result.allocations.weights.sum(axis=1)
@@ -486,9 +513,9 @@ def _make_gap_prices() -> PriceData:
     rf pct_change is not NaN (mirrors the real fetch window's slack)."""
     daily_index = pd.date_range(start="2002-12-01", periods=396, freq="D")
     n = len(daily_index)
-    gap = 150   # GSG data starts ~4 months into the model window
-    gsg = [np.nan] * gap + [100.0 * (1.001 ** i) for i in range(n - gap)]
-    vfinx = [100.0 * (1.0005 ** i) for i in range(n)]
+    gap = 150  # GSG data starts ~4 months into the model window
+    gsg = [np.nan] * gap + [100.0 * (1.001**i) for i in range(n - gap)]
+    vfinx = [100.0 * (1.0005**i) for i in range(n)]
     cash = [100.0] * n
     prices_df = pd.DataFrame(
         {"GSG": gsg, "VFINX": vfinx, "CASH": cash}, index=daily_index, dtype=float
@@ -505,7 +532,6 @@ def _make_gap_prices() -> PriceData:
 
 
 class TestUnifiedDataFramesIncludeTradedTickers:
-
     def _run_asset(self) -> tuple[BacktestResult, Model]:
         model = Model(
             name="GSG",
@@ -549,12 +575,15 @@ class TestUnifiedDataFramesIncludeTradedTickers:
         daily_index = pd.date_range(start="2002-12-01", periods=396, freq="D")
         n = len(daily_index)
         gap = 150
-        late = [np.nan] * gap + [100.0 * (1.001 ** i) for i in range(n - gap)]
+        late = [np.nan] * gap + [100.0 * (1.001**i) for i in range(n - gap)]
         prices_df = pd.DataFrame(
-            {"A": [100.0 * (1.0005 ** i) for i in range(n)],
-             "B": late,
-             "CASH": [100.0] * n},
-            index=daily_index, dtype=float,
+            {
+                "A": [100.0 * (1.0005**i) for i in range(n)],
+                "B": late,
+                "CASH": [100.0] * n,
+            },
+            index=daily_index,
+            dtype=float,
         )
         prices = PriceData(
             prices=prices_df.ffill(),
@@ -569,11 +598,12 @@ class TestUnifiedDataFramesIncludeTradedTickers:
         assert result.start_shortfall is False
         assert result.portfolio_value.index[0].date() == date(2003, 1, 31)
         b_col = result.period_returns_df["B"]
-        assert b_col.iloc[0:2].isna().all()    # gap months stay NaN
-        assert b_col.dropna().shape[0] > 0     # real data after the gap
+        assert b_col.iloc[0:2].isna().all()  # gap months stay NaN
+        assert b_col.dropna().shape[0] > 0  # real data after the gap
 
     def test_traded_ticker_gets_asset_metrics_entry(self):
         from datetime import datetime
+
         from tassall.analytics.analytics import AnalyticsLayer
         from tassall.contracts import RunContext
 
@@ -588,16 +618,20 @@ class TestUnifiedDataFramesIncludeTradedTickers:
         daily_index = pd.date_range(start="2003-01-01", periods=365, freq="D")
         n = len(daily_index)
         prices_df = pd.DataFrame(
-            {"A": [100.0 * (1.001 ** i) for i in range(n)],
-             "B": [100.0] * n,
-             "CASH": [100.0] * n},
-            index=daily_index, dtype=float,
+            {
+                "A": [100.0 * (1.001**i) for i in range(n)],
+                "B": [100.0] * n,
+                "CASH": [100.0] * n,
+            },
+            index=daily_index,
+            dtype=float,
         )
         prices = PriceData(
             prices=prices_df,
             returns=prices_df.pct_change(1),
-            availability=pd.DataFrame(True, index=daily_index,
-                                      columns=["A", "B", "CASH"]),
+            availability=pd.DataFrame(
+                True, index=daily_index, columns=["A", "B", "CASH"]
+            ),
             date_range=(daily_index[0].date(), daily_index[-1].date()),
             tickers=["A", "B", "CASH"],
             source_frequencies={"A": "D", "B": "D", "CASH": "D"},

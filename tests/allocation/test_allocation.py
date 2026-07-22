@@ -26,7 +26,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import AllocationSeries, DecisionData, Model, TickerConfig
 from tassall.allocation.allocation import (
     AllocationLayer,
     _build_signal_period,
@@ -35,7 +34,7 @@ from tassall.allocation.allocation import (
     _shift_chosen_assets,
     _shift_possession,
 )
-
+from tassall.contracts import AllocationSeries, DecisionData, Model, TickerConfig
 
 # ===========================================================================
 # Shared test fixtures and helpers
@@ -104,7 +103,9 @@ def _make_decisions(
     else:
         poss_list = possession_values
 
-    possession = pd.Series(poss_list, index=index, dtype=object, name="final_possession")
+    possession = pd.Series(
+        poss_list, index=index, dtype=object, name="final_possession"
+    )
 
     # Build final_assets DataFrame (object dtype, mirrors Decision layer output)
     rows: list[list] = []
@@ -169,10 +170,16 @@ class TestShift:
             for col in result.columns:
                 orig_val = original.iloc[i - 1][col]
                 shifted_val = result.iloc[i][col]
-                if orig_val is None or (isinstance(orig_val, float) and np.isnan(orig_val)):
-                    assert pd.isna(shifted_val), f"Row {i} col {col}: expected NaN, got {shifted_val}"
+                if orig_val is None or (
+                    isinstance(orig_val, float) and np.isnan(orig_val)
+                ):
+                    assert pd.isna(shifted_val), (
+                        f"Row {i} col {col}: expected NaN, got {shifted_val}"
+                    )
                 else:
-                    assert shifted_val == orig_val, f"Row {i} col {col}: expected {orig_val}, got {shifted_val}"
+                    assert shifted_val == orig_val, (
+                        f"Row {i} col {col}: expected {orig_val}, got {shifted_val}"
+                    )
 
     def test_possession_shifted_by_one_period(self):
         """possession[t] must equal final_possession[t-1]."""
@@ -393,7 +400,9 @@ class TestNaNPassthrough:
         layer = AllocationLayer()
         result = layer.compute(decisions, model)
 
-        pd.testing.assert_index_equal(result.weights.index, decisions.final_assets.index)
+        pd.testing.assert_index_equal(
+            result.weights.index, decisions.final_assets.index
+        )
 
     def test_possession_nan_in_warmup_rows(self):
         """Possession Series must be NaN for warmup rows after shift."""
@@ -501,7 +510,7 @@ class TestMultiAsset:
             n=6,
             warmup=warmup,
             slot1=[None, "SPY", "SPY", "QQQ", "QQQ", "QQQ"],
-            slot2=[None, "QQQ", None, "SPY",  None,  None],
+            slot2=[None, "QQQ", None, "SPY", None, None],
         )
         model = _make_model(offensive=["SPY", "QQQ"], num_assets=2)
         layer = AllocationLayer()
@@ -556,7 +565,7 @@ class TestAuditTrail:
 
         for i in range(1, len(result)):
             assert result.iloc[i] == index[i - 1], (
-                f"signal_period[{i}] = {result.iloc[i]}, expected {index[i-1]}"
+                f"signal_period[{i}] = {result.iloc[i]}, expected {index[i - 1]}"
             )
 
     def test_possession_matches_prior_period_final_possession(self):
@@ -661,7 +670,7 @@ class TestEdgeCases:
         model = _make_model(offensive=["SPY"], defensive=["AGG"])
 
         with caplog.at_level(logging.WARNING, logger="tassall.allocation"):
-            result = _build_weights(
+            _build_weights(
                 _shift_chosen_assets(decisions.final_assets),
                 _build_ticker_columns(model),
             )
@@ -701,7 +710,13 @@ class TestEdgeCases:
         decisions = _make_decisions(
             n=5,
             warmup=1,
-            possession_values=[None, "offensive", "offensive", "defensive", "offensive"],
+            possession_values=[
+                None,
+                "offensive",
+                "offensive",
+                "defensive",
+                "offensive",
+            ],
         )
         model = _make_model(risk_free="CASH")
         layer = AllocationLayer()
@@ -751,14 +766,14 @@ class TestEdgeCases:
             warmup=1,
             possession_values=[None, "offensive", "offensive", "offensive"],
         )
-        decisions.final_assets.iloc[1, 0] = None   # live row, no pick
+        decisions.final_assets.iloc[1, 0] = None  # live row, no pick
 
         model = _make_model()
         result = AllocationLayer().compute(decisions, model)
 
         # Shifted: row 2 carries the no-pick decision from row 1
         assert result.weights.iloc[2].isna().all()
-        assert result.possession.iloc[2] == "offensive"   # possession still live
+        assert result.possession.iloc[2] == "offensive"  # possession still live
 
 
 # ===========================================================================

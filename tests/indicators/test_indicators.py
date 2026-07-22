@@ -19,17 +19,24 @@ from __future__ import annotations
 
 from datetime import date
 
-import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import IndicatorData, LbpConfig, Model, PriceData, TaaConfig, TickerConfig, Universe
+from tassall.contracts import (
+    IndicatorData,
+    LbpConfig,
+    Model,
+    PriceData,
+    TaaConfig,
+    TickerConfig,
+    Universe,
+)
 from tassall.indicators.indicators import IndicatorLayer
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def make_monthly_price_data(
     tickers: list[str],
@@ -39,8 +46,10 @@ def make_monthly_price_data(
 ) -> PriceData:
     idx = pd.date_range(start, periods=n_months, freq="ME")
     prices = pd.DataFrame(
-        {t: [100.0 + i + j * 10 for i in range(n_months)]
-         for j, t in enumerate(tickers)},
+        {
+            t: [100.0 + i + j * 10 for i in range(n_months)]
+            for j, t in enumerate(tickers)
+        },
         index=idx,
     )
     availability = pd.DataFrame(True, index=idx, columns=tickers)
@@ -49,7 +58,10 @@ def make_monthly_price_data(
         prices=prices,
         returns=prices.pct_change(),
         availability=availability,
-        date_range=(date(2015, 1, 31), date(2015, 1, 31) + pd.DateOffset(months=n_months)),
+        date_range=(
+            date(2015, 1, 31),
+            date(2015, 1, 31) + pd.DateOffset(months=n_months),
+        ),
         tickers=tickers,
         source_frequencies=sf,
     )
@@ -63,8 +75,10 @@ def make_daily_price_data(
 ) -> PriceData:
     idx = pd.date_range(start, periods=n_days, freq="B")
     prices = pd.DataFrame(
-        {t: [100.0 + i * 0.5 + j * 50 for i in range(n_days)]
-         for j, t in enumerate(tickers)},
+        {
+            t: [100.0 + i * 0.5 + j * 50 for i in range(n_days)]
+            for j, t in enumerate(tickers)
+        },
         index=idx,
     )
     availability = pd.DataFrame(True, index=idx, columns=tickers)
@@ -94,10 +108,11 @@ def make_model(
         return [TickerConfig(ticker=t, source="YF") for t in tickers]
 
     lengths = lbp_lengths or [12]
-    units   = lbp_units   or ["M"]
+    units = lbp_units or ["M"]
     weights = lbp_weights or [100]
-    lbp_cfg = LbpConfig(lengths=lengths, units=units,
-                        weights=weights, weighting=lbp_weighting)
+    lbp_cfg = LbpConfig(
+        lengths=lengths, units=units, weights=weights, weighting=lbp_weighting
+    )
     return Model(
         name="test",
         description="",
@@ -118,13 +133,15 @@ def make_model(
 # TestIndicatorDataStructure
 # ---------------------------------------------------------------------------
 
-class TestIndicatorDataStructure:
 
+class TestIndicatorDataStructure:
     def test_returns_indicator_data_instance(self):
         """compute() must return an IndicatorData."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         assert isinstance(result, IndicatorData)
@@ -133,7 +150,9 @@ class TestIndicatorDataStructure:
         """by_universe must contain all three Universe enum value strings."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         assert set(result.by_universe.keys()) == {
@@ -156,13 +175,15 @@ class TestIndicatorDataStructure:
 # TestMultiIndexColumns
 # ---------------------------------------------------------------------------
 
-class TestMultiIndexColumns:
 
+class TestMultiIndexColumns:
     def test_columns_are_multiindex(self):
         """Each by_universe DataFrame must have a MultiIndex on columns."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         for key, df in result.by_universe.items():
@@ -176,7 +197,9 @@ class TestMultiIndexColumns:
         """Column MultiIndex level names must be ['ticker', 'indicator']."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         off_df = result.by_universe[Universe.OFFENSIVE.value]
@@ -186,7 +209,9 @@ class TestMultiIndexColumns:
         """Offensive universe df: each ticker has an lbp_score column."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         off_df = result.by_universe[Universe.OFFENSIVE.value]
@@ -197,7 +222,9 @@ class TestMultiIndexColumns:
         """Possession universe df: risk_free ticker has an lbp_score column."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         poss_df = result.by_universe[Universe.POSSESSION.value]
@@ -208,7 +235,9 @@ class TestMultiIndexColumns:
         """Defensive universe df: only defensive tickers present."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         def_df = result.by_universe[Universe.DEFENSIVE.value]
@@ -220,8 +249,8 @@ class TestMultiIndexColumns:
 # TestAvailabilityMask
 # ---------------------------------------------------------------------------
 
-class TestAvailabilityMask:
 
+class TestAvailabilityMask:
     def test_unavailable_ticker_dates_are_nan(self):
         """
         If a ticker is unavailable on certain dates (availability=False),
@@ -231,9 +260,11 @@ class TestAvailabilityMask:
         n_months = 36
         idx = pd.date_range("2015-01-31", periods=n_months, freq="ME")
         prices_df = pd.DataFrame(
-            {"SPY":  [100 + i * 2 for i in range(n_months)],
-             "EFA":  [100 + i * 1 for i in range(n_months)],
-             "CASH": [100 + i * 0.1 for i in range(n_months)]},
+            {
+                "SPY": [100 + i * 2 for i in range(n_months)],
+                "EFA": [100 + i * 1 for i in range(n_months)],
+                "CASH": [100 + i * 0.1 for i in range(n_months)],
+            },
             index=idx,
         )
         # Mark EFA as unavailable for the first 15 months
@@ -290,13 +321,16 @@ class TestAvailabilityMask:
         prices = make_monthly_price_data(tickers, n_months=36)
         # Drop CASH from the availability frame entirely
         prices.availability.drop(columns=["CASH"], inplace=True)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         poss_df = result.by_universe[Universe.POSSESSION.value]
         cash_scores = poss_df[("CASH", "lbp_score")]
-        assert cash_scores.iloc[12:].notna().all(), \
+        assert cash_scores.iloc[12:].notna().all(), (
             "CASH has no availability column — its scores must not be masked"
+        )
 
     def test_daily_availability_masks_monthly_scores(self):
         """Daily availability reindexed (ffill) onto the trading-frequency
@@ -305,11 +339,14 @@ class TestAvailabilityMask:
         tickers = ["SPY", "EFA", "CASH"]
         prices = make_daily_price_data(tickers, n_days=600)
         # EFA unavailable for all of June 2016
-        mask_window = (prices.availability.index >= "2016-06-01") & \
-                      (prices.availability.index <= "2016-06-30")
+        mask_window = (prices.availability.index >= "2016-06-01") & (
+            prices.availability.index <= "2016-06-30"
+        )
         prices.availability.loc[mask_window, "EFA"] = False
         model = make_model(
-            offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH",
+            offensive=["SPY", "EFA"],
+            defensive=["SPY"],
+            risk_free="CASH",
             trading_frequency="ME",
         )
         layer = IndicatorLayer()
@@ -318,8 +355,9 @@ class TestAvailabilityMask:
         efa = off_df[("EFA", "lbp_score")]
         june_end = pd.Timestamp("2016-06-30")
         assert june_end in efa.index
-        assert pd.isna(efa.loc[june_end]), \
+        assert pd.isna(efa.loc[june_end]), (
             "June 2016 month-end score must be masked (EFA unavailable all June)"
+        )
 
     def test_scores_before_availability_window_are_masked(self):
         """Score dates preceding the availability frame's start are masked
@@ -328,7 +366,9 @@ class TestAvailabilityMask:
         prices = make_monthly_price_data(tickers, n_months=36)
         # Truncate availability: first 18 months have no availability rows
         prices.availability.drop(prices.availability.index[:18], inplace=True)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["SPY"], risk_free="CASH"
+        )
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
         off_df = result.by_universe[Universe.OFFENSIVE.value]
@@ -342,15 +382,17 @@ class TestAvailabilityMask:
 # TestIndicatorSelection — unknown / empty indicator lists
 # ---------------------------------------------------------------------------
 
-class TestIndicatorSelection:
 
+class TestIndicatorSelection:
     def test_unknown_indicator_alongside_lbp_raises(self):
         """LBP frames + an unrecognised indicator name → ValueError from
         _indicator_names_for (frame/name count mismatch is impossible to
         reach silently)."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         model.indicators = ["LBP", "MACD"]
         layer = IndicatorLayer()
         with pytest.raises(ValueError, match="Unknown indicator"):
@@ -362,7 +404,9 @@ class TestIndicatorSelection:
         validated when frames exist to pair with them)."""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         model.indicators = ["MACD"]
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
@@ -375,7 +419,9 @@ class TestIndicatorSelection:
         construction can still reach it.)"""
         tickers = ["SPY", "EFA", "IEF", "CASH"]
         prices = make_monthly_price_data(tickers)
-        model = make_model(offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH")
+        model = make_model(
+            offensive=["SPY", "EFA"], defensive=["IEF"], risk_free="CASH"
+        )
         model.indicators = []
         layer = IndicatorLayer()
         result = layer.compute(prices, model)
@@ -392,11 +438,12 @@ class TestIndicatorSelection:
 # TestNativeFrequencyResolution
 # ---------------------------------------------------------------------------
 
-class TestNativeFrequencyResolution:
 
+class TestNativeFrequencyResolution:
     def test_all_ME_sources_resolves_to_ME(self):
         """All source_frequencies = ME → _resolve_source_frequency returns 'ME'."""
         from tassall.indicators.indicators import IndicatorLayer
+
         tickers = ["SPY", "CASH"]
         prices = make_monthly_price_data(
             tickers, source_frequencies={"SPY": "ME", "CASH": "ME"}

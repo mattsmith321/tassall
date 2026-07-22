@@ -14,6 +14,7 @@ Adding a new strategy:
     2. Add a load_test_model("{STRATEGY}-TEST") call below
     3. Export the constant in __all__
 """
+
 from __future__ import annotations
 
 from pathlib import Path

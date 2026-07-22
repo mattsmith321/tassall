@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 from datetime import date, timedelta
-from pathlib import Path
 
 import pandas as pd
 
@@ -107,7 +106,9 @@ class MarketData:
         )
 
         # Build the adj_close price matrix, windowed
-        prices, source_tickers = self._build_price_matrix(raw_by_ticker, window_start, window_end)
+        prices, source_tickers = self._build_price_matrix(
+            raw_by_ticker, window_start, window_end
+        )
 
         # Build availability mask BEFORE ffill — NaNs are meaningful here
         availability = self._build_availability_mask(prices, all_configs)
@@ -159,7 +160,7 @@ class MarketData:
         risk_free_ticker and benchmark_ticker.
         """
         all_configs = (
-            model.tickers              # ASSET and PORTFOLIO
+            model.tickers  # ASSET and PORTFOLIO
             + model.possession_tickers
             + model.offensive_tickers
             + model.defensive_tickers
@@ -209,7 +210,8 @@ class MarketData:
             logger.warning(
                 "MarketData: unrecognised trading_frequency '%s' — "
                 "using %d × 31 days for warmup window",
-                freq, n,
+                freq,
+                n,
             )
             delta = timedelta(days=n * 31)
 
@@ -228,7 +230,9 @@ class MarketData:
         """
         adj_close_series: dict[str, pd.Series] = {}
         source_ticker_series: dict[str, pd.Series] = {}
-        native_indices: dict[str, pd.Index] = {}   # ticker → windowed date index, pre-join
+        native_indices: dict[
+            str, pd.Index
+        ] = {}  # ticker → windowed date index, pre-join
 
         for ticker, df in raw_by_ticker.items():
             if "adj_close" not in df.columns:
@@ -244,7 +248,7 @@ class MarketData:
                 & (series.index <= pd.Timestamp(window_end))
             ]
             adj_close_series[ticker] = series
-            native_indices[ticker] = series.index   # capture before join
+            native_indices[ticker] = series.index  # capture before join
 
             # Extract ticker column for backfill provenance
             if "ticker" in df.columns:
@@ -267,16 +271,13 @@ class MarketData:
         source_tickers_df: pd.DataFrame | None = None
         if source_ticker_series:
             st = pd.DataFrame(source_ticker_series)
-            st = st.reindex(prices.index)   # align to combined price index
+            st = st.reindex(prices.index)  # align to combined price index
 
             # Apply same foreign-row ffill as prices
             _ffill_foreign_rows(st, native_indices)
 
             # Only keep if at least one ticker has rows from a different source ticker
-            has_backfill = any(
-                (st[col] != col).any()
-                for col in st.columns
-            )
+            has_backfill = any((st[col] != col).any() for col in st.columns)
             if has_backfill:
                 source_tickers_df = st
 
@@ -368,12 +369,15 @@ class MarketData:
 
         return availability
 
+
 # ---------------------------------------------------------------------------
 # Module-level helpers
 # ---------------------------------------------------------------------------
 
+
 def _ffill_foreign_rows(
-    frame: pd.DataFrame, native_indices: dict[str, pd.Index],
+    frame: pd.DataFrame,
+    native_indices: dict[str, pd.Index],
 ) -> None:
     """Forward-fill calendar-mismatch rows in place for each ticker."""
     for ticker, native_idx in native_indices.items():
@@ -381,9 +385,7 @@ def _ffill_foreign_rows(
             continue
         foreign_mask = ~frame.index.isin(native_idx)
         if foreign_mask.any():
-            frame.loc[foreign_mask, ticker] = (
-                frame[ticker].ffill()[foreign_mask]
-            )
+            frame.loc[foreign_mask, ticker] = frame[ticker].ffill()[foreign_mask]
 
 
 def _period_days_for_freq(freq: str) -> int:
@@ -427,8 +429,10 @@ def _scan_internal_gaps(
 ) -> None:
     """Raise when a significant internal NaN run exists."""
     # Internal gaps — scan NaN runs between first_valid and last_valid
-    inner = windowed[(windowed.index >= pd.Timestamp(first_valid))
-                     & (windowed.index <= pd.Timestamp(last_valid))]
+    inner = windowed[
+        (windowed.index >= pd.Timestamp(first_valid))
+        & (windowed.index <= pd.Timestamp(last_valid))
+    ]
     is_nan = inner.isna()
     if not is_nan.any():
         return
@@ -439,7 +443,7 @@ def _scan_internal_gaps(
         if not grp.isna().all():
             continue
         gap_start_ts = grp.index[0]
-        gap_end_ts   = grp.index[-1]
+        gap_end_ts = grp.index[-1]
         gap_calendar_days = (gap_end_ts - gap_start_ts).days + 1
         if gap_calendar_days > internal_threshold_days:
             raise DataCoverageError(
@@ -483,7 +487,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
     import math
 
     window_start = pd.Timestamp(model.start_date)
-    window_end   = pd.Timestamp(model.end_date)
+    window_end = pd.Timestamp(model.end_date)
 
     # Universe tickers only — benchmark and risk-free excluded.
     # Model.tickers is the ASSET/PORTFOLIO traded list; the three universe
@@ -531,23 +535,29 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
                 ds = valid_full.index[0].date()
                 de = valid_full.index[-1].date()
             for gap_type in ("leading", "trailing"):
-                gaps.append(CoverageGap(
-                    ticker=ticker,
-                    gap_type=gap_type,
-                    data_start=ds,
-                    data_end=de,
-                    window_start=model.start_date,
-                    window_end=model.end_date,
-                ))
+                gaps.append(
+                    CoverageGap(
+                        ticker=ticker,
+                        gap_type=gap_type,
+                        data_start=ds,
+                        data_end=de,
+                        window_start=model.start_date,
+                        window_end=model.end_date,
+                    )
+                )
             logger.debug(
                 "_check_coverage: %s has no valid rows in window %s..%s "
                 "(data range: %s..%s)",
-                ticker, model.start_date, model.end_date, ds, de,
+                ticker,
+                model.start_date,
+                model.end_date,
+                ds,
+                de,
             )
             continue
 
         first_valid = valid.index[0].date()
-        last_valid  = valid.index[-1].date()
+        last_valid = valid.index[-1].date()
 
         # Leading/trailing gap comparisons are frequency-aware to avoid false positives
         # from index convention mismatches (e.g. monthly data indexed at month-end vs
@@ -557,37 +567,50 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
         # D/B : compare exact dates
         # Leading gap
         if _before_window_start(first_valid, freq, model.start_date):
-            gaps.append(CoverageGap(
-                ticker=ticker,
-                gap_type="leading",
-                data_start=first_valid,
-                data_end=last_valid,
-                window_start=model.start_date,
-                window_end=model.end_date,
-            ))
+            gaps.append(
+                CoverageGap(
+                    ticker=ticker,
+                    gap_type="leading",
+                    data_start=first_valid,
+                    data_end=last_valid,
+                    window_start=model.start_date,
+                    window_end=model.end_date,
+                )
+            )
             logger.debug(
                 "_check_coverage: %s leading gap — data starts %s, window starts %s",
-                ticker, first_valid, model.start_date,
+                ticker,
+                first_valid,
+                model.start_date,
             )
 
         # Trailing gap
         if _after_window_end(last_valid, freq, model.end_date):
-            gaps.append(CoverageGap(
-                ticker=ticker,
-                gap_type="trailing",
-                data_start=first_valid,
-                data_end=last_valid,
-                window_start=model.start_date,
-                window_end=model.end_date,
-            ))
+            gaps.append(
+                CoverageGap(
+                    ticker=ticker,
+                    gap_type="trailing",
+                    data_start=first_valid,
+                    data_end=last_valid,
+                    window_start=model.start_date,
+                    window_end=model.end_date,
+                )
+            )
             logger.debug(
                 "_check_coverage: %s trailing gap — data ends %s, window ends %s",
-                ticker, last_valid, model.end_date,
+                ticker,
+                last_valid,
+                model.end_date,
             )
 
         _scan_internal_gaps(
-            windowed, first_valid, last_valid, ticker,
-            internal_threshold_days, period_days, freq,
+            windowed,
+            first_valid,
+            last_valid,
+            ticker,
+            internal_threshold_days,
+            period_days,
+            freq,
         )
 
     return gaps

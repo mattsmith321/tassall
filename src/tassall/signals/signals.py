@@ -70,15 +70,11 @@ class SignalLayer:
         logger.debug("Possession signal:\n%s", possession_df.head())
         logger.debug("Possession signal tail:\n%s", possession_df.tail())
 
-        offensive_df = _compute_asset_signal(
-            indicators, model, _UNIVERSE_OFFENSIVE
-        )
+        offensive_df = _compute_asset_signal(indicators, model, _UNIVERSE_OFFENSIVE)
         logger.debug("Offensive signal:\n%s", offensive_df.head())
         logger.debug("Offensive signal tail:\n%s", offensive_df.tail())
 
-        defensive_df = _compute_asset_signal(
-            indicators, model, _UNIVERSE_DEFENSIVE
-        )
+        defensive_df = _compute_asset_signal(indicators, model, _UNIVERSE_DEFENSIVE)
         logger.debug("Defensive signal:\n%s", defensive_df.head())
         logger.debug("Defensive signal tail:\n%s", defensive_df.tail())
 
@@ -117,9 +113,7 @@ def _missing_tickers(scores: pd.DataFrame, tickers: list[str]) -> list[str]:
     return [t for t in tickers if t not in scores.columns]
 
 
-def _compute_possession_signal(
-    indicators: IndicatorData, model: Model
-) -> pd.DataFrame:
+def _compute_possession_signal(indicators: IndicatorData, model: Model) -> pd.DataFrame:
     """
     Gate 1: determine offensive vs. defensive stance for each rebalance period.
 
@@ -173,11 +167,13 @@ def _compute_possession_signal(
                 f"Possession signal: expected tickers missing from IndicatorData: {missing}"
             )
         asset_scores = scores[asset_tickers]
-        rf_scores    = scores[[rf_ticker]]
+        rf_scores = scores[[rf_ticker]]
         result_series = _possession_comparison(
-            asset_scores, rf_scores,
+            asset_scores,
+            rf_scores,
             model.taa_config.lbp(Universe.POSSESSION).weighting,
-            scores.index, model.start_date,
+            scores.index,
+            model.start_date,
         )
 
     return pd.DataFrame({"next_possession": result_series}, index=scores.index)
@@ -204,9 +200,11 @@ def _possession_comparison(
         date are live-period data gaps — logged at WARNING.
     """
     if weighting == _LBP_WEIGHT_PERF:
-        beats_rf = asset_scores.gt(rf_scores.values)   # True where asset > rf
+        beats_rf = asset_scores.gt(rf_scores.values)  # True where asset > rf
     elif weighting == _LBP_WEIGHT_RANK:
-        beats_rf = asset_scores.lt(rf_scores.values)   # True where asset < rf (lower=better)
+        beats_rf = asset_scores.lt(
+            rf_scores.values
+        )  # True where asset < rf (lower=better)
     else:
         raise ValueError(f"Unknown lbp_weighting: {weighting!r}")
 
@@ -230,7 +228,7 @@ def _possession_comparison(
     if len(nan_dates) > 0:
         result.loc[nan_dates] = np.nan
         warmup_nan = [d for d in nan_dates if d.date() < start_date]
-        live_nan   = [d for d in nan_dates if d.date() >= start_date]
+        live_nan = [d for d in nan_dates if d.date() >= start_date]
         if warmup_nan:
             logger.debug(
                 "Possession signal: %d warmup row(s) have no data (expected). "
@@ -264,6 +262,7 @@ def _possession_breadth_comparison(
     NaN scores do not count as positive (excluded from count).
     All-NaN row → NaN (conservative; warmup vs live-period gap logged).
     """
+
     def _row_to_possession(row: pd.Series, row_date) -> str | float:
         valid = row.dropna()
         if valid.empty:
@@ -274,15 +273,12 @@ def _possession_breadth_comparison(
                     row_date,
                 )
             else:
-                logger.debug(
-                    "Possession (BREADTH): warmup NaN row at %s", row_date
-                )
+                logger.debug("Possession (BREADTH): warmup NaN row at %s", row_date)
             return float("nan")
 
         n_positive = int((valid > 0).sum())
         return (
-            _POSSESSION_OFFENSIVE if n_positive >= threshold
-            else _POSSESSION_DEFENSIVE
+            _POSSESSION_OFFENSIVE if n_positive >= threshold else _POSSESSION_DEFENSIVE
         )
 
     return pd.Series(
@@ -347,24 +343,24 @@ def _select_top_n(
     if weighting not in (_LBP_WEIGHT_PERF, _LBP_WEIGHT_RANK):
         raise ValueError(f"Unknown lbp_weighting: {weighting!r}")
 
-    ascending = (weighting == _LBP_WEIGHT_RANK)  # RANK: lower = better → sort ascending
+    ascending = weighting == _LBP_WEIGHT_RANK  # RANK: lower = better → sort ascending
     rows = []
 
-    for date, row in scores.iterrows():
+    for ts, row in scores.iterrows():
         available = row.dropna()
 
         if available.empty:
-            if date.date() < start_date:
+            if ts.date() < start_date:
                 logger.debug(
                     "%s signal: warmup row %s has no data (expected).",
                     universe_label,
-                    date,
+                    ts,
                 )
             else:
                 logger.warning(
                     "%s signal: all tickers NaN on %s — no signal produced for this period.",
                     universe_label,
-                    date,
+                    ts,
                 )
             rows.append([None] * n)
             continue

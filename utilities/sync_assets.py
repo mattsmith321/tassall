@@ -9,10 +9,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-
 TICKER_FIELDS = frozenset(
     {
-        "ticker",     # ASSET-only singular alias
+        "ticker",  # ASSET-only singular alias
         "tickers",
         "possession_tickers",
         "offensive_tickers",
@@ -107,7 +106,9 @@ def collect_occurrences(config_dir: Path, assets_file: Path) -> list[TickerOccur
     occurrences: list[TickerOccurrence] = []
 
     for path in sorted(config_dir.rglob("*.ini")):
-        if "private" in {part.lower() for part in path.relative_to(config_dir).parts[:-1]}:
+        if "private" in {
+            part.lower() for part in path.relative_to(config_dir).parts[:-1]
+        }:
             continue
         if path.resolve() == assets_resolved:
             continue
@@ -154,8 +155,14 @@ def _split_asset_file(text: str) -> tuple[str, list[tuple[str, str]], str]:
     prefix = text[: asset_matches[0].start()].rstrip()
     blocks: list[tuple[str, str]] = []
     for index, match in enumerate(asset_matches):
-        end = asset_matches[index + 1].start() if index + 1 < len(asset_matches) else len(text)
-        blocks.append((match.group(1).strip().upper(), text[match.start() : end].strip()))
+        end = (
+            asset_matches[index + 1].start()
+            if index + 1 < len(asset_matches)
+            else len(text)
+        )
+        blocks.append(
+            (match.group(1).strip().upper(), text[match.start() : end].strip())
+        )
     return prefix, blocks, newline
 
 

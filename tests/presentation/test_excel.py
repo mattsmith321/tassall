@@ -41,12 +41,12 @@ import pandas as pd
 import pytest
 
 from tassall.contracts import (
-    AllocationSeries,
-    AllocationStats,
-    BacktestResult,
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    AllocationSeries,
+    AllocationStats,
+    BacktestResult,
     DecisionData,
     IndicatorData,
     LbpConfig,
@@ -54,16 +54,16 @@ from tassall.contracts import (
     Model,
     PriceData,
     RunContext,
+    RunSummaryRecord,
     SignalData,
     TaaConfig,
     TickerConfig,
 )
-from tassall.contracts import RunSummaryRecord
 from tassall.presentation.excel import (
-    ExcelPresenter,
-    _apply_batch_3color_scale,
     _BATCH_CF_DIRECTIONS,
     _BATCH_SUMMARY_COLS,
+    ExcelPresenter,
+    _apply_batch_3color_scale,
     _output_path,
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
@@ -79,22 +79,21 @@ from tassall.presentation.excel import (
     write_batch_summary,
 )
 
-
 # ===========================================================================
 # Shared helpers
 # ===========================================================================
 
-_TDM_CAGR       = 0.1024
-_TDM_SHARPE     = 0.68
-_TDM_SORTINO    = 1.02
-_TDM_MAX_DD     = -0.2107
-_TDM_STDEV      = 0.1246
-_TDM_BEST_YEAR  = 0.2987
+_TDM_CAGR = 0.1024
+_TDM_SHARPE = 0.68
+_TDM_SORTINO = 1.02
+_TDM_MAX_DD = -0.2107
+_TDM_STDEV = 0.1246
+_TDM_BEST_YEAR = 0.2987
 _TDM_WORST_YEAR = -0.1827
-_TDM_CORR       = 0.74
-_TDM_PERIODS    = 338
-_TDM_START_BAL  = 10_000.0
-_TDM_END_BAL    = 155_759.0
+_TDM_CORR = 0.74
+_TDM_PERIODS = 338
+_TDM_START_BAL = 10_000.0
+_TDM_END_BAL = 155_759.0
 
 _STYLES = {"exception_date": "EXC", "warn_bg": "WARN"}
 
@@ -103,8 +102,9 @@ def _monthly_index(n: int, start: str = "1998-01-31") -> pd.DatetimeIndex:
     return pd.date_range(start=start, periods=n, freq="ME")
 
 
-def _make_portfolio_value(n: int = 12, start_balance: float = 10_000.0,
-                          start: str = "1998-01-31") -> pd.Series:
+def _make_portfolio_value(
+    n: int = 12, start_balance: float = 10_000.0, start: str = "1998-01-31"
+) -> pd.Series:
     idx = _monthly_index(n, start=start)
     monthly_ret = 0.008
     pv = start_balance * pd.Series(
@@ -115,20 +115,21 @@ def _make_portfolio_value(n: int = 12, start_balance: float = 10_000.0,
 
 
 def _make_period_returns(n: int = 12, start: str = "1998-01-31") -> pd.Series:
-    idx  = _monthly_index(n, start=start)
+    idx = _monthly_index(n, start=start)
     rets = pd.Series([0.008] * n, index=idx, name="period_return")
     return rets
 
 
-def _make_price_data(tickers: list[str], n_daily: int = 300,
-                     start: str = "1997-01-01") -> PriceData:
+def _make_price_data(
+    tickers: list[str], n_daily: int = 300, start: str = "1997-01-01"
+) -> PriceData:
     daily_idx = pd.date_range(start=start, periods=n_daily, freq="B")
-    prices    = pd.DataFrame(
-        {t: [100.0 * (1.001 ** i) for i in range(n_daily)] for t in tickers},
+    prices = pd.DataFrame(
+        {t: [100.0 * (1.001**i) for i in range(n_daily)] for t in tickers},
         index=daily_idx,
     )
-    returns   = prices.pct_change().fillna(0.0)
-    avail     = pd.DataFrame(True, index=daily_idx, columns=tickers)
+    returns = prices.pct_change().fillna(0.0)
+    avail = pd.DataFrame(True, index=daily_idx, columns=tickers)
     return PriceData(
         prices=prices,
         returns=returns,
@@ -139,23 +140,26 @@ def _make_price_data(tickers: list[str], n_daily: int = 300,
     )
 
 
-def _make_allocation(tickers: list[str], n: int,
-                     start: str = "1998-01-31") -> AllocationSeries:
-    idx     = _monthly_index(n, start=start)
+def _make_allocation(
+    tickers: list[str], n: int, start: str = "1998-01-31"
+) -> AllocationSeries:
+    idx = _monthly_index(n, start=start)
     weights = pd.DataFrame({t: 1.0 / len(tickers) for t in tickers}, index=idx)
-    poss    = pd.Series(["offensive"] * n, index=idx, name="possession")
-    chosen  = pd.DataFrame({"chosen_asset_1": [tickers[0]] * n}, index=idx)
-    sigp    = pd.Series(idx, index=idx, name="signal_period")
+    poss = pd.Series(["offensive"] * n, index=idx, name="possession")
+    chosen = pd.DataFrame({"chosen_asset_1": [tickers[0]] * n}, index=idx)
+    sigp = pd.Series(idx, index=idx, name="signal_period")
     return AllocationSeries(
-        weights=weights, possession=poss,
-        chosen_assets=chosen, signal_period=sigp,
+        weights=weights,
+        possession=poss,
+        chosen_assets=chosen,
+        signal_period=sigp,
     )
 
 
 def _make_signal_data(n: int, start: str = "1998-01-31") -> SignalData:
-    idx  = _monthly_index(n, start=start)
+    idx = _monthly_index(n, start=start)
     poss = pd.DataFrame({"next_possession": ["offensive"] * n}, index=idx)
-    off  = pd.DataFrame({"next_asset_1": ["SPY"] * n}, index=idx)
+    off = pd.DataFrame({"next_asset_1": ["SPY"] * n}, index=idx)
     deff = pd.DataFrame({"next_asset_1": ["AGG"] * n}, index=idx)
     return SignalData(
         by_universe={"possession": poss, "offensive": off, "defensive": deff},
@@ -164,18 +168,23 @@ def _make_signal_data(n: int, start: str = "1998-01-31") -> SignalData:
 
 
 def _make_decision_data(n: int, start: str = "1998-01-31") -> DecisionData:
-    idx  = _monthly_index(n, start=start)
-    dec  = pd.DataFrame({
-        "signal_reason":  ["best_asset"] * n,
-        "final_reason":   ["best_asset"] * n,
-        "overridden":     [False] * n,
-        "override_cause": [None] * n,
-    }, index=idx)
+    idx = _monthly_index(n, start=start)
+    dec = pd.DataFrame(
+        {
+            "signal_reason": ["best_asset"] * n,
+            "final_reason": ["best_asset"] * n,
+            "overridden": [False] * n,
+            "override_cause": [None] * n,
+        },
+        index=idx,
+    )
     assets = pd.DataFrame({"final_asset_1": ["SPY"] * n}, index=idx)
-    poss   = pd.Series(["offensive"] * n, index=idx)
+    poss = pd.Series(["offensive"] * n, index=idx)
     return DecisionData(
-        decisions=dec, final_assets=assets,
-        final_possession=poss, trading_frequency="ME",
+        decisions=dec,
+        final_assets=assets,
+        final_possession=poss,
+        trading_frequency="ME",
     )
 
 
@@ -195,8 +204,8 @@ def _make_indicator_data(
     """
     tickers = tickers or ["VFINX", "VBMFX"]
     idx = _monthly_index(n, start=start)
-    mi  = pd.MultiIndex.from_product([tickers, ["LBP"]], names=["ticker", "indicator"])
-    df  = pd.DataFrame(0.10, index=idx, columns=mi)
+    mi = pd.MultiIndex.from_product([tickers, ["LBP"]], names=["ticker", "indicator"])
+    df = pd.DataFrame(0.10, index=idx, columns=mi)
     return IndicatorData(
         by_universe={"offensive": df},
         trading_frequency="ME",
@@ -205,6 +214,7 @@ def _make_indicator_data(
 
 def _make_run_context(run_id: str = "Test_Model_Results_20260319T120000") -> RunContext:
     from datetime import datetime
+
     return RunContext(run_id=run_id, timestamp=datetime(2026, 3, 19, 12, 0, 0))
 
 
@@ -218,7 +228,9 @@ def _make_model(name: str = "Test Model") -> Model:
         start_balance=_TDM_START_BAL,
         offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
         defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
-        taa_config=TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])),
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])
+        ),
     )
 
 
@@ -309,23 +321,23 @@ def _make_backtest_result(
     start: str = "1998-01-31",
 ) -> BacktestResult:
     """Build a minimal BacktestResult with all optional fields populated."""
-    tickers   = tickers or ["VFINX", "VGTSX", "VBMFX", "CASH"]
-    bm_ticker = "VFINX"   # matches _make_model() benchmark_ticker
-    idx       = _monthly_index(n, start=start)
+    tickers = tickers or ["VFINX", "VGTSX", "VBMFX", "CASH"]
+    bm_ticker = "VFINX"  # matches _make_model() benchmark_ticker
+    idx = _monthly_index(n, start=start)
 
-    pv     = _make_portfolio_value(n, start=start)
-    rets   = _make_period_returns(n, start=start)
-    alloc  = _make_allocation(["VFINX"], n, start=start)
+    pv = _make_portfolio_value(n, start=start)
+    rets = _make_period_returns(n, start=start)
+    alloc = _make_allocation(["VFINX"], n, start=start)
     prices = _make_price_data(tickers, n_daily=500)
-    sigs   = _make_signal_data(n, start=start)
-    decs   = _make_decision_data(n, start=start)
+    sigs = _make_signal_data(n, start=start)
+    decs = _make_decision_data(n, start=start)
 
     # Build period_returns_df: model + universe keys + all tickers
     ret_data = {
-        COL_KEY_MODEL:     np.array([0.008] * n),
+        COL_KEY_MODEL: np.array([0.008] * n),
         COL_KEY_OFFENSIVE: np.array([0.010] * n),
         COL_KEY_DEFENSIVE: np.array([0.005] * n),
-        bm_ticker:         np.array([0.007] * n),
+        bm_ticker: np.array([0.007] * n),
     }
     for t in tickers:
         if t not in ret_data:
@@ -351,8 +363,9 @@ def _make_backtest_result(
         period_returns=rets,
         allocations=alloc,
         price_data=prices,
-        indicator_data=_make_indicator_data(n + 1, start="1997-12-31",
-                                             tickers=["VFINX", "VBMFX"]),
+        indicator_data=_make_indicator_data(
+            n + 1, start="1997-12-31", tickers=["VFINX", "VBMFX"]
+        ),
         signal_data=sigs,
         decision_data=decs,
         period_returns_df=period_returns_df,
@@ -366,47 +379,82 @@ def _make_backtest_result(
 # TestSummaryDateFmt
 # ===========================================================================
 
-class TestSummaryDateFmt:
 
+class TestSummaryDateFmt:
     def test_start_shortfall_wins_over_leading_gap(self):
         result = _summary_date_fmt(
-            "Start Date", True, False, True, False, _STYLES,
+            "Start Date",
+            True,
+            False,
+            True,
+            False,
+            _STYLES,
         )
         assert result == "EXC"
 
     def test_start_leading_gap_warns_without_shortfall(self):
         result = _summary_date_fmt(
-            "Start Date", False, False, True, False, _STYLES,
+            "Start Date",
+            False,
+            False,
+            True,
+            False,
+            _STYLES,
         )
         assert result == "WARN"
 
     def test_start_date_without_flags_has_no_decoration(self):
         result = _summary_date_fmt(
-            "Start Date", False, False, False, False, _STYLES,
+            "Start Date",
+            False,
+            False,
+            False,
+            False,
+            _STYLES,
         )
         assert result is None
 
     def test_end_shortfall_wins_over_trailing_gap(self):
         result = _summary_date_fmt(
-            "End Date", False, True, False, True, _STYLES,
+            "End Date",
+            False,
+            True,
+            False,
+            True,
+            _STYLES,
         )
         assert result == "EXC"
 
     def test_end_trailing_gap_warns_without_shortfall(self):
         result = _summary_date_fmt(
-            "End Date", False, False, False, True, _STYLES,
+            "End Date",
+            False,
+            False,
+            False,
+            True,
+            _STYLES,
         )
         assert result == "WARN"
 
     def test_end_date_without_flags_has_no_decoration(self):
         result = _summary_date_fmt(
-            "End Date", False, False, False, False, _STYLES,
+            "End Date",
+            False,
+            False,
+            False,
+            False,
+            _STYLES,
         )
         assert result is None
 
     def test_non_date_column_has_no_decoration(self):
         result = _summary_date_fmt(
-            "CAGR", True, True, True, True, _STYLES,
+            "CAGR",
+            True,
+            True,
+            True,
+            True,
+            _STYLES,
         )
         assert result is None
 
@@ -415,16 +463,26 @@ class TestSummaryDateFmt:
 # TestBuildSummaryRow
 # ===========================================================================
 
-class TestBuildSummaryRow:
 
+class TestBuildSummaryRow:
     def test_expected_keys(self):
         """build_summary_row returns a dict with all required display keys."""
         metrics = _make_metrics()
         row = build_summary_row(metrics, _make_model())
         expected = [
-            "Name", "Start Date", "End Date", "Initial Balance", "Final Balance",
-            "CAGR", "Std Dev", "Best Year", "Worst Year", "Max Drawdown",
-            "Sharpe", "Sortino", "Market Correlation",
+            "Name",
+            "Start Date",
+            "End Date",
+            "Initial Balance",
+            "Final Balance",
+            "CAGR",
+            "Std Dev",
+            "Best Year",
+            "Worst Year",
+            "Max Drawdown",
+            "Sharpe",
+            "Sortino",
+            "Market Correlation",
         ]
         for key in expected:
             assert key in row, f"Missing key: {key}"
@@ -464,7 +522,7 @@ class TestBuildSummaryRow:
         """Benchmark MetricsResult produces a row with benchmark's CAGR."""
         metrics = _make_metrics(with_benchmark=True)
         strat_row = build_summary_row(metrics, _make_model())
-        bm_row    = build_summary_row(metrics.benchmark_metrics, _make_model())
+        bm_row = build_summary_row(metrics.benchmark_metrics, _make_model())
         assert not np.isclose(strat_row["CAGR"], bm_row["CAGR"])
 
 
@@ -472,8 +530,8 @@ class TestBuildSummaryRow:
 # TestBuildAnnualHubTable
 # ===========================================================================
 
-class TestBuildAnnualHubTable:
 
+class TestBuildAnnualHubTable:
     def test_returns_dataframe(self):
         result = _make_backtest_result(n=24)
         df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
@@ -484,11 +542,11 @@ class TestBuildAnnualHubTable:
         """Annual table has Return, Cumulative Return, Compound Return, Balance — no Drawdown."""
         result = _make_backtest_result(n=24)
         df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
-        assert "Return"            in df.columns
+        assert "Return" in df.columns
         assert "Cumulative Return" in df.columns
-        assert "Compound Return"   in df.columns
-        assert "Balance"           in df.columns
-        assert "Drawdown"          not in df.columns
+        assert "Compound Return" in df.columns
+        assert "Balance" in df.columns
+        assert "Drawdown" not in df.columns
 
     def test_integer_year_index(self):
         result = _make_backtest_result(n=24, start="1998-01-31")
@@ -509,7 +567,7 @@ class TestBuildAnnualHubTable:
 
     def test_annual_return_is_compound_product(self):
         """Return column = (1+r1)*(1+r2)*...(1+r12) - 1, not simple sum."""
-        n   = 12
+        n = 12
         idx = _monthly_index(n, start="1998-01-31")
         monthly_ret = 0.01
         period_returns_df = pd.DataFrame(
@@ -519,8 +577,8 @@ class TestBuildAnnualHubTable:
         portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
 
         result = _make_backtest_result(n=n)
-        result.period_returns_df    = period_returns_df
-        result.portfolio_values_df  = portfolio_values_df
+        result.period_returns_df = period_returns_df
+        result.portfolio_values_df = portfolio_values_df
 
         df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
         expected_annual = (1 + monthly_ret) ** 12 - 1
@@ -528,7 +586,7 @@ class TestBuildAnnualHubTable:
 
     def test_compound_return_cumulative_product(self):
         """Compound Return = (1+r1)*(1+r2)*...(1+rN) - 1 since inception."""
-        n   = 12
+        n = 12
         idx = _monthly_index(n, start="1998-01-31")
         monthly_ret = 0.01
         period_returns_df = pd.DataFrame(
@@ -538,11 +596,11 @@ class TestBuildAnnualHubTable:
         portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
 
         result = _make_backtest_result(n=n)
-        result.period_returns_df   = period_returns_df
+        result.period_returns_df = period_returns_df
         result.portfolio_values_df = portfolio_values_df
 
         df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
-        expected_compound = (1 + monthly_ret) ** 12 - 1   # only 1 year here
+        expected_compound = (1 + monthly_ret) ** 12 - 1  # only 1 year here
         assert np.isclose(df.loc[1998, "Compound Return"], expected_compound, rtol=1e-5)
 
     def test_missing_col_key_returns_none(self):
@@ -562,8 +620,8 @@ class TestBuildAnnualHubTable:
 # TestBuildMonthlyHubTable
 # ===========================================================================
 
-class TestBuildMonthlyHubTable:
 
+class TestBuildMonthlyHubTable:
     def test_returns_dataframe(self):
         result = _make_backtest_result(n=24)
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
@@ -574,7 +632,13 @@ class TestBuildMonthlyHubTable:
         """Monthly table has all 5 non-date value columns."""
         result = _make_backtest_result(n=24)
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
-        for col in ["Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"]:
+        for col in [
+            "Return",
+            "Cumulative Return",
+            "Compound Return",
+            "Balance",
+            "Drawdown",
+        ]:
             assert col in df.columns, f"Missing column: {col}"
 
     def test_row_count_matches_periods(self):
@@ -590,34 +654,34 @@ class TestBuildMonthlyHubTable:
 
     def test_cumulative_return_is_running_sum(self):
         """Cumulative Return at period k = sum of all returns up to k."""
-        n   = 6
+        n = 6
         idx = _monthly_index(n, start="1998-01-31")
         monthly_ret = 0.01
-        period_returns_df   = pd.DataFrame({COL_KEY_MODEL: [monthly_ret] * n}, index=idx)
+        period_returns_df = pd.DataFrame({COL_KEY_MODEL: [monthly_ret] * n}, index=idx)
         portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
-        drawdown_df         = pd.DataFrame({COL_KEY_MODEL: [0.0] * n}, index=idx)
+        drawdown_df = pd.DataFrame({COL_KEY_MODEL: [0.0] * n}, index=idx)
 
         result = _make_backtest_result(n=n)
-        result.period_returns_df   = period_returns_df
+        result.period_returns_df = period_returns_df
         result.portfolio_values_df = portfolio_values_df
-        result.drawdown_df         = drawdown_df
+        result.drawdown_df = drawdown_df
 
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
         assert np.isclose(df["Cumulative Return"].iloc[-1], monthly_ret * n, rtol=1e-5)
 
     def test_compound_return_is_cumulative_product(self):
         """Compound Return at period k = (1+r1)*(1+r2)*...*(1+rk) - 1."""
-        n   = 6
+        n = 6
         idx = _monthly_index(n, start="1998-01-31")
         monthly_ret = 0.01
-        period_returns_df   = pd.DataFrame({COL_KEY_MODEL: [monthly_ret] * n}, index=idx)
+        period_returns_df = pd.DataFrame({COL_KEY_MODEL: [monthly_ret] * n}, index=idx)
         portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
-        drawdown_df         = pd.DataFrame({COL_KEY_MODEL: [0.0] * n}, index=idx)
+        drawdown_df = pd.DataFrame({COL_KEY_MODEL: [0.0] * n}, index=idx)
 
         result = _make_backtest_result(n=n)
-        result.period_returns_df   = period_returns_df
+        result.period_returns_df = period_returns_df
         result.portfolio_values_df = portfolio_values_df
-        result.drawdown_df         = drawdown_df
+        result.drawdown_df = drawdown_df
 
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
         expected = (1 + monthly_ret) ** n - 1
@@ -641,16 +705,16 @@ class TestBuildMonthlyHubTable:
 
     def test_single_period(self):
         """One period → one-row DataFrame with all columns populated."""
-        n   = 1
+        n = 1
         idx = _monthly_index(n, start="1998-01-31")
-        period_returns_df   = pd.DataFrame({COL_KEY_MODEL: [0.05]}, index=idx)
+        period_returns_df = pd.DataFrame({COL_KEY_MODEL: [0.05]}, index=idx)
         portfolio_values_df = (1 + period_returns_df).cumprod() * _TDM_START_BAL
-        drawdown_df         = pd.DataFrame({COL_KEY_MODEL: [0.0]}, index=idx)
+        drawdown_df = pd.DataFrame({COL_KEY_MODEL: [0.0]}, index=idx)
 
         result = _make_backtest_result(n=n)
-        result.period_returns_df   = period_returns_df
+        result.period_returns_df = period_returns_df
         result.portfolio_values_df = portfolio_values_df
-        result.drawdown_df         = drawdown_df
+        result.drawdown_df = drawdown_df
 
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
         assert len(df) == 1
@@ -661,8 +725,8 @@ class TestBuildMonthlyHubTable:
 # TestBuildMetricsTable
 # ===========================================================================
 
-class TestBuildMetricsTable:
 
+class TestBuildMetricsTable:
     def test_three_columns(self):
         metrics = _make_metrics()
         df = build_metrics_table(metrics, _make_model())
@@ -710,8 +774,8 @@ class TestBuildMetricsTable:
 # TestBuildParametersTable
 # ===========================================================================
 
-class TestBuildParametersTable:
 
+class TestBuildParametersTable:
     def test_returns_list_of_tuples(self):
         rows = build_parameters_table(_make_model())
         assert isinstance(rows, list)
@@ -749,8 +813,8 @@ class TestBuildParametersTable:
 # TestOutputPath
 # ===========================================================================
 
-class TestOutputPath:
 
+class TestOutputPath:
     def test_run_id_in_filename(self):
         metrics = _make_metrics(run_id="MyModel_Results_20260319T120000")
         path = _output_path(metrics, Path("/tmp"))
@@ -770,9 +834,9 @@ class TestOutputPath:
         assert path.name == "Test Model_Results.xlsx"
 
     def test_output_in_specified_dir(self):
-        metrics    = _make_metrics()
+        metrics = _make_metrics()
         output_dir = Path("/some/dir")
-        path       = _output_path(metrics, output_dir)
+        path = _output_path(metrics, output_dir)
         assert path.parent == output_dir
 
 
@@ -780,25 +844,27 @@ class TestOutputPath:
 # TestExcelFileOutput
 # ===========================================================================
 
-class TestExcelFileOutput:
 
+class TestExcelFileOutput:
     def test_file_is_created(self):
         """render() produces a file at the expected path."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1, f"Expected 1 xlsx file, found: {files}"
 
     def test_filename_matches_run_id(self):
         run_id = "TestModel_Results_20260319T120000"
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24, run_id=run_id)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert any(run_id in f.name for f in files)
 
@@ -810,24 +876,26 @@ class TestExcelFileOutput:
             pytest.skip("openpyxl not available for round-trip validation")
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
             import shutil
+
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
             # Hub tabs always present
-            assert "Model"      in wb.sheetnames
+            assert "Model" in wb.sheetnames
             assert "Parameters" in wb.sheetnames
-            assert "Metrics"    in wb.sheetnames
+            assert "Metrics" in wb.sheetnames
             assert "Possession" in wb.sheetnames
-            assert "Offensive"  in wb.sheetnames
-            assert "Defensive"  in wb.sheetnames
+            assert "Offensive" in wb.sheetnames
+            assert "Defensive" in wb.sheetnames
             wb.close()
 
     def test_sheet_order_has_model_first(self):
@@ -838,12 +906,14 @@ class TestExcelFileOutput:
             pytest.skip("openpyxl not available for sheet-order validation")
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             import shutil
+
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
@@ -854,10 +924,11 @@ class TestExcelFileOutput:
         """render() creates output_dir if it does not exist."""
         with tempfile.TemporaryDirectory() as tmpdir:
             new_dir = Path(tmpdir) / "new_subdir" / "deep"
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=new_dir)
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=new_dir
+            )
             assert new_dir.exists()
             assert len(list(new_dir.glob("*.xlsx"))) == 1
 
@@ -869,16 +940,18 @@ class TestExcelFileOutput:
             pytest.skip("openpyxl not available")
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
             # Inject minimal asset_metrics for two tickers
             m_vfinx = _make_metrics(model_name="VFINX", n=24, with_benchmark=False)
             m_vbmfx = _make_metrics(model_name="VBMFX", n=24, with_benchmark=False)
             metrics.asset_metrics = {"VFINX": m_vfinx, "VBMFX": m_vbmfx}
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             import shutil
+
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
@@ -891,8 +964,8 @@ class TestExcelFileOutput:
 # TestEdgeCases
 # ===========================================================================
 
-class TestEdgeCases:
 
+class TestEdgeCases:
     def test_no_benchmark_summary_row_still_works(self):
         """build_summary_row works fine with no benchmark in MetricsResult."""
         metrics = _make_metrics(with_benchmark=False)
@@ -920,14 +993,19 @@ class TestEdgeCases:
     def test_render_without_benchmark_columns(self):
         """render() completes without error when benchmark columns are absent."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            result    = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             bm_ticker = _make_model().benchmark_ticker.ticker
-            result.period_returns_df   = result.period_returns_df.drop(columns=[bm_ticker])
-            result.portfolio_values_df = result.portfolio_values_df.drop(columns=[bm_ticker])
-            result.drawdown_df         = result.drawdown_df.drop(columns=[bm_ticker])
+            result.period_returns_df = result.period_returns_df.drop(
+                columns=[bm_ticker]
+            )
+            result.portfolio_values_df = result.portfolio_values_df.drop(
+                columns=[bm_ticker]
+            )
+            result.drawdown_df = result.drawdown_df.drop(columns=[bm_ticker])
             metrics = _make_metrics(n=24, with_benchmark=False)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
@@ -935,34 +1013,37 @@ class TestEdgeCases:
         """render() handles BacktestResult with many ticker columns."""
         tickers = ["VFINX", "VGTSX", "VBMFX", "CASH", "IEF", "GLD"]
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24, tickers=tickers)
+            result = _make_backtest_result(n=24, tickers=tickers)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
     def test_none_tab_metrics_writes_placeholder(self):
         """A hub sheet with tab_metrics=None writes a placeholder message, not a crash."""
-        try:
-            import openpyxl
-        except ImportError:
-            pytest.skip("openpyxl not available")
+        pytest.importorskip("openpyxl")
 
-        import xlsxwriter
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
             # Force Offensive metrics to None
-            metrics.universe_metrics = {COL_KEY_OFFENSIVE: None, COL_KEY_DEFENSIVE: None}
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            metrics.universe_metrics = {
+                COL_KEY_OFFENSIVE: None,
+                COL_KEY_DEFENSIVE: None,
+            }
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
-            assert len(files) == 1   # should not crash
+            assert len(files) == 1  # should not crash
+
 
 # ===========================================================================
 # TestPossessionTickerOrder
 # ===========================================================================
+
 
 class TestPossessionTickerOrder:
     """_possession_ticker_order returns correctly ordered, deduplicated tickers."""
@@ -970,7 +1051,9 @@ class TestPossessionTickerOrder:
     def test_basic_order(self):
         """Risk-free first, then offensive alpha, then defensive alpha."""
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             offensive_tickers=[
                 TickerConfig(ticker="VFINX", source="YF"),
@@ -984,7 +1067,9 @@ class TestPossessionTickerOrder:
     def test_possession_tickers_after_risk_free(self):
         """Explicit possession universe tickers follow the risk-free ticker."""
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             possession_tickers=[TickerConfig(ticker="VEIEX", source="YF")],
             offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
@@ -996,7 +1081,9 @@ class TestPossessionTickerOrder:
     def test_deduplication_rf_in_defensive(self):
         """Risk-free ticker appearing in defensive universe is not duplicated."""
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
             defensive_tickers=[
@@ -1011,7 +1098,9 @@ class TestPossessionTickerOrder:
     def test_offensive_is_alphabetical(self):
         """Offensive tickers are sorted alphabetically within their group."""
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             offensive_tickers=[
                 TickerConfig(ticker="VGTSX", source="YF"),
@@ -1025,7 +1114,9 @@ class TestPossessionTickerOrder:
     def test_empty_universes(self):
         """Only risk-free ticker when all universes are empty."""
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
         )
         result = _possession_ticker_order(model)
@@ -1036,6 +1127,7 @@ class TestPossessionTickerOrder:
 # TestBuildPossessionTable
 # ===========================================================================
 
+
 class TestBuildPossessionTable:
     """build_possession_table returns a correctly shaped and populated DataFrame."""
 
@@ -1045,26 +1137,31 @@ class TestBuildPossessionTable:
         n+1 rows: one pre-period (T₀) row at 1997-12-31 plus n live rows.
         """
         live_start = "1998-01-31"
-        pre_start  = "1997-12-31"
+        pre_start = "1997-12-31"
 
         live_idx = _monthly_index(n, start=live_start)
         full_idx = _monthly_index(n + 1, start=pre_start)
 
-        model    = _make_model()
-        result   = _make_backtest_result(n=n, start=live_start)
+        model = _make_model()
+        result = _make_backtest_result(n=n, start=live_start)
 
         # Override decision_data to include T₀ row
-        dec = pd.DataFrame({
-            "signal_reason":  ["best_asset"] * (n + 1),
-            "final_reason":   ["best_asset"] * (n + 1),
-            "overridden":     [False] * (n + 1),
-            "override_cause": [None] * (n + 1),
-        }, index=full_idx)
+        dec = pd.DataFrame(
+            {
+                "signal_reason": ["best_asset"] * (n + 1),
+                "final_reason": ["best_asset"] * (n + 1),
+                "overridden": [False] * (n + 1),
+                "override_cause": [None] * (n + 1),
+            },
+            index=full_idx,
+        )
         assets = pd.DataFrame({"final_asset_1": ["VFINX"] * (n + 1)}, index=full_idx)
-        poss   = pd.Series(["offensive"] * (n + 1), index=full_idx)
+        poss = pd.Series(["offensive"] * (n + 1), index=full_idx)
         result.decision_data = DecisionData(
-            decisions=dec, final_assets=assets,
-            final_possession=poss, trading_frequency="ME",
+            decisions=dec,
+            final_assets=assets,
+            final_possession=poss,
+            trading_frequency="ME",
         )
 
         # Override indicator_data to match full_idx
@@ -1108,27 +1205,34 @@ class TestBuildPossessionTable:
         """When decision_data contains many warmup rows, only T₀ is included."""
         n = 6
         live_start = "1998-01-31"
-        live_idx   = _monthly_index(n, start=live_start)
+        live_idx = _monthly_index(n, start=live_start)
         # Build decision_data with 13 warmup rows (1997-01-31 .. 1997-12-31) + n live
         many_warmup_idx = _monthly_index(n + 13, start="1997-01-31")
-        model  = _make_model()
+        model = _make_model()
         result = _make_backtest_result(n=n, start=live_start)
 
-        dec    = pd.DataFrame({
-            "signal_reason":  ["best_asset"] * len(many_warmup_idx),
-            "final_reason":   ["best_asset"] * len(many_warmup_idx),
-            "overridden":     [False] * len(many_warmup_idx),
-            "override_cause": [None] * len(many_warmup_idx),
-        }, index=many_warmup_idx)
-        assets = pd.DataFrame({"final_asset_1": ["VFINX"] * len(many_warmup_idx)},
-                               index=many_warmup_idx)
-        poss   = pd.Series(["offensive"] * len(many_warmup_idx), index=many_warmup_idx)
-        result.decision_data = DecisionData(
-            decisions=dec, final_assets=assets,
-            final_possession=poss, trading_frequency="ME",
+        dec = pd.DataFrame(
+            {
+                "signal_reason": ["best_asset"] * len(many_warmup_idx),
+                "final_reason": ["best_asset"] * len(many_warmup_idx),
+                "overridden": [False] * len(many_warmup_idx),
+                "override_cause": [None] * len(many_warmup_idx),
+            },
+            index=many_warmup_idx,
         )
-        mi     = pd.MultiIndex.from_product([["VFINX", "VBMFX"], ["LBP"]],
-                                             names=["ticker", "indicator"])
+        assets = pd.DataFrame(
+            {"final_asset_1": ["VFINX"] * len(many_warmup_idx)}, index=many_warmup_idx
+        )
+        poss = pd.Series(["offensive"] * len(many_warmup_idx), index=many_warmup_idx)
+        result.decision_data = DecisionData(
+            decisions=dec,
+            final_assets=assets,
+            final_possession=poss,
+            trading_frequency="ME",
+        )
+        mi = pd.MultiIndex.from_product(
+            [["VFINX", "VBMFX"], ["LBP"]], names=["ticker", "indicator"]
+        )
         ind_df = pd.DataFrame(0.10, index=many_warmup_idx, columns=mi)
         result.indicator_data = IndicatorData(
             by_universe={"offensive": ind_df}, trading_frequency="ME"
@@ -1155,7 +1259,7 @@ class TestBuildPossessionTable:
         df = build_possession_table(result, model)
         ticker_order = _possession_ticker_order(model)
         for t in ticker_order:
-            if t in ["VFINX", "VBMFX"]:   # only those in indicator_data
+            if t in ["VFINX", "VBMFX"]:  # only those in indicator_data
                 assert t in df.columns, f"Missing ticker column: {t}"
 
     def test_t0_row_has_empty_possession_and_asset(self):
@@ -1195,12 +1299,15 @@ class TestBuildPossessionTable:
         for ticker in ["VFINX", "VBMFX"]:
             if ticker in df.columns:
                 val = df.loc[live_idx[0], ticker]
-                assert isinstance(val, float), f"{ticker} score should be float, got {type(val)}"
+                assert isinstance(val, float), (
+                    f"{ticker} score should be float, got {type(val)}"
+                )
 
 
 # ===========================================================================
 # TestWritePossessionSheet
 # ===========================================================================
+
 
 class TestWritePossessionSheet:
     """write_possession_sheet produces a readable Possession tab."""
@@ -1213,11 +1320,13 @@ class TestWritePossessionSheet:
             pytest.skip("openpyxl not available")
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             import shutil
+
             files = list(Path(tmpdir).glob("*.xlsx"))
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
@@ -1233,11 +1342,13 @@ class TestWritePossessionSheet:
             pytest.skip("openpyxl not available")
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             import shutil
+
             files = list(Path(tmpdir).glob("*.xlsx"))
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
@@ -1248,11 +1359,12 @@ class TestWritePossessionSheet:
     def test_render_succeeds_with_none_indicator_data(self):
         """render() completes without error when indicator_data is None."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            result  = _make_backtest_result(n=24)
+            result = _make_backtest_result(n=24)
             result.indicator_data = None
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(result, metrics, model=_make_model(),
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
@@ -1260,6 +1372,7 @@ class TestWritePossessionSheet:
 # ===========================================================================
 # TestPossessionAssetSignalColLetter
 # ===========================================================================
+
 
 class TestPossessionAssetSignalColLetter:
     """_possession_asset_signal_col_letter returns the correct Excel column letter."""
@@ -1273,7 +1386,9 @@ class TestPossessionAssetSignalColLetter:
         asset_sig_idx = 3 + 3 + 1 = 7 → col H
         """
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
             defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
@@ -1287,7 +1402,9 @@ class TestPossessionAssetSignalColLetter:
           asset_sig_idx = 3 + 4 + 1 = 8 → col I
         """
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
             possession_tickers=[TickerConfig(ticker="VEIEX", source="YF")],
             offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
@@ -1302,7 +1419,9 @@ class TestPossessionAssetSignalColLetter:
           asset_sig_idx = 3 + 1 + 1 = 5 → col F
         """
         model = Model(
-            name="T", description="", strategy="XDM",
+            name="T",
+            description="",
+            strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
         )
         assert _possession_asset_signal_col_letter(model) == "F"
@@ -1312,13 +1431,17 @@ class TestPossessionAssetSignalColLetter:
 # TestBuildMonthlyHubTableTicker
 # ===========================================================================
 
-class TestBuildMonthlyHubTableTicker:
 
+class TestBuildMonthlyHubTableTicker:
     def test_no_ticker_series_returns_standard_columns(self):
         result = _make_backtest_result(n=24)
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
         assert list(df.columns) == [
-            "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"
+            "Return",
+            "Cumulative Return",
+            "Compound Return",
+            "Balance",
+            "Drawdown",
         ]
 
     def test_with_ticker_series_inserts_ticker_column_first(self):
@@ -1328,7 +1451,12 @@ class TestBuildMonthlyHubTableTicker:
         ticker_series = pd.Series(["SPY"] * n, index=idx)
         df = build_monthly_hub_table(COL_KEY_MODEL, result, ticker_series=ticker_series)
         assert list(df.columns) == [
-            "Ticker", "Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"
+            "Ticker",
+            "Return",
+            "Cumulative Return",
+            "Compound Return",
+            "Balance",
+            "Drawdown",
         ]
 
     def test_ticker_values_aligned_to_period_index(self):
@@ -1346,6 +1474,7 @@ class TestBuildMonthlyHubTableTicker:
 # TestResolveTickerSeries
 # ===========================================================================
 
+
 def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
     """
     BacktestResult where price_data.source_tickers is populated with a
@@ -1356,10 +1485,13 @@ def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
     idx = _monthly_index(n)
 
     half = n // 2
-    st = pd.DataFrame({
-        "SPY": ["VFINX"] * half + ["SPY"] * (n - half),
-        "AGG": ["AGG"] * n,
-    }, index=idx)
+    st = pd.DataFrame(
+        {
+            "SPY": ["VFINX"] * half + ["SPY"] * (n - half),
+            "AGG": ["AGG"] * n,
+        },
+        index=idx,
+    )
 
     result.price_data = PriceData(
         prices=result.price_data.prices,
@@ -1382,7 +1514,6 @@ def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
 
 
 class TestResolveTickerSeries:
-
     def test_returns_none_when_source_tickers_is_none(self):
         result = _make_backtest_result(n=12)
         # source_tickers defaults to None
@@ -1414,6 +1545,7 @@ class TestResolveTickerSeries:
 # TestWriteBatchSummary — consolidated batch summary workbook
 # ===========================================================================
 
+
 def _make_summary_record(
     model_name: str = "TDM-Test",
     variant: str = "",
@@ -1430,9 +1562,16 @@ def _make_summary_record(
         end_date="2022-12-31",
         start_balance=10_000.0,
         end_balance=45_000.0,
-        cagr=0.10, stdev=0.12, best_year=0.30, worst_year=-0.18,
-        max_drawdown=-0.21, sharpe=0.68, sortino=1.02, market_corr=0.74,
-        ulcer_index=0.05, upi=2.0,
+        cagr=0.10,
+        stdev=0.12,
+        best_year=0.30,
+        worst_year=-0.18,
+        max_drawdown=-0.21,
+        sharpe=0.68,
+        sortino=1.02,
+        market_corr=0.74,
+        ulcer_index=0.05,
+        upi=2.0,
         strategy=strategy,
         status=status,
         data_source=data_source,
@@ -1443,13 +1582,13 @@ def _make_summary_record(
 
 
 class TestWriteBatchSummary:
-
     _BATCH_RUN_ID = "batch_Results_20260716T135943"
 
     def test_filename_matches_batch_run_id_pattern(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(
-                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir))
+                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir)
+            )
             assert path.name == f"{self._BATCH_RUN_ID}_Summary.xlsx"
             assert path.exists()
 
@@ -1480,20 +1619,36 @@ class TestWriteBatchSummary:
             pytest.skip("openpyxl not available for round-trip validation")
 
         expected = [
-            "Model", "Strategy", "Status", "Data Source", "Variant",
-            "Start Date", "End Date", "Initial Balance", "Final Balance",
-            "CAGR", "Stdev", "Best Year", "Worst Year", "Max. Drawdown",
-            "Sharpe Ratio", "Sortino Ratio", "US Mkt Correlation",
-            "Ulcer Index", "UPI", "Notes",
+            "Model",
+            "Strategy",
+            "Status",
+            "Data Source",
+            "Variant",
+            "Start Date",
+            "End Date",
+            "Initial Balance",
+            "Final Balance",
+            "CAGR",
+            "Stdev",
+            "Best Year",
+            "Worst Year",
+            "Max. Drawdown",
+            "Sharpe Ratio",
+            "Sortino Ratio",
+            "US Mkt Correlation",
+            "Ulcer Index",
+            "UPI",
+            "Notes",
         ]
         assert _BATCH_SUMMARY_COLS == expected
 
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(
-                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir))
+                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir)
+            )
             wb = openpyxl.load_workbook(path)
             ws = wb["Summary"]
-            headers = [c.value for c in ws[1][:len(expected)]]
+            headers = [c.value for c in ws[1][: len(expected)]]
             assert headers == expected
             wb.close()
 
@@ -1503,9 +1658,13 @@ class TestWriteBatchSummary:
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
-        record = _make_summary_record(model_name="VFINX (assets.ini)",
-                                      strategy="ASSET", status="benchmark",
-                                      data_source="TIINGO", notes="Reference")
+        record = _make_summary_record(
+            model_name="VFINX (assets.ini)",
+            strategy="ASSET",
+            status="benchmark",
+            data_source="TIINGO",
+            notes="Reference",
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
@@ -1514,7 +1673,7 @@ class TestWriteBatchSummary:
             assert row[1] == "ASSET"
             assert row[2] == "benchmark"
             assert row[3] == "TIINGO"
-            assert row[4] in ("", None)    # variant blank — not a sweep run
+            assert row[4] in ("", None)  # variant blank — not a sweep run
             assert row[5] == "2003-01-01"
             assert row[6] == "2022-12-31"
             assert np.isclose(row[7], 10_000.0)
@@ -1530,19 +1689,19 @@ class TestWriteBatchSummary:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(
-                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir))
+                [_make_summary_record()], self._BATCH_RUN_ID, Path(tmpdir)
+            )
             wb = openpyxl.load_workbook(path)
             ws = wb["Summary"]
             dimensions = {
-                (dim.min, dim.max): dim.width
-                for dim in ws.column_dimensions.values()
+                (dim.min, dim.max): dim.width for dim in ws.column_dimensions.values()
             }
-            assert dimensions[(1, 1)] > 24       # Model
-            assert dimensions[(2, 4)] > 12       # Strategy through Data Source
-            assert dimensions[(5, 5)] > 20       # Variant
-            assert dimensions[(6, 7)] > 12       # Start/End Date
-            assert dimensions[(8, 19)] > 14      # balances and metrics
-            assert dimensions[(20, 20)] > 60     # Notes
+            assert dimensions[(1, 1)] > 24  # Model
+            assert dimensions[(2, 4)] > 12  # Strategy through Data Source
+            assert dimensions[(5, 5)] > 20  # Variant
+            assert dimensions[(6, 7)] > 12  # Start/End Date
+            assert dimensions[(8, 19)] > 14  # balances and metrics
+            assert dimensions[(20, 20)] > 60  # Notes
             wb.close()
 
     def test_color_scale_applied_once_per_directional_column(self, monkeypatch):
@@ -1552,6 +1711,7 @@ class TestWriteBatchSummary:
             calls.append((cell_range, high_is_good))
 
         import tassall.presentation.excel as excel_module
+
         monkeypatch.setattr(excel_module, "_apply_batch_3color_scale", spy)
 
         records = [_make_summary_record(model_name=f"M{i}") for i in range(3)]
@@ -1565,17 +1725,18 @@ class TestWriteBatchSummary:
         # Stdev and US Mkt Correlation are deliberately absent — no colour
         # scale on either (interpretation depends on the viewer's situation).
         expected_directions = {
-            "Final Balance":  True,
-            "CAGR":           True,
-            "Best Year":      True,
-            "Worst Year":     True,
-            "Max. Drawdown":  True,
-            "Sharpe Ratio":   True,
-            "Sortino Ratio":  True,
-            "Ulcer Index":    False,   # confirmed: lower = green
-            "UPI":            True,
+            "Final Balance": True,
+            "CAGR": True,
+            "Best Year": True,
+            "Worst Year": True,
+            "Max. Drawdown": True,
+            "Sharpe Ratio": True,
+            "Sortino Ratio": True,
+            "Ulcer Index": False,  # confirmed: lower = green
+            "UPI": True,
         }
         from xlsxwriter.utility import xl_col_to_name
+
         letter_to_col = {
             xl_col_to_name(i): name for i, name in enumerate(_BATCH_SUMMARY_COLS)
         }
@@ -1602,7 +1763,7 @@ class TestWriteBatchSummary:
         assert opts["min_color"] == "#F8696B"
         assert opts["max_color"] == "#63BE7B"
         assert opts["mid_color"] == "#FFFFFF"
-        assert "mid_value" not in opts   # no fixed midpoint
+        assert "mid_value" not in opts  # no fixed midpoint
 
         ws.reset_mock()
         _apply_batch_3color_scale(ws, "Q2:Q4", high_is_good=False)
@@ -1613,8 +1774,10 @@ class TestWriteBatchSummary:
     def test_no_color_scale_when_records_empty(self, monkeypatch):
         calls = []
         import tassall.presentation.excel as excel_module
-        monkeypatch.setattr(excel_module, "_apply_batch_3color_scale",
-                            lambda *a: calls.append(a))
+
+        monkeypatch.setattr(
+            excel_module, "_apply_batch_3color_scale", lambda *a: calls.append(a)
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([], self._BATCH_RUN_ID, Path(tmpdir))
             assert path.exists()
@@ -1724,7 +1887,7 @@ class TestWriteBatchSummary:
             wb = openpyxl.load_workbook(path)
             row = [c.value for c in wb["Summary"][2]]
             assert row[0] == "TDM-Test"
-            assert row[5] == "ERROR: boom"           # Start Date column
+            assert row[5] == "ERROR: boom"  # Start Date column
             assert all(v is None for v in row[7:-1])  # metric cells blank
             wb.close()
 
@@ -1742,7 +1905,6 @@ class TestWriteBatchSummary:
 
 
 class TestRiskFreeTickerTabGating:
-
     def _render_sheets(self, model, result, metrics):
         """Render to a temp dir and return the workbook's sheet names."""
         try:
@@ -1752,8 +1914,9 @@ class TestRiskFreeTickerTabGating:
         import shutil
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            ExcelPresenter().render(result, metrics, model=model,
-                                    output_dir=Path(tmpdir))
+            ExcelPresenter().render(
+                result, metrics, model=model, output_dir=Path(tmpdir)
+            )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
             check_path = Path(tmpdir) / "check.xlsx"
@@ -1766,23 +1929,24 @@ class TestRiskFreeTickerTabGating:
     def _metrics_with_rf(self, n: int = 24) -> MetricsResult:
         m = _make_metrics(n=n)
         m.asset_metrics = {
-            "DTB3":  _make_metrics(model_name="DTB3", n=n, with_benchmark=False),
+            "DTB3": _make_metrics(model_name="DTB3", n=n, with_benchmark=False),
             "VFINX": _make_metrics(model_name="VFINX", n=n, with_benchmark=False),
         }
         return m
 
     def test_absolute_mode_pipeline_shows_rf_tab(self):
         """TDM-style: ABSOLUTE possession mode + live pipeline → rf tab."""
-        model   = _make_model()   # TaaConfig default possession_mode="ABSOLUTE"
-        result  = _make_backtest_result(n=24)
+        model = _make_model()  # TaaConfig default possession_mode="ABSOLUTE"
+        result = _make_backtest_result(n=24)
         metrics = self._metrics_with_rf()
-        sheets  = self._render_sheets(model, result, metrics)
+        sheets = self._render_sheets(model, result, metrics)
         assert "DTB3" in sheets
-        assert "DTB3" in metrics.asset_metrics   # metrics untouched
+        assert "DTB3" in metrics.asset_metrics  # metrics untouched
 
     def test_breadth_mode_hides_rf_tab(self):
         """BAA/VAA-style: BREADTH mode does not use the rf score → no tab."""
         import dataclasses
+
         model = dataclasses.replace(
             _make_model(),
             taa_config=TaaConfig(
@@ -1790,16 +1954,17 @@ class TestRiskFreeTickerTabGating:
                 default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100]),
             ),
         )
-        result  = _make_backtest_result(n=24)
+        result = _make_backtest_result(n=24)
         metrics = self._metrics_with_rf()
-        sheets  = self._render_sheets(model, result, metrics)
+        sheets = self._render_sheets(model, result, metrics)
         assert "DTB3" not in sheets
-        assert "VFINX" in sheets                 # other asset tabs unaffected
-        assert "DTB3" in metrics.asset_metrics   # metrics entry retained
+        assert "VFINX" in sheets  # other asset tabs unaffected
+        assert "DTB3" in metrics.asset_metrics  # metrics entry retained
 
     def test_buy_and_hold_hides_rf_tab(self):
         """ASSET-style: no decision pipeline (empty IndicatorData) → no tab."""
         import dataclasses
+
         model = dataclasses.replace(
             _make_model(),
             strategy="ASSET",
@@ -1811,14 +1976,15 @@ class TestRiskFreeTickerTabGating:
         result = _make_backtest_result(n=24, tickers=["GSG", "VFINX", "CASH"])
         result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
         metrics = self._metrics_with_rf()
-        sheets  = self._render_sheets(model, result, metrics)
+        sheets = self._render_sheets(model, result, metrics)
         assert "DTB3" not in sheets
-        assert "DTB3" in metrics.asset_metrics   # Sharpe/Sortino input retained
+        assert "DTB3" in metrics.asset_metrics  # Sharpe/Sortino input retained
 
     def test_rf_that_is_also_traded_keeps_tab_in_breadth_mode(self):
         """Keep-guard: rf doubling as a universe member is a traded asset —
         its tab must survive even when the two-part rule says suppress."""
         import dataclasses
+
         model = dataclasses.replace(
             _make_model(),
             taa_config=TaaConfig(
@@ -1827,10 +1993,11 @@ class TestRiskFreeTickerTabGating:
             ),
             defensive_tickers=[TickerConfig(ticker="DTB3", source="FRED")],
         )
-        result  = _make_backtest_result(n=24)
+        result = _make_backtest_result(n=24)
         metrics = self._metrics_with_rf()
-        sheets  = self._render_sheets(model, result, metrics)
+        sheets = self._render_sheets(model, result, metrics)
         assert "DTB3" in sheets
+
 
 # ===========================================================================
 # TestFormatEffectiveWindow / batch summary shortfall highlight
@@ -1839,52 +2006,63 @@ class TestRiskFreeTickerTabGating:
 
 
 class TestFormatEffectiveWindow:
-
     def test_plain_config_dates_when_no_shortfall(self):
-        model  = _make_model()   # 1998-01-01 .. 2026-02-28
+        model = _make_model()  # 1998-01-01 .. 2026-02-28
         result = _make_backtest_result(n=24)
         assert format_effective_window(model, result) == ("1998-01-01", "2026-02-28")
 
     def test_start_shortfall_decorates_effective_start(self):
         import dataclasses
+
         result = dataclasses.replace(
             _make_backtest_result(n=24),
-            effective_start=date(2006, 8, 31), start_shortfall=True,
+            effective_start=date(2006, 8, 31),
+            start_shortfall=True,
         )
-        assert format_effective_window(_make_model(), result) == \
-            ("*2006-08-31", "2026-02-28")
+        assert format_effective_window(_make_model(), result) == (
+            "*2006-08-31",
+            "2026-02-28",
+        )
 
     def test_end_shortfall_decorates_effective_end(self):
         import dataclasses
+
         result = dataclasses.replace(
             _make_backtest_result(n=24),
-            effective_end=date(2026, 4, 30), end_shortfall=True,
+            effective_end=date(2026, 4, 30),
+            end_shortfall=True,
         )
-        assert format_effective_window(_make_model(), result) == \
-            ("1998-01-01", "2026-04-30*")
+        assert format_effective_window(_make_model(), result) == (
+            "1998-01-01",
+            "2026-04-30*",
+        )
 
     def test_shortfall_without_effective_date_falls_back_to_config(self):
         import dataclasses
+
         result = dataclasses.replace(
             _make_backtest_result(n=24),
-            start_shortfall=True, end_shortfall=True,
+            start_shortfall=True,
+            end_shortfall=True,
         )
-        assert format_effective_window(_make_model(), result) == \
-            ("1998-01-01", "2026-02-28")
+        assert format_effective_window(_make_model(), result) == (
+            "1998-01-01",
+            "2026-02-28",
+        )
 
 
 class TestBuildSummaryRowDateOverrides:
-
     def test_override_strings_used(self):
-        row = build_summary_row(_make_metrics(), _make_model(),
-                                "*2006-08-31", "2026-04-30*")
+        row = build_summary_row(
+            _make_metrics(), _make_model(), "*2006-08-31", "2026-04-30*"
+        )
         assert row["Start Date"] == "*2006-08-31"
-        assert row["End Date"]   == "2026-04-30*"
+        assert row["End Date"] == "2026-04-30*"
 
     def test_defaults_to_model_dates(self):
         row = build_summary_row(_make_metrics(), _make_model())
         assert row["Start Date"] == "1998-01-01"
-        assert row["End Date"]   == "2026-02-28"
+        assert row["End Date"] == "2026-02-28"
 
 
 class TestBatchSummaryShortfallHighlight:
@@ -1892,24 +2070,25 @@ class TestBatchSummaryShortfallHighlight:
     the exception_date style (#FFC7CE background, #9C0006 font)."""
 
     _BATCH_RUN_ID = "batch_Results_20260719T080000"
-    _COL_START = 6   # 1-based: Model, Strategy, Status, Data Source, Variant, Start Date
-    _COL_END   = 7
+    _COL_START = 6  # 1-based: Model, Strategy, Status, Data Source, Variant, Start Date
+    _COL_END = 7
 
     def _write_and_load(self, records):
         import openpyxl
+
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
             return openpyxl.load_workbook(path)["Summary"]
 
     def test_decorated_dates_highlighted(self):
         try:
-            import openpyxl                              # noqa: F401
+            import openpyxl  # noqa: F401
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
         rec = _make_summary_record()
         rec.start_date = "*2006-08-31"
-        rec.end_date   = "2026-04-30*"
+        rec.end_date = "2026-04-30*"
         ws = self._write_and_load([rec])
         for col in (self._COL_START, self._COL_END):
             cell = ws.cell(row=2, column=col)
@@ -1918,7 +2097,7 @@ class TestBatchSummaryShortfallHighlight:
 
     def test_plain_dates_not_highlighted(self):
         try:
-            import openpyxl                              # noqa: F401
+            import openpyxl  # noqa: F401
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
@@ -1929,7 +2108,7 @@ class TestBatchSummaryShortfallHighlight:
 
     def test_failed_row_error_text_not_highlighted(self):
         try:
-            import openpyxl                              # noqa: F401
+            import openpyxl  # noqa: F401
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
@@ -1954,11 +2133,14 @@ class TestExcelStyleVocabulary:
 
     def _render_and_load(self, tmpdir, result=None):
         import shutil
+
         import openpyxl
-        result  = result or _make_backtest_result(n=24)
+
+        result = result or _make_backtest_result(n=24)
         metrics = _make_metrics(n=24)
-        ExcelPresenter().render(result, metrics, model=_make_model(),
-                                output_dir=Path(tmpdir))
+        ExcelPresenter().render(
+            result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+        )
         files = list(Path(tmpdir).glob("*.xlsx"))
         check_path = Path(tmpdir) / "check.xlsx"
         shutil.copy2(files[0], check_path)
@@ -1966,7 +2148,7 @@ class TestExcelStyleVocabulary:
 
     def test_winner_cf_is_excel_good_style(self):
         try:
-            import openpyxl                              # noqa: F401
+            import openpyxl  # noqa: F401
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
@@ -1981,11 +2163,17 @@ class TestExcelStyleVocabulary:
                         continue
                     if dxf.fill is not None:
                         for color in (dxf.fill.fgColor, dxf.fill.bgColor):
-                            if color is not None and color.rgb and \
-                                    str(color.rgb).endswith("C6EFCE"):
+                            if (
+                                color is not None
+                                and color.rgb
+                                and str(color.rgb).endswith("C6EFCE")
+                            ):
                                 good_fill = True
-                                if dxf.font is not None and dxf.font.color \
-                                        and str(dxf.font.color.rgb).endswith("006100"):
+                                if (
+                                    dxf.font is not None
+                                    and dxf.font.color
+                                    and str(dxf.font.color.rgb).endswith("006100")
+                                ):
                                     good_font = True
             assert good_fill, "no CF rule with the Excel 'Good' fill found"
             assert good_font, "winner CF fill found but without 'Good' font"
@@ -1993,17 +2181,22 @@ class TestExcelStyleVocabulary:
 
     def test_warn_bg_is_excel_neutral_style(self):
         try:
-            import openpyxl                              # noqa: F401
+            import openpyxl  # noqa: F401
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
         from tassall.contracts import CoverageGap
 
         result = _make_backtest_result(n=24)
-        result.price_data.coverage_gaps = [CoverageGap(
-            ticker="VGTSX", gap_type="leading",
-            data_start=date(2000, 1, 31), data_end=date(2026, 2, 28),
-            window_start=date(1998, 1, 1), window_end=date(2026, 2, 28),
-        )]
+        result.price_data.coverage_gaps = [
+            CoverageGap(
+                ticker="VGTSX",
+                gap_type="leading",
+                data_start=date(2000, 1, 31),
+                data_end=date(2026, 2, 28),
+                window_start=date(1998, 1, 1),
+                window_end=date(2026, 2, 28),
+            )
+        ]
         with tempfile.TemporaryDirectory() as tmpdir:
             wb = self._render_and_load(tmpdir, result)
             # Model tab Performance Summary: row 3 = strategy row,
