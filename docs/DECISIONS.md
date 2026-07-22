@@ -5,6 +5,25 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-22] Strict Type Checking Across src/ (except excel.py)
+
+### mypy `strict = true`, one deferred exception
+**Decision:** Supersedes the lenient baseline of "[2026-07-21] Gradual Static
+Type Checking with mypy". mypy now runs with `strict = true` over all of
+`src/`, with a single `ignore_errors` exception for the presentation Excel
+writer (`presentation.excel` — 119 strict errors, deferred as the ratchet
+tail; tracked in #62). New code is strict-by-default.
+**How the ~40 strict errors were resolved:** missing annotations and generic
+parameters added; pandas `Any`-returns wrapped (`float(...)`,
+`cast(date, ...)`); and `X | None` accesses guarded with `assert ... is not
+None` where a strategy/flow invariant guarantees non-None (TAA models always
+carry `taa_config`; PORTFOLIO models always carry `portfolio_config`; the
+unified benchmark frames are populated before Analytics runs). All 1153
+tests still pass — the guards codify invariants, they do not change behavior.
+**Rejected:** Grinding `excel.py` to strict now (119 errors in the
+lowest-value, highest-effort layer — not worth it yet); `utilities/` remains
+out of scope (`src/` first).
+
 ## [2026-07-21] Locked Dependencies via a Compiled requirements.txt
 
 ### Pin the runtime tree; keep abstract `>=` floors in pyproject

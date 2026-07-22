@@ -277,7 +277,7 @@ def _build_weights(
     n_cols = len(ticker_columns)
     col_index = {ticker: i for i, ticker in enumerate(ticker_columns)}
 
-    rows: list[list[float | None]] = []
+    rows: list[list[float]] = []
 
     for _, row in chosen_assets.iterrows():
         # Collect the filled (non-null) tickers for this period.

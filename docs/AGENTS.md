@@ -227,6 +227,19 @@ live in the layer docs. These are the rules that apply everywhere:
 
 ---
 
+## Type Checking (mypy)
+
+- `src/` is strict-typed: mypy runs with `strict = true` (`[tool.mypy]` in
+  `pyproject.toml`), gated by `.github/workflows/typecheck.yml`. The lone
+  exception is `presentation/excel.py` (`ignore_errors`), deferred as the
+  ratchet tail (#62). New code must pass strict mypy.
+- Run `mypy src/` before committing. For an `X | None` value that a
+  strategy/flow invariant guarantees is non-None, narrow with
+  `assert ... is not None` (see signals / strategies / analytics) rather
+  than loosening the type.
+
+---
+
 ## Dependencies & Lockfile
 
 - Runtime deps are declared with `>=` floors in `pyproject.toml` and pinned

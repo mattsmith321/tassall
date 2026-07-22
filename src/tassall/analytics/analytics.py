@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -62,6 +63,7 @@ from tassall.contracts import (
     BacktestResult,
     MetricsResult,
     Model,
+    PriceData,
     RunContext,
 )
 
@@ -156,6 +158,10 @@ class AnalyticsLayer:
 
         # --- Benchmark portfolio value and returns (pre-computed in SimulationLayer) ---
         bm_ticker = model.benchmark_ticker.ticker
+        # These unified frames are populated by the Simulation layer before
+        # analytics runs (Optional in the contract only for partial results).
+        assert result.portfolio_values_df is not None
+        assert result.period_returns_df is not None
         bm_portfolio_value = result.portfolio_values_df[bm_ticker]
         bm_period_returns = result.period_returns_df[bm_ticker]
         logger.debug(
@@ -278,7 +284,7 @@ def _get_periods_per_year(trading_frequency: str) -> float:
 
 
 def _compute_rf_period_returns(
-    price_data,
+    price_data: PriceData,
     rf_ticker: str,
     trading_frequency: str,
     weights_index: pd.DatetimeIndex,
@@ -360,7 +366,7 @@ def _compute_cagr(period_returns: pd.Series, periods_per_year: float) -> float:
     if n < 1:
         return 0.0
     gm_period = float(np.prod(1 + period_returns.values) ** (1.0 / n) - 1)
-    return (1.0 + gm_period) ** periods_per_year - 1.0
+    return float((1.0 + gm_period) ** periods_per_year - 1.0)
 
 
 def _compute_sharpe(
@@ -393,7 +399,7 @@ def _compute_sharpe(
     std = excess.std(ddof=1)
     if abs(std) < 1e-14:
         return 0.0
-    return (excess.mean() / std) * np.sqrt(periods_per_year)
+    return float((excess.mean() / std) * np.sqrt(periods_per_year))
 
 
 def _compute_sortino(
@@ -427,7 +433,7 @@ def _compute_sortino(
     downside_dev = np.sqrt(np.mean(L_i**2))
     if downside_dev == 0.0:
         return 0.0
-    return (excess.mean() / downside_dev) * np.sqrt(periods_per_year)
+    return float((excess.mean() / downside_dev) * np.sqrt(periods_per_year))
 
 
 def _compute_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
@@ -486,8 +492,8 @@ def _compute_max_drawdown_start(portfolio_value: pd.Series) -> date:
     # Start of drawdown is the period after the peak
     peak_loc = portfolio_value.index.get_loc(peak_idx)
     if peak_loc + 1 < len(portfolio_value.index):
-        return portfolio_value.index[peak_loc + 1].date()
-    return peak_idx.date()
+        return cast(date, pd.Timestamp(portfolio_value.index[peak_loc + 1]).date())
+    return cast(date, pd.Timestamp(peak_idx).date())
 
 
 def _compute_max_drawdown_end(portfolio_value: pd.Series) -> date:
@@ -503,7 +509,7 @@ def _compute_max_drawdown_end(portfolio_value: pd.Series) -> date:
     date
     """
     dd_series = _compute_drawdown_series(portfolio_value)
-    return dd_series.idxmin().date()
+    return cast(date, pd.Timestamp(dd_series.idxmin()).date())
 
 
 def _compute_max_drawdown_duration(portfolio_value: pd.Series) -> int:
@@ -640,7 +646,7 @@ def _compute_active_return(
 
     def _geo_mean_annual(r: pd.Series, ppy: float) -> float:
         gm_period = float(np.prod(1 + r) ** (1.0 / len(r)) - 1)
-        return (1 + gm_period) ** ppy - 1
+        return float((1 + gm_period) ** ppy - 1)
 
     return _geo_mean_annual(portfolio_returns, periods_per_year) - _geo_mean_annual(
         benchmark_returns, periods_per_year
@@ -775,7 +781,7 @@ def _compute_tracking_error(
     if n < 2:
         return 0.0
     active = period_returns - benchmark_returns
-    return float(active.std(ddof=1)) * np.sqrt(periods_per_year)
+    return float(active.std(ddof=1) * np.sqrt(periods_per_year))
 
 
 def _tier1_metrics(

@@ -46,10 +46,10 @@ class BuyAndHoldAsset(BaseStrategy):
     def __init__(
         self,
         simulation_layer: SimulationLayer,
-        indicator_layer=None,  # accepted but unused — required by _build_strategy()
-        signal_layer=None,  # accepted but unused
-        decision_layer=None,  # accepted but unused
-        allocation_layer=None,  # accepted but unused
+        indicator_layer: object = None,  # accepted but unused — required by _build_strategy()
+        signal_layer: object = None,  # accepted but unused
+        decision_layer: object = None,  # accepted but unused
+        allocation_layer: object = None,  # accepted but unused
     ) -> None:
         self.simulation_layer = simulation_layer
 
@@ -100,14 +100,16 @@ class BuyAndHoldPortfolio(BaseStrategy):
     def __init__(
         self,
         simulation_layer: SimulationLayer,
-        indicator_layer=None,
-        signal_layer=None,
-        decision_layer=None,
-        allocation_layer=None,
+        indicator_layer: object = None,
+        signal_layer: object = None,
+        decision_layer: object = None,
+        allocation_layer: object = None,
     ) -> None:
         self.simulation_layer = simulation_layer
 
     def run(self, prices: PriceData, model: Model) -> BacktestResult:
+        # PORTFOLIO strategy always carries a portfolio_config.
+        assert model.portfolio_config is not None
         tickers = [tc.ticker for tc in model.tickers]
         weights_frac = [w / 100.0 for w in model.portfolio_config.weights]
         logger.debug(
@@ -203,6 +205,7 @@ def _build_portfolio_allocation(
 
     No shift(1) — B&H has no look-ahead bias concern.
     """
+    assert model.portfolio_config is not None  # PORTFOLIO strategy invariant
     period_prices = prices.prices[tickers].resample(model.trading_frequency).last()
     asset_returns = period_prices.pct_change(1).reindex(index, method="ffill")
 

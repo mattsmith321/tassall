@@ -28,6 +28,7 @@ from __future__ import annotations
 import configparser
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from tassall.contracts import (
     ALLOWED_MODEL_STATUSES,
@@ -333,7 +334,7 @@ class ModelStore:
         raw: configparser.SectionProxy,
         strategy: str,
         indicators: list[str],
-        core: dict,
+        core: dict[str, Any],
     ) -> tuple[TaaConfig | None, PortfolioConfig | None, int]:
         """Parse strategy-specific config and derive its warmup period."""
         if strategy == "ASSET":
@@ -429,7 +430,7 @@ class ModelStore:
 
     def _parse_core(
         self, model_name: str, raw: configparser.SectionProxy, source: str
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Parse fields common to all strategies."""
         status = raw.get("status", "").strip().lower()
         return dict(
@@ -593,7 +594,7 @@ class ModelStore:
         self,
         model_name: str,
         raw: configparser.SectionProxy,
-        tickers: list,
+        tickers: list[TickerConfig],
     ) -> PortfolioConfig:
         weights = self._parse_int_list(raw, "portfolio_weights", model_name)
         rebalance_frequency = raw.get("rebalance_frequency", "YE").strip()

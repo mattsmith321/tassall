@@ -312,7 +312,7 @@ class Orchestrator:
             display_name=spec.display_name,
         )
 
-    def _log_coverage_gaps(self, prices, label: str) -> None:
+    def _log_coverage_gaps(self, prices: PriceData, label: str) -> None:
         """Log leading/trailing data-coverage gap warnings for a fetched price set."""
         for gap in prices.coverage_gaps:
             if gap.gap_type == "trailing":
@@ -346,7 +346,9 @@ class Orchestrator:
                     months_late,
                 )
 
-    def _log_run_layers(self, label: str, prices, result, metrics) -> None:
+    def _log_run_layers(
+        self, label: str, prices: PriceData, result: Any, metrics: Any
+    ) -> None:
         """Log the per-layer run summary (prices, indicators, signals, decisions,
         allocation, simulation, analytics)."""
         indicators = result.indicator_data
@@ -426,13 +428,14 @@ class Orchestrator:
         TAA strategies (TAABaseStrategy subclasses) accept all five pipeline layers.
         Future B&H strategies will accept only simulation_layer.
         """
-        return strategy_class(
+        strategy: BaseStrategy = strategy_class(
             indicator_layer=self.indicator_layer,
             signal_layer=self.signal_layer,
             decision_layer=self.decision_layer,
             allocation_layer=self.allocation_layer,
             simulation_layer=self.simulation_layer,
         )
+        return strategy
 
     @staticmethod
     def validate_frequency_compatibility(prices: PriceData, model: Model) -> None:
@@ -698,7 +701,7 @@ def _collect_debug_sheets(
     signals: SignalData,
     decisions: DecisionData,
     allocation: AllocationSeries,
-    result,
+    result: Any,  # BacktestResult
 ) -> "dict[str, pd.DataFrame]":
     """Collect raw layer DataFrames for the debug workbook."""
     sheets: dict[str, pd.DataFrame] = {}
@@ -760,7 +763,7 @@ def _dump_debug_excel(
     signals: SignalData,
     decisions: DecisionData,
     allocation: AllocationSeries,
-    result,  # BacktestResult — imported locally to avoid circular
+    result: Any,  # BacktestResult — imported locally to avoid circular
     output_dir: Path,
 ) -> None:
     """

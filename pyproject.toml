@@ -44,20 +44,13 @@ select = ["E", "F", "I"]
 ignore = ["E501"]
 
 [tool.mypy]
-# Gradual typing, adopted layer-by-layer (see #57 / docs/DECISIONS.md).
-# The gate runs mypy's default checks over all of src/ EXCEPT the modules
-# listed below, which are not yet type-clean. The ratchet: remove a module
-# from the ignore list, fix its errors, and later tighten it to strict —
-# one layer at a time.
+# Strict type checking across src/ (see #57/#62 / docs/DECISIONS.md). The one
+# remaining exception is the presentation Excel writer (excel.py), a large,
+# heavily untyped-3rd-party module deferred as the tail of the ratchet.
 python_version = "3.12"
 ignore_missing_imports = true  # yfinance/fredapi/tiingo/xlsxwriter ship no stubs
+strict = true
 
 [[tool.mypy.overrides]]
-module = [
-    "tassall.allocation.allocation",
-    "tassall.signals.signals",
-    "tassall.analytics.analytics",
-    "tassall.strategies.buy_and_hold",
-    "tassall.presentation.excel",
-]
+module = ["tassall.presentation.excel"]
 ignore_errors = true
