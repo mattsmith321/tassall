@@ -174,7 +174,7 @@ class SimulationLayer:
         # ticker available per PriceData.availability, or the weights row
         # all-NaN). Distinct from the late-join feature: a single late ticker
         # in an otherwise-covered model clips nothing. Internal dead periods
-        # are kept (NaN → 0.0 with WARNING, per DECISIONS.md).
+        # are kept (NaN → 0.0, logged at DEBUG, per DECISIONS.md).
         live_weights, asset_returns = _clip_dead_periods(
             live_weights, asset_returns, prices.availability, model.trading_frequency
         )
@@ -541,15 +541,12 @@ def _compute_period_returns(
     nan_mask = returns_aligned.isna().any(axis=1)
     nan_periods = returns_aligned.index[nan_mask]
     if len(nan_periods) > 0:
-        logger.warning(
+        logger.debug(
             "_compute_period_returns: NaN asset return(s) in %d live period(s), "
-            "%s..%s — treating as 0.0 (hold at prior value).",
+            "%s..%s — treating as 0.0 (hold at prior value). Periods: %s",
             len(nan_periods),
             nan_periods[0].date(),
             nan_periods[-1].date(),
-        )
-        logger.debug(
-            "_compute_period_returns: NaN periods filled with 0.0: %s",
             [d.date() for d in nan_periods],
         )
         returns_aligned = returns_aligned.fillna(0.0)

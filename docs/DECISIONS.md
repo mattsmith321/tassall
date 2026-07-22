@@ -5,6 +5,24 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-22] Quieter default logging for expected data gaps
+
+### NaN-fill message moved to DEBUG; `⚠` dropped from DATA GAP
+**Decision:** Updates "[...] NaN period returns in live window treated as
+0.0". The per-model `_compute_period_returns` NaN-fill message is now logged
+at **DEBUG** (not WARNING); the fill behavior itself is unchanged (still 0.0,
+hold-at-prior). The user-facing signal remains the orchestrator `DATA GAP`
+WARNING plus the Run Summary `*` / yellow date-cells. The `⚠` emoji is
+removed from the DATA GAP messages.
+**Rationale:** The NaN-fill line was a technical, redundant restatement — from
+the Simulation layer — of the same gap the `DATA GAP` WARNING already reports,
+and in `tassall --all` it was pure noise. Moving it to DEBUG keeps "surface,
+don't mask" intact (the gap is still surfaced) while cleaning the default
+output. The `⚠` was redundant with the WARNING level label and a
+`UnicodeEncodeError` risk in non-UTF-8 log sinks.
+**Kept:** the `[Model]` prefix on orchestrator logs — log records must be
+self-describing (single-model runs and log files have no `[x/y]` header).
+
 ## [2026-07-22] Strict Type Checking Across src/ (except excel.py)
 
 ### mypy `strict = true`, one deferred exception
