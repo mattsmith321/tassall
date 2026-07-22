@@ -190,14 +190,17 @@ class SimulationLayer:
         start_shortfall, end_shortfall = _window_shortfalls(
             model, effective_start, effective_end
         )
+        # Demoted to DEBUG: a redundant restatement of the orchestrator's
+        # per-asset DATA GAP warning (the user-facing signal) and the Run
+        # Summary's asterisked effective dates. See DECISIONS.md.
         if start_shortfall:
-            logger.warning(
+            logger.debug(
                 "Effective window starts %s — later than requested start_date %s",
                 effective_start,
                 model.start_date,
             )
         if end_shortfall:
-            logger.warning(
+            logger.debug(
                 "Effective window ends %s — earlier than requested end_date %s",
                 effective_end,
                 model.end_date,
@@ -378,7 +381,9 @@ def _clip_dead_periods(
     n_leading = first
     n_trailing = len(weights) - 1 - last
     if n_leading or n_trailing:
-        logger.warning(
+        # DEBUG: mechanical echo of the orchestrator DATA GAP warning; see
+        # DECISIONS.md. The user-facing signal stays at the orchestrator.
+        logger.debug(
             "_clip_dead_periods: dropped %d leading / %d trailing dead "
             "period(s) — effective window %s..%s",
             n_leading,

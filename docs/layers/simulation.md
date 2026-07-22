@@ -102,10 +102,12 @@ missing-GSG-tab bug).
    (first/last simulated period) and `start_shortfall` / `end_shortfall`
    flags — frequency-granular comparison vs the requested window (ME:
    year-month; W-*: ISO week; D/B: > 4 calendar days), mirroring
-   `_check_coverage`'s convention.
+   `_check_coverage`'s convention. The clip count and effective-window
+   shortfall are logged at DEBUG (the user-facing gap signal is the
+   orchestrator `DATA GAP` WARNING plus the Run Summary `*` date-cells).
 4. **Portfolio period returns** — row-wise dot product
    `sum(weights[t] × asset_return[t])`. NaN asset returns in live periods
-   are treated as 0.0 ("hold at prior value") with a WARNING per affected
+   are treated as 0.0 ("hold at prior value"), logged at DEBUG per affected
    period — the model series itself is guaranteed NaN-free.
 5. **Compound** — `portfolio_value = start_balance × cumprod(1 + r)`.
 6. **Unified derived DataFrames** — one column universe shared by all four
@@ -150,9 +152,10 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 - **Weights index is authoritative** — asset returns are reindexed to it
   (ffill) rather than the other way around; calendar authority lives with
   the rebalance schedule, not any one data source.
-- **Live-window NaN returns → 0.0 with WARNING** (model portfolio only) —
+- **Live-window NaN returns → 0.0, logged at DEBUG** (model portfolio only) —
   a data gap holds the position at prior value rather than poisoning the
-  compounded series.
+  compounded series; the gap is surfaced by the orchestrator `DATA GAP`
+  WARNING, so the Simulation-layer restatement stays at DEBUG (2026-07-22).
 - **NaN stays NaN in per-asset/universe columns (Decision 7)** — the
   unified frames preserve gaps so Analytics/Presentation see honest
   history; only the model (never-NaN by construction) and benchmark

@@ -179,10 +179,17 @@ class LazyPortfolioETFSource(BaseSource):
         wb = self._open_workbook()
 
         if ticker not in wb.sheet_names:
+            # Keep the raised message concise — it surfaces on three output
+            # sinks (per-model line, Run Summary, Excel). The full sheet list
+            # is a diagnostic, logged separately at DEBUG.
+            logger.debug(
+                "LazyPortfolioETF: available sheets in %s: %s",
+                self._data_dir / _FILENAME,
+                wb.sheet_names,
+            )
             raise FileNotFoundError(
                 f"LazyPortfolioETF: no sheet found for ticker '{ticker}' "
-                f"in {self._data_dir / _FILENAME}. "
-                f"Available sheets: {wb.sheet_names}"
+                f"in {self._data_dir / _FILENAME}"
             )
 
         logger.debug("LazyPortfolioETF: reading sheet '%s'", ticker)
