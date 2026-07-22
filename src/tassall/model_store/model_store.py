@@ -318,6 +318,50 @@ class ModelStore:
     # Hydration
     # ------------------------------------------------------------------
 
+    def _parse_strategy_specific(
+        self,
+        model_name: str,
+        raw: configparser.SectionProxy,
+        strategy: str,
+        indicators: list[str],
+        core: dict,
+    ) -> tuple[TaaConfig | None, PortfolioConfig | None, int]:
+        """Parse strategy-specific config and derive its warmup period."""
+        if strategy == "ASSET":
+            if len(core["tickers"]) != 1:
+                raise ModelError(
+                    f"Model '{model_name}': ASSET strategy requires "
+                    f"exactly one ticker (got {len(core['tickers'])}) — "
+                    f"use 'ticker: SYMBOL' or a single-entry 'tickers:'"
+                )
+            taa_config = None
+            portfolio_config = None
+            warmup_periods = 0
+        elif strategy == "PORTFOLIO":
+            taa_config = None
+            portfolio_config = self._parse_portfolio_config(
+                model_name, raw, core["tickers"]
+            )
+            warmup_periods = 0
+        elif strategy in ("XDM", "BAA"):
+            if "LBP" not in indicators:
+                raise ModelError(
+                    f"Model '{model_name}': TAA strategy '{strategy}' "
+                    f"requires 'indicators: LBP' — without it the "
+                    f"Indicator layer produces empty frames that crash "
+                    f"the Signal layer"
+                )
+            taa_config = self._parse_taa_config(model_name, raw)
+            portfolio_config = None
+            warmup_periods = self._derive_warmup(taa_config)
+        else:
+            raise ModelError(
+                f"Model '{model_name}': unknown strategy '{strategy}'. "
+                f"Supported: ASSET, PORTFOLIO, XDM, BAA"
+            )
+
+        return taa_config, portfolio_config, warmup_periods
+
     def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> Model:
         try:
             description = self._require(raw, "description", model_name)
@@ -346,38 +390,11 @@ class ModelStore:
                     )
                 core["tickers"] = [self._parse_ticker(singular_ticker, source)]
 
-            if strategy == "ASSET":
-                if len(core["tickers"]) != 1:
-                    raise ModelError(
-                        f"Model '{model_name}': ASSET strategy requires "
-                        f"exactly one ticker (got {len(core['tickers'])}) — "
-                        f"use 'ticker: SYMBOL' or a single-entry 'tickers:'"
-                    )
-                taa_config       = None
-                portfolio_config = None
-                warmup_periods   = 0
-            elif strategy == "PORTFOLIO":
-                taa_config       = None
-                portfolio_config = self._parse_portfolio_config(
-                    model_name, raw, core["tickers"]
+            taa_config, portfolio_config, warmup_periods = (
+                self._parse_strategy_specific(
+                    model_name, raw, strategy, indicators, core,
                 )
-                warmup_periods = 0
-            elif strategy in ("XDM", "BAA"):
-                if "LBP" not in indicators:
-                    raise ModelError(
-                        f"Model '{model_name}': TAA strategy '{strategy}' "
-                        f"requires 'indicators: LBP' — without it the "
-                        f"Indicator layer produces empty frames that crash "
-                        f"the Signal layer"
-                    )
-                taa_config       = self._parse_taa_config(model_name, raw)
-                portfolio_config = None
-                warmup_periods   = self._derive_warmup(taa_config)
-            else:
-                raise ModelError(
-                    f"Model '{model_name}': unknown strategy '{strategy}'. "
-                    f"Supported: ASSET, PORTFOLIO, XDM, BAA"
-                )
+            )
 
             return Model(
                 name=model_name,
@@ -458,6 +475,57 @@ class ModelStore:
             weighting=(weighting or "PERF").strip().upper(),
         )
 
+    def _validate_lbp_override_completeness(
+        self,
+        model_name: str,
+        default_lbp: LbpConfig | None,
+        possession_lbp: LbpConfig | None,
+        offensive_lbp: LbpConfig | None,
+        defensive_lbp: LbpConfig | None,
+    ) -> None:
+        """Require all universe overrides when no default LBP config exists."""
+        if default_lbp is None and any(
+            x is not None for x in (possession_lbp, offensive_lbp, defensive_lbp)
+        ):
+            missing = [
+                u for u, cfg in [
+                    ("possession", possession_lbp),
+                    ("offensive",  offensive_lbp),
+                    ("defensive",  defensive_lbp),
+                ] if cfg is None
+            ]
+            if missing:
+                raise ModelError(
+                    f"Model '{model_name}': per-universe LBP overrides present but "
+                    f"no default lbp_lengths and missing overrides for: {missing}. "
+                    f"Either set default lbp_lengths or provide all three universe overrides."
+                )
+
+    def _validate_breadth_not_rank(
+        self,
+        model_name: str,
+        possession_mode: str,
+        possession_lbp: LbpConfig | None,
+        default_lbp: LbpConfig | None,
+    ) -> None:
+        """Reject BREADTH possession with always-positive RANK scores."""
+        # BREADTH counts possession scores > 0; RANK scores are always
+        # positive rank numbers, so a BREADTH+RANK model would be silently
+        # permanently offensive. Reject the combination at parse time.
+        if possession_mode == "BREADTH":
+            possession_weighting_cfg = possession_lbp or default_lbp
+            if (
+                possession_weighting_cfg is not None
+                and possession_weighting_cfg.weighting == "RANK"
+            ):
+                raise ModelError(
+                    f"Model '{model_name}': possession_mode BREADTH cannot be "
+                    f"combined with RANK lbp_weighting for the possession "
+                    f"universe — rank scores are always positive, so the "
+                    f"breadth count (scores > 0) would always pass and the "
+                    f"model would never go defensive"
+                )
+
     def _parse_taa_config(self, model_name: str, raw: configparser.SectionProxy) -> TaaConfig:
         possession_mode = raw.get("possession_mode", "ABSOLUTE").strip().upper()
         if possession_mode not in ("ABSOLUTE", "BREADTH"):
@@ -477,39 +545,13 @@ class ModelStore:
         offensive_lbp  = self._parse_lbp_config(raw, model_name, prefix="offensive_")
         defensive_lbp  = self._parse_lbp_config(raw, model_name, prefix="defensive_")
 
-        if default_lbp is None and any(
-            x is not None for x in (possession_lbp, offensive_lbp, defensive_lbp)
-        ):
-            missing = [
-                u for u, cfg in [
-                    ("possession", possession_lbp),
-                    ("offensive",  offensive_lbp),
-                    ("defensive",  defensive_lbp),
-                ] if cfg is None
-            ]
-            if missing:
-                raise ModelError(
-                    f"Model '{model_name}': per-universe LBP overrides present but "
-                    f"no default lbp_lengths and missing overrides for: {missing}. "
-                    f"Either set default lbp_lengths or provide all three universe overrides."
-                )
+        self._validate_lbp_override_completeness(
+            model_name, default_lbp, possession_lbp, offensive_lbp, defensive_lbp,
+        )
 
-        # BREADTH counts possession scores > 0; RANK scores are always
-        # positive rank numbers, so a BREADTH+RANK model would be silently
-        # permanently offensive. Reject the combination at parse time.
-        if possession_mode == "BREADTH":
-            possession_weighting_cfg = possession_lbp or default_lbp
-            if (
-                possession_weighting_cfg is not None
-                and possession_weighting_cfg.weighting == "RANK"
-            ):
-                raise ModelError(
-                    f"Model '{model_name}': possession_mode BREADTH cannot be "
-                    f"combined with RANK lbp_weighting for the possession "
-                    f"universe — rank scores are always positive, so the "
-                    f"breadth count (scores > 0) would always pass and the "
-                    f"model would never go defensive"
-                )
+        self._validate_breadth_not_rank(
+            model_name, possession_mode, possession_lbp, default_lbp,
+        )
 
         return TaaConfig(
             possession_mode=possession_mode,
@@ -659,6 +701,33 @@ class ModelStore:
             return []
         return [self._parse_ticker(token, default_source) for token in value.split()]
 
+    def _parse_valid_dates(
+        self, parts: list[str], token: str,
+    ) -> tuple[date | None, date | None]:
+        """Parse optional valid_from and valid_to bounds from a ticker token."""
+        valid_from: date | None = None
+        valid_to: date | None = None
+
+        if len(parts) >= 2 and parts[1].strip():
+            try:
+                valid_from = date.fromisoformat(parts[1].strip())
+            except ValueError:
+                raise ModelError(
+                    f"Ticker token '{token}': valid_from '{parts[1].strip()}' "
+                    f"is not a valid date — expected YYYY-MM-DD"
+                )
+
+        if len(parts) >= 3 and parts[2].strip():
+            try:
+                valid_to = date.fromisoformat(parts[2].strip())
+            except ValueError:
+                raise ModelError(
+                    f"Ticker token '{token}': valid_to '{parts[2].strip()}' "
+                    f"is not a valid date — expected YYYY-MM-DD"
+                )
+
+        return valid_from, valid_to
+
     def _parse_ticker(
         self, 
         token: str, 
@@ -722,26 +791,7 @@ class ModelStore:
         if not ticker:
             raise ModelError(f"Ticker token '{token}': ticker symbol is empty")
 
-        valid_from: date | None = None
-        valid_to:   date | None = None
-
-        if len(parts) >= 2 and parts[1].strip():
-            try:
-                valid_from = date.fromisoformat(parts[1].strip())
-            except ValueError:
-                raise ModelError(
-                    f"Ticker token '{token}': valid_from '{parts[1].strip()}' "
-                    f"is not a valid date — expected YYYY-MM-DD"
-                )
-
-        if len(parts) >= 3 and parts[2].strip():
-            try:
-                valid_to = date.fromisoformat(parts[2].strip())
-            except ValueError:
-                raise ModelError(
-                    f"Ticker token '{token}': valid_to '{parts[2].strip()}' "
-                    f"is not a valid date — expected YYYY-MM-DD"
-                )
+        valid_from, valid_to = self._parse_valid_dates(parts, token)
 
         return TickerConfig(
             ticker=ticker,
