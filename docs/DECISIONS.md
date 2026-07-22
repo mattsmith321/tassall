@@ -23,6 +23,25 @@ output. The `⚠` was redundant with the WARNING level label and a
 **Kept:** the `[Model]` prefix on orchestrator logs — log records must be
 self-describing (single-model runs and log files have no `[x/y]` header).
 
+### Simulation window echoes → DEBUG; LZP sheet list off the error message
+**Decision (follow-up, #65):** Two more Simulation-layer restatements move to
+**DEBUG** — `_clip_dead_periods: dropped N leading / N trailing …` and
+`Effective window starts/ends … — later/earlier than requested …`. The
+`LazyPortfolioETF: no sheet found …` error message drops its trailing
+`Available sheets: [...]` list; the sheet list is now logged separately at
+**DEBUG** in the source, before the exception is raised.
+**Rationale:** Same principle as above — for a single-asset (`ASSET`) model
+the two window echoes are a Simulation-layer duplicate of the orchestrator
+`DATA GAP` WARNING (identical wording), and the aggregate truncation they
+describe is still surfaced by the per-asset DATA GAP lines plus the Run
+Summary `*` / yellow date-cells. The LZP sheet list rode the exception string
+onto three output sinks (per-model line, Run Summary, Excel error cell);
+moving it to DEBUG keeps the error actionable (ticker + file) without dumping
+~30 sheet names three times.
+**Kept:** the orchestrator `DATA GAP` WARNING as the single user-facing gap
+signal; the `start_shortfall` / `end_shortfall` result flags (data, unchanged);
+the file path in the LZP error message.
+
 ## [2026-07-22] Strict Type Checking Across src/ (except excel.py)
 
 ### mypy `strict = true`, one deferred exception
