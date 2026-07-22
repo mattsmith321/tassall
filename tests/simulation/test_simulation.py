@@ -677,19 +677,19 @@ class TestEdgeCases:
         assert np.isclose(period_returns.iloc[0], 0.05, rtol=1e-9)
         assert np.isclose(period_returns.iloc[2], 0.03, rtol=1e-9)
 
-    def test_nan_live_return_logs_warning(self, caplog):
-        """A WARNING must be logged when a NaN return is found in the live period."""
+    def test_nan_live_return_logs_debug(self, caplog):
+        """A DEBUG log must be emitted when a NaN return is found in the live period."""
         index = _make_monthly_index(2)
         asset_returns = pd.DataFrame(
             {"SPY": [float("nan"), 0.03]}, index=index, dtype=float
         )
         weights = pd.DataFrame({"SPY": [1.0, 1.0]}, index=index, dtype=float)
 
-        with caplog.at_level(logging.WARNING, logger="tassall.simulation"):
+        with caplog.at_level(logging.DEBUG, logger="tassall.simulation"):
             _compute_period_returns(weights, asset_returns)
 
-        assert any(record.levelno == logging.WARNING for record in caplog.records), (
-            "Expected a WARNING log for NaN period return"
+        assert any(record.levelno == logging.DEBUG for record in caplog.records), (
+            "Expected a DEBUG log for NaN period return"
         )
 
     def test_single_period_backtest(self):

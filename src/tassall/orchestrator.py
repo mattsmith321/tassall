@@ -322,7 +322,7 @@ class Orchestrator:
                     - gap.data_end.month
                 )
                 logger.warning(
-                    "[%s] ⚠  DATA GAP (trailing): %s data ends %s, "
+                    "[%s] DATA GAP (trailing): %s data ends %s, "
                     "model end_date %s (%d month(s) short)",
                     label,
                     gap.ticker,
@@ -337,7 +337,7 @@ class Orchestrator:
                     - gap.window_start.month
                 )
                 logger.warning(
-                    "[%s] ⚠  DATA GAP (leading): %s data starts %s, "
+                    "[%s] DATA GAP (leading): %s data starts %s, "
                     "model start_date %s (%d month(s) late)",
                     label,
                     gap.ticker,
