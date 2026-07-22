@@ -261,15 +261,7 @@ class MarketData:
         # rows, equity tickers have NaN — not because data is missing but because
         # they don't trade on that date. Fill only those foreign-row NaNs; leave
         # genuine gaps on native trading days intact for the availability mask.
-        for ticker, native_idx in native_indices.items():
-            if ticker not in prices.columns:
-                continue
-            # Rows that are NOT in this ticker's native index are calendar-mismatch rows
-            foreign_mask = ~prices.index.isin(native_idx)
-            if foreign_mask.any():
-                prices.loc[foreign_mask, ticker] = (
-                    prices[ticker].ffill()[foreign_mask]
-                )
+        _ffill_foreign_rows(prices, native_indices)
 
         # Build source_tickers only if any ticker has backfill provenance
         source_tickers_df: pd.DataFrame | None = None
@@ -278,12 +270,7 @@ class MarketData:
             st = st.reindex(prices.index)   # align to combined price index
 
             # Apply same foreign-row ffill as prices
-            for ticker, native_idx in native_indices.items():
-                if ticker not in st.columns:
-                    continue
-                foreign_mask = ~st.index.isin(native_idx)
-                if foreign_mask.any():
-                    st.loc[foreign_mask, ticker] = st[ticker].ffill()[foreign_mask]
+            _ffill_foreign_rows(st, native_indices)
 
             # Only keep if at least one ticker has rows from a different source ticker
             has_backfill = any(
@@ -385,6 +372,85 @@ class MarketData:
 # Module-level helpers
 # ---------------------------------------------------------------------------
 
+def _ffill_foreign_rows(
+    frame: pd.DataFrame, native_indices: dict[str, pd.Index],
+) -> None:
+    """Forward-fill calendar-mismatch rows in place for each ticker."""
+    for ticker, native_idx in native_indices.items():
+        if ticker not in frame.columns:
+            continue
+        foreign_mask = ~frame.index.isin(native_idx)
+        if foreign_mask.any():
+            frame.loc[foreign_mask, ticker] = (
+                frame[ticker].ffill()[foreign_mask]
+            )
+
+
+def _period_days_for_freq(freq: str) -> int:
+    """Return the conservative calendar-day length of one trading period."""
+    if freq == "ME":
+        return 31
+    elif freq.startswith("W"):
+        return 7
+    elif freq in ("D", "B"):
+        return 1
+    else:
+        return 31
+
+
+def _before_window_start(d: date, freq: str, start_date: date) -> bool:
+    """Return whether d represents a period after the window start."""
+    if freq == "ME":
+        return (d.year, d.month) > (start_date.year, start_date.month)
+    if freq.startswith("W"):
+        return d.isocalendar()[:2] > start_date.isocalendar()[:2]
+    return d > start_date
+
+
+def _after_window_end(d: date, freq: str, end_date: date) -> bool:
+    """Return whether d represents a period before the window end."""
+    if freq == "ME":
+        return (d.year, d.month) < (end_date.year, end_date.month)
+    if freq.startswith("W"):
+        return d.isocalendar()[:2] < end_date.isocalendar()[:2]
+    return d < end_date
+
+
+def _scan_internal_gaps(
+    windowed: pd.Series,
+    first_valid: date,
+    last_valid: date,
+    ticker: str,
+    internal_threshold_days: int,
+    period_days: int,
+    freq: str,
+) -> None:
+    """Raise when a significant internal NaN run exists."""
+    # Internal gaps — scan NaN runs between first_valid and last_valid
+    inner = windowed[(windowed.index >= pd.Timestamp(first_valid))
+                     & (windowed.index <= pd.Timestamp(last_valid))]
+    is_nan = inner.isna()
+    if not is_nan.any():
+        return
+
+    # Identify contiguous NaN runs using groupby of consecutive booleans
+    nan_groups = (is_nan != is_nan.shift()).cumsum()
+    for _, grp in inner.groupby(nan_groups):
+        if not grp.isna().all():
+            continue
+        gap_start_ts = grp.index[0]
+        gap_end_ts   = grp.index[-1]
+        gap_calendar_days = (gap_end_ts - gap_start_ts).days + 1
+        if gap_calendar_days > internal_threshold_days:
+            raise DataCoverageError(
+                f"Ticker '{ticker}' has a significant internal data gap "
+                f"from {gap_start_ts.date()} to {gap_end_ts.date()} "
+                f"({gap_calendar_days} calendar days, threshold={internal_threshold_days}). "
+                f"This exceeds 1.5 × one trading period ({period_days} days) for "
+                f"trading_frequency='{freq}'. Refresh or repair the data source."
+            )
+
+
 def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]":
     """
     Check data coverage for model-universe tickers within [model.start_date, model.end_date].
@@ -438,14 +504,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
     # For daily models (D/B) one period = 1 day → threshold ≈ 2 days.
     # For weekly models (W-*) one period = 7 days → threshold ≈ 11 days.
     freq = model.trading_frequency
-    if freq == "ME":
-        period_days = 31
-    elif freq.startswith("W"):
-        period_days = 7
-    elif freq in ("D", "B"):
-        period_days = 1
-    else:
-        period_days = 31   # conservative fallback
+    period_days = _period_days_for_freq(freq)
     internal_threshold_days = math.ceil(period_days * 1.5)
 
     gaps: list[CoverageGap] = []
@@ -496,26 +555,8 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
         # ME  : compare at (year, month) granularity
         # W-* : compare at ISO week granularity
         # D/B : compare exact dates
-        def _before_window_start(d: "date") -> bool:
-            """True if d represents a period that starts after model.start_date."""
-            if freq == "ME":
-                return (d.year, d.month) > (model.start_date.year, model.start_date.month)
-            if freq.startswith("W"):
-                import datetime as _dt
-                return d.isocalendar()[:2] > model.start_date.isocalendar()[:2]
-            return d > model.start_date
-
-        def _after_window_end(d: "date") -> bool:
-            """True if d represents a period that ends before model.end_date."""
-            if freq == "ME":
-                return (d.year, d.month) < (model.end_date.year, model.end_date.month)
-            if freq.startswith("W"):
-                import datetime as _dt
-                return d.isocalendar()[:2] < model.end_date.isocalendar()[:2]
-            return d < model.end_date
-
         # Leading gap
-        if _before_window_start(first_valid):
+        if _before_window_start(first_valid, freq, model.start_date):
             gaps.append(CoverageGap(
                 ticker=ticker,
                 gap_type="leading",
@@ -530,7 +571,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
             )
 
         # Trailing gap
-        if _after_window_end(last_valid):
+        if _after_window_end(last_valid, freq, model.end_date):
             gaps.append(CoverageGap(
                 ticker=ticker,
                 gap_type="trailing",
@@ -544,28 +585,9 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
                 ticker, last_valid, model.end_date,
             )
 
-        # Internal gaps — scan NaN runs between first_valid and last_valid
-        inner = windowed[(windowed.index >= pd.Timestamp(first_valid))
-                         & (windowed.index <= pd.Timestamp(last_valid))]
-        is_nan = inner.isna()
-        if not is_nan.any():
-            continue
-
-        # Identify contiguous NaN runs using groupby of consecutive booleans
-        nan_groups = (is_nan != is_nan.shift()).cumsum()
-        for _, grp in inner.groupby(nan_groups):
-            if not grp.isna().all():
-                continue
-            gap_start_ts = grp.index[0]
-            gap_end_ts   = grp.index[-1]
-            gap_calendar_days = (gap_end_ts - gap_start_ts).days + 1
-            if gap_calendar_days > internal_threshold_days:
-                raise DataCoverageError(
-                    f"Ticker '{ticker}' has a significant internal data gap "
-                    f"from {gap_start_ts.date()} to {gap_end_ts.date()} "
-                    f"({gap_calendar_days} calendar days, threshold={internal_threshold_days}). "
-                    f"This exceeds 1.5 × one trading period ({period_days} days) for "
-                    f"trading_frequency='{freq}'. Refresh or repair the data source."
-                )
+        _scan_internal_gaps(
+            windowed, first_valid, last_valid, ticker,
+            internal_threshold_days, period_days, freq,
+        )
 
     return gaps
