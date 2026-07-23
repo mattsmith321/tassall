@@ -23,7 +23,7 @@ Possession tab layout:
   (from DecisionData — drives the next period's hold).
 
   Ticker column ordering:
-    1. Risk-free ticker (CASH)
+    1. Risk-free ticker (BIL)
     2. Possession universe tickers (if any, in model order)
     3. Offensive tickers (alphabetical)
     4. Defensive tickers (alphabetical)
@@ -627,7 +627,7 @@ def _show_risk_free_tab(result: BacktestResult, model: Model, bm_ticker: str) ->
          so the tab is noise there.
 
     Keep-guard: when the risk-free ticker is independently a traded/universe
-    member (e.g. CASH doubling as a defensive ticker) or is the benchmark,
+    member (e.g. BIL doubling as a defensive ticker) or is the benchmark,
     its tab is earned on those grounds and is never suppressed — this is a
     keep-condition layered on the rule above, not the gate itself.
     """
@@ -866,7 +866,7 @@ def _possession_ticker_order(model: Model) -> list[str]:
     Possession tab indicator score columns.
 
     Order:
-      1. Risk-free ticker (e.g. CASH)
+      1. Risk-free ticker (e.g. BIL)
       2. Possession universe tickers (model order, if any)
       3. Offensive tickers (alphabetical)
       4. Defensive tickers (alphabetical)

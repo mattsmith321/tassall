@@ -29,7 +29,7 @@ def _config_tree(tmp_path: Path) -> tuple[Path, Path]:
         """
         [DEFAULT]
         source: Tiingo
-        risk_free_ticker: FRED|DTB3
+        risk_free_ticker: RISKFREE
         benchmark_ticker: SPY
         """,
     )
@@ -174,21 +174,24 @@ def test_write_sorts_preserves_and_is_idempotent(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_cash_placeholders_excluded(tmp_path: Path) -> None:
+def test_cash_asset_is_eligible_and_synthetic_placeholders_are_excluded(
+    tmp_path: Path,
+) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
         config_dir / "models.ini",
         """
         [MODEL]
         source: YF
-        tickers: CASH CASHX VTI
+        tickers: CASH CASHX RISKFREE VTI
         """,
     )
     used = sync_assets.ordinary_tickers(
         sync_assets.collect_occurrences(config_dir, assets_file)
     )
-    assert "CASH" not in used
+    assert "CASH" in used
     assert "CASHX" not in used
+    assert "RISKFREE" not in used
     assert "VTI" in used
 
 
@@ -238,6 +241,20 @@ def test_backfills_ini_is_excluded_from_inventory(tmp_path: Path) -> None:
 
     assert "AGG" not in used
     assert "VBMFX" not in used
+
+
+def test_riskfree_ini_is_excluded_from_inventory(tmp_path: Path) -> None:
+    config_dir, assets_file = _config_tree(tmp_path)
+    _write(
+        config_dir / "riskfree.ini",
+        "[RISK_FREE]\nTIINGO = BIL>FRED|DTB3\n",
+    )
+
+    used = sync_assets.ordinary_tickers(
+        sync_assets.collect_occurrences(config_dir, assets_file)
+    )
+
+    assert "BIL" not in used
 
 
 def test_global_default_source_governs_unsourced_sections(tmp_path: Path) -> None:

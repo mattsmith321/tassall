@@ -5,6 +5,31 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-22] Source-conditional risk-free indirection (`RISKFREE`)
+
+**Decision:** INI-loaded models now default `risk_free_ticker` to the logical
+`RISKFREE` token. ModelStore resolves it by model source before normal ticker
+parsing: PV maps to `CASHX`, while TIINGO and YF map to
+`BIL>FRED|DTB3`. A built-in map works without a support file, and optional
+`configs/riskfree.ini` entries can override or extend it. The programmatic
+`Model` dataclass default remains concrete `FRED|DTB3` because dataclass
+construction has no model-source context.
+
+**Rationale:** The risk-free intent is source-dependent, so a normal backfill
+registry cannot express it. Resolving in ModelStore keeps every downstream
+contract concrete and unchanged. TIINGO/YF use an inline DTB3 tail instead of
+BIL's registered LZP tail to avoid adding a gitignored LZP-data dependency to
+every default model. This supersedes the 2026-05-01 choice of FRED DTB3 as the
+INI default without editing that historical entry.
+
+**CASH naming:** The private PV money-market series is renamed from `CASH` to
+`CASHX`; committed PV risk-free pins and defensive holdings migrate with it.
+The freed `CASH` name now denotes a tracked `CUSTOM|CASH` literal 0% asset,
+kept alongside CHECKING. The HB-Permanent portfolio's former bare `CASH`
+holding was also corrected to `BIL`: under the default Tiingo source it had
+resolved to Pathward Financial equity rather than a cash asset. This concrete
+collision is why ambiguous bare cash names must be explicit.
+
 ## [2026-07-22] CHECKING and CD cash-like assets; empty-allocation Excel fix
 
 ### CHECKING (0%) and CD (12-month) as `CUSTOM` assets
@@ -510,7 +535,7 @@ de-duped and sorted. All five categories included.
 
 **Rationale:** Possession tickers are real assets (used as absolute momentum
 filter / regime assets) that users want to see as buy-and-hold charts. The
-risk-free ticker (CASH) is included for completeness. The benchmark appears
+risk-free ticker is included for completeness. The benchmark appears
 once even if it also appears in other lists.
 
 ### RunContext replaces MetricsResult.parameters dict

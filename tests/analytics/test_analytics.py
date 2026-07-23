@@ -261,7 +261,7 @@ def _make_stub_backtest_result(
 # TDM Golden Constants — PV-verified (Jan 1998 – Feb 2026, n=338 periods)
 #
 # _TDM_PERIOD_RETURNS  : strategy monthly returns extracted from sim_period_returns
-# _TDM_RF_RETURNS      : PV:CASH monthly returns aligned to same index
+# _TDM_RF_RETURNS      : PV:CASHX monthly returns aligned to same index
 # _TDM_BM_RETURNS      : YF:VFINX monthly returns aligned to same index
 #                        (first period filled from prior price; matches Simulation layer)
 #

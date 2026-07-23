@@ -407,8 +407,8 @@ class TestCoerceValueTickerFields:
 
     def test_single_tickerconfig_field_returns_str(self):
         """Single TickerConfig fields return str at coerce time."""
-        val = _coerce_value("risk_free_ticker", "CASH")
-        assert val == "CASH"
+        val = _coerce_value("risk_free_ticker", "RISKFREE")
+        assert val == "RISKFREE"
         assert isinstance(val, str)
 
     def test_benchmark_ticker_returns_str(self):

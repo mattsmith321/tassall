@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-21
+**Last synced with code:** 2026-07-22
 
 ---
 
@@ -152,9 +152,10 @@ simple return, decimal). It synthesizes `adj_close` as `cumprod(1 + return)` —
 the same technique as PV/LZP, but CSV-format and tracked in the repo (so
 CUSTOM-backed models run on a clean checkout). A file may be monthly or daily;
 `CustomSource` infers the frequency from the median date spacing and reports it
-per-ticker via `frequency_for()`. Example consumer: the `[SAVINGS]` model
-(`ticker: CUSTOM|SAVINGS`), whose CSV is generated once from FDIC SNDR/SAVNRNJ
-plus an editorial pre-2009 tail.
+per-ticker via `frequency_for()`. Consumers include `[SAVINGS]` and `[CD]`
+(tracked rate histories) plus `[CHECKING]` and `[CASH]` (all-zero monthly
+returns, producing flat indexes at 1.0). `CUSTOM|CASH` is the literal 0% asset;
+it is distinct from the renamed private PV money-market series `PV|CASHX`.
 
 PV/LZP workbooks are exported without a stylesheet default style, so openpyxl
 emits a benign `UserWarning: Workbook contains no default style` on every read.

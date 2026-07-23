@@ -43,7 +43,7 @@ def build_registry(
     Construct the SOURCE_REGISTRY with fully-instantiated sources.
 
     Registry keys are short uppercase identifiers used as SOURCE| prefixes
-    in INI ticker tokens (e.g. YF|VFINX, TIINGO|VFINX, FRED|DTB3, PV|CASH).
+    in INI ticker tokens (e.g. YF|VFINX, TIINGO|VFINX, FRED|DTB3, PV|CASHX).
 
     Built-in sources:
         YF     — always included, no API key required

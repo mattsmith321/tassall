@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-21
+**Last synced with code:** 2026-07-22
 
 ---
 
@@ -15,6 +15,9 @@ Resolve model names to INI sections, then load, validate, and hydrate those
 sections into `Model` dataclass instances. All ticker-token parsing (source
 prefixes, date bounds, backfill chains) happens here at parse time — no
 downstream layer ever reads an INI file or applies a fallback.
+
+The reserved logical ticker `RISKFREE` is also resolved here, so downstream
+layers receive only concrete `TickerConfig` values.
 
 **Consumers:** the Orchestrator calls `load()` per run; the CLI calls
 `resolve()` (+ `load_section()`) directly because it needs multi-match
@@ -29,6 +32,7 @@ src/tassall/model_store/
     __init__.py
     model_store.py          ← ModelStore: resolution + hydration (entry point)
     backfill_registry.py    ← BackfillRegistry: configured backfills.ini lookup
+    riskfree_registry.py    ← RiskFreeRegistry: source-conditional RISKFREE lookup
 ```
 
 ---
@@ -46,6 +50,8 @@ Its inputs are:
   `config_dir/backfills.ini` (backfill registry), and the model files in the
   configured `config_dir` and `private_dir` roots (layout in
   § "Config File Layout" below).
+- **Risk-free registry** - built-in source mappings plus optional
+  `config_dir/riskfree.ini` overrides.
 
 ### Output
 
@@ -66,7 +72,8 @@ field docs live in their class docstrings in `src/tassall/contracts.py`:
 
 Since 2026-07, resolution is scan-and-index, not filename matching. On first
 lookup, `ModelStore` scans every top-level `config_dir/*.ini` plus every
-`*.ini` under `private_dir` (skipping `defaults.ini` and `backfills.ini`; the
+`*.ini` under `private_dir` (skipping `defaults.ini`, `backfills.ini`, and
+`riskfree.ini`; the
 top-level scan is deliberately non-recursive), indexes every non-DEFAULT
 `[SECTION]`, and caches the index per scan scope for the instance's
 lifetime. The default roots are `configs/` and `configs/private/`, injected by
@@ -93,7 +100,7 @@ API:
 **Critical parsing rule:** every file is parsed with its **own**
 `ConfigParser` instance (`.read([defaults.ini, that_file])`). Sharing one
 parser across files would leak one file's `[DEFAULT]` into another's sections.
-The baseline and backfill registry always come from the `ModelStore`
+The baseline, backfill registry, and risk-free registry always come from the `ModelStore`
 constructor's configured `config_dir`, even during a per-call scan override.
 
 **Lookup key vs. display:** the CLI encodes resolved matches into
@@ -111,8 +118,9 @@ in Windows filenames).
 2. **Required fields** — `description` and `strategy` must be present;
    `start_date` / `end_date` must parse as `YYYY-MM-DD`.
 3. **Core fields** — tickers lists, trading_frequency (default `ME`),
-   num_assets (1), start_balance (10000), risk_free_ticker (default
-   `FRED|DTB3`), benchmark_ticker (default `YF|SPY`), source (default `YF`,
+   num_assets (1), start_balance (10000), risk_free_ticker (INI default
+   `RISKFREE`, resolved from the model source), benchmark_ticker (default
+   `YF|SPY`), source (default `YF`,
    uppercased), `status` (default empty, normalized lowercase), `notes`
    (default empty, freeform), and output/timestamp settings.
 4. **Strategy dispatch** on the `strategy` key:
@@ -147,6 +155,34 @@ in Windows filenames).
 - Missing source prefix → model-level `source`. Missing `backfills.ini` →
   empty registry, all lookups None (not an error).
 
+### Source-conditional `RISKFREE` alias
+
+`RISKFREE` is a reserved logical ticker token. Before normal `>` parsing,
+ModelStore resolves it through `RiskFreeRegistry`, keyed by the explicit source
+prefix or the model source. The built-in mappings are:
+
+| Source | Replacement token |
+|--------|-------------------|
+| `PV` | `CASHX` |
+| `TIINGO` | `BIL>FRED|DTB3` |
+| `YF` | `BIL>FRED|DTB3` |
+
+An optional `configs/riskfree.ini` `[RISK_FREE]` section overrides or extends
+the built-ins. Values are source-less ticker tokens and may include an inline
+backfill chain. The TIINGO/YF mapping intentionally caps BIL history at FRED
+DTB3 instead of using BIL's registered LZP tail, so the default does not
+acquire a gitignored LZP dependency.
+
+Resolution preserves ticker date bounds. An inline tail on the logical token
+replaces the mapped tail, while a trailing empty `>` suppresses it. Invalid
+registry values, an unmapped source, `RISKFREE` anywhere in a mapped chain, or
+a source-prefixed mapped head raise `ModelError`. The resolved concrete
+`TickerConfig` is the only value downstream layers see.
+
+The INI default is source-adaptive `RISKFREE`; the `Model` dataclass default
+remains concrete `FRED|DTB3` for programmatic construction without source
+context.
+
 ---
 
 ## Config File Layout
@@ -157,6 +193,8 @@ configs/
                        as a model file)
   backfills.ini     ← backfill chain registry (committed; never scanned
                        as a model file)
+  riskfree.ini      ← RISKFREE source-to-token overrides (committed; never
+                       scanned as a model file)
   *.ini             ← committed; purpose-scoped multi-section model files
                        (assets.ini, portfolios.ini, tdm.ini, adm.ini,
                         baa.ini) plus standalone single-model files
@@ -170,7 +208,7 @@ configs/
 
 ## Validation and Errors
 
-Everything raises `ModelError` with the model name and offending field:
+Configuration and ticker failures raise `ModelError` with actionable context:
 
 - unresolvable / ambiguous target (with pointer to explicit forms)
 - missing `description` / `strategy` / dates; malformed dates
@@ -192,6 +230,7 @@ Everything raises `ModelError` with the model name and offending field:
   invalid value reports the complete allowed set. The generic `--set`
   override path calls the same validator, so it cannot bypass this check.
 - ticker tokens: empty source prefix, empty symbol, malformed dates
+- RISKFREE: unmapped source or invalid registry mapping
 
 Absent `lbp_weights` defaults to an equal split summing to exactly 100
 (remainder added to the last entry); absent `lbp_units` defaults to all-`"M"`;
@@ -224,6 +263,9 @@ so far live only in code/spec docs:
   the raw token produced invalid Windows paths).
 - **`TickerConfig.source` resolved at parse time** — never None downstream;
   the Fetcher just does `registry[config.source]`.
+- **`RISKFREE` is resolved at parse time** - the logical token maps through
+  `RiskFreeRegistry` to a concrete source/ticker chain before normal ticker
+  parsing, so downstream contracts and layers remain unchanged.
 - **`SOURCE|TICKER` syntax** — `|` because `:` was taken by date bounds.
 - **Strategy-specific sub-configs (2026-05 unification)** — TAA fields live
   on `TaaConfig`, portfolio fields on `PortfolioConfig`; at most one is

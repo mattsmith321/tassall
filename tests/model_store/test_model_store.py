@@ -119,8 +119,9 @@ class TestTDMTestLoad:
         # source = PV at model level flows through to all TickerConfig.source fields
         assert all(t.source == "PV" for t in TDM_TEST.offensive_tickers)
         assert all(t.source == "PV" for t in TDM_TEST.defensive_tickers)
-        # risk_free_ticker carries its own FRED| prefix (defaults.ini FRED|DTB3)
-        assert TDM_TEST.risk_free_ticker.source == "FRED"
+        # The INI default RISKFREE resolves through TDM-Test's PV model source.
+        assert TDM_TEST.risk_free_ticker.source == "PV"
+        assert TDM_TEST.risk_free_ticker.ticker == "CASHX"
         assert TDM_TEST.benchmark_ticker.source == "PV"
 
     def test_lbp_fields(self):
@@ -272,9 +273,9 @@ class TestTickerParsing:
         assert tc.valid_to == date(2005, 12, 31)
 
     def test_source_prefix_extracted(self):
-        tc = self.store._parse_ticker("PV|CASH", "YF")
+        tc = self.store._parse_ticker("PV|CASHX", "YF")
         assert tc.source == "PV"
-        assert tc.ticker == "CASH"
+        assert tc.ticker == "CASHX"
         assert tc.valid_from is None
         assert tc.valid_to is None
 
@@ -644,6 +645,7 @@ def _write_ini(path: Path, content: str) -> Path:
 _CONFIGURED_DEFAULTS = (
     "[DEFAULT]\n"
     "source: FRED\n"
+    "risk_free_ticker: FRED|DTB3\n"
     "start_date: 2020-01-01\n"
     "end_date: 2020-12-31\n"
     "start_balance: 10000\n"
@@ -1331,12 +1333,13 @@ class TestResolveAll:
             (tmp_path / "b.ini", "ZED"),
         ]
 
-    def test_skips_defaults_and_backfills_files(self, tmp_path):
+    def test_skips_defaults_and_registry_files(self, tmp_path):
         _write_ini(
             tmp_path / "defaults.ini",
             ("[SNEAKY]\nstrategy: ASSET\ndescription: s\ntickers: SPY\n"),
         )
         _write_ini(tmp_path / "backfills.ini", ("[BACKFILLS]\nSPY = SPY>VFINX\n"))
+        _write_ini(tmp_path / "riskfree.ini", ("[RISK_FREE]\nYF = BIL\n"))
         _write_ini(
             tmp_path / "real.ini",
             ("[REAL]\nstrategy: ASSET\ndescription: r\ntickers: SPY\n"),
