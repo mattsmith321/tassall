@@ -3,7 +3,7 @@
 ## Context
 
 TASSALL model and support INI files reference security tickers in several
-fields and in recursive backfill chains. `configs/reference/assets.ini` is a
+fields and in recursive backfill chains. `configs/assets.ini` is a
 manually maintained collection of single-asset models and can fall behind the
 tickers used elsewhere in `configs/`.
 
@@ -14,15 +14,17 @@ tests, specifications, and documentation therefore live under `utilities/`.
 
 ### In scope
 
-- Scan every `*.ini` below `configs/`, including `configs/test/` and support
-  files, while excluding `configs/private/` and the target `assets.ini`.
+- Scan every model `*.ini` below `configs/`, including `configs/test/`, while
+  excluding `configs/private/`, the target `assets.ini`, `backfills.ini`, and
+  `riskfree.ini`.
 - Read `tickers`, `possession_tickers`, `offensive_tickers`,
   `defensive_tickers`, `risk_free_ticker`, and `benchmark_ticker` values.
-- Read every component of inline and `configs/backfills.ini` backfill chains.
+- Read the primary component of each configured ticker token; backfill tails
+  are not separate asset inventory entries.
 - Compare tickers by normalized bare symbol, case-insensitively.
 - Limit candidates to ordinary securities:
   - the symbol matches `[A-Z][A-Z0-9.-]*`;
-  - it is not a cash placeholder (`CASH` or `CASHX`); and
+  - it is not a synthetic placeholder (`CASHX` or `RISKFREE`); and
   - it occurs with no source constraint (backfill registry) or with the public
     `YF`/`TIINGO` source after model defaults are resolved.
 - Report missing asset sections without changing files by default.
@@ -35,7 +37,7 @@ tests, specifications, and documentation therefore live under `utilities/`.
 
 - Reading `configs/private/`.
 - Adding local/private-source-only symbols (`PV`, `LZP`, or other sources),
-  FRED series, cash placeholders, indices such as `^NDX`, or futures symbols
+  FRED series, synthetic placeholders, indices such as `^NDX`, or futures symbols
   such as `GC=F`.
 - Choosing or writing explicit source prefixes into new asset entries.
 - Modifying TASSALL code under `src/` or its model-loading behavior.
@@ -64,12 +66,14 @@ status; the target file is not partially updated.
 
 ## Test Coverage / Acceptance Criteria
 
-- Scan includes reference, test, defaults, and backfill files.
-- Scan excludes private files and the target assets file.
-- All supported ticker fields and every backfill-chain component are read.
+- Scan includes standard, test, and defaults files.
+- Scan excludes private files, the target assets file, `backfills.ini`, and
+  `riskfree.ini`.
+- All supported ticker fields are read; inline backfill components are not
+  inventoried separately.
 - Effective per-file/per-section source defaults are honored.
-- Public ordinary symbols are included; local-only, FRED, cash, index, and
-  futures symbols are excluded.
+- Public ordinary symbols, including `CASH`, are included; local-only, FRED,
+  `CASHX`/`RISKFREE`, index, and futures symbols are excluded.
 - Existing comparison is case-insensitive and deduplicated.
 - Dry run does not modify `assets.ini`.
 - Write mode inserts minimal sections in alphabetical order while preserving

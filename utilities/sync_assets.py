@@ -21,7 +21,8 @@ TICKER_FIELDS = frozenset(
     }
 )
 PUBLIC_SOURCES = frozenset({"YF", "TIINGO"})
-CASH_PLACEHOLDERS = frozenset({"CASH", "CASHX"})
+CASH_PLACEHOLDERS = frozenset({"CASHX", "RISKFREE"})
+SUPPORT_FILENAMES = frozenset({"backfills.ini", "riskfree.ini"})
 ORDINARY_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.-]*$")
 SECTION_RE = re.compile(r"(?m)^\[([^]\r\n]+)]\s*$")
 
@@ -112,7 +113,7 @@ def collect_occurrences(config_dir: Path, assets_file: Path) -> list[TickerOccur
             continue
         if path.resolve() == assets_resolved:
             continue
-        if path.name.lower() == "backfills.ini":
+        if path.name.lower() in SUPPORT_FILENAMES:
             continue
         occurrences.extend(_scan_model_file(path, global_defaults))
     return occurrences

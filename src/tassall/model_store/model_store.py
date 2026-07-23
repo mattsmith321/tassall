@@ -8,10 +8,10 @@ date bounds (colon-separated), and backfill chains (> delimiter):
 
 Examples:
     VFINX                           — model-level default source
-    PV|CASH                         — PortfolioVisualizer source
+    PV|CASHX                        — PortfolioVisualizer source
     FRED|DTB3                       — FRED source
     VFINX:1988-01-01:               — valid_from only
-    PV|CASH::2005-12-31             — PV source, valid_to only
+    PV|CASHX::2005-12-31            — PV source, valid_to only
     YF|VFINX:1988-01-01:1999-12-31  — YF source, both bounds
     SPY>VFINX>LZP|SPY               — inline backfill chain (arbitrary depth)
     SPY>                            — explicit backfill suppression
@@ -39,6 +39,10 @@ from tassall.contracts import (
     TickerConfig,
 )
 from tassall.model_store.backfill_registry import BackfillRegistry
+from tassall.model_store.riskfree_registry import (
+    RiskFreeRegistry,
+    RiskFreeRegistryError,
+)
 
 
 class ModelError(Exception):
@@ -58,8 +62,8 @@ def validate_model_status(model_name: str, status: str) -> str:
 
 
 # INI files that are never part of the scanned model index — they are
-# global support files (shared defaults, backfill registry), not models.
-_INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini"})
+# global support files (shared defaults and registries), not models.
+_INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.ini"})
 
 # Default scan roots when no explicit per-call config_dir is given. ModelStore
 # instances may replace both through application-config injection.
@@ -111,6 +115,12 @@ class ModelStore:
         self._private_dir = Path(private_dir)
         self._defaults_path = self._config_dir / "defaults.ini"
         self._backfill_registry = BackfillRegistry(self._config_dir / "backfills.ini")
+        try:
+            self._risk_free_registry = RiskFreeRegistry(
+                self._config_dir / "riskfree.ini"
+            )
+        except RiskFreeRegistryError as exc:
+            raise ModelError(str(exc)) from exc
         # Index cache keyed by config_dir (None = default scan dirs).
         # Built lazily on first resolve() call for a given key and kept
         # for the lifetime of this ModelStore instance.
@@ -449,7 +459,7 @@ class ModelStore:
             end_date=self._parse_date(raw, "end_date", model_name),
             start_balance=float(raw.get("start_balance", 10000.0)),
             risk_free_ticker=self._parse_ticker(
-                raw.get("risk_free_ticker", "FRED|DTB3").strip(), source
+                raw.get("risk_free_ticker", "RISKFREE").strip(), source
             ),
             benchmark_ticker=self._parse_ticker(
                 raw.get("benchmark_ticker", "YF|SPY").strip(), source
@@ -779,6 +789,14 @@ class ModelStore:
         The > split is performed before | and : so that date bounds and source
         prefixes in backfill tokens are parsed correctly.
         """
+        rewritten = self._rewrite_riskfree_token(token, default_source)
+        if rewritten is not None:
+            return self._parse_ticker(
+                rewritten,
+                default_source,
+                _from_registry=_from_registry,
+            )
+
         # --- Step 1: Split backfill chain ---
         if ">" in token:
             head, tail = token.split(">", 1)
@@ -829,6 +847,49 @@ class ModelStore:
             valid_to=valid_to,
             backfill=backfill,
         )
+
+    def _rewrite_riskfree_token(
+        self,
+        token: str,
+        default_source: str,
+    ) -> str | None:
+        """Rewrite a RISKFREE head to its source-specific concrete token."""
+        original_head, tail_separator, original_tail = token.partition(">")
+
+        if "|" in original_head:
+            source_part, ticker_part = original_head.split("|", 1)
+            lookup_source = source_part.strip().upper()
+            if not lookup_source:
+                return None
+        else:
+            lookup_source = default_source.strip().upper()
+            ticker_part = original_head
+
+        ticker_and_bounds = ticker_part.split(":")
+        if ticker_and_bounds[0].strip().upper() != "RISKFREE":
+            return None
+
+        mapped_token = self._risk_free_registry.lookup(lookup_source)
+        if mapped_token is None:
+            raise ModelError(
+                "RISKFREE has no risk-free asset mapped for source "
+                f"'{lookup_source}'. Add it to configs/riskfree.ini or pin "
+                "risk_free_ticker to an explicit source|ticker."
+            )
+
+        mapped_head, mapped_tail_separator, mapped_tail = mapped_token.partition(">")
+        mapped_ticker = mapped_head.split(":", 1)[0].strip()
+        original_bounds = ":".join(ticker_and_bounds[1:])
+        if len(ticker_and_bounds) > 1:
+            rewritten_head = f"{lookup_source}|{mapped_ticker}:{original_bounds}"
+        else:
+            rewritten_head = f"{lookup_source}|{mapped_head.strip()}"
+
+        if tail_separator:
+            return f"{rewritten_head}>{original_tail}"
+        if mapped_tail_separator:
+            return f"{rewritten_head}>{mapped_tail}"
+        return rewritten_head
 
     # ------------------------------------------------------------------
     # Validation

@@ -386,6 +386,20 @@ class TestApplyOverrides:
         assert result.benchmark_ticker.backfill is not None
         assert result.benchmark_ticker.backfill.ticker == "VFINX"
 
+    def test_risk_free_override_resolves_source_conditionally(self):
+        model = make_model()
+
+        result = _apply_overrides(
+            model,
+            {"risk_free_ticker": "RISKFREE"},
+            self._store(),
+        )
+
+        assert result.risk_free_ticker.source == "YF"
+        assert result.risk_free_ticker.ticker == "BIL"
+        assert result.risk_free_ticker.backfill is not None
+        assert result.risk_free_ticker.backfill.ticker == "DTB3"
+
 
 # ---------------------------------------------------------------------------
 # _print_summary_block — end-of-batch console CSV
