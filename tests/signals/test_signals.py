@@ -1114,3 +1114,47 @@ class TestMissingTickerValidation:
         )
         with pytest.raises(ValueError, match="GONE"):
             _compute_possession_signal(indicators, model)
+
+
+# ===========================================================================
+# TestGapWarningSummarization — deep-history data gaps are summarized into a
+# single warning (count + date range), not enumerated one line per gap date
+# (issue #77).
+# ===========================================================================
+
+
+class TestGapWarningSummarization:
+    def test_possession_all_nan_rows_summarized(self, caplog):
+        """Many all-NaN live rows produce ONE summary warning with a count and
+        a date range, not a dumped list of Timestamps."""
+        import logging
+
+        dates = _ME_DATES[:4]
+        scores = _make_scores_df(
+            {"SPY": [np.nan] * 4, "CASHX": [np.nan] * 4}, dates=dates
+        )
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            _possession_comparison(scores[["SPY"]], scores[["CASHX"]], "PERF", dates)
+
+        warns = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(warns) == 1
+        msg = warns[0].getMessage()
+        assert "4 live-period" in msg and " to " in msg
+        assert "Timestamp(" not in msg  # not the old full-list dump
+
+    def test_select_top_n_all_nan_rows_summarized(self, caplog):
+        """_select_top_n emits ONE summary warning for N gap rows, not one per
+        row (the per-date loop warning was the main flood source)."""
+        import logging
+
+        dates = _ME_DATES[:3]
+        scores = _make_scores_df(
+            {"SPY": [np.nan] * 3, "EFA": [np.nan] * 3}, dates=dates
+        )
+        with caplog.at_level(logging.WARNING, logger="tassall.signals"):
+            _select_top_n(scores, "PERF", 1, "offensive")
+
+        warns = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(warns) == 1
+        msg = warns[0].getMessage()
+        assert "3 live-period" in msg and " to " in msg

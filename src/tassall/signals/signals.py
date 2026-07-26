@@ -236,17 +236,19 @@ def _possession_comparison(
         live_nan = [d for d in nan_dates if d.date() >= start_date]
         if warmup_nan:
             logger.debug(
-                "Possession signal: %d warmup row(s) have no data (expected). "
-                "Dates: %s",
+                "Possession signal: %d warmup row(s) have no data (expected), "
+                "%s to %s.",
                 len(warmup_nan),
-                warmup_nan,
+                warmup_nan[0].date(),
+                warmup_nan[-1].date(),
             )
         if live_nan:
             logger.warning(
-                "Possession signal: %d live-period row(s) had no data (all NaN scores). "
-                "Dates: %s",
+                "Possession signal: %d live-period row(s) had no data "
+                "(all NaN scores), %s to %s.",
                 len(live_nan),
-                live_nan,
+                live_nan[0].date(),
+                live_nan[-1].date(),
             )
 
     return result
@@ -351,23 +353,15 @@ def _select_top_n(
 
     ascending = weighting == _LBP_WEIGHT_RANK  # RANK: lower = better → sort ascending
     rows: list[list[str | None]] = []
+    warmup_gaps: list[date] = []
+    live_gaps: list[date] = []
 
     for ts, row in scores.iterrows():
         available = row.dropna()
 
         if available.empty:
-            if ts.date() < start_date:
-                logger.debug(
-                    "%s signal: warmup row %s has no data (expected).",
-                    universe_label,
-                    ts,
-                )
-            else:
-                logger.warning(
-                    "%s signal: all tickers NaN on %s — no signal produced for this period.",
-                    universe_label,
-                    ts,
-                )
+            bucket = warmup_gaps if ts.date() < start_date else live_gaps
+            bucket.append(ts.date())
             empty_row: list[str | None] = [None] * n
             rows.append(empty_row)
             continue
@@ -379,5 +373,23 @@ def _select_top_n(
         filled: list[str | None] = list(sorted_tickers[:n])
         filled += [None] * (n - len(filled))
         rows.append(filled)
+
+    if warmup_gaps:
+        logger.debug(
+            "%s signal: %d warmup row(s) had no data (expected), %s to %s.",
+            universe_label,
+            len(warmup_gaps),
+            warmup_gaps[0],
+            warmup_gaps[-1],
+        )
+    if live_gaps:
+        logger.warning(
+            "%s signal: %d live-period row(s) had all tickers NaN "
+            "(no signal produced), %s to %s.",
+            universe_label,
+            len(live_gaps),
+            live_gaps[0],
+            live_gaps[-1],
+        )
 
     return rows
