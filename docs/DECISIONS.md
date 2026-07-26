@@ -5,6 +5,24 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-26] RISKFREE inherits the risk-free ticker's full backfill chain
+
+The 2026-07-22 RISKFREE-indirection entry mapped TIINGO/YF to
+BIL>FRED|DTB3 (not BIL's registry chain BIL>FRED|DTB3>LZP|BIL) on purpose,
+to keep the default risk-free usable without the gitignored LZP data. We are
+reversing that: riskfree.ini now maps TIINGO/YF to the bare ticker BIL (and PV
+stays CASHX), letting the RISKFREE token fall through to the BackfillRegistry
+and pick up the full chain, identical to an explicit risk_free_ticker: BIL.
+Rationale: (1) after the ETF-primary backfill migration nearly every default
+chain already ends in an LZP|… tail, so the risk-free carve-out no longer
+buys meaningful protection for LZP-less users and was inconsistent; (2) it
+removes a second source of truth for BIL's chain: the riskfree.ini value had
+drifted from backfills.ini, causing a real defect where RISKFREE models
+starting at the FRED|DTB3 boundary (1954-01) failed with a spurious
+rf-alignment NaN; (3) it matches the intended semantics of the magic word:
+the bare risk-free ticker named in riskfree.ini, resolved like any other
+ticker. The private-data split is handled separately by #70.
+
 ## [2026-07-22] Source-conditional risk-free indirection (`RISKFREE`)
 
 **Decision:** INI-loaded models now default `risk_free_ticker` to the logical
