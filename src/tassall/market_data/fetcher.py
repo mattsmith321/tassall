@@ -30,7 +30,7 @@ import pandas as pd
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
 from tassall.market_data.sources.base_source import BaseSource
-from tassall.market_data.splice import splice
+from tassall.market_data.splice import snap_month_end_to_business_day, splice
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +85,14 @@ class Fetcher:
                 ticker_config.backfill.ticker,
             )
             backfill_df = self.fetch(ticker_config.backfill)  # recursive
+            primary_source = self._registry[ticker_config.source]
+            backfill_source = self._registry[ticker_config.backfill.source]
+            primary_frequency = primary_source.frequency_for(ticker_config.ticker)
+            backfill_frequency = backfill_source.frequency_for(
+                ticker_config.backfill.ticker
+            )
+            if backfill_frequency == "ME" and primary_frequency != "ME":
+                backfill_df = snap_month_end_to_business_day(backfill_df)
             primary = splice(primary, backfill_df)
 
         return primary

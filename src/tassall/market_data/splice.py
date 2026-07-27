@@ -24,6 +24,21 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+def snap_month_end_to_business_day(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Relabel monthly calendar month-end dates to each month's last business day.
+
+    Business days use the weekend-only definition from ``resample("BME")``.
+    """
+    bme = pd.offsets.BMonthEnd()
+    out = df.copy()
+    out.index = pd.DatetimeIndex(
+        [bme.rollback(date) for date in df.index],
+        name=df.index.name,
+    )
+    return out
+
+
 def splice(
     primary: pd.DataFrame, backfill: pd.DataFrame, column: str = "adj_close"
 ) -> pd.DataFrame:
