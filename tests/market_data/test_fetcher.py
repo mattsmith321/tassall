@@ -15,6 +15,7 @@ import os
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 
+import pandas as pd
 import pytest
 
 from tassall.contracts import TickerConfig
@@ -59,6 +60,14 @@ def make_fetcher(registry, tmp_path, force_refresh=False):
         cache_dir=tmp_path,
         force_refresh=force_refresh,
     )
+
+
+def make_frequency_source(df, frequency):
+    source = MagicMock(spec=BaseSource)
+    source.source_frequency = frequency
+    source.frequency_for.return_value = frequency
+    source.fetch.return_value = df
+    return source
 
 
 class TestCacheOutcomeLogging:
@@ -395,3 +404,63 @@ class TestBackfillChain:
         assert set(called) == {"SPY", "VFINX", "OLDFUND"}
         assert result.index.min() == oldfund_df.index.min()
         assert result.index.is_unique
+
+
+class TestMonthlyBackfillNormalization:
+    @pytest.fixture
+    def monthly_backfill(self):
+        return pd.DataFrame(
+            {
+                "ticker": ["MONTHLY", "MONTHLY"],
+                "adj_close": [90.0, 100.0],
+            },
+            index=pd.DatetimeIndex(
+                ["1952-05-31", "1952-06-30"],
+                name="date",
+            ),
+        )
+
+    def test_monthly_backfill_snaps_when_primary_is_daily(
+        self, tmp_path, monthly_backfill
+    ):
+        daily_primary = make_daily_prices(
+            "PRIMARY", "1952-06-30", "1952-07-03", start_price=100.0
+        )
+        registry = {
+            "DAILY": make_frequency_source(daily_primary, "D"),
+            "MONTHLY": make_frequency_source(monthly_backfill, "ME"),
+        }
+        config = TickerConfig(
+            ticker="PRIMARY",
+            source="DAILY",
+            backfill=TickerConfig(ticker="MONTHLY", source="MONTHLY"),
+        )
+
+        result = make_fetcher(registry, tmp_path).fetch(config)
+        backfill_tail = result[result.index < daily_primary.index.min()]
+
+        assert backfill_tail.index.tolist() == [pd.Timestamp("1952-05-30")]
+        assert (backfill_tail.index.dayofweek < 5).all()
+
+    def test_monthly_backfill_is_unchanged_when_primary_is_monthly(
+        self, tmp_path, monthly_backfill
+    ):
+        monthly_primary = monthly_backfill.loc[["1952-06-30"]].copy()
+        monthly_primary["ticker"] = "PRIMARY"
+        registry = {
+            "PRIMARY": make_frequency_source(monthly_primary, "ME"),
+            "MONTHLY": make_frequency_source(monthly_backfill, "ME"),
+        }
+        config = TickerConfig(
+            ticker="PRIMARY",
+            source="PRIMARY",
+            backfill=TickerConfig(ticker="MONTHLY", source="MONTHLY"),
+        )
+
+        result = make_fetcher(registry, tmp_path).fetch(config)
+        backfill_tail = result[result.index < monthly_primary.index.min()]
+        original_tail = monthly_backfill[
+            monthly_backfill.index < monthly_primary.index.min()
+        ]
+
+        pd.testing.assert_index_equal(backfill_tail.index, original_tail.index)

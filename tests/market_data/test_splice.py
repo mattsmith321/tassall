@@ -14,7 +14,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from tassall.market_data.splice import splice
+from tassall.market_data.splice import snap_month_end_to_business_day, splice
 from tests.conftest import make_daily_prices
 
 # ---------------------------------------------------------------------------
@@ -36,6 +36,36 @@ def backfill_df():
     Starts at 60 to produce a clear, verifiable ratio.
     """
     return make_daily_prices("VFINX", "2018-01-02", "2020-03-31", start_price=60.0)
+
+
+# ---------------------------------------------------------------------------
+# Monthly index normalization for daily chains
+# ---------------------------------------------------------------------------
+
+
+class TestSnapMonthEndToBusinessDay:
+    def test_weekend_month_end_moves_and_weekday_month_end_stays(self):
+        original = pd.DataFrame(
+            {"adj_close": [100.0, 101.0]},
+            index=pd.DatetimeIndex(
+                ["1952-05-31", "1952-06-30"],
+                name="date",
+            ),
+        )
+
+        result = snap_month_end_to_business_day(original)
+
+        expected_index = pd.DatetimeIndex(
+            ["1952-05-30", "1952-06-30"],
+            name="date",
+        )
+        pd.testing.assert_index_equal(result.index, expected_index)
+        assert len(result) == len(original)
+        assert result.index.to_period("M").is_unique
+        pd.testing.assert_index_equal(
+            original.index,
+            pd.DatetimeIndex(["1952-05-31", "1952-06-30"], name="date"),
+        )
 
 
 # ---------------------------------------------------------------------------

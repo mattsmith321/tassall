@@ -164,14 +164,14 @@ prefix or the model source. The built-in mappings are:
 | Source | Replacement token |
 |--------|-------------------|
 | `PV` | `CASHX` |
-| `TIINGO` | `BIL>FRED|DTB3` |
-| `YF` | `BIL>FRED|DTB3` |
+| `TIINGO` | `BIL` |
+| `YF` | `BIL` |
 
 An optional `configs/riskfree.ini` `[RISK_FREE]` section overrides or extends
 the built-ins. Values are source-less ticker tokens and may include an inline
-backfill chain. The TIINGO/YF mapping intentionally caps BIL history at FRED
-DTB3 instead of using BIL's registered LZP tail, so the default does not
-acquire a gitignored LZP dependency.
+backfill chain. The bare TIINGO/YF `BIL` mapping resolves through the
+`BackfillRegistry`, so `RISKFREE` produces the same full backfill chain as an
+explicit `BIL`.
 
 Resolution preserves ticker date bounds. An inline tail on the logical token
 replaces the mapped tail, while a trailing empty `>` suppresses it. Invalid

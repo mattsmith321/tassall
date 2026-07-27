@@ -29,12 +29,9 @@ class TestRiskFreeResolution:
         for resolved, source in ((tiingo, "TIINGO"), (yf, "YF")):
             assert resolved.source == source
             assert resolved.ticker == "BIL"
-            assert resolved.backfill is not None
-            assert resolved.backfill.source == "FRED"
-            assert resolved.backfill.ticker == "DTB3"
-            assert resolved.backfill.backfill is None
+            assert resolved.backfill is None
 
-    def test_map_chain_bypasses_bil_backfill_registry(self, tmp_path: Path) -> None:
+    def test_bare_map_consults_bil_backfill_registry(self, tmp_path: Path) -> None:
         store = ModelStore(config_dir=tmp_path)
         store._backfill_registry.lookup = MagicMock(return_value="FRED|DTB3>LZP|BIL")
 
@@ -42,8 +39,10 @@ class TestRiskFreeResolution:
 
         assert resolved.backfill is not None
         assert resolved.backfill.ticker == "DTB3"
-        assert resolved.backfill.backfill is None
-        store._backfill_registry.lookup.assert_not_called()
+        assert resolved.backfill.backfill is not None
+        assert resolved.backfill.backfill.source == "LZP"
+        assert resolved.backfill.backfill.ticker == "BIL"
+        store._backfill_registry.lookup.assert_called_once_with("BIL")
 
     def test_resolved_bare_ticker_still_consults_backfill_registry(
         self, tmp_path: Path
@@ -85,9 +84,10 @@ class TestRiskFreeResolution:
         assert resolved.backfill.ticker == "DFF"
 
     def test_date_bounds_attach_to_resolved_head(self, tmp_path: Path) -> None:
-        resolved = ModelStore(config_dir=tmp_path)._parse_ticker(
-            "RISKFREE:2005-01-01:2020-12-31", "TIINGO"
-        )
+        store = ModelStore(config_dir=tmp_path)
+        store._backfill_registry.lookup = MagicMock(return_value="FRED|DTB3")
+
+        resolved = store._parse_ticker("RISKFREE:2005-01-01:2020-12-31", "TIINGO")
 
         assert resolved.ticker == "BIL"
         assert resolved.valid_from == date(2005, 1, 1)
@@ -155,6 +155,22 @@ def test_invalid_registry_mapping_raises_model_error(
 
 
 class TestRiskFreeIntegration:
+    def test_committed_map_inherits_full_bil_backfill_chain(self) -> None:
+        store = ModelStore(config_dir=Path("configs"))
+
+        for default_source in ("Tiingo", "YF"):
+            resolved = store._parse_ticker("RISKFREE", default_source)
+            explicit_bil = store._parse_ticker("BIL", resolved.source)
+
+            assert resolved == explicit_bil
+            assert resolved.backfill is not None
+            assert resolved.backfill.backfill is not None
+            assert resolved.backfill.backfill.source == "LZP"
+            assert resolved.backfill.backfill.ticker == "BIL"
+
+        pv = store._parse_ticker("RISKFREE", "PV")
+        assert (pv.source, pv.ticker) == ("PV", "CASHX")
+
     def test_riskfree_ini_is_skipped_by_both_scan_paths(self, tmp_path: Path) -> None:
         support_dir = tmp_path / "support"
         private_dir = tmp_path / "private"
@@ -195,8 +211,7 @@ class TestRiskFreeIntegration:
 
         assert model.risk_free_ticker.source == "TIINGO"
         assert model.risk_free_ticker.ticker == "BIL"
-        assert model.risk_free_ticker.backfill is not None
-        assert model.risk_free_ticker.backfill.ticker == "DTB3"
+        assert model.risk_free_ticker.backfill is None
 
     def test_cash_asset_loads_and_committed_csv_is_flat(self) -> None:
         model = ModelStore().load("CASH")

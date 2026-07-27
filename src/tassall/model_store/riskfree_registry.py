@@ -5,8 +5,8 @@ from pathlib import Path
 
 _DEFAULT_RISK_FREE_MAP = {
     "PV": "CASHX",
-    "TIINGO": "BIL>FRED|DTB3",
-    "YF": "BIL>FRED|DTB3",
+    "TIINGO": "BIL",
+    "YF": "BIL",
 }
 
 
