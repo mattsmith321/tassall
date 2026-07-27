@@ -392,13 +392,16 @@ class TestApplyOverrides:
         result = _apply_overrides(
             model,
             {"risk_free_ticker": "RISKFREE"},
-            self._store(),
+            self._store(registry_tails={"BIL": "FRED|DTB3>LZP|BIL"}),
         )
 
         assert result.risk_free_ticker.source == "YF"
         assert result.risk_free_ticker.ticker == "BIL"
         assert result.risk_free_ticker.backfill is not None
         assert result.risk_free_ticker.backfill.ticker == "DTB3"
+        assert result.risk_free_ticker.backfill.backfill is not None
+        assert result.risk_free_ticker.backfill.backfill.source == "LZP"
+        assert result.risk_free_ticker.backfill.backfill.ticker == "BIL"
 
 
 # ---------------------------------------------------------------------------

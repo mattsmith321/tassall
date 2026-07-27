@@ -1,5 +1,8 @@
 # Kickoff: Source-Agnostic Risk-Free Indirection (RISKFREE), + CASH=0%
 
+> **SUPERSEDED 2026-07-26:** TIINGO/YF now map to bare `BIL` so `RISKFREE`
+> inherits BIL's full `BackfillRegistry` chain. See `docs/DECISIONS.md`.
+
 Issue: **#73, Cluster B** (Cluster A — CHECKING, CD — already shipped in #72/#74).
 Label: `feat`. Suggested branch: `feat/riskfree-indirection`. This PR should
 close #73.
@@ -181,6 +184,8 @@ YF     = BIL>FRED|DTB3
   the risk-free tail at `FRED|DTB3` keeps the exact FRED dependency models already
   have today and needs no LZP. (Pre-1972 risk-free is irrelevant for 1998-start
   models.)
+  **SUPERSEDED 2026-07-26:** This rationale no longer describes current behavior.
+  See `docs/DECISIONS.md`.
 - Add `riskfree.ini` to `_INDEX_SKIP_FILENAMES` (`model_store.py:62`) so it is never
   scanned as a model file (gates both scan paths, `:77` and `:258`).
 

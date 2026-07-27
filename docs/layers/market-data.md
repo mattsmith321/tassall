@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-22
+**Last synced with code:** 2026-07-27
 
 ---
 
@@ -192,6 +192,10 @@ joins each pair:
 - At the first overlapping date, the backfill's `adj_close` is scaled by
   `primary/backfill` ratio so the joined series is continuous in
   ratio-adjusted terms (same technique vendors use for split adjustments).
+- When a monthly-native backfill enters a non-monthly chain, its calendar
+  month-end index is relabeled to the last business day before splicing. This
+  keeps each observation in its intended month during downstream `BME`
+  resampling. Pure monthly chains retain calendar month-end dates.
 - No overlap → plain concatenation with a logged warning (ratio can't anchor).
 - The spliced frame keeps a `ticker` column carrying the actual source ticker
   per row — this feeds `PriceData.source_tickers`.
