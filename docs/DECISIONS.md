@@ -14,7 +14,7 @@ reversing that: riskfree.ini now maps TIINGO/YF to the bare ticker BIL (and PV
 stays CASHX), letting the RISKFREE token fall through to the BackfillRegistry
 and pick up the full chain, identical to an explicit risk_free_ticker: BIL.
 Rationale: (1) after the ETF-primary backfill migration nearly every default
-chain already ends in an LZP|… tail, so the risk-free carve-out no longer
+chain already ends in an LZP|<ticker> tail, so the risk-free carve-out no longer
 buys meaningful protection for LZP-less users and was inconsistent; (2) it
 removes a second source of truth for BIL's chain: the riskfree.ini value had
 drifted from backfills.ini, causing a real defect where RISKFREE models
