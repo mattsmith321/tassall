@@ -693,19 +693,19 @@ def main() -> None:
     )
     parser.add_argument("--info", action="store_true", help="Enable INFO level logging")
     parser.add_argument(
-        "--dump-excel",
+        "--excel-dump",
         action="store_true",
         help="Write raw layer DataFrames to Excel for debugging "
-        "(outputs/{model}_debug_{timestamp}.xlsx)",
+        "(outputs/{model}_Results_{timestamp}_Debug.xlsx)",
     )
     parser.add_argument(
-        "--generate-excel",
+        "--excel-results",
         action="store_true",
         help="Write formatted presentation Excel output "
         "(outputs/{model}_Results_{timestamp}.xlsx)",
     )
     parser.add_argument(
-        "--summary-excel",
+        "--excel-summary",
         action="store_true",
         help="Write one consolidated summary workbook for "
         "the whole batch, one row per run "
@@ -811,9 +811,9 @@ def main() -> None:
     records = orchestrator.run_batch(
         runs=all_specs,
         config_dir=args.config_dir,
-        dump_excel=args.dump_excel,
-        generate_excel=args.generate_excel,
-        summary_excel=args.summary_excel,
+        excel_dump=args.excel_dump,
+        excel_results=args.excel_results,
+        excel_summary=args.excel_summary,
         output_dir=app_config.output_dir,
     )
 

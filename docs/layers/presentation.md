@@ -77,7 +77,7 @@ a contract type.
 
 ## Product 1 — Per-Run Workbook (`ExcelPresenter.render`)
 
-Written when the CLI runs with `--generate-excel`. File:
+Written when the CLI runs with `--excel-results`. File:
 `output/{run_context.run_id}.xlsx` (run_id is built from the hydrated
 `Model.name` — always filesystem-safe).
 
@@ -134,7 +134,7 @@ keeps its tab on those grounds. Benchmark tab behavior is unconditional.
 
 ## Product 2 — Batch Summary Workbook (`write_batch_summary`)
 
-Written once per batch when the CLI runs with `--summary-excel`, after the
+Written once per batch when the CLI runs with `--excel-summary`, after the
 run loop completes. File: `output/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
@@ -193,8 +193,8 @@ Model column.
 
 | Flag | Effect |
 |---|---|
-| `--generate-excel` | per-run hub-and-spoke workbook |
-| `--summary-excel` | one batch summary workbook (independent of the above) |
+| `--excel-results` | per-run hub-and-spoke workbook |
+| `--excel-summary` | one batch summary workbook (independent of the above) |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
 | `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
@@ -203,7 +203,7 @@ Model column.
 | `--force-refresh` | bypass market-data disk cache reads |
 | `--info` | INFO pipeline narrative across all layers |
 | `--debug` | DEBUG logging, including DataFrame diagnostics and failure tracebacks |
-| `--dump-excel` | raw layer-DataFrame dump — an **Orchestrator debug tool**, not part of this layer |
+| `--excel-dump` | raw layer-DataFrame dump - an **Orchestrator debug tool**, not part of this layer |
 
 Logging level configuration belongs to `cli.py`. After argument parsing, the
 CLI loads `tassall.toml` once; its `default_level` is the no-flag fallback.
@@ -261,7 +261,7 @@ that so far live only in code/spec docs:
 - **Output filenames from hydrated names** — `run_context.run_id` /
   `batch_run_id`; the resolver's `file.ini:SECTION` token must never reach
   a filename (2026-07-16 bugfix).
-- **Debug Excel is not Presentation** — `--dump-excel` lives in the
+- **Debug Excel is not Presentation** - `--excel-dump` lives in the
   Orchestrator as a raw audit dump; zero formatting, zero computation.
 - **`__init__.py` does not re-export `CliPresenter`** — cli imports the
   Orchestrator, which imports this package for `ExcelPresenter`; the eager

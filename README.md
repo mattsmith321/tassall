@@ -25,7 +25,7 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e .[dev]
 
-tassall TDM --generate-excel
+tassall TDM --excel-results
 ```
 
 See [docs/USAGE.md](docs/USAGE.md) for targets, flags, overrides, sweeps,

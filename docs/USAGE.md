@@ -93,10 +93,10 @@ tassall assets.ini:VFINX
 tassall --all --dry-run
 
 # Formatted Excel workbook per run
-tassall TDM --generate-excel
+tassall TDM --excel-results
 
 # One consolidated summary workbook for the whole batch (one row per run)
-tassall tdm.ini --summary-excel
+tassall tdm.ini --excel-summary
 
 # Bypass the market data cache (force fresh fetch)
 tassall TDM --force-refresh
@@ -106,7 +106,7 @@ tassall TDM --info
 tassall TDM --debug
 
 # Raw layer DataFrames dumped to Excel
-tassall TDM --dump-excel
+tassall TDM --excel-dump
 ```
 
 ---
@@ -196,9 +196,9 @@ tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 | `--force-refresh` | Bypass the market data cache |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
-| `--dump-excel` | Raw layer DataFrames → `output/{model}_debug_{timestamp}.xlsx` |
-| `--generate-excel` | Presentation workbook → `output/{model}_Results_{timestamp}.xlsx` |
-| `--summary-excel` | Batch summary workbook → `output/{batch_run_id}_Summary.xlsx` |
+| `--excel-dump` | Raw layer DataFrames → `output/{model}_debug_{timestamp}.xlsx` |
+| `--excel-results` | Presentation workbook → `output/{model}_Results_{timestamp}.xlsx` |
+| `--excel-summary` | Batch summary workbook → `output/{batch_run_id}_Summary.xlsx` |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 

@@ -1049,15 +1049,15 @@ class TestSummaryRecordFields:
             )
         assert records[0].model_name == "NOPE (a.ini)"
 
-    def test_summary_excel_writes_one_workbook_after_batch(self, tmp_path):
-        self._run_failing_batch(tmp_path, summary_excel=True)
+    def test_excel_summary_writes_one_workbook_after_batch(self, tmp_path):
+        self._run_failing_batch(tmp_path, excel_summary=True)
         summaries = list(tmp_path.glob("*_Summary.xlsx"))
         assert len(summaries) == 1
         assert summaries[0].name.startswith("batch_Results_")
-        # No per-model detailed workbooks — generate_excel was not requested.
+        # No per-model detailed workbooks; excel_results was not requested.
         assert list(tmp_path.glob("*.xlsx")) == summaries
 
-    def test_no_summary_excel_by_default(self, tmp_path):
+    def test_no_excel_summary_by_default(self, tmp_path):
         self._run_failing_batch(tmp_path)
         assert list(tmp_path.glob("*.xlsx")) == []
 
@@ -1111,7 +1111,7 @@ def _make_fake_prices():
 
 class TestRunIdFromHydratedModelName:
     """
-    tassall vfinx --generate-excel regression: spec.model_name carries the
+    tassall vfinx --excel-results regression: spec.model_name carries the
     resolved "configs/assets.ini:VFINX" ModelStore lookup token —
     run_id and output filenames must come from the hydrated config.name.
     """

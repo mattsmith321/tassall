@@ -5,6 +5,20 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-28] Excel output flags use an `excel-*` prefix
+
+**Decision:** The three Excel output flags are now `--excel-dump`,
+`--excel-results`, and `--excel-summary`. Their matching CLI and Orchestrator
+identifiers use `excel_dump`, `excel_results`, and `excel_summary`.
+
+**Rationale:** A shared `excel-*` prefix groups the related outputs in help and
+tab completion. `--excel-results` also mirrors the per-model workbook's
+`{model}_Results_{timestamp}.xlsx` filename. The application makes a clean
+break with no deprecated aliases because this is an internal, single-user CLI.
+
+**Supersedes:** Earlier entries retain their historical flag names and remain
+unchanged; this entry records the current naming convention.
+
 ## [2026-07-28] LBP CLI override bridge
 
 **Decision:** The twelve flat LBP `--set` aliases for lengths, units, and

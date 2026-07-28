@@ -861,7 +861,7 @@ class TestExcelFileOutput:
         """ASSET (single buy-and-hold) models have no allocation breakdown, so
         the allocation table renders with zero data rows. It must still be padded
         so xlsxwriter does not warn 'Must have at least one data row' (regression
-        for the warning seen on SAVINGS/CD/VFINX --generate-excel)."""
+        for the warning seen on SAVINGS/CD/VFINX --excel-results)."""
         import warnings
 
         with tempfile.TemporaryDirectory() as tmpdir:

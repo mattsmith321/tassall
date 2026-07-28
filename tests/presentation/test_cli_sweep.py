@@ -684,6 +684,19 @@ class TestMainArgValidation:
             _run_cli(monkeypatch, ["--config-dir", str(multi_config_dir)])
         assert "Specify at least one model" in capsys.readouterr().err
 
+    @pytest.mark.parametrize(
+        "removed_flag",
+        ["--dump-excel", "--generate-excel", "--summary-excel"],
+    )
+    def test_removed_excel_flags_are_unrecognized(
+        self, monkeypatch, capsys, removed_flag
+    ):
+        with pytest.raises(SystemExit) as exc_info:
+            _run_cli(monkeypatch, ["SOLO", removed_flag])
+
+        assert exc_info.value.code == 2
+        assert f"unrecognized arguments: {removed_flag}" in capsys.readouterr().err
+
     def test_malformed_set_arg_errors(self, monkeypatch, multi_config_dir, capsys):
         with pytest.raises(SystemExit):
             _run_cli(
@@ -957,11 +970,11 @@ default_level = "quiet"
 
 
 # ---------------------------------------------------------------------------
-# --summary-excel flag
+# Excel output flags
 # ---------------------------------------------------------------------------
 
 
-class TestSummaryExcelFlag:
+class TestExcelOutputFlags:
     def _run_and_capture_kwargs(self, monkeypatch, multi_config_dir, argv_extra):
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
@@ -973,31 +986,40 @@ class TestSummaryExcelFlag:
         )
         return mock_orchestrator.run_batch.call_args.kwargs
 
-    def test_summary_excel_alone(self, monkeypatch, multi_config_dir):
+    def test_excel_summary_alone(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
-            monkeypatch, multi_config_dir, ["--summary-excel"]
+            monkeypatch, multi_config_dir, ["--excel-summary"]
         )
-        assert kwargs["summary_excel"] is True
-        assert kwargs["generate_excel"] is False
+        assert kwargs["excel_summary"] is True
+        assert kwargs["excel_results"] is False
 
-    def test_generate_excel_alone(self, monkeypatch, multi_config_dir):
+    def test_excel_results_alone(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
-            monkeypatch, multi_config_dir, ["--generate-excel"]
+            monkeypatch, multi_config_dir, ["--excel-results"]
         )
-        assert kwargs["summary_excel"] is False
-        assert kwargs["generate_excel"] is True
+        assert kwargs["excel_summary"] is False
+        assert kwargs["excel_results"] is True
+
+    def test_excel_dump_alone(self, monkeypatch, multi_config_dir):
+        kwargs = self._run_and_capture_kwargs(
+            monkeypatch, multi_config_dir, ["--excel-dump"]
+        )
+        assert kwargs["excel_dump"] is True
+        assert kwargs["excel_results"] is False
+        assert kwargs["excel_summary"] is False
 
     def test_both_flags_together(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
-            monkeypatch, multi_config_dir, ["--summary-excel", "--generate-excel"]
+            monkeypatch, multi_config_dir, ["--excel-summary", "--excel-results"]
         )
-        assert kwargs["summary_excel"] is True
-        assert kwargs["generate_excel"] is True
+        assert kwargs["excel_summary"] is True
+        assert kwargs["excel_results"] is True
 
     def test_neither_flag(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(monkeypatch, multi_config_dir, [])
-        assert kwargs["summary_excel"] is False
-        assert kwargs["generate_excel"] is False
+        assert kwargs["excel_dump"] is False
+        assert kwargs["excel_summary"] is False
+        assert kwargs["excel_results"] is False
 
     def test_dry_run_short_circuits_before_any_excel(
         self, monkeypatch, multi_config_dir
@@ -1018,8 +1040,8 @@ class TestSummaryExcelFlag:
                 "SOLO",
                 "--config-dir",
                 str(multi_config_dir),
-                "--summary-excel",
-                "--generate-excel",
+                "--excel-summary",
+                "--excel-results",
                 "--dry-run",
             ],
         )
