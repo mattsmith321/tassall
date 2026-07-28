@@ -31,7 +31,7 @@ numpy==2.5.1
     #   yfinance
 openpyxl==3.1.5
     # via tassall (pyproject.toml)
-pandas==3.0.3
+pandas==3.0.5
     # via
     #   tassall (pyproject.toml)
     #   fredapi
@@ -48,7 +48,7 @@ pygments==2.20.0
     # via rich
 python-dateutil==2.9.0.post0
     # via pandas
-pytz==2026.2
+pytz==2026.3.post1
     # via yfinance
 requests==2.34.2
     # via
@@ -74,5 +74,5 @@ websockets==16.1.1
     # via yfinance
 xlsxwriter==3.2.9
     # via tassall (pyproject.toml)
-yfinance==1.5.1
+yfinance==1.5.2
     # via tassall (pyproject.toml)
