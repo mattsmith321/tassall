@@ -348,11 +348,13 @@ def _parse_weight_symbol_set(raw: str) -> list[str] | None:
 
 def _parse_weight_sweep(param: str, raw: str) -> list[Any] | None:
     """Parse EV or symbol-set syntax for one flat weights alias."""
-    ev_match = re.fullmatch(r"EV\((\d+)\)", raw, flags=re.IGNORECASE)
+    ev_match = re.fullmatch(r"(-?)EV\((\d+)\)", raw, flags=re.IGNORECASE)
     if ev_match is not None:
+        if ev_match.group(1):
+            raise ValueError("EV cannot be reversed")
         if param != "lbp_weights":
             raise ValueError("EV is supported only for lbp_weights")
-        return [(_EV_MARKER, int(ev_match.group(1)))]
+        return [(_EV_MARKER, int(ev_match.group(2)))]
     return _parse_weight_symbol_set(raw)
 
 
@@ -815,7 +817,7 @@ def main() -> None:
             "  tassall TDM --set lbp_weights=EQ\n"
             "  tassall TDM --set possession_lbp_lengths=6\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
-            "  tassall TDM --sweep lbp_weights={EQ,EX,LL,LS}\n"
+            "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"
             "  tassall TDM --sweep lbp_weights=EV(25)\n"
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
             "\n"
@@ -833,8 +835,10 @@ def main() -> None:
             "  [lo-hi:step]  inclusive integer range with step\n"
             "  {a,b,c}       explicit integer value list\n"
             "  {EQ,EX,...}   LBP weight-symbol set\n"
+            "                Prefix a symbol with - to reverse it (e.g. -EX).\n"
             "  EV(x)         all model-level LBP weight distributions; x is\n"
             "                5, 10, 20, or 25\n"
+            "                EV cannot be reversed.\n"
             "                Cannot combine with an lbp_lengths override.\n"
             "\n"
             "--set value formats:\n"
@@ -844,7 +848,7 @@ def main() -> None:
             "  str           ME          (e.g. trading_frequency=ME)\n"
             "  list[int]     3,6,12      (LBP counts/weights must stay valid)\n"
             "  list[str]     M,M,M       (e.g. lbp_units=M,M,M)\n"
-            "  weight symbol EQ          (also EX, LL, LS, or KW)\n"
+            "  weight symbol EQ          (also EX, LL, LS, or KW; prefix - to reverse)\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -904,7 +908,8 @@ def main() -> None:
             "Sweep a model parameter over a range of values. "
             "Format: param_name=<glob> [<glob> ...] where glob is [lo-hi], "
             "[lo-hi:step], or {a,b,c}. Repeatable for multi-param sweeps. "
-            "Weight aliases also accept {EQ,EX,...}; lbp_weights accepts EV(x). "
+            "Weight aliases also accept {EQ,EX,...}; prefix a symbol with - "
+            "to reverse it. lbp_weights accepts EV(x), which cannot be reversed. "
             "EV cannot combine with an lbp_lengths override. "
             "Requires the resolved target set to contain exactly one model. "
             "Example: --sweep lbp_lengths=[1-12]"
@@ -921,7 +926,7 @@ def main() -> None:
             "Format: param_name=value. Repeatable. "
             "Value is coerced to the field's declared type. "
             "Examples: --set start_date=1872-01-01  --set start_balance=50000  "
-            "--set possession_lbp_lengths=6  --set lbp_weights=EQ"
+            "--set possession_lbp_lengths=6  --set lbp_weights=-EX"
         ),
     )
     args = parser.parse_args()

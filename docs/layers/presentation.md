@@ -196,7 +196,7 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook |
 | `--excel-summary` | one batch summary workbook (independent of the above) |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; weight symbol sets `{EQ,EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
@@ -231,7 +231,9 @@ case-insensitive `EQ`, `EX`, `LL`, `LS`, or `KW` symbol through `--set`, and
 accept all-symbol brace sets through `--sweep`. Symbol values remain bare
 strings in `RunSpec.overrides` and resolve in the Orchestrator against that
 run's effective lengths and units. Numeric LBP sweeps keep their existing
-grammar, while string-valued unit sweeps remain unsupported.
+grammar, while string-valued unit sweeps remain unsupported. Prefixing a
+symbol with `-` reverses its final resolved distribution, so both `-EX` and
+symbol-set members such as `{EX,-EX}` use the same resolver path.
 
 Model-level `lbp_weights=EV(x)` enumerates every ordered distribution of 100
 over the loaded model's default LBP length count. Steps are restricted to
@@ -240,7 +242,9 @@ variant-count cap. EV cannot combine with model-level `lbp_lengths` in either
 `--set` or `--sweep`, and per-universe EV is rejected. A weight alias may
 appear in only one sweep argument. Nested consistency is enforced after model
 load by the Orchestrator; changing a list count requires matching units and
-weights, and weights must sum to 100.
+weights, and weights must sum to 100. EV cannot be reversed; bare `-EV(x)`
+receives the dedicated "EV cannot be reversed" error, while `{-EV(x)}` is an
+unknown symbol set member.
 
 ---
 

@@ -8,9 +8,18 @@ EV_STEPS: frozenset[int] = frozenset({5, 10, 20, 25})
 _TRADING_DAYS_PER_MONTH: int = 21
 
 
+def _parse_reverse_prefix(value: str) -> tuple[bool, str]:
+    """Split an optional single leading '-'; return (reversed, base_upper)."""
+    token = value.strip().upper()
+    if token.startswith("-"):
+        return True, token[1:]
+    return False, token
+
+
 def is_weight_symbol(value: str) -> bool:
-    """Return whether a trimmed, upper-cased value is a known weight symbol."""
-    return value.strip().upper() in WEIGHT_SYMBOLS
+    """Return whether value is a known symbol with an optional reverse prefix."""
+    _reverse, base = _parse_reverse_prefix(value)
+    return base in WEIGHT_SYMBOLS
 
 
 def _distribute_to_100(raw: list[float]) -> list[int]:
@@ -90,11 +99,13 @@ def resolve_weight_symbol(
             f"(got {len(lengths)} and {len(units)})"
         )
 
-    builder = _RAW_BUILDERS.get(value.strip().upper())
+    reverse, base = _parse_reverse_prefix(value)
+    builder = _RAW_BUILDERS.get(base)
     if builder is None:
         raise ValueError(f"unknown weight symbol {value!r}")
 
-    return _distribute_to_100(builder(lengths, units))
+    weights = _distribute_to_100(builder(lengths, units))
+    return list(reversed(weights)) if reverse else weights
 
 
 def _compositions(total: int, arity: int) -> list[list[int]]:

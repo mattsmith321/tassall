@@ -85,6 +85,32 @@ def test_kw_mixed_units_convert_daily_lengths_to_months():
     assert result == [63, 21, 11, 5]
 
 
+@pytest.mark.parametrize("symbol", sorted(WEIGHT_SYMBOLS))
+@pytest.mark.parametrize("n", range(2, 6))
+def test_reversed_symbol_mirrors_final_distribution(symbol, n):
+    lengths = list(range(1, n + 1))
+    units = ["M"] * n
+
+    forward = resolve_weight_symbol(symbol, lengths, units)
+    result = resolve_weight_symbol(f"-{symbol}", lengths, units)
+
+    assert result == list(reversed(forward))
+    assert len(result) == n
+    assert sum(result) == 100
+
+
+def test_reversed_kw_expected_vector():
+    assert resolve_weight_symbol("-KW", [1, 3, 6], ["M"] * 3) == [11, 22, 67]
+
+
+def test_reversed_ex_expected_vector():
+    assert resolve_weight_symbol("-EX", [1, 3, 6], ["M"] * 3) == [14, 29, 57]
+
+
+def test_reversed_single_slot_is_no_op():
+    assert resolve_weight_symbol("-EQ", [1], ["M"]) == [100]
+
+
 def test_kw_unsupported_unit_raises():
     with pytest.raises(ValueError, match="unsupported KW unit"):
         resolve_weight_symbol("KW", [1], ["W"])
@@ -108,6 +134,11 @@ def test_distribution_below_one_raises(symbol, n):
         resolve_weight_symbol(symbol, list(range(1, n + 1)), ["M"] * n)
 
 
+def test_reversed_distribution_below_one_raises():
+    with pytest.raises(ValueError, match="at least 1"):
+        resolve_weight_symbol("-EX", list(range(1, 9)), ["M"] * 8)
+
+
 def test_empty_lengths_raise():
     with pytest.raises(ValueError, match="must not be empty"):
         resolve_weight_symbol("EQ", [], [])
@@ -118,12 +149,28 @@ def test_lengths_units_count_mismatch_raises():
         resolve_weight_symbol("EQ", [1, 3], ["M"])
 
 
-@pytest.mark.parametrize("value", ["eq", "Eq", " kw "])
+@pytest.mark.parametrize("value", ["eq", "Eq", " kw ", "-EQ", "-eq", " -KW "])
 def test_is_weight_symbol_case_insensitive(value):
     assert is_weight_symbol(value)
 
 
-@pytest.mark.parametrize("value", ["100", "ZZ", ""])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "100",
+        "ZZ",
+        "",
+        "--EQ",
+        "-",
+        "-ZZ",
+        "- EX",
+        "-\tKW",
+        "EV(25)",
+        "-EV(25)",
+        "-5",
+        "-100",
+    ],
+)
 def test_is_weight_symbol_rejects_non_symbols(value):
     assert not is_weight_symbol(value)
 

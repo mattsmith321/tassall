@@ -154,6 +154,13 @@ depends on each length and unit, converting daily lengths with 21 trading days
 per month. Resolution applies to the default LBP config and to all three
 per-universe prefixes.
 
+Any symbol may take one leading `-` to reverse the final resolved integer list.
+For three slots, `-EX` is `[14, 29, 57]` and `-EQ` is `[34, 33, 33]`; the equal
+weight remainder moves because reversal happens after distribution. For
+lengths `[1, 3, 6]`, `-KW` is `[11, 22, 67]`, the reverse of KW's magnitudes,
+not a new proportional-to-length formula. Outer whitespace is tolerated, but
+the symbol must immediately follow the prefix. `-EV(...)` is not a symbol.
+
 The flat CLI override bridge reuses the same resolver. Symbols supplied by
 `--set` or a symbol-set sweep resolve in the Orchestrator after other LBP
 overrides have established the effective lengths and units. Hydrated
@@ -335,7 +342,8 @@ so far live only in code/spec docs:
   resolves them over the default.
 - **INI weight symbols resolve during hydration** - `EQ`, `EX`, `LL`, `LS`,
   and `KW` become concrete integer lists before validation. The hydrated
-  contract and downstream layers remain unchanged.
+  contract and downstream layers remain unchanged. A leading `-` reverses the
+  final resolved list.
 - **CLI weight symbols resolve during override application** - the same
   resolver consumes symbols after effective lengths and units are known.
   `EV_STEPS` and pure composition enumeration also live beside the resolver.

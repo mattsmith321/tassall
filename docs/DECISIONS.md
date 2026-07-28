@@ -5,6 +5,24 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-28] Reversed LBP weight symbols
+
+**Decision:** A single leading `-` reverses the final integer list produced by
+any LBP weight symbol. The resolver completes normalization, round-half-up,
+and final-slot remainder assignment before reversing. For three slots, `-EQ`
+therefore resolves to `[34, 33, 33]`, the reverse of `[33, 33, 34]`.
+
+`-KW` reverses the existing inverse-lookback magnitudes rather than introducing
+a proportional-to-length formula. With lengths `[1, 3, 6]`, it resolves to
+`[11, 22, 67]`. EV already enumerates the full ordered simplex, so `-EV(x)` is
+rejected rather than enumerated.
+
+**Rationale:** One resolver rule exposes the long-tilted mirror of every named
+shape through INI hydration, `--set`, symbol-set sweeps, and apply-time
+resolution without changing `Model`, `RunSpec`, or `LbpConfig`.
+
+Spec: `docs/specs/2026-07-28-feat-93-reversed-weight-symbols.md`. Closes #93.
+
 ## [2026-07-28] LBP weight symbols and EV enumeration in CLI overrides
 
 **Decision:** All four flat LBP weight aliases accept one case-insensitive
