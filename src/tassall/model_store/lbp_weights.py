@@ -35,6 +35,41 @@ def _months(length: int, unit: str) -> float:
     raise ValueError(f"unsupported KW unit {unit!r}; expected 'M' or 'D'")
 
 
+def _raw_eq(lengths: list[int], units: list[str]) -> list[float]:
+    return [1.0] * len(lengths)
+
+
+def _raw_ex(lengths: list[int], units: list[str]) -> list[float]:
+    n = len(lengths)
+    return [float(2 ** (n - 1 - i)) for i in range(n)]
+
+
+def _raw_ll(lengths: list[int], units: list[str]) -> list[float]:
+    n = len(lengths)
+    return [float(n - i) for i in range(n)]
+
+
+def _raw_ls(lengths: list[int], units: list[str]) -> list[float]:
+    n = len(lengths)
+    return [100 / n + (n - 1) - 2 * i for i in range(n)]
+
+
+def _raw_kw(lengths: list[int], units: list[str]) -> list[float]:
+    return [
+        1 / _months(length, unit) for length, unit in zip(lengths, units, strict=True)
+    ]
+
+
+# Maps each symbol to the builder for its raw (pre-normalisation) weight vector.
+_RAW_BUILDERS = {
+    "EQ": _raw_eq,
+    "EX": _raw_ex,
+    "LL": _raw_ll,
+    "LS": _raw_ls,
+    "KW": _raw_kw,
+}
+
+
 def resolve_weight_symbol(
     value: str, lengths: list[int], units: list[str]
 ) -> list[int]:
@@ -54,22 +89,8 @@ def resolve_weight_symbol(
             f"(got {len(lengths)} and {len(units)})"
         )
 
-    symbol = value.strip().upper()
-    n = len(lengths)
-    if symbol == "EQ":
-        raw = [1.0] * n
-    elif symbol == "EX":
-        raw = [float(2 ** (n - 1 - i)) for i in range(n)]
-    elif symbol == "LL":
-        raw = [float(n - i) for i in range(n)]
-    elif symbol == "LS":
-        raw = [100 / n + (n - 1) - 2 * i for i in range(n)]
-    elif symbol == "KW":
-        raw = [
-            1 / _months(length, unit)
-            for length, unit in zip(lengths, units, strict=True)
-        ]
-    else:
+    builder = _RAW_BUILDERS.get(value.strip().upper())
+    if builder is None:
         raise ValueError(f"unknown weight symbol {value!r}")
 
-    return _distribute_to_100(raw)
+    return _distribute_to_100(builder(lengths, units))
