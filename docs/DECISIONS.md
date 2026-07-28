@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-28] Computed LBP weight symbols during INI hydration
+
+**Decision:** INI `lbp_weights` values may use the case-insensitive symbols
+`EQ`, `EX`, `LL`, `LS`, and `KW`. ModelStore computes each distribution from
+its formula and resolves it to a concrete integer list before normal LBP
+validation. These formulas replace the legacy hand-tuned lookup tables.
+
+The first weights use explicit round-half-up and the last period absorbs the
+remainder so every distribution sums to exactly 100. `KW` is proportional to
+inverse lookback length in months; daily lengths use 21 trading days per
+month. The 21-day constant is duplicated inside ModelStore to preserve the
+layer boundary rather than importing from the Indicator layer.
+
+**Rationale:** Named symbols make common weighting schemes concise while
+leaving `LbpConfig` and all downstream layers unchanged. Computing from
+formulas supports any sensible lookback count without maintaining tables.
+
+**Deferred:** Symbols are INI-only. The flat LBP CLI override bridge shipped
+in PR #88 remains integer-only and does not invoke the resolver. Wiring
+symbols into `--set` and `--sweep`, adding sweep tokens, and implementing
+`EV(x)` remain deferred to issue #5 part (b).
+
+Spec: `docs/specs/2026-07-28-feat-lbp-weight-symbols.md`.
+
 ## [2026-07-28] Excel output flags use an `excel-*` prefix
 
 **Decision:** The three Excel output flags are now `--excel-dump`,

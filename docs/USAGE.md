@@ -128,11 +128,45 @@ variable also selects DEBUG and cannot be downgraded by `--info`.
 
 ---
 
+## INI / LBP Configuration
+
+In model INI files, `lbp_weights` accepts either a space-separated integer
+list or one of five case-insensitive shortcuts:
+
+| Symbol | Meaning |
+|--------|---------|
+| `EQ` | Equal weights |
+| `EX` | Exponential weights with a descending ratio of 2 |
+| `LL` | Steep descending linear weights |
+| `LS` | Gentle descending linear weights |
+| `KW` | Keller weights proportional to inverse lookback length in months |
+
+For example, the classic 1/3/6/12-month Keller distribution:
+
+```ini
+lbp_lengths: 1 3 6 12
+lbp_units:   M M M M
+lbp_weights: KW
+```
+
+hydrates to weights `[63, 21, 11, 5]`. `KW` uses the configured lengths and
+units; daily lengths convert at 21 trading days per month. The other symbols
+depend only on the number of lookback lengths. Explicit integer lists such as
+`lbp_weights: 60 25 10 5` remain supported.
+
+Weight symbols are INI-only. The `--set` and `--sweep` LBP override paths
+currently accept integer weights only.
+
+---
+
 ## Parameter Overrides — `--set`
 
 Applies a fixed override to every run in the batch. Repeatable. Model fields
 are coerced to their declared type. Twelve flat LBP aliases project onto the
 nested default/possession/offensive/defensive LBP configs:
+
+See "INI / LBP Configuration" above for weight-symbol shortcuts. Those
+shortcuts are not accepted by CLI overrides.
 
 ```
 date        start_date=1872-01-01
@@ -155,7 +189,7 @@ to 100. Partial count changes are not auto-filled. An unset per-universe target
 seeds from the effective default. LBP overrides fail on non-TAA models and
 rederive `warmup_periods`; do not combine them with an explicit
 `warmup_periods` override. Weight symbols such as `EQ` and `KW` are not accepted
-by `--set` yet.
+by `--set` yet and remain INI-only.
 
 ---
 

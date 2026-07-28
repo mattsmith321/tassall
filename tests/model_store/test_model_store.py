@@ -1166,6 +1166,39 @@ class TestLbpParsingDefaults:
         assert model.taa_config.default_lbp.weights == [33, 33, 34]
         assert sum(model.taa_config.default_lbp.weights) == 100
 
+    def test_equal_weight_symbol_hydrates(self, tmp_path):
+        model = self._load(
+            tmp_path,
+            "lbp_lengths: 1 3 6\nlbp_units: M M M\nlbp_weights: EQ\n",
+        )
+        assert model.taa_config.default_lbp.weights == [33, 33, 34]
+
+    def test_kw_uses_default_monthly_units(self, tmp_path):
+        model = self._load(
+            tmp_path,
+            "lbp_lengths: 1 3 6 12\nlbp_weights: KW\n",
+        )
+        assert model.taa_config.default_lbp.units == ["M", "M", "M", "M"]
+        assert model.taa_config.default_lbp.weights == [63, 21, 11, 5]
+
+    def test_explicit_integer_weights_unchanged(self, tmp_path):
+        model = self._load(
+            tmp_path,
+            "lbp_lengths: 1 3 6\nlbp_units: M M M\nlbp_weights: 60 25 15\n",
+        )
+        assert model.taa_config.default_lbp.weights == [60, 25, 15]
+
+    def test_unknown_weight_symbol_names_field_and_valid_symbols(self, tmp_path):
+        with pytest.raises(ModelError) as exc_info:
+            self._load(
+                tmp_path,
+                "lbp_lengths: 1 3 6\nlbp_units: M M M\nlbp_weights: ZZ\n",
+            )
+        message = str(exc_info.value)
+        assert "lbp_weights" in message
+        for symbol in ("EQ", "EX", "KW", "LL", "LS"):
+            assert symbol in message
+
     def test_weighting_rank_uppercased(self, tmp_path):
         model = self._load(
             tmp_path,
@@ -1186,6 +1219,78 @@ class TestLbpParsingDefaults:
 
 
 class TestPerUniverseLbpOverrides:
+    @pytest.mark.parametrize(
+        ("prefix", "attribute"),
+        [
+            ("possession_", "possession_lbp"),
+            ("offensive_", "offensive_lbp"),
+            ("defensive_", "defensive_lbp"),
+        ],
+    )
+    def test_weight_symbol_hydrates_for_every_prefix(self, tmp_path, prefix, attribute):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: symbol override\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\n"
+                "lbp_units: M\n"
+                "lbp_weights: 100\n"
+                f"{prefix}lbp_lengths: 1 3 6 12\n"
+                f"{prefix}lbp_units: M M M M\n"
+                f"{prefix}lbp_weights: KW\n"
+            ),
+        )
+        model = make_model_store().load("M", tmp_path)
+        config = getattr(model.taa_config, attribute)
+        assert config is not None
+        assert config.lengths == [1, 3, 6, 12]
+        assert config.weights == [63, 21, 11, 5]
+
+    def test_orphan_prefixed_weight_symbol_is_ignored(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: orphan symbol\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\n"
+                "lbp_units: M\n"
+                "lbp_weights: 100\n"
+                "possession_lbp_weights: KW\n"
+            ),
+        )
+        model = make_model_store().load("M", tmp_path)
+        assert model.taa_config.possession_lbp is None
+
+    def test_known_symbol_error_names_prefixed_field(self, tmp_path):
+        _write_ini(
+            tmp_path / "bad.ini",
+            (
+                "[BAD]\n"
+                "description: invalid symbol input\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\n"
+                "lbp_units: M\n"
+                "lbp_weights: 100\n"
+                "possession_lbp_lengths: 0\n"
+                "possession_lbp_units: M\n"
+                "possession_lbp_weights: KW\n"
+            ),
+        )
+        with pytest.raises(ModelError, match="possession_lbp_weights"):
+            make_model_store().load("BAD", tmp_path)
+
     def test_override_fields_hydrate(self, tmp_path):
         _write_ini(
             tmp_path / "m.ini",
