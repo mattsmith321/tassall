@@ -1173,6 +1173,13 @@ class TestLbpParsingDefaults:
         )
         assert model.taa_config.default_lbp.weights == [33, 33, 34]
 
+    def test_reversed_weight_symbol_hydrates(self, tmp_path):
+        model = self._load(
+            tmp_path,
+            "lbp_lengths: 1 3 6\nlbp_units: M M M\nlbp_weights: -EX\n",
+        )
+        assert model.taa_config.default_lbp.weights == [14, 29, 57]
+
     def test_kw_uses_default_monthly_units(self, tmp_path):
         model = self._load(
             tmp_path,
@@ -1250,6 +1257,30 @@ class TestPerUniverseLbpOverrides:
         assert config is not None
         assert config.lengths == [1, 3, 6, 12]
         assert config.weights == [63, 21, 11, 5]
+
+    def test_reversed_weight_symbol_hydrates_for_possession(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: reversed symbol override\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\n"
+                "lbp_units: M\n"
+                "lbp_weights: 100\n"
+                "possession_lbp_lengths: 1 3 6\n"
+                "possession_lbp_units: M M M\n"
+                "possession_lbp_weights: -KW\n"
+            ),
+        )
+
+        model = make_model_store().load("M", tmp_path)
+
+        assert model.taa_config.possession_lbp is not None
+        assert model.taa_config.possession_lbp.weights == [11, 22, 67]
 
     def test_orphan_prefixed_weight_symbol_is_ignored(self, tmp_path):
         _write_ini(

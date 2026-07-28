@@ -494,6 +494,34 @@ class TestApplyOverrides:
         assert result.taa_config.default_lbp is not None
         assert result.taa_config.default_lbp.weights == [63, 21, 11, 5]
 
+    @pytest.mark.parametrize(
+        ("symbol", "expected"),
+        [
+            ("-EX", [14, 29, 57]),
+            ("-KW", [11, 22, 67]),
+        ],
+    )
+    def test_reversed_default_lbp_symbol_resolves_at_apply_time(self, symbol, expected):
+        baseline = LbpConfig(
+            lengths=[1, 3, 6],
+            units=["M", "M", "M"],
+            weights=[50, 30, 20],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"lbp_weights": symbol},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weights == expected
+
     def test_weight_symbol_uses_effective_overridden_lengths(self):
         baseline = LbpConfig(
             lengths=[2, 4, 8],
@@ -537,7 +565,36 @@ class TestApplyOverrides:
         assert result.taa_config.possession_lbp is not None
         assert result.taa_config.possession_lbp.weights == [63, 21, 11, 5]
 
-    def test_weight_symbol_error_names_flat_alias(self):
+    def test_reversed_per_universe_symbol_uses_possession_lengths(self):
+        baseline = LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+        )
+        possession = LbpConfig(
+            lengths=[1, 3, 6],
+            units=["M", "M", "M"],
+            weights=[50, 30, 20],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                default_lbp=baseline,
+                possession_lbp=possession,
+            ),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"possession_lbp_weights": "-EX"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.weights == [14, 29, 57]
+
+    def test_reversed_weight_symbol_error_names_flat_alias(self):
         invalid = LbpConfig(lengths=[0], units=["M"], weights=[100])
         model = replace(
             make_model(),
@@ -545,9 +602,9 @@ class TestApplyOverrides:
         )
 
         with pytest.raises(ModelError) as exc_info:
-            _apply_overrides(model, {"lbp_weights": "KW"}, self._store())
+            _apply_overrides(model, {"lbp_weights": "-KW"}, self._store())
 
-        assert "'lbp_weights' symbol 'KW'" in str(exc_info.value)
+        assert "'lbp_weights' symbol '-KW'" in str(exc_info.value)
         assert exc_info.value.__cause__ is not None
 
     def test_zero_weight_corner_passes_override_validation(self):

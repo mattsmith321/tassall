@@ -154,6 +154,13 @@ units; daily lengths convert at 21 trading days per month. The other symbols
 depend only on the number of lookback lengths. Explicit integer lists such as
 `lbp_weights: 60 25 10 5` remain supported.
 
+Prefix any symbol with `-` to reverse its final resolved distribution. For
+example, `-EX` on three lookback slots resolves to `[14, 29, 57]`, the reverse
+of `EX` `[57, 29, 14]`. `-KW` on lengths `[1, 3, 6]` resolves to
+`[11, 22, 67]`, which reverses the normal KW magnitudes rather than making
+weights proportional to length. Reversal happens after rounding and remainder
+assignment, so `-EQ` on three slots is `[34, 33, 33]`.
+
 The same symbols are accepted by the `--set` and `--sweep` LBP override paths.
 CLI symbols resolve against the effective lengths and units after all overrides
 for that run have been applied.
@@ -177,13 +184,13 @@ str         trading_frequency=ME
 list[int]   lbp_lengths=3,6,12
 list[str]   lbp_units=M,M,M
 list[int]   lbp_weights=50,30,20
-symbol      lbp_weights=EQ
+symbol      lbp_weights=-EX
 ```
 
 ```powershell
 tassall TDM --set start_date=1872-01-01 --set start_balance=50000
 tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,30,20
-tassall TDM --set lbp_weights=KW
+tassall TDM --set lbp_weights=-KW
 tassall TDM --set possession_lbp_lengths=6
 tassall TDM --set possession_lbp_weights=EQ
 ```
@@ -211,21 +218,21 @@ Glob formats:
 [lo-hi]       inclusive integer range, step 1
 [lo-hi:step]  inclusive integer range with step
 {a,b,c}       explicit integer value list
-{EQ,EX,...}   one run per LBP weight symbol
+{EQ,-EX,...}  one run per LBP weight symbol
 EV(x)         every model-level LBP weight distribution in steps of x
 ```
 
 The existing integer grammar supports `lbp_lengths` and integer
 `lbp_weights`. All four weight aliases also accept symbol sets such as
-`{EQ,EX,LL,LS,KW}`. String-valued `lbp_units` sweeps remain unsupported.
+`{EX,-EX,KW,-KW}`. String-valued `lbp_units` sweeps remain unsupported.
 Single-length LBP sweeps retain the existing one unit and `[100]` weight, so
 they remain consistent.
 
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
-tassall TDM --sweep lbp_weights={EQ,EX,LL,LS}
-tassall TDM --sweep possession_lbp_weights={EQ,KW}
+tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}
+tassall TDM --sweep possession_lbp_weights={EQ,-KW}
 tassall TDM --sweep lbp_weights=EV(25)
 ```
 
@@ -234,7 +241,8 @@ of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution of 100
 over the loaded model's default LBP length count, including zero-weight
 corners. It cannot be combined with a model-level `lbp_lengths` override from
 either `--set` or `--sweep`. There is intentionally no variant-count cap;
-counts grow combinatorially with the number of lookback slots.
+counts grow combinatorially with the number of lookback slots. EV cannot be
+reversed; `-EV(x)` is rejected.
 
 Each weight alias may appear in at most one `--sweep` argument. A symbol-set
 sweep may be combined with an `lbp_lengths` override because its symbol is

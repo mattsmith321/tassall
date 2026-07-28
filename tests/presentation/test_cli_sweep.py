@@ -130,6 +130,11 @@ class TestParseSweepArg:
         _, groups = _parse_sweep_arg("lbp_weights={eq,Ex,kw}")
         assert groups == ["EQ", "EX", "KW"]
 
+    def test_reversed_weight_symbol_set(self):
+        param, groups = _parse_sweep_arg("lbp_weights={EX,-EX}")
+        assert param == "lbp_weights"
+        assert groups == ["EX", "-EX"]
+
     def test_weight_symbol_integer_set_is_rejected(self):
         with pytest.raises(
             ValueError,
@@ -146,6 +151,14 @@ class TestParseSweepArg:
         assert param == "lbp_weights"
         assert groups == [("__EV__", 25)]
 
+    def test_reversed_ev_is_rejected(self):
+        with pytest.raises(ValueError, match="EV cannot be reversed"):
+            _parse_sweep_arg("lbp_weights=-EV(25)")
+
+    def test_reversed_ev_in_symbol_set_is_unknown(self):
+        with pytest.raises(ValueError, match=r"unknown weight symbol\(s\)"):
+            _parse_sweep_arg("lbp_weights={-EV(25)}")
+
     @pytest.mark.parametrize(
         "param",
         [
@@ -158,10 +171,27 @@ class TestParseSweepArg:
         with pytest.raises(ValueError, match="EV is supported only for lbp_weights"):
             _parse_sweep_arg(f"{param}=EV(25)")
 
+    @pytest.mark.parametrize(
+        "param",
+        [
+            "possession_lbp_weights",
+            "offensive_lbp_weights",
+            "defensive_lbp_weights",
+        ],
+    )
+    def test_per_universe_reversed_ev_is_rejected(self, param):
+        with pytest.raises(ValueError, match="EV cannot be reversed"):
+            _parse_sweep_arg(f"{param}=-EV(25)")
+
     def test_per_universe_symbol_set_is_supported(self):
         param, groups = _parse_sweep_arg("possession_lbp_weights={EQ,EX}")
         assert param == "possession_lbp_weights"
         assert groups == ["EQ", "EX"]
+
+    def test_negative_weight_sweep_set_stays_numeric(self):
+        param, groups = _parse_sweep_arg("lbp_weights={-5,10}")
+        assert param == "lbp_weights"
+        assert groups == [[-5, 10]]
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +320,15 @@ class TestExpandSweeps:
             "lbp_weights=EQ",
             "lbp_weights=EX",
             "lbp_weights=LL",
+        ]
+
+    def test_reversed_weight_symbol_set_builds_labels(self):
+        specs = _expand_sweeps("TDM", ["lbp_weights={EX,-EX}"])
+
+        assert [spec.overrides["lbp_weights"] for spec in specs] == ["EX", "-EX"]
+        assert [spec.variant for spec in specs] == [
+            "lbp_weights=EX",
+            "lbp_weights=-EX",
         ]
 
     def test_ev_expands_before_cartesian_product(self):
@@ -449,6 +488,8 @@ class TestCoerceValue:
         ("param", "raw", "expected"),
         [
             ("lbp_weights", "EQ", "EQ"),
+            ("lbp_weights", "-KW", "-KW"),
+            ("lbp_weights", "-eq", "-eq"),
             ("possession_lbp_weights", "eq", "eq"),
             ("offensive_lbp_weights", "Kw", "Kw"),
             ("defensive_lbp_weights", "LS", "LS"),
@@ -463,6 +504,9 @@ class TestCoerceValue:
             match="a weight symbol must be a single value",
         ):
             _coerce_value("lbp_weights", "EQ,EX")
+
+    def test_negative_lbp_weights_stay_numeric(self):
+        assert _coerce_value("lbp_weights", "-5,105") == [-5, 105]
 
     @pytest.mark.parametrize("raw", ["", "  ", ","])
     def test_empty_lbp_override_raises(self, raw):
