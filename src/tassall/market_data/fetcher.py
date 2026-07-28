@@ -44,7 +44,7 @@ class Fetcher:
     Args:
         registry:            SOURCE_REGISTRY dict mapping source key → source instance.
                              Keys match the SOURCE: prefix used in INI files (YF, FRED, PV, ...).
-        cache_dir:           Root directory for the CSV cache (e.g. Path("data/cache")).
+        cache_dir:           Root directory for the CSV cache (e.g. Path(".tassall_cache")).
         force_refresh:       If True, bypass cache reads and always fetch from source.
                              Cache writes still occur so subsequent runs benefit.
         max_cache_age_hours: Maximum acceptable cache file age before re-fetching.

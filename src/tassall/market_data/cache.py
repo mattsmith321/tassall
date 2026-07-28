@@ -2,7 +2,7 @@
 cache.py — Cache utilities for the Market Data layer.
 
 Cache structure:
-    data/cache/{source}/{ticker}.csv
+    .tassall_cache/{source}/{ticker}.csv
 
 One CSV per ticker per source. Cache validity is determined by file mtime.
 The cache always stores the full available history fetched from the provider.
@@ -40,7 +40,7 @@ class CacheUtil:
         Structure: {cache_dir}/{source}/{ticker}.csv
 
         Args:
-            cache_dir: Root cache directory (e.g. Path("data/cache"))
+            cache_dir: Root cache directory (e.g. Path(".tassall_cache"))
             source:    Source registry key, e.g. "YF" or "FRED" (used as
                        subdirectory — the Fetcher passes TickerConfig.source)
             ticker:    Ticker symbol, e.g. "SPY" (used as filename stem)

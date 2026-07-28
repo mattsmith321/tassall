@@ -5,6 +5,25 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-27] Top-level `.tassall_cache/` root
+
+**Decision:** The default disk-cache root moves out from beneath `data/` to the
+top-level `.tassall_cache/`. The cache remains configurable through
+`tassall.toml`, and its `{SOURCE_KEY}/{ticker}.csv` subdirectory structure is
+unchanged. Existing caches are not migrated; they are regenerable and will be
+refetched into the new root on demand.
+
+**Rationale:** Ephemeral fetched data is a separate concern from private input
+data. Giving the cache its own dot-prefixed root makes that distinction clear
+while `data/` continues to hold private inputs pending their relocation under
+#70 and `custom_data/` holds tracked custom inputs.
+
+**Supersedes:** This replaces only the former root-path portion of the earlier
+"Short registry keys — YF, FRED, PV" decision; the stable short keys and
+per-source layout remain in force. It also supersedes the cache portion of the
+earlier "data/ entirely gitignored — both cache and custom" decision. `data/`
+itself remains fully gitignored until #70.
+
 ## [2026-07-26] RISKFREE inherits the risk-free ticker's full backfill chain
 
 The 2026-07-22 RISKFREE-indirection entry mapped TIINGO/YF to

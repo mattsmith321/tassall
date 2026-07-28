@@ -39,7 +39,7 @@ The operational surface is:
 ```toml
 [paths]
 output_dir = "output"
-cache_dir = "data/cache"
+cache_dir = ".tassall_cache"
 config_dir = "configs"
 private_dir = "configs/private"
 pv_dir = "data/custom/PV"
