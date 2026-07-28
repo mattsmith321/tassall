@@ -210,7 +210,8 @@ Two levels, both in `Fetcher` / `CacheUtil`:
   `(source_key, ticker)`. A ticker shared by several models in one batch run
   is fetched once.
 - **Disk cache** — one CSV per ticker per source:
-  `data/cache/{SOURCE_KEY}/{ticker}.csv` (e.g. `data/cache/TIINGO/VFINX.csv`).
+  `.tassall_cache/{SOURCE_KEY}/{ticker}.csv` (e.g.
+  `.tassall_cache/TIINGO/VFINX.csv`).
   Stores the **full available history** (windowing happens later, in
   `MarketData`). Staleness by file mtime, default 12 hours
   (`max_cache_age_hours`).

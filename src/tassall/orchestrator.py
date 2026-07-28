@@ -79,7 +79,7 @@ class FrequencyCompatibilityError(ValueError):
 class Orchestrator:
     def __init__(
         self,
-        cache_dir: Path = Path("data/cache"),
+        cache_dir: Path = Path(".tassall_cache"),
         force_refresh: bool = False,
         max_cache_age_hours: int = 12,
         config_dir: Path = Path("configs"),

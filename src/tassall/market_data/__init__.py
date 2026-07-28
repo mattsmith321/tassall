@@ -112,7 +112,7 @@ def build_registry(
 
 def build_fetcher(
     registry: dict[str, BaseSource],
-    cache_dir: Path | str = Path("data/cache"),
+    cache_dir: Path | str = Path(".tassall_cache"),
     force_refresh: bool = False,
     max_cache_age_hours: int = 12,
 ) -> Fetcher:
@@ -125,7 +125,7 @@ def build_fetcher(
 
     Args:
         registry:            Output of build_registry().
-        cache_dir:           Root cache directory. Defaults to "data/cache".
+        cache_dir:           Root cache directory. Defaults to ".tassall_cache".
         force_refresh:       If True, bypass disk cache reads for this run.
         max_cache_age_hours: Cache staleness threshold.
 

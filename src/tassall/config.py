@@ -18,7 +18,7 @@ class AppConfigError(ValueError):
 
 _DEFAULTS = AppConfig(
     output_dir=Path("output"),
-    cache_dir=Path("data/cache"),
+    cache_dir=Path(".tassall_cache"),
     pv_dir=Path("data/custom/PV"),
     lzp_dir=Path("data/custom/LZP"),
     custom_data_dir=Path("custom_data"),

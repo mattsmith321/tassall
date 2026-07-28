@@ -3,7 +3,7 @@ tests/market_data/test_cache.py
 
 Unit tests for tassall.market_data.cache.CacheUtil.
 
-All tests use pytest's tmp_path fixture â€” no real data/cache/ directory
+All tests use pytest's tmp_path fixture â€” no real .tassall_cache/ directory
 is touched. Tests verify path construction, save/load round-trips,
 staleness logic, and missing-file behavior.
 """
@@ -26,7 +26,7 @@ from tests.conftest import make_daily_prices
 class TestCachePath:
     def test_path_structure(self, tmp_path):
         """Source registry keys ("YF", "FRED") are the cache subdirectories —
-        the Fetcher passes TickerConfig.source, matching data/cache/YF/ etc."""
+        the Fetcher passes TickerConfig.source, matching .tassall_cache/YF/ etc."""
         path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
         assert path == tmp_path / "YF" / "SPY.csv"
 

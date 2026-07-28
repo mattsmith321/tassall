@@ -182,7 +182,7 @@ def test_committed_toml_has_exact_app_config_defaults():
     assert raw == {
         "paths": {
             "output_dir": "output",
-            "cache_dir": "data/cache",
+            "cache_dir": ".tassall_cache",
             "config_dir": "configs",
             "private_dir": "configs/private",
             "pv_dir": "data/custom/PV",
