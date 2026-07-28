@@ -32,7 +32,7 @@ src/tassall/model_store/
     __init__.py
     model_store.py          ← ModelStore: resolution + hydration (entry point)
     lbp_override_keys.py    <- flat LBP override grammar shared with CLI/Orchestrator
-    lbp_weights.py          <- INI weight-symbol formulas and resolution
+    lbp_weights.py          <- weight-symbol resolution and EV enumeration
     backfill_registry.py    ← BackfillRegistry: configured backfills.ini lookup
     riskfree_registry.py    ← RiskFreeRegistry: source-conditional RISKFREE lookup
 ```
@@ -154,15 +154,24 @@ depends on each length and unit, converting daily lengths with 21 trading days
 per month. Resolution applies to the default LBP config and to all three
 per-universe prefixes.
 
-This symbol grammar is INI-only. The flat CLI override bridge remains
-integer-only for `lbp_weights`.
+The flat CLI override bridge reuses the same resolver. Symbols supplied by
+`--set` or a symbol-set sweep resolve in the Orchestrator after other LBP
+overrides have established the effective lengths and units. Hydrated
+`LbpConfig` values remain concrete integer lists.
+
+The same pure module owns `EV_STEPS` and `enumerate_ev_weights(step, arity)`.
+EV enumeration produces every ordered non-negative composition of 100 for
+steps `5`, `10`, `20`, or `25`. It has no dependency on CLI parsing or another
+application layer.
 
 ### Override-time LBP validation
 
 The CLI and Orchestrator share the twelve flat LBP projection aliases from
 `lbp_override_keys.py`. They cover lengths, units, and weights for the default,
 possession, offensive, and defensive LBP targets. The CLI coerces `--set`
-values; the Orchestrator projects them onto the nested `TaaConfig`.
+values; the Orchestrator projects them onto the nested `TaaConfig`. Weight
+symbols resolve against the effective target immediately before replacement
+and normal validation.
 
 Override-time rebuilding deliberately reuses `ModelStore._validate_lbp`, so
 length/unit/weight counts must match and weights must sum to 100 exactly as they
@@ -327,6 +336,9 @@ so far live only in code/spec docs:
 - **INI weight symbols resolve during hydration** - `EQ`, `EX`, `LL`, `LS`,
   and `KW` become concrete integer lists before validation. The hydrated
   contract and downstream layers remain unchanged.
+- **CLI weight symbols resolve during override application** - the same
+  resolver consumes symbols after effective lengths and units are known.
+  `EV_STEPS` and pure composition enumeration also live beside the resolver.
 - **`warmup_periods` derived at hydration** — `max(lengths)` across default
   and per-universe LBP configs; 0 for buy-and-hold strategies. LBP CLI/sweep
   overrides rederive it after rebuilding the nested config.

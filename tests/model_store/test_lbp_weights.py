@@ -3,7 +3,9 @@
 import pytest
 
 from tassall.model_store.lbp_weights import (
+    EV_STEPS,
     WEIGHT_SYMBOLS,
+    enumerate_ev_weights,
     is_weight_symbol,
     resolve_weight_symbol,
 )
@@ -128,3 +130,48 @@ def test_is_weight_symbol_rejects_non_symbols(value):
 
 def test_weight_symbol_registry_is_exact():
     assert WEIGHT_SYMBOLS == frozenset({"EQ", "EX", "LL", "LS", "KW"})
+
+
+def test_ev_step_registry_is_exact():
+    assert EV_STEPS == frozenset({5, 10, 20, 25})
+
+
+def test_ev_25_two_slots_exact_order():
+    assert enumerate_ev_weights(25, 2) == [
+        [0, 100],
+        [25, 75],
+        [50, 50],
+        [75, 25],
+        [100, 0],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("step", "expected_counts"),
+    [
+        (5, [21, 231, 1771, 10626]),
+        (10, [11, 66, 286, 1001]),
+        (20, [6, 21, 56, 126]),
+        (25, [5, 15, 35, 70]),
+    ],
+)
+def test_ev_counts_and_vector_invariants(step, expected_counts):
+    for arity, expected_count in zip(range(2, 6), expected_counts, strict=True):
+        vectors = enumerate_ev_weights(step, arity)
+        assert len(vectors) == expected_count
+        assert all(len(vector) == arity for vector in vectors)
+        assert all(sum(vector) == 100 for vector in vectors)
+        assert [0] * (arity - 1) + [100] in vectors
+        assert [100] + [0] * (arity - 1) in vectors
+
+
+@pytest.mark.parametrize("step", [3, 15, 50])
+def test_ev_invalid_step_raises(step):
+    with pytest.raises(ValueError, match="EV step must be one of 5, 10, 20, 25"):
+        enumerate_ev_weights(step, 2)
+
+
+@pytest.mark.parametrize("arity", [0, -1])
+def test_ev_invalid_arity_raises(arity):
+    with pytest.raises(ValueError, match="EV arity must be at least 1"):
+        enumerate_ev_weights(25, arity)

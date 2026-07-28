@@ -29,6 +29,10 @@ from tassall.market_data import (
     build_registry,
 )
 from tassall.model_store.lbp_override_keys import LBP_OVERRIDE_KEYS
+from tassall.model_store.lbp_weights import (
+    is_weight_symbol,
+    resolve_weight_symbol,
+)
 from tassall.model_store.model_store import (
     ModelError,
     ModelStore,
@@ -592,6 +596,42 @@ def _group_lbp_overrides(
     return groups
 
 
+def _weight_alias_for_target(target_attr: str) -> str:
+    """Return the flat weights alias for one nested LBP target."""
+    return next(
+        key
+        for key, (attr, sub_field) in LBP_OVERRIDE_KEYS.items()
+        if attr == target_attr and sub_field == "weights"
+    )
+
+
+def _resolve_lbp_override_symbol(
+    current: LbpConfig,
+    group: dict[str, Any],
+    model: Model,
+    target_attr: str,
+) -> dict[str, Any]:
+    """Resolve one override weight symbol against effective lengths and units."""
+    weights = group.get("weights")
+    if not isinstance(weights, str) or not is_weight_symbol(weights):
+        return group
+
+    effective_lengths = group.get("lengths", current.lengths)
+    effective_units = group.get("units", current.units)
+    try:
+        resolved = resolve_weight_symbol(
+            weights,
+            effective_lengths,
+            effective_units,
+        )
+    except ValueError as exc:
+        weights_alias = _weight_alias_for_target(target_attr)
+        raise ModelError(
+            f"Model '{model.name}': '{weights_alias}' symbol '{weights}': {exc}"
+        ) from exc
+    return {**group, "weights": resolved}
+
+
 def _rebuild_lbp_target(
     current: LbpConfig | None,
     fallback: LbpConfig | None,
@@ -614,6 +654,7 @@ def _rebuild_lbp_target(
             )
         current = fallback
 
+    group = _resolve_lbp_override_symbol(current, group, model, target_attr)
     new_config = dataclasses.replace(current, **group)
     _validate_lbp_override(
         new_config,

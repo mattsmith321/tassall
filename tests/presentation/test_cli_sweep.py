@@ -121,6 +121,48 @@ class TestParseSweepArg:
         param, groups = _parse_sweep_arg("lbp_lengths=[1-12:3]")
         assert groups == [[1, 4, 7, 10]]
 
+    def test_weight_symbol_set(self):
+        param, groups = _parse_sweep_arg("lbp_weights={EQ,EX,LL}")
+        assert param == "lbp_weights"
+        assert groups == ["EQ", "EX", "LL"]
+
+    def test_weight_symbol_set_is_case_insensitive(self):
+        _, groups = _parse_sweep_arg("lbp_weights={eq,Ex,kw}")
+        assert groups == ["EQ", "EX", "KW"]
+
+    def test_weight_symbol_integer_set_is_rejected(self):
+        with pytest.raises(
+            ValueError,
+            match="weight sweep set must be all symbols or all integers",
+        ):
+            _parse_sweep_arg("lbp_weights={EQ,50}")
+
+    def test_unknown_weight_symbol_is_rejected(self):
+        with pytest.raises(ValueError, match="unknown weight symbol"):
+            _parse_sweep_arg("lbp_weights={EQ,ZZ}")
+
+    def test_ev_marker_survives_parsing(self):
+        param, groups = _parse_sweep_arg("lbp_weights=EV(25)")
+        assert param == "lbp_weights"
+        assert groups == [("__EV__", 25)]
+
+    @pytest.mark.parametrize(
+        "param",
+        [
+            "possession_lbp_weights",
+            "offensive_lbp_weights",
+            "defensive_lbp_weights",
+        ],
+    )
+    def test_per_universe_ev_is_rejected(self, param):
+        with pytest.raises(ValueError, match="EV is supported only for lbp_weights"):
+            _parse_sweep_arg(f"{param}=EV(25)")
+
+    def test_per_universe_symbol_set_is_supported(self):
+        param, groups = _parse_sweep_arg("possession_lbp_weights={EQ,EX}")
+        assert param == "possession_lbp_weights"
+        assert groups == ["EQ", "EX"]
+
 
 # ---------------------------------------------------------------------------
 # _expand_sweeps
@@ -237,6 +279,57 @@ class TestExpandSweeps:
         specs = _expand_sweeps("TDM", ["lbp_lengths=[1-12]"])
         assert len(specs) == 12
 
+    def test_weight_symbol_set_builds_bare_string_overrides(self):
+        specs = _expand_sweeps("TDM", ["lbp_weights={EQ,EX,LL}"])
+        assert [spec.overrides["lbp_weights"] for spec in specs] == [
+            "EQ",
+            "EX",
+            "LL",
+        ]
+        assert [spec.variant for spec in specs] == [
+            "lbp_weights=EQ",
+            "lbp_weights=EX",
+            "lbp_weights=LL",
+        ]
+
+    def test_ev_expands_before_cartesian_product(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["lbp_weights=EV(25)"],
+            lbp_length_count=2,
+        )
+        assert [spec.overrides["lbp_weights"] for spec in specs] == [
+            [0, 100],
+            [25, 75],
+            [50, 50],
+            [75, 25],
+            [100, 0],
+        ]
+        assert all("__EV__" not in spec.variant for spec in specs)
+
+    def test_ev_bad_step_raises(self):
+        with pytest.raises(
+            ValueError,
+            match="EV step must be one of 5, 10, 20, 25",
+        ):
+            _expand_sweeps(
+                "TDM",
+                ["lbp_weights=EV(15)"],
+                lbp_length_count=2,
+            )
+
+    @pytest.mark.parametrize(
+        "sweeps",
+        [
+            ["lbp_weights={EQ,EX}", "lbp_weights={LL,LS}"],
+            ["lbp_weights={EQ,EX}", "lbp_weights=EV(25)"],
+            ["lbp_weights=EV(25)", "lbp_weights={EQ,EX}"],
+        ],
+    )
+    def test_duplicate_weight_alias_is_rejected(self, sweeps):
+        with pytest.raises(ValueError, match="at most one --sweep"):
+            _expand_sweeps("TDM", sweeps, lbp_length_count=2)
+
 
 # ---------------------------------------------------------------------------
 # _unwrap_optional
@@ -352,9 +445,24 @@ class TestCoerceValue:
     def test_lbp_override_mixed_separators(self, raw):
         assert _coerce_value("lbp_lengths", raw) == [3, 6, 12]
 
-    def test_lbp_weight_symbol_raises(self):
-        with pytest.raises(ValueError):
-            _coerce_value("lbp_weights", "EQ")
+    @pytest.mark.parametrize(
+        ("param", "raw", "expected"),
+        [
+            ("lbp_weights", "EQ", "EQ"),
+            ("possession_lbp_weights", "eq", "eq"),
+            ("offensive_lbp_weights", "Kw", "Kw"),
+            ("defensive_lbp_weights", "LS", "LS"),
+        ],
+    )
+    def test_lbp_weight_symbol_passes_through(self, param, raw, expected):
+        assert _coerce_value(param, raw) == expected
+
+    def test_multiple_lbp_weight_symbols_raise(self):
+        with pytest.raises(
+            ValueError,
+            match="a weight symbol must be a single value",
+        ):
+            _coerce_value("lbp_weights", "EQ,EX")
 
     @pytest.mark.parametrize("raw", ["", "  ", ","])
     def test_empty_lbp_override_raises(self, raw):
@@ -584,6 +692,28 @@ def multi_config_dir(tmp_path):
     return tmp_path
 
 
+@pytest.fixture()
+def ev_config_dir(tmp_path):
+    """A single TAA model with a two-slot default LBP for EV expansion."""
+    _write_ini(
+        tmp_path / "ev.ini",
+        (
+            "[EV_MODEL]\n"
+            "strategy: XDM\n"
+            "description: EV test model\n"
+            "source: PV\n"
+            "indicators: LBP\n"
+            "possession_tickers:\n"
+            "offensive_tickers: SPY EFA\n"
+            "defensive_tickers: CASHX\n"
+            "lbp_lengths: 3 6\n"
+            "lbp_units: M M\n"
+            "lbp_weights: 50 50\n"
+        ),
+    )
+    return tmp_path
+
+
 def _run_cli(monkeypatch, argv: list[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["tassall"] + argv)
     cli_module.main()
@@ -710,6 +840,82 @@ class TestMainArgValidation:
                 ],
             )
         assert "Expected format" in capsys.readouterr().err
+
+    def test_ev_dry_run_loads_default_lbp_arity(
+        self,
+        monkeypatch,
+        ev_config_dir,
+        capsys,
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "EV_MODEL",
+                "--config-dir",
+                str(ev_config_dir),
+                "--sweep",
+                "lbp_weights=EV(25)",
+                "--dry-run",
+            ],
+        )
+        out = capsys.readouterr().out
+        assert "5 run(s) would be executed." in out
+        assert "lbp_weights=[0, 100]" in out
+        assert "lbp_weights=[100, 0]" in out
+
+    @pytest.mark.parametrize(
+        "override_args",
+        [
+            ["--set", "lbp_lengths=3,6"],
+            ["--sweep", "lbp-lengths={3,6}"],
+        ],
+    )
+    def test_ev_lbp_lengths_coupling_guard(
+        self,
+        monkeypatch,
+        ev_config_dir,
+        capsys,
+        override_args,
+    ):
+        with pytest.raises(SystemExit):
+            _run_cli(
+                monkeypatch,
+                [
+                    "EV_MODEL",
+                    "--config-dir",
+                    str(ev_config_dir),
+                    "--sweep",
+                    "lbp_weights=EV(25)",
+                    *override_args,
+                    "--dry-run",
+                ],
+            )
+        assert (
+            "EV cannot be combined with an lbp_lengths override"
+            in capsys.readouterr().err
+        )
+
+    def test_ev_model_without_default_lbp_is_clean_error(
+        self,
+        monkeypatch,
+        multi_config_dir,
+        capsys,
+    ):
+        with pytest.raises(SystemExit):
+            _run_cli(
+                monkeypatch,
+                [
+                    "SOLO",
+                    "--config-dir",
+                    str(multi_config_dir),
+                    "--sweep",
+                    "lbp_weights=EV(25)",
+                    "--dry-run",
+                ],
+            )
+        err = capsys.readouterr().err
+        assert "has no default LBP config required by EV" in err
+        assert "Traceback" not in err
 
 
 class TestSweepSingleModelRestriction:

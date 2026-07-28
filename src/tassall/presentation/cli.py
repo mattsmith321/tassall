@@ -18,6 +18,11 @@ from tassall.model_store.lbp_override_keys import (
     LBP_OVERRIDE_ITEM_TYPE,
     LBP_OVERRIDE_KEYS,
 )
+from tassall.model_store.lbp_weights import (
+    WEIGHT_SYMBOLS,
+    enumerate_ev_weights,
+    is_weight_symbol,
+)
 from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import Orchestrator, _print_summary_block
 
@@ -30,6 +35,22 @@ from tassall.orchestrator import Orchestrator, _print_summary_block
 # which field.type alone cannot do under `from __future__ import annotations`.
 _MODEL_FIELD_TYPES: dict[str, Any] = {}
 _UNSET = object()
+_EV_MARKER = "__EV__"
+
+
+def _is_weight_alias(param: str) -> bool:
+    """Return whether a flat LBP alias targets a weights field."""
+    target = LBP_OVERRIDE_KEYS.get(param)
+    return target is not None and target[1] == "weights"
+
+
+def _coerce_weight_tokens(tokens: list[str]) -> str | list[int]:
+    """Pass through one weight symbol or coerce an integer weight list."""
+    if any(is_weight_symbol(token) for token in tokens):
+        if len(tokens) != 1:
+            raise ValueError("a weight symbol must be a single value")
+        return tokens[0]
+    return [int(token) for token in tokens]
 
 
 def _model_field_types() -> dict[str, Any]:
@@ -168,6 +189,8 @@ def _coerce_value(param: str, raw: str) -> Any:
         tokens = [token for token in re.split(r"[,\s]+", raw.strip()) if token]
         if not tokens:
             raise ValueError(f"Cannot parse an empty list for LBP field {param!r}.")
+        if sub_field == "weights":
+            return _coerce_weight_tokens(tokens)
         return [item_type(token) for token in tokens]
 
     hints = _model_field_types()
@@ -282,6 +305,57 @@ def _is_ticker_list_field(param: str) -> bool:
     return param in _TICKER_LIST_FIELD_NAMES
 
 
+def _is_integer_token(value: str) -> bool:
+    """Return whether a sweep-set token is an integer."""
+    try:
+        int(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _weight_token_kind(token: str) -> str:
+    """Classify a weight-set token as a symbol, integer, or unknown."""
+    if is_weight_symbol(token):
+        return "symbol"
+    if _is_integer_token(token):
+        return "integer"
+    return "unknown"
+
+
+def _parse_weight_symbol_set(raw: str) -> list[str] | None:
+    """Parse a whole-brace symbol set, or return None for numeric grammar."""
+    match = re.fullmatch(r"\{([^{}]+)\}", raw)
+    if match is None:
+        return None
+
+    tokens = [token.strip() for token in match.group(1).split(",")]
+    kinds = {_weight_token_kind(token) for token in tokens}
+    if kinds == {"symbol"}:
+        return [token.upper() for token in tokens]
+
+    if kinds == {"symbol", "integer"}:
+        raise ValueError("weight sweep set must be all symbols or all integers")
+
+    if "unknown" in kinds:
+        unknown = [token for token in tokens if _weight_token_kind(token) == "unknown"]
+        valid = ", ".join(sorted(WEIGHT_SYMBOLS))
+        raise ValueError(
+            f"unknown weight symbol(s): {', '.join(unknown)}. Expected one of: {valid}"
+        )
+    return None
+
+
+def _parse_weight_sweep(param: str, raw: str) -> list[Any] | None:
+    """Parse EV or symbol-set syntax for one flat weights alias."""
+    ev_match = re.fullmatch(r"EV\((\d+)\)", raw, flags=re.IGNORECASE)
+    if ev_match is not None:
+        if param != "lbp_weights":
+            raise ValueError("EV is supported only for lbp_weights")
+        return [(_EV_MARKER, int(ev_match.group(1)))]
+    return _parse_weight_symbol_set(raw)
+
+
 def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     """
     Parse a --sweep argument into a (param_name, values) tuple.
@@ -320,7 +394,12 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
 
     if _is_ticker_list_field(param):
         tokens = [t.strip() for t in raw.split() if t.strip()]
-        return param, tokens  # list[str] — one value per variant
+        return param, tokens  # list[str] - one value per variant
+
+    if _is_weight_alias(param):
+        weight_groups = _parse_weight_sweep(param, raw)
+        if weight_groups is not None:
+            return param, weight_groups
 
     globs_str = raw
     glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
@@ -334,20 +413,70 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     return param, groups
 
 
+def _ev_step(groups: list[Any]) -> int | None:
+    """Return the step carried by an EV marker, if present."""
+    if len(groups) != 1:
+        return None
+    marker = groups[0]
+    if (
+        isinstance(marker, tuple)
+        and len(marker) == 2
+        and marker[0] == _EV_MARKER
+        and isinstance(marker[1], int)
+    ):
+        return marker[1]
+    return None
+
+
+def _parse_sweep_args(sweep_args: list[str]) -> list[tuple[str, list[Any]]]:
+    """Parse sweep arguments and reject repeated flat weights aliases."""
+    parsed = [_parse_sweep_arg(arg) for arg in sweep_args]
+    weight_params = [param for param, _ in parsed if _is_weight_alias(param)]
+    duplicates = sorted(
+        param for param, count in Counter(weight_params).items() if count > 1
+    )
+    if duplicates:
+        raise ValueError(
+            "a weight alias may appear in at most one --sweep argument: "
+            f"{', '.join(duplicates)}"
+        )
+    return parsed
+
+
+def _normalize_sweep_groups(
+    groups: list[Any],
+    lbp_length_count: int | None,
+) -> list[Any]:
+    """Normalize one parameter's groups and expand EV before any product."""
+    step = _ev_step(groups)
+    if step is not None:
+        if lbp_length_count is None:
+            raise ValueError("EV expansion requires the model's LBP length count")
+        return enumerate_ev_weights(step, lbp_length_count)
+    if groups and isinstance(groups[0], str):
+        return groups
+    return [list(combo) for combo in itertools.product(*groups)]
+
+
 def _normalize_sweep_combos(
     parsed: list[tuple[str, list[Any]]],
+    lbp_length_count: int | None = None,
 ) -> list[tuple[str, list[Any]]]:
-    """Normalize ticker and numeric sweep values into per-parameter combos."""
+    """Normalize ticker, symbol, numeric, and EV values into parameter combos."""
     per_param_combos: list[tuple[str, list[Any]]] = []
     for param, groups in parsed:
-        if groups and isinstance(groups[0], str):
-            # Ticker sweep — each string is one combo value directly
-            per_param_combos.append((param, groups))
-        else:
-            # Numeric sweep — cross-product of glob groups
-            combos = [list(combo) for combo in itertools.product(*groups)]
-            per_param_combos.append((param, combos))
+        combos = _normalize_sweep_groups(groups, lbp_length_count)
+        per_param_combos.append((param, combos))
     return per_param_combos
+
+
+def _sweep_override_and_label(param: str, value: Any) -> tuple[Any, str]:
+    """Return the stored override and variant label for one sweep value."""
+    if isinstance(value, str):
+        override = value if _is_weight_alias(param) else [value]
+        return override, f"{param}={value}"
+    label = f"{param}={value[0]}" if len(value) == 1 else f"{param}={value}"
+    return value, label
 
 
 def _build_sweep_spec(
@@ -360,19 +489,9 @@ def _build_sweep_spec(
     # Start from base_overrides; sweep overrides win on conflict.
     overrides: dict[str, Any] = dict(base)
     variant_parts: list[str] = []
-    for param, value_list in zip(param_names, cross_combo):
-        if isinstance(value_list, str):
-            # Ticker sweep value — wrap in list[str] for _apply_overrides()
-            overrides[param] = [value_list]
-            label = f"{param}={value_list}"
-        else:
-            # Numeric sweep — existing behaviour (list[int])
-            overrides[param] = value_list
-            label = (
-                f"{param}={value_list[0]}"
-                if len(value_list) == 1
-                else f"{param}={value_list}"
-            )
+    for param, value in zip(param_names, cross_combo, strict=True):
+        override, label = _sweep_override_and_label(param, value)
+        overrides[param] = override
         variant_parts.append(label)
 
     return RunSpec(
@@ -386,6 +505,7 @@ def _expand_sweeps(
     model_name: str,
     sweep_args: list[str],
     base_overrides: dict[str, Any] | None = None,
+    lbp_length_count: int | None = None,
 ) -> list[RunSpec]:
     """
     Expand --sweep arguments into a flat list of RunSpec objects.
@@ -425,12 +545,23 @@ def _expand_sweeps(
     if not sweep_args:
         return [RunSpec(model_name=model_name, overrides=base)]
 
-    parsed: list[tuple[str, list[Any]]] = []
-    for arg in sweep_args:
-        param, groups = _parse_sweep_arg(arg)
-        parsed.append((param, groups))
+    parsed = _parse_sweep_args(sweep_args)
+    return _expand_parsed_sweeps(
+        model_name,
+        parsed,
+        base,
+        lbp_length_count,
+    )
 
-    per_param_combos = _normalize_sweep_combos(parsed)
+
+def _expand_parsed_sweeps(
+    model_name: str,
+    parsed: list[tuple[str, list[Any]]],
+    base: dict[str, Any],
+    lbp_length_count: int | None,
+) -> list[RunSpec]:
+    """Expand already-parsed sweeps into RunSpecs."""
+    per_param_combos = _normalize_sweep_combos(parsed, lbp_length_count)
 
     param_names = [p for p, _ in per_param_combos]
     param_combo_lists = [combos for _, combos in per_param_combos]
@@ -574,11 +705,43 @@ def _collect_base_overrides(
     return base_overrides
 
 
+def _has_ev_sweep(parsed: list[tuple[str, list[Any]]]) -> bool:
+    """Return whether parsed sweeps contain model-level EV enumeration."""
+    return any(
+        param == "lbp_weights" and _ev_step(groups) is not None
+        for param, groups in parsed
+    )
+
+
+def _lbp_length_count_for_ev(
+    parsed: list[tuple[str, list[Any]]],
+    base_overrides: dict[str, Any],
+    store: ModelStore,
+    file_path: Path,
+    section_name: str,
+) -> int | None:
+    """Load the model and return default LBP arity only when EV is present."""
+    if not _has_ev_sweep(parsed):
+        return None
+    if "lbp_lengths" in base_overrides or any(
+        param == "lbp_lengths" for param, _ in parsed
+    ):
+        raise ValueError("EV cannot be combined with an lbp_lengths override")
+
+    model = store.load_section(file_path, section_name)
+    if model.taa_config is None or model.taa_config.default_lbp is None:
+        raise ModelError(
+            f"Model '{model.name}' has no default LBP config required by EV"
+        )
+    return len(model.taa_config.default_lbp.lengths)
+
+
 def _build_run_specs(
     args: argparse.Namespace,
     resolved: list[tuple[Path, str]],
     base_overrides: dict[str, Any],
     parser: argparse.ArgumentParser,
+    store: ModelStore,
 ) -> tuple[list[RunSpec], list[tuple[str, str, str]]]:
     """Build executable RunSpecs and their dry-run display rows."""
     all_specs: list[RunSpec] = []
@@ -588,8 +751,21 @@ def _build_run_specs(
         file_path, section_name = resolved[0]
         model_name = _encode_target(file_path, section_name)
         try:
-            specs = _expand_sweeps(model_name, args.sweep, base_overrides)
-        except ValueError as e:
+            parsed = _parse_sweep_args(args.sweep)
+            lbp_length_count = _lbp_length_count_for_ev(
+                parsed,
+                base_overrides,
+                store,
+                file_path,
+                section_name,
+            )
+            specs = _expand_parsed_sweeps(
+                model_name,
+                parsed,
+                dict(base_overrides),
+                lbp_length_count,
+            )
+        except (ModelError, ValueError) as e:
             parser.error(str(e))
         all_specs.extend(specs)
         for spec in specs:
@@ -636,8 +812,11 @@ def main() -> None:
             "  tassall TDM --set start_date=1872-01-01 --set start_balance=50000\n"
             "  tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M\n"
             "              --set lbp_weights=50,30,20\n"
+            "  tassall TDM --set lbp_weights=EQ\n"
             "  tassall TDM --set possession_lbp_lengths=6\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
+            "  tassall TDM --sweep lbp_weights={EQ,EX,LL,LS}\n"
+            "  tassall TDM --sweep lbp_weights=EV(25)\n"
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
             "\n"
             "Target grammar:\n"
@@ -653,6 +832,10 @@ def main() -> None:
             "  [lo-hi]       inclusive integer range, step 1\n"
             "  [lo-hi:step]  inclusive integer range with step\n"
             "  {a,b,c}       explicit integer value list\n"
+            "  {EQ,EX,...}   LBP weight-symbol set\n"
+            "  EV(x)         all model-level LBP weight distributions; x is\n"
+            "                5, 10, 20, or 25\n"
+            "                Cannot combine with an lbp_lengths override.\n"
             "\n"
             "--set value formats:\n"
             "  date          YYYY-MM-DD  (e.g. start_date=1872-01-01)\n"
@@ -661,6 +844,7 @@ def main() -> None:
             "  str           ME          (e.g. trading_frequency=ME)\n"
             "  list[int]     3,6,12      (LBP counts/weights must stay valid)\n"
             "  list[str]     M,M,M       (e.g. lbp_units=M,M,M)\n"
+            "  weight symbol EQ          (also EX, LL, LS, or KW)\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -720,6 +904,8 @@ def main() -> None:
             "Sweep a model parameter over a range of values. "
             "Format: param_name=<glob> [<glob> ...] where glob is [lo-hi], "
             "[lo-hi:step], or {a,b,c}. Repeatable for multi-param sweeps. "
+            "Weight aliases also accept {EQ,EX,...}; lbp_weights accepts EV(x). "
+            "EV cannot combine with an lbp_lengths override. "
             "Requires the resolved target set to contain exactly one model. "
             "Example: --sweep lbp_lengths=[1-12]"
         ),
@@ -735,7 +921,7 @@ def main() -> None:
             "Format: param_name=value. Repeatable. "
             "Value is coerced to the field's declared type. "
             "Examples: --set start_date=1872-01-01  --set start_balance=50000  "
-            "--set possession_lbp_lengths=6"
+            "--set possession_lbp_lengths=6  --set lbp_weights=EQ"
         ),
     )
     args = parser.parse_args()
@@ -792,6 +978,7 @@ def main() -> None:
         resolved,
         base_overrides,
         parser,
+        store,
     )
 
     if args.dry_run:

@@ -154,8 +154,9 @@ units; daily lengths convert at 21 trading days per month. The other symbols
 depend only on the number of lookback lengths. Explicit integer lists such as
 `lbp_weights: 60 25 10 5` remain supported.
 
-Weight symbols are INI-only. The `--set` and `--sweep` LBP override paths
-currently accept integer weights only.
+The same symbols are accepted by the `--set` and `--sweep` LBP override paths.
+CLI symbols resolve against the effective lengths and units after all overrides
+for that run have been applied.
 
 ---
 
@@ -165,8 +166,8 @@ Applies a fixed override to every run in the batch. Repeatable. Model fields
 are coerced to their declared type. Twelve flat LBP aliases project onto the
 nested default/possession/offensive/defensive LBP configs:
 
-See "INI / LBP Configuration" above for weight-symbol shortcuts. Those
-shortcuts are not accepted by CLI overrides.
+See "INI / LBP Configuration" above for the weight-symbol shortcuts accepted
+by all four weight aliases.
 
 ```
 date        start_date=1872-01-01
@@ -176,12 +177,15 @@ str         trading_frequency=ME
 list[int]   lbp_lengths=3,6,12
 list[str]   lbp_units=M,M,M
 list[int]   lbp_weights=50,30,20
+symbol      lbp_weights=EQ
 ```
 
 ```powershell
 tassall TDM --set start_date=1872-01-01 --set start_balance=50000
 tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,30,20
+tassall TDM --set lbp_weights=KW
 tassall TDM --set possession_lbp_lengths=6
+tassall TDM --set possession_lbp_weights=EQ
 ```
 
 LBP lengths, units, and weights must have matching counts, and weights must sum
@@ -189,7 +193,8 @@ to 100. Partial count changes are not auto-filled. An unset per-universe target
 seeds from the effective default. LBP overrides fail on non-TAA models and
 rederive `warmup_periods`; do not combine them with an explicit
 `warmup_periods` override. Weight symbols such as `EQ` and `KW` are not accepted
-by `--set` yet and remain INI-only.
+as a comma-separated list: exactly one symbol must be supplied for each weight
+alias.
 
 ---
 
@@ -206,17 +211,34 @@ Glob formats:
 [lo-hi]       inclusive integer range, step 1
 [lo-hi:step]  inclusive integer range with step
 {a,b,c}       explicit integer value list
+{EQ,EX,...}   one run per LBP weight symbol
+EV(x)         every model-level LBP weight distribution in steps of x
 ```
 
-The sweep grammar is integer-only. It supports `lbp_lengths` and mechanically
-supports integer `lbp_weights`, but it cannot sweep string-valued `lbp_units`.
+The existing integer grammar supports `lbp_lengths` and integer
+`lbp_weights`. All four weight aliases also accept symbol sets such as
+`{EQ,EX,LL,LS,KW}`. String-valued `lbp_units` sweeps remain unsupported.
 Single-length LBP sweeps retain the existing one unit and `[100]` weight, so
 they remain consistent.
 
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
+tassall TDM --sweep lbp_weights={EQ,EX,LL,LS}
+tassall TDM --sweep possession_lbp_weights={EQ,KW}
+tassall TDM --sweep lbp_weights=EV(25)
 ```
+
+`EV(x)` is available only for model-level `lbp_weights`. Its step must be one
+of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution of 100
+over the loaded model's default LBP length count, including zero-weight
+corners. It cannot be combined with a model-level `lbp_lengths` override from
+either `--set` or `--sweep`. There is intentionally no variant-count cap;
+counts grow combinatorially with the number of lookback slots.
+
+Each weight alias may appear in at most one `--sweep` argument. A symbol-set
+sweep may be combined with an `lbp_lengths` override because its symbol is
+resolved later against that run's effective lengths and units.
 
 ---
 

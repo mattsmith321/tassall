@@ -29,6 +29,7 @@ from tassall.contracts import (
     TaaConfig,
     TickerConfig,
 )
+from tassall.model_store.model_store import ModelError
 from tassall.orchestrator import (
     FrequencyCompatibilityError,
     Orchestrator,
@@ -458,6 +459,117 @@ class TestApplyOverrides:
         assert result.taa_config.default_lbp.lengths == [3, 6, 12]
         assert result.taa_config.default_lbp.units == ["M", "M", "M"]
         assert result.taa_config.default_lbp.weights == [50, 30, 20]
+
+    def test_default_lbp_equal_symbol_resolves_at_apply_time(self):
+        baseline = LbpConfig(
+            lengths=[1, 3, 6, 12],
+            units=["M", "M", "M", "M"],
+            weights=[40, 30, 20, 10],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(model, {"lbp_weights": "EQ"}, self._store())
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weights == [25, 25, 25, 25]
+
+    def test_default_lbp_kw_symbol_resolves_at_apply_time(self):
+        baseline = LbpConfig(
+            lengths=[1, 3, 6, 12],
+            units=["M", "M", "M", "M"],
+            weights=[40, 30, 20, 10],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(model, {"lbp_weights": "KW"}, self._store())
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weights == [63, 21, 11, 5]
+
+    def test_weight_symbol_uses_effective_overridden_lengths(self):
+        baseline = LbpConfig(
+            lengths=[2, 4, 8],
+            units=["M", "M", "M"],
+            weights=[50, 30, 20],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"lbp_lengths": [1, 3, 6], "lbp_weights": "EQ"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.lengths == [1, 3, 6]
+        assert result.taa_config.default_lbp.weights == [33, 33, 34]
+
+    def test_per_universe_weight_symbol_uses_fallback_lengths(self):
+        baseline = LbpConfig(
+            lengths=[1, 3, 6, 12],
+            units=["M", "M", "M", "M"],
+            weights=[40, 30, 20, 10],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"possession_lbp_weights": "KW"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.weights == [63, 21, 11, 5]
+
+    def test_weight_symbol_error_names_flat_alias(self):
+        invalid = LbpConfig(lengths=[0], units=["M"], weights=[100])
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=invalid),
+        )
+
+        with pytest.raises(ModelError) as exc_info:
+            _apply_overrides(model, {"lbp_weights": "KW"}, self._store())
+
+        assert "'lbp_weights' symbol 'KW'" in str(exc_info.value)
+        assert exc_info.value.__cause__ is not None
+
+    def test_zero_weight_corner_passes_override_validation(self):
+        baseline = LbpConfig(
+            lengths=[3, 6],
+            units=["M", "M"],
+            weights=[50, 50],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"lbp_weights": [0, 100]},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weights == [0, 100]
 
     @pytest.mark.parametrize(
         ("key", "target_attr", "field_name", "value"),

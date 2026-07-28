@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-07-21
+**Last synced with code:** 2026-07-28
 
 ---
 
@@ -196,7 +196,7 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook |
 | `--excel-summary` | one batch summary workbook (independent of the above) |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; repeatable |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; weight symbol sets `{EQ,EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
@@ -226,10 +226,21 @@ the batch workbook).
 
 LBP `--set` aliases cover lengths, units, and weights for the default and all
 three per-universe targets. Commas or whitespace separate list items. Empty
-lists are rejected at the CLI edge. `--sweep` retains its integer-only grammar,
-so it supports LBP lengths and integer weights but not string-valued units.
-Nested consistency is enforced after model load by the Orchestrator; changing a
-list count requires matching units and weights, and weights must sum to 100.
+lists are rejected at the CLI edge. All four weight aliases accept one
+case-insensitive `EQ`, `EX`, `LL`, `LS`, or `KW` symbol through `--set`, and
+accept all-symbol brace sets through `--sweep`. Symbol values remain bare
+strings in `RunSpec.overrides` and resolve in the Orchestrator against that
+run's effective lengths and units. Numeric LBP sweeps keep their existing
+grammar, while string-valued unit sweeps remain unsupported.
+
+Model-level `lbp_weights=EV(x)` enumerates every ordered distribution of 100
+over the loaded model's default LBP length count. Steps are restricted to
+`5`, `10`, `20`, or `25`; zero-weight corners are included and there is no
+variant-count cap. EV cannot combine with model-level `lbp_lengths` in either
+`--set` or `--sweep`, and per-universe EV is rejected. A weight alias may
+appear in only one sweep argument. Nested consistency is enforced after model
+load by the Orchestrator; changing a list count requires matching units and
+weights, and weights must sum to 100.
 
 ---
 

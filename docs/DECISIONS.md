@@ -5,6 +5,35 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-28] LBP weight symbols and EV enumeration in CLI overrides
+
+**Decision:** All four flat LBP weight aliases accept one case-insensitive
+`EQ`, `EX`, `LL`, `LS`, or `KW` symbol through `--set` and all-symbol brace
+sets through `--sweep`. The Orchestrator resolves each symbol with the Model
+Store resolver after the run's effective lengths and units are known. The
+nested `LbpConfig`, `Model`, and `RunSpec` contracts remain unchanged.
+
+Model-level `lbp_weights=EV(x)` enumerates every ordered non-negative
+distribution of 100 over the loaded model's default LBP length count. The
+allowed steps are `{5, 10, 20, 25}`, exactly the divisors of 100 from 5
+through 25; 15 is excluded because it cannot sum exactly to 100. EV includes
+zero-weight corners, cannot combine with a model-level `lbp_lengths` override,
+and is not available for per-universe aliases. There is intentionally no
+variant-count cap.
+
+**Rationale:** Apply-time resolution lets a symbol share a run with length or
+unit overrides without duplicating resolver logic or changing typed
+contracts. EV needs the model's unmodified default length count before
+RunSpecs can be expanded, so the CLI loads only EV-targeted models during run
+spec construction and guards against changing that coupled count.
+
+**Supersedes:** This completes the CLI work deferred by "Computed LBP weight
+symbols during INI hydration" and replaces rule 4 of "LBP CLI override bridge."
+Explicit integer weights and the existing numeric and ticker sweep grammars
+remain unchanged.
+
+Spec: `docs/specs/2026-07-28-feat-5-lbp-weight-sweep-tokens.md`.
+
 ## [2026-07-28] Computed LBP weight symbols during INI hydration
 
 **Decision:** INI `lbp_weights` values may use the case-insensitive symbols
