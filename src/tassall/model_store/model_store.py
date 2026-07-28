@@ -39,6 +39,11 @@ from tassall.contracts import (
     TickerConfig,
 )
 from tassall.model_store.backfill_registry import BackfillRegistry
+from tassall.model_store.lbp_weights import (
+    WEIGHT_SYMBOLS,
+    is_weight_symbol,
+    resolve_weight_symbol,
+)
 from tassall.model_store.riskfree_registry import (
     RiskFreeRegistry,
     RiskFreeRegistryError,
@@ -479,14 +484,21 @@ class ModelStore:
         prefix: "" for model-level default, "possession_" / "offensive_" / "defensive_"
         """
         lengths = self._parse_int_list_optional(raw, f"{prefix}lbp_lengths", model_name)
-        units = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
-        weights = self._parse_int_list_optional(raw, f"{prefix}lbp_weights", model_name)
-        weighting = raw.get(f"{prefix}lbp_weighting") or None
 
         if lengths is None:
             return None
 
+        units = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
         units = units or ["M"] * len(lengths)
+        weights = self._parse_lbp_weights(
+            raw,
+            f"{prefix}lbp_weights",
+            lengths,
+            units,
+            model_name,
+        )
+        weighting = raw.get(f"{prefix}lbp_weighting") or None
+
         if weights is None:
             equal = 100 // len(lengths)
             weights = [equal] * len(lengths)
@@ -501,6 +513,34 @@ class ModelStore:
             weights=weights,
             weighting=(weighting or "PERF").strip().upper(),
         )
+
+    def _parse_lbp_weights(
+        self,
+        raw: configparser.SectionProxy,
+        key: str,
+        lengths: list[int],
+        units: list[str],
+        model_name: str,
+    ) -> list[int] | None:
+        """Parse an explicit integer list or resolve an INI weight symbol."""
+        value = raw.get(key, "").strip()
+        if not value:
+            return None
+        if is_weight_symbol(value):
+            try:
+                return resolve_weight_symbol(value, lengths, units)
+            except ValueError as exc:
+                raise ModelError(
+                    f"Model '{model_name}': '{key}' symbol '{value}': {exc}"
+                )
+        try:
+            return [int(item) for item in value.split()]
+        except ValueError:
+            valid_symbols = ", ".join(sorted(WEIGHT_SYMBOLS))
+            raise ModelError(
+                f"Model '{model_name}': '{key}' is neither a known weight symbol "
+                f"({valid_symbols}) nor an integer list: '{value}'"
+            )
 
     def _validate_lbp_override_completeness(
         self,

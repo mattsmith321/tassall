@@ -32,6 +32,7 @@ src/tassall/model_store/
     __init__.py
     model_store.py          ← ModelStore: resolution + hydration (entry point)
     lbp_override_keys.py    <- flat LBP override grammar shared with CLI/Orchestrator
+    lbp_weights.py          <- INI weight-symbol formulas and resolution
     backfill_registry.py    ← BackfillRegistry: configured backfills.ini lookup
     riskfree_registry.py    ← RiskFreeRegistry: source-conditional RISKFREE lookup
 ```
@@ -133,6 +134,28 @@ in Windows filenames).
      configs (default and per-universe).
    - Anything else → `ModelError`, fail fast.
 5. Return the frozen-shape `Model`.
+
+### INI LBP weight symbols
+
+During INI hydration, `lbp_weights` accepts either the existing
+space-separated integer list or one of five case-insensitive symbols:
+
+| Symbol | Distribution |
+|--------|--------------|
+| `EQ` | Equal weights |
+| `EX` | Exponential weights with a descending ratio of 2 |
+| `LL` | Steep descending linear weights |
+| `LS` | Gentle descending linear weights |
+| `KW` | Keller weights proportional to inverse lookback length in months |
+
+Symbols resolve to a concrete `list[int]` before normal LBP validation. `EQ`,
+`EX`, `LL`, and `LS` depend only on the number of lookback lengths. `KW`
+depends on each length and unit, converting daily lengths with 21 trading days
+per month. Resolution applies to the default LBP config and to all three
+per-universe prefixes.
+
+This symbol grammar is INI-only. The flat CLI override bridge remains
+integer-only for `lbp_weights`.
 
 ### Override-time LBP validation
 
@@ -251,6 +274,11 @@ Absent `lbp_weights` defaults to an equal split summing to exactly 100
 (remainder added to the last entry); absent `lbp_units` defaults to all-`"M"`;
 `indicators` values are uppercased at parse time.
 
+An INI `lbp_weights` symbol is resolved before these validation rules run.
+Resolution uses explicit round-half-up for every slot except the last; the
+last slot absorbs the remainder so the result sums to exactly 100. A resolved
+weight below 1 is rejected.
+
 `notes` has no validation. Multiline values are stored exactly as
 `configparser` yields them: continuation indentation is removed and lines
 are joined with `\n`.
@@ -296,6 +324,9 @@ so far live only in code/spec docs:
 - **Per-universe LBP overrides are active** — all six `{universe}_lbp_*` INI
   prefixes parse into per-universe `LbpConfig`s; `TaaConfig.lbp(universe)`
   resolves them over the default.
+- **INI weight symbols resolve during hydration** - `EQ`, `EX`, `LL`, `LS`,
+  and `KW` become concrete integer lists before validation. The hydrated
+  contract and downstream layers remain unchanged.
 - **`warmup_periods` derived at hydration** — `max(lengths)` across default
   and per-universe LBP configs; 0 for buy-and-hold strategies. LBP CLI/sweep
   overrides rederive it after rebuilding the nested config.
