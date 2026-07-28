@@ -1,6 +1,7 @@
 """Resolve named LBP weight symbols to concrete integer distributions."""
 
 WEIGHT_SYMBOLS: frozenset[str] = frozenset({"EQ", "EX", "LL", "LS", "KW"})
+EV_STEPS: frozenset[int] = frozenset({5, 10, 20, 25})
 
 # Mirrors _TRADING_DAYS_PER_MONTH in indicators/lbp.py. Duplicated (not
 # imported) to keep ModelStore from reaching down into the Indicator layer.
@@ -94,3 +95,30 @@ def resolve_weight_symbol(
         raise ValueError(f"unknown weight symbol {value!r}")
 
     return _distribute_to_100(builder(lengths, units))
+
+
+def _compositions(total: int, arity: int) -> list[list[int]]:
+    """Return ordered non-negative compositions with the first slot ascending."""
+    if arity == 1:
+        return [[total]]
+
+    compositions: list[list[int]] = []
+    for first in range(total + 1):
+        tails = _compositions(total - first, arity - 1)
+        compositions.extend([[first, *tail] for tail in tails])
+    return compositions
+
+
+def enumerate_ev_weights(step: int, arity: int) -> list[list[int]]:
+    """
+    Return every step-sized distribution of 100 over `arity` ordered slots.
+
+    The first slot is ascending. Zero-weight slots are included.
+    """
+    if step not in EV_STEPS:
+        raise ValueError("EV step must be one of 5, 10, 20, 25")
+    if arity < 1:
+        raise ValueError("EV arity must be at least 1")
+
+    units = _compositions(100 // step, arity)
+    return [[part * step for part in composition] for composition in units]
