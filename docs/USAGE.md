@@ -130,20 +130,32 @@ variable also selects DEBUG and cannot be downgraded by `--info`.
 
 ## Parameter Overrides — `--set`
 
-Applies a fixed override to every run in the batch. Repeatable. Values are
-coerced to the model field's declared type:
+Applies a fixed override to every run in the batch. Repeatable. Model fields
+are coerced to their declared type. Twelve flat LBP aliases project onto the
+nested default/possession/offensive/defensive LBP configs:
 
 ```
-date       start_date=1872-01-01
-float      start_balance=50000
-int        num_assets=2
-str        trading_frequency=ME
-list[int]  lbp_lengths=3,6,12
+date        start_date=1872-01-01
+float       start_balance=50000
+int         num_assets=2
+str         trading_frequency=ME
+list[int]   lbp_lengths=3,6,12
+list[str]   lbp_units=M,M,M
+list[int]   lbp_weights=50,30,20
 ```
 
 ```powershell
 tassall TDM --set start_date=1872-01-01 --set start_balance=50000
+tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,30,20
+tassall TDM --set possession_lbp_lengths=6
 ```
+
+LBP lengths, units, and weights must have matching counts, and weights must sum
+to 100. Partial count changes are not auto-filled. An unset per-universe target
+seeds from the effective default. LBP overrides fail on non-TAA models and
+rederive `warmup_periods`; do not combine them with an explicit
+`warmup_periods` override. Weight symbols such as `EQ` and `KW` are not accepted
+by `--set` yet.
 
 ---
 
@@ -162,10 +174,13 @@ Glob formats:
 {a,b,c}       explicit integer value list
 ```
 
+The sweep grammar is integer-only. It supports `lbp_lengths` and mechanically
+supports integer `lbp_weights`, but it cannot sweep string-valued `lbp_units`.
+Single-length LBP sweeps retain the existing one unit and `[100]` weight, so
+they remain consistent.
+
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
-tassall TDM --sweep lbp_lengths=[1-3] [1-3]                    # 9 runs
-tassall TDM --sweep lbp_lengths=[1-3] --sweep lbp_weights=[1-3] # 9 runs
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 ```
 

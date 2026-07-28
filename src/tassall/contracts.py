@@ -157,12 +157,12 @@ class RunSpec:
     model_name : str
         INI model name to load from the ModelStore.
     overrides : dict[str, Any]
-        Model field overrides applied after loading. Keys must be valid
-        Model field names (validated by _apply_overrides). Empty dict = no
-        overrides (normal run).
+        Overrides applied after loading. Keys must be valid Model field names
+        or one of the supported flat LBP projection aliases validated by
+        _apply_overrides. Empty dict = no overrides (normal run).
     variant : str
         Human-readable label for the sweep combination, e.g.
-        "lbp_lengths=3" or "lbp_lengths=3;lbp_weights=2".
+        "lbp_lengths=3" or "lbp_lengths=3;lbp_weights=100".
         Empty string for non-sweep runs.
     display_name : str
         Optional display override for the summary output's Model column.

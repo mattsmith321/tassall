@@ -326,6 +326,11 @@ for spec in runs:                                   # run_batch(); one RunSpec p
 - **Failure isolation:** each spec runs in its own try/except — one model's
   failure (including `FrequencyCompatibilityError`) is recorded as a failed
   `RunSummaryRecord` and does not abort the batch.
+- **Nested LBP overrides:** `_apply_overrides()` recognizes twelve flat LBP
+  projection aliases in addition to `Model` fields. It rebuilds the effective
+  default before seeding unset per-universe configs, validates each replacement
+  through Model Store, and rederives `warmup_periods`. An explicit
+  `warmup_periods` override cannot be combined with an LBP override.
 - `validate_frequency_compatibility` must stay immediately after
   `market_data.fetch()` — do not move or remove it.
 - Presentation receives `Model` (for the Parameters tab and tab gating) —

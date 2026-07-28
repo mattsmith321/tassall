@@ -12,6 +12,7 @@ All market data I/O is mocked. These tests do not touch disk or network.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date
 from unittest.mock import MagicMock, patch
 
@@ -402,6 +403,336 @@ class TestApplyOverrides:
         assert result.risk_free_ticker.backfill.backfill is not None
         assert result.risk_free_ticker.backfill.backfill.source == "LZP"
         assert result.risk_free_ticker.backfill.backfill.ticker == "BIL"
+
+    def test_single_length_lbp_override(self):
+        model = replace(make_model(), warmup_periods=12)
+        result = _apply_overrides(
+            model,
+            {"lbp_lengths": [6]},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.lengths == [6]
+        assert result.taa_config.default_lbp.units == ["M"]
+        assert result.taa_config.default_lbp.weights == [100]
+        assert result.warmup_periods == 6
+        assert model.taa_config is not None
+        assert model.taa_config.default_lbp is not None
+        assert model.taa_config.default_lbp.lengths == [12]
+
+    def test_lbp_count_mismatch_raises(self):
+        from tassall.model_store.model_store import ModelError
+
+        with pytest.raises(ModelError, match="same number of entries"):
+            _apply_overrides(
+                make_model(),
+                {"lbp_lengths": [3, 6, 12]},
+                self._store(),
+            )
+
+    def test_lbp_weight_sum_raises(self):
+        from tassall.model_store.model_store import ModelError
+
+        with pytest.raises(ModelError, match="sum to 100"):
+            _apply_overrides(
+                make_model(),
+                {"lbp_weights": [50]},
+                self._store(),
+            )
+
+    def test_matching_lbp_trio_applies(self):
+        result = _apply_overrides(
+            make_model(),
+            {
+                "lbp_lengths": [3, 6, 12],
+                "lbp_units": ["M", "M", "M"],
+                "lbp_weights": [50, 30, 20],
+            },
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.lengths == [3, 6, 12]
+        assert result.taa_config.default_lbp.units == ["M", "M", "M"]
+        assert result.taa_config.default_lbp.weights == [50, 30, 20]
+
+    @pytest.mark.parametrize(
+        ("key", "target_attr", "field_name", "value"),
+        [
+            ("lbp_lengths", "default_lbp", "lengths", [6, 18]),
+            ("lbp_units", "default_lbp", "units", ["D", "D"]),
+            ("lbp_weights", "default_lbp", "weights", [70, 30]),
+            (
+                "possession_lbp_lengths",
+                "possession_lbp",
+                "lengths",
+                [6, 18],
+            ),
+            ("possession_lbp_units", "possession_lbp", "units", ["D", "D"]),
+            (
+                "possession_lbp_weights",
+                "possession_lbp",
+                "weights",
+                [70, 30],
+            ),
+            (
+                "offensive_lbp_lengths",
+                "offensive_lbp",
+                "lengths",
+                [6, 18],
+            ),
+            ("offensive_lbp_units", "offensive_lbp", "units", ["D", "D"]),
+            (
+                "offensive_lbp_weights",
+                "offensive_lbp",
+                "weights",
+                [70, 30],
+            ),
+            (
+                "defensive_lbp_lengths",
+                "defensive_lbp",
+                "lengths",
+                [6, 18],
+            ),
+            ("defensive_lbp_units", "defensive_lbp", "units", ["D", "D"]),
+            (
+                "defensive_lbp_weights",
+                "defensive_lbp",
+                "weights",
+                [70, 30],
+            ),
+        ],
+    )
+    def test_all_lbp_aliases_land_on_nested_field(
+        self,
+        key,
+        target_attr,
+        field_name,
+        value,
+    ):
+        baseline = LbpConfig(
+            lengths=[12, 24],
+            units=["M", "M"],
+            weights=[50, 50],
+            weighting="RANK",
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                default_lbp=baseline,
+                possession_lbp=baseline,
+                offensive_lbp=baseline,
+                defensive_lbp=baseline,
+            ),
+            warmup_periods=24,
+        )
+
+        result = _apply_overrides(model, {key: value}, self._store())
+
+        assert result.taa_config is not None
+        target = getattr(result.taa_config, target_attr)
+        assert target is not None
+        assert getattr(target, field_name) == value
+
+    @pytest.mark.parametrize(
+        ("key", "target_attr"),
+        [
+            ("possession_lbp_lengths", "possession_lbp"),
+            ("offensive_lbp_lengths", "offensive_lbp"),
+            ("defensive_lbp_lengths", "defensive_lbp"),
+        ],
+    )
+    def test_unset_universe_lbp_seeds_from_default(self, key, target_attr):
+        default = LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+            weighting="RANK",
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=default),
+            warmup_periods=12,
+        )
+
+        result = _apply_overrides(model, {key: [6]}, self._store())
+
+        assert result.taa_config is not None
+        target = getattr(result.taa_config, target_attr)
+        assert target is not None
+        assert target.lengths == [6]
+        assert target.units == ["M"]
+        assert target.weights == [100]
+        assert target.weighting == "RANK"
+        other_attrs = {
+            "possession_lbp",
+            "offensive_lbp",
+            "defensive_lbp",
+        } - {target_attr}
+        assert all(getattr(result.taa_config, attr) is None for attr in other_attrs)
+
+    def test_unset_universe_seeds_from_effective_new_default(self):
+        result = _apply_overrides(
+            replace(make_model(), warmup_periods=12),
+            {
+                "lbp_lengths": [6],
+                "possession_lbp_weights": [100],
+            },
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.lengths == [6]
+
+    def test_prefixed_lbp_error_lists_target_aliases(self):
+        from tassall.model_store.model_store import ModelError
+
+        with pytest.raises(ModelError) as exc_info:
+            _apply_overrides(
+                make_model(),
+                {"possession_lbp_lengths": [3, 6]},
+                self._store(),
+            )
+
+        message = str(exc_info.value)
+        assert "possession_lbp_lengths" in message
+        assert "possession_lbp_units" in message
+        assert "possession_lbp_weights" in message
+
+    def test_unset_universe_without_default_raises(self):
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=None),
+        )
+        with pytest.raises(ValueError, match="no default LBP fallback"):
+            _apply_overrides(
+                model,
+                {"possession_lbp_lengths": [6]},
+                self._store(),
+            )
+
+    def test_non_taa_lbp_override_raises(self):
+        model = replace(make_model(), strategy="ASSET", taa_config=None)
+        with pytest.raises(ValueError, match="no TAA/LBP config"):
+            _apply_overrides(model, {"lbp_lengths": [6]}, self._store())
+
+    def test_missing_default_lbp_override_raises(self):
+        universe_config = LbpConfig(lengths=[12], units=["M"], weights=[100])
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                default_lbp=None,
+                possession_lbp=universe_config,
+                offensive_lbp=universe_config,
+                defensive_lbp=universe_config,
+            ),
+        )
+        with pytest.raises(ValueError, match="no default LBP config"):
+            _apply_overrides(model, {"lbp_lengths": [6]}, self._store())
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected_warmup"),
+        [
+            ({"lbp_lengths": [24]}, 24),
+            ({"lbp_lengths": [6]}, 6),
+        ],
+    )
+    def test_lbp_override_recomputes_warmup(self, overrides, expected_warmup):
+        model = replace(make_model(), warmup_periods=12)
+        result = _apply_overrides(model, overrides, self._store())
+        assert result.warmup_periods == expected_warmup
+
+    def test_per_universe_max_wins_warmup_recompute(self):
+        long_config = LbpConfig(lengths=[24], units=["M"], weights=[100])
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(
+                    lengths=[12],
+                    units=["M"],
+                    weights=[100],
+                ),
+                offensive_lbp=long_config,
+            ),
+            warmup_periods=24,
+        )
+
+        result = _apply_overrides(
+            model,
+            {"lbp_lengths": [6]},
+            self._store(),
+        )
+
+        assert result.warmup_periods == 24
+
+    def test_lbp_and_explicit_warmup_override_rejected(self):
+        with pytest.raises(ValueError, match="warmup_periods is derived"):
+            _apply_overrides(
+                make_model(),
+                {"lbp_lengths": [6], "warmup_periods": 20},
+                self._store(),
+            )
+
+    def test_unknown_key_precedes_warmup_conflict(self):
+        with pytest.raises(ValueError, match="bogus_field"):
+            _apply_overrides(
+                make_model(),
+                {
+                    "lbp_lengths": [6],
+                    "warmup_periods": 20,
+                    "bogus_field": 1,
+                },
+                self._store(),
+            )
+
+    def test_empty_lbp_list_rejected_defensively(self):
+        with pytest.raises(ValueError, match="empty list"):
+            _apply_overrides(
+                make_model(),
+                {"lbp_lengths": []},
+                self._store(),
+            )
+
+    def test_mixed_lbp_and_flat_override(self):
+        result = _apply_overrides(
+            make_model(),
+            {"lbp_lengths": [6], "start_balance": 50_000.0},
+            self._store(),
+        )
+        assert result.start_balance == 50_000.0
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.lengths == [6]
+
+    def test_parse_set_to_apply_join(self):
+        from tassall.presentation.cli import _parse_set_arg
+
+        key, value = _parse_set_arg("lbp_lengths=6")
+        result = _apply_overrides(
+            make_model(),
+            {key: value},
+            self._store(),
+        )
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.lengths == [6]
+
+    def test_expand_sweep_to_apply_join(self):
+        from tassall.presentation.cli import _expand_sweeps
+
+        spec = _expand_sweeps("TDM", ["lbp_lengths=[6-6]"])[0]
+        result = _apply_overrides(
+            make_model(),
+            spec.overrides,
+            self._store(),
+        )
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.lengths == [6]
 
 
 # ---------------------------------------------------------------------------

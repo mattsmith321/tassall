@@ -14,6 +14,10 @@ from typing import Any, get_type_hints
 
 from tassall.config import AppConfigError, load_app_config
 from tassall.contracts import Model, RunSpec
+from tassall.model_store.lbp_override_keys import (
+    LBP_OVERRIDE_ITEM_TYPE,
+    LBP_OVERRIDE_KEYS,
+)
 from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import Orchestrator, _print_summary_block
 
@@ -128,9 +132,13 @@ def _coerce_scalar(hint: Any, origin: Any, args: Any, param: str, raw: str) -> A
 
 def _coerce_value(param: str, raw: str) -> Any:
     """
-    Coerce a raw string value to the correct Python type for Model field `param`.
+    Coerce a raw string value to the correct override type for `param`.
 
-    Supported field types and their --set syntax:
+    Model fields use their resolved type hints. The twelve flat LBP aliases use
+    the shared LBP override grammar and produce list values for the nested
+    LbpConfig rebuild performed by the Orchestrator.
+
+    Supported override types and their --set syntax:
       date             — "YYYY-MM-DD"           → date(YYYY, MM, DD)
       float            — "50000" or "50000.0"   → float
       int              — "2"                    → int
@@ -154,9 +162,19 @@ def _coerce_value(param: str, raw: str) -> Any:
     Raises:
         ValueError: if the field is unknown or the value cannot be parsed.
     """
+    if param in LBP_OVERRIDE_KEYS:
+        _, sub_field = LBP_OVERRIDE_KEYS[param]
+        item_type = LBP_OVERRIDE_ITEM_TYPE[sub_field]
+        tokens = [token for token in re.split(r"[,\s]+", raw.strip()) if token]
+        if not tokens:
+            raise ValueError(f"Cannot parse an empty list for LBP field {param!r}.")
+        return [item_type(token) for token in tokens]
+
     hints = _model_field_types()
     if param not in hints:
-        valid = sorted(f.name for f in dataclasses.fields(Model))
+        valid = sorted(
+            {f.name for f in dataclasses.fields(Model)} | set(LBP_OVERRIDE_KEYS)
+        )
         raise ValueError(f"Unknown Model field: {param!r}. Valid fields: {valid}")
 
     hint, origin, args = _unwrap_optional(hints[param])
@@ -616,10 +634,11 @@ def main() -> None:
             "  tassall --all --dry-run\n"
             "  tassall TDM --set start_date=1872-01-01\n"
             "  tassall TDM --set start_date=1872-01-01 --set start_balance=50000\n"
+            "  tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M\n"
+            "              --set lbp_weights=50,30,20\n"
+            "  tassall TDM --set possession_lbp_lengths=6\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
-            "  tassall TDM --sweep lbp_lengths=[1-3] [1-3]          (9 runs)\n"
-            "  tassall TDM --sweep lbp_lengths=[1-3] --sweep lbp_weights=[1-3]  (9 runs)\n"
             "\n"
             "Target grammar:\n"
             "  NAME              bare section name — ambiguous matches across\n"
@@ -640,7 +659,8 @@ def main() -> None:
             "  float         50000       (e.g. start_balance=50000)\n"
             "  int           2           (e.g. num_assets=2)\n"
             "  str           ME          (e.g. trading_frequency=ME)\n"
-            "  list[int]     3,6,12      (e.g. lbp_lengths=3,6,12)\n"
+            "  list[int]     3,6,12      (LBP counts/weights must stay valid)\n"
+            "  list[str]     M,M,M       (e.g. lbp_units=M,M,M)\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -715,7 +735,7 @@ def main() -> None:
             "Format: param_name=value. Repeatable. "
             "Value is coerced to the field's declared type. "
             "Examples: --set start_date=1872-01-01  --set start_balance=50000  "
-            "--set lbp_lengths=3,6,12"
+            "--set possession_lbp_lengths=6"
         ),
     )
     args = parser.parse_args()

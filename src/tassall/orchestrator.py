@@ -12,12 +12,14 @@ from tassall.contracts import (
     AllocationSeries,
     DecisionData,
     IndicatorData,
+    LbpConfig,
     Model,
     PriceData,
     RunContext,
     RunSpec,
     RunSummaryRecord,
     SignalData,
+    TaaConfig,
 )
 from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
@@ -26,7 +28,12 @@ from tassall.market_data import (
     build_fetcher,
     build_registry,
 )
-from tassall.model_store.model_store import ModelStore, validate_model_status
+from tassall.model_store.lbp_override_keys import LBP_OVERRIDE_KEYS
+from tassall.model_store.model_store import (
+    ModelError,
+    ModelStore,
+    validate_model_status,
+)
 from tassall.presentation.excel import (
     ExcelPresenter,
     format_effective_window,
@@ -546,15 +553,164 @@ def _resolve_override_value(
     return value
 
 
+def _validate_lbp_override(
+    config: LbpConfig,
+    model: Model,
+    target_attr: str,
+    model_store: ModelStore,
+) -> None:
+    """Validate one rebuilt LBP config and add CLI aliases to any error."""
+    target_name = target_attr.removesuffix("_lbp")
+    context = f"{target_name} LBP override"
+    aliases = [
+        key for key, (attr, _) in LBP_OVERRIDE_KEYS.items() if attr == target_attr
+    ]
+    try:
+        model_store._validate_lbp(
+            config.lengths,
+            config.units,
+            config.weights,
+            model.name,
+            context,
+        )
+    except ModelError as exc:
+        raise ModelError(
+            f"{exc}. Override flags for this target: {', '.join(aliases)}."
+        ) from exc
+
+
+def _group_lbp_overrides(
+    lbp_overrides: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Group flat LBP aliases by their nested TaaConfig target."""
+    groups: dict[str, dict[str, Any]] = {}
+    for key, value in lbp_overrides.items():
+        if isinstance(value, list) and not value:
+            raise ValueError(f"LBP override {key!r} cannot be an empty list.")
+        target_attr, sub_field = LBP_OVERRIDE_KEYS[key]
+        groups.setdefault(target_attr, {})[sub_field] = value
+    return groups
+
+
+def _rebuild_lbp_target(
+    current: LbpConfig | None,
+    fallback: LbpConfig | None,
+    group: dict[str, Any],
+    model: Model,
+    target_attr: str,
+    model_store: ModelStore,
+) -> LbpConfig:
+    """Rebuild and validate one default or per-universe LBP target."""
+    if current is None:
+        if target_attr == "default_lbp":
+            raise ValueError(
+                f"Model '{model.name}' has no default LBP config to override."
+            )
+        if fallback is None:
+            universe = target_attr.removesuffix("_lbp")
+            raise ValueError(
+                f"Model '{model.name}' has no LBP config for universe "
+                f"'{universe}' and no default LBP fallback."
+            )
+        current = fallback
+
+    new_config = dataclasses.replace(current, **group)
+    _validate_lbp_override(
+        new_config,
+        model,
+        target_attr,
+        model_store,
+    )
+    return new_config
+
+
+def _apply_lbp_overrides(
+    model: Model,
+    lbp_overrides: dict[str, Any],
+    model_store: ModelStore,
+) -> TaaConfig:
+    """Rebuild and validate nested LBP configs from flat override aliases."""
+    taa_config = model.taa_config
+    if taa_config is None:
+        raise ValueError(f"Model '{model.name}' has no TAA/LBP config to override.")
+
+    groups = _group_lbp_overrides(lbp_overrides)
+    replacements: dict[str, Any] = {}
+    effective_default = taa_config.default_lbp
+
+    default_group = groups.get("default_lbp")
+    if default_group is not None:
+        effective_default = _rebuild_lbp_target(
+            effective_default,
+            None,
+            default_group,
+            model,
+            "default_lbp",
+            model_store,
+        )
+        replacements["default_lbp"] = effective_default
+
+    for target_attr in (
+        "possession_lbp",
+        "offensive_lbp",
+        "defensive_lbp",
+    ):
+        group = groups.get(target_attr)
+        if group is None:
+            continue
+
+        replacements[target_attr] = _rebuild_lbp_target(
+            getattr(taa_config, target_attr),
+            effective_default,
+            group,
+            model,
+            target_attr,
+            model_store,
+        )
+
+    return dataclasses.replace(taa_config, **replacements)
+
+
+def _partition_overrides(
+    model: Model,
+    overrides: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Partition flat/LBP overrides and run the pre-resolution guards."""
+    valid_fields = {f.name for f in dataclasses.fields(model)}
+    lbp_overrides = {
+        key: value for key, value in overrides.items() if key in LBP_OVERRIDE_KEYS
+    }
+    flat_overrides = {
+        key: value for key, value in overrides.items() if key not in LBP_OVERRIDE_KEYS
+    }
+
+    unknown = set(flat_overrides) - valid_fields
+    if unknown:
+        valid = valid_fields | set(LBP_OVERRIDE_KEYS)
+        raise ValueError(
+            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
+            f"Valid fields: {sorted(valid)}"
+        )
+
+    if lbp_overrides and "warmup_periods" in flat_overrides:
+        raise ValueError(
+            "Cannot combine an LBP override with an explicit warmup_periods "
+            "override; warmup_periods is derived from the effective LBP lengths."
+        )
+
+    return flat_overrides, lbp_overrides
+
+
 def _apply_overrides(
     model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore"
 ) -> "Model":
     """
-    Return a new Model with the given field overrides applied via dataclasses.replace().
+    Return a new Model with flat and nested LBP overrides applied.
 
-    Validates all keys against Model field names before applying. Unknown keys
-    raise ValueError immediately with the full list of valid field names so the
-    caller gets a clear diagnostic rather than a silent no-op.
+    Keys are partitioned into Model fields and the supported flat LBP aliases.
+    Unknown keys fail before any value resolution. LBP aliases rebuild nested
+    LbpConfig values default-first, seed unset universe configs from the
+    effective default, run strict Model Store validation, and rederive warmup.
 
     Ticker fields (offensive_tickers, defensive_tickers, possession_tickers,
     risk_free_ticker, benchmark_ticker) may arrive as raw strings or list[str]
@@ -563,28 +719,33 @@ def _apply_overrides(
 
     Args:
         model:     The loaded Model to override.
-        overrides: Dict of {field_name: new_value}. Must all be valid Model fields.
+        overrides: Model field or supported flat LBP alias values.
 
     Returns:
         New Model instance with overrides applied.
 
     Raises:
-        ValueError: if any key in overrides is not a valid Model field name.
+        ValueError: for unknown keys, invalid LBP targets, empty LBP lists, or
+            an explicit warmup_periods value mixed with an LBP override.
+        ModelError: if a rebuilt LBP config violates its invariants.
     """
-    valid_fields = {f.name for f in dataclasses.fields(model)}
-    unknown = set(overrides) - valid_fields
-    if unknown:
-        raise ValueError(
-            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
-            f"Valid fields: {sorted(valid_fields)}"
-        )
-
-    resolved = {
+    flat_overrides, lbp_overrides = _partition_overrides(model, overrides)
+    resolved_flat_overrides = {
         key: _resolve_override_value(key, value, model, model_store)
-        for key, value in overrides.items()
+        for key, value in flat_overrides.items()
     }
 
-    return dataclasses.replace(model, **resolved)
+    if not lbp_overrides:
+        return dataclasses.replace(model, **resolved_flat_overrides)
+
+    new_taa = _apply_lbp_overrides(model, lbp_overrides, model_store)
+    warmup = model_store._derive_warmup(new_taa)
+    return dataclasses.replace(
+        model,
+        taa_config=new_taa,
+        warmup_periods=warmup,
+        **resolved_flat_overrides,
+    )
 
 
 def _build_summary_record(
