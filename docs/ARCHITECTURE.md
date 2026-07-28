@@ -319,8 +319,8 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     Orchestrator.validate_frequency_compatibility(prices, config)  # fail fast
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
     metrics = analytics_layer.compute(result, config, run_context)
-    excel_presenter.render(result, metrics, model=config, output_dir=...)  # --generate-excel
-# optional consolidated batch summary workbook (--summary-excel)
+    excel_presenter.render(result, metrics, model=config, output_dir=...)  # --excel-results
+# optional consolidated batch summary workbook (--excel-summary)
 ```
 
 - **Failure isolation:** each spec runs in its own try/except — one model's
@@ -346,7 +346,7 @@ for spec in runs:                                   # run_batch(); one RunSpec p
   runs (requires exactly one resolved model); `--set` applies fixed
   overrides.
 - **Flags:** `--dry-run`, `--config-dir`, `--force-refresh`, `--info`, `--debug`,
-  `--dump-excel`, `--generate-excel`, `--summary-excel`.
+  `--excel-dump`, `--excel-results`, `--excel-summary`.
   Detail: `docs/layers/presentation.md` and `tassall --help`.
 
 ---

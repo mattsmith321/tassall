@@ -87,7 +87,7 @@ addendum (never silently edit old entries).
 .venv\Scripts\Activate.ps1            # activate venv
 python -m pytest tests/ -v            # run all tests
 python -m pip install <package>       # always python -m pip on Windows
-tassall TDM --generate-excel          # run a backtest (see docs/USAGE.md)
+tassall TDM --excel-results           # run a backtest (see docs/USAGE.md)
 ```
 
 There is no `python -m tassall.orchestrator` entry point — the `tassall`

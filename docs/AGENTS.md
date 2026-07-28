@@ -43,8 +43,10 @@ entire class of drift. The loop:
    discussion still in context.
 3. **Record** — before implementing, draft the dated spec doc into
    `docs/specs/` from the approved plan:
-   - Name: `YYYY-MM-DD-<token>-<descriptor>.md` — lowercase kebab-case,
-     token from the vocabulary below (see "Type Vocabulary & Naming").
+   - Name: `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` — lowercase
+     kebab-case, token from the vocabulary below (see "Type Vocabulary &
+     Naming"); `<issue#>` is the tracking GH issue number so specs map
+     one-to-one to issues (omit the segment only for a spec with no issue).
    - Structure: Context; Scope (in scope / out of scope); Decision
      supersession notes when a DECISIONS.md entry is amended; Test
      Coverage / acceptance criteria; Explicitly Deferred items.
@@ -113,9 +115,13 @@ This is Conventional Commits plus one local token, `mod`. Examples: branch
 `feat/model-status`, commit `feat: add status tags`, label `feat`, spec
 `2026-07-19-feat-model-status.md`.
 
-- **Spec filenames:** `YYYY-MM-DD-<token>-<descriptor>.md` — lowercase
-  kebab-case, token as a prefix right after the sortable date (so it leads
-  the way it does on branches and commits).
+- **Spec filenames:** `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` —
+  lowercase kebab-case, token as a prefix right after the sortable date (so it
+  leads the way it does on branches and commits), followed by the tracking GH
+  issue number so each spec maps one-to-one to its issue
+  (`2026-07-28-refactor-87-rename-excel-flags.md`). Drop the `<issue#>` segment
+  only for a spec that has no tracking issue. Specs dated before this
+  convention (2026-07-28) predate the issue-number segment and are left as-is.
 - **Doc filename casing:** content docs (`docs/layers/`, `docs/specs/`,
   `utilities/specs/`) are lowercase **kebab-case**; UPPERCASE is reserved for
   root metadata files (`README`, `AGENTS`, `ARCHITECTURE`, `DECISIONS`,

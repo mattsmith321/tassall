@@ -122,8 +122,8 @@ class Orchestrator:
         self,
         model_names: list[str],
         config_dir: Path | None = None,
-        dump_excel: bool = False,
-        generate_excel: bool = False,
+        excel_dump: bool = False,
+        excel_results: bool = False,
         output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
@@ -136,8 +136,8 @@ class Orchestrator:
         Args:
             model_names:    List of model names to run.
             config_dir:     Optional config directory override.
-            dump_excel:     Write debug Excel for each model.
-            generate_excel: Write presentation Excel for each model.
+            excel_dump:     Write debug Excel for each model.
+            excel_results:  Write presentation Excel for each model.
             output_dir:     Output directory for Excel files.
 
         Returns:
@@ -147,8 +147,8 @@ class Orchestrator:
         return self.run_batch(
             runs=specs,
             config_dir=config_dir,
-            dump_excel=dump_excel,
-            generate_excel=generate_excel,
+            excel_dump=excel_dump,
+            excel_results=excel_results,
             output_dir=output_dir,
         )
 
@@ -156,9 +156,9 @@ class Orchestrator:
         self,
         runs: list[RunSpec],
         config_dir: Path | None = None,
-        dump_excel: bool = False,
-        generate_excel: bool = False,
-        summary_excel: bool = False,
+        excel_dump: bool = False,
+        excel_results: bool = False,
+        excel_summary: bool = False,
         output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
@@ -172,9 +172,9 @@ class Orchestrator:
         Args:
             runs:           List of RunSpec objects. One run per spec.
             config_dir:     Optional config directory override.
-            dump_excel:     Write debug Excel for each run.
-            generate_excel: Write presentation Excel for each run.
-            summary_excel:  Write one consolidated summary workbook for the
+            excel_dump:     Write debug Excel for each run.
+            excel_results:  Write presentation Excel for each run.
+            excel_summary:  Write one consolidated summary workbook for the
                             whole batch after the loop completes
                             (outputs/{batch_run_id}_Summary.xlsx).
             output_dir:     Output directory for Excel files.
@@ -227,8 +227,8 @@ class Orchestrator:
                         label,
                         variant,
                         run_id,
-                        dump_excel,
-                        generate_excel,
+                        excel_dump,
+                        excel_results,
                         output_dir,
                     )
                 )
@@ -246,7 +246,7 @@ class Orchestrator:
                 )
                 continue
 
-        if summary_excel:
+        if excel_summary:
             write_batch_summary(summary_records, batch_run_id, output_dir)
 
         return summary_records
@@ -258,8 +258,8 @@ class Orchestrator:
         label: str,
         variant: str,
         run_id: str,
-        dump_excel: bool,
-        generate_excel: bool,
+        excel_dump: bool,
+        excel_results: bool,
         output_dir: Path,
     ) -> RunSummaryRecord:
         """Execute one loaded, overridden model and build its success record."""
@@ -295,7 +295,7 @@ class Orchestrator:
 
         self._log_run_layers(label, prices, result, metrics)
 
-        if dump_excel:
+        if excel_dump:
             _dump_debug_excel(
                 run_id=run_id,
                 model_name=config.name,
@@ -308,7 +308,7 @@ class Orchestrator:
                 output_dir=output_dir,
             )
 
-        if generate_excel:
+        if excel_results:
             output_dir.mkdir(parents=True, exist_ok=True)
             self.excel_presenter.render(
                 result, metrics, model=config, output_dir=output_dir
@@ -853,7 +853,7 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
 
 # ---------------------------------------------------------------------------
 # Debug Excel dump — raw layer output, no computation, no formatting.
-# Triggered by --dump-excel / dump_excel=True. Not part of the Presentation
+# Triggered by --excel-dump / excel_dump=True. Not part of the Presentation
 # layer — zero computed columns, zero formulas, no aggregation.
 # File name: {run_id}_Debug.xlsx
 # ---------------------------------------------------------------------------
@@ -940,7 +940,7 @@ def _dump_debug_excel(
         import xlsxwriter  # noqa: F401 — presence check before doing any work
     except ImportError:
         logger.error(
-            "xlsxwriter is required for --dump-excel. "
+            "xlsxwriter is required for --excel-dump. "
             "Install with: python -m pip install xlsxwriter"
         )
         return

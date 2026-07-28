@@ -36,7 +36,7 @@ history. Unlike YFinance's Adj Close, Tiingo does not double-count
 year-end capital gains distributions on mutual fund NAVs.
 
 The dividend and split columns are retained in COLUMN_ORDER for
-transparency (they are visible in --dump-excel debug output) but are
+transparency (they are visible in --excel-dump debug output) but are
 not consumed by any downstream layer.
 """
 

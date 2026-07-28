@@ -498,7 +498,7 @@ class TestPortfolioBehavior:
 # ===========================================================================
 # TestUnifiedDataFramesIncludeTradedTickers
 #
-# Regression (tassall gsg --generate-excel): the traded ticker(s) live on
+# Regression (tassall gsg --excel-results): the traded ticker(s) live on
 # Model.tickers, which _resolve_asset_tickers() did not include in its
 # union — so a single-asset model whose ticker differed from the benchmark
 # and risk-free tickers was missing entirely from period_returns_df and
