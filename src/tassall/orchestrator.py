@@ -579,6 +579,51 @@ def _validate_lbp_override(
         ) from exc
 
 
+def _group_lbp_overrides(
+    lbp_overrides: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Group flat LBP aliases by their nested TaaConfig target."""
+    groups: dict[str, dict[str, Any]] = {}
+    for key, value in lbp_overrides.items():
+        if isinstance(value, list) and not value:
+            raise ValueError(f"LBP override {key!r} cannot be an empty list.")
+        target_attr, sub_field = LBP_OVERRIDE_KEYS[key]
+        groups.setdefault(target_attr, {})[sub_field] = value
+    return groups
+
+
+def _rebuild_lbp_target(
+    current: LbpConfig | None,
+    fallback: LbpConfig | None,
+    group: dict[str, Any],
+    model: Model,
+    target_attr: str,
+    model_store: ModelStore,
+) -> LbpConfig:
+    """Rebuild and validate one default or per-universe LBP target."""
+    if current is None:
+        if target_attr == "default_lbp":
+            raise ValueError(
+                f"Model '{model.name}' has no default LBP config to override."
+            )
+        if fallback is None:
+            universe = target_attr.removesuffix("_lbp")
+            raise ValueError(
+                f"Model '{model.name}' has no LBP config for universe "
+                f"'{universe}' and no default LBP fallback."
+            )
+        current = fallback
+
+    new_config = dataclasses.replace(current, **group)
+    _validate_lbp_override(
+        new_config,
+        model,
+        target_attr,
+        model_store,
+    )
+    return new_config
+
+
 def _apply_lbp_overrides(
     model: Model,
     lbp_overrides: dict[str, Any],
@@ -589,31 +634,21 @@ def _apply_lbp_overrides(
     if taa_config is None:
         raise ValueError(f"Model '{model.name}' has no TAA/LBP config to override.")
 
-    groups: dict[str, dict[str, Any]] = {}
-    for key, value in lbp_overrides.items():
-        if isinstance(value, list) and not value:
-            raise ValueError(f"LBP override {key!r} cannot be an empty list.")
-        target_attr, sub_field = LBP_OVERRIDE_KEYS[key]
-        groups.setdefault(target_attr, {})[sub_field] = value
-
+    groups = _group_lbp_overrides(lbp_overrides)
     replacements: dict[str, Any] = {}
     effective_default = taa_config.default_lbp
 
     default_group = groups.get("default_lbp")
     if default_group is not None:
-        if effective_default is None:
-            raise ValueError(
-                f"Model '{model.name}' has no default LBP config to override."
-            )
-        new_default = dataclasses.replace(effective_default, **default_group)
-        _validate_lbp_override(
-            new_default,
+        effective_default = _rebuild_lbp_target(
+            effective_default,
+            None,
+            default_group,
             model,
             "default_lbp",
             model_store,
         )
-        replacements["default_lbp"] = new_default
-        effective_default = new_default
+        replacements["default_lbp"] = effective_default
 
     for target_attr in (
         "possession_lbp",
@@ -624,26 +659,46 @@ def _apply_lbp_overrides(
         if group is None:
             continue
 
-        current = getattr(taa_config, target_attr)
-        if current is None:
-            if effective_default is None:
-                universe = target_attr.removesuffix("_lbp")
-                raise ValueError(
-                    f"Model '{model.name}' has no LBP config for universe "
-                    f"'{universe}' and no default LBP fallback."
-                )
-            current = effective_default
-
-        new_config = dataclasses.replace(current, **group)
-        _validate_lbp_override(
-            new_config,
+        replacements[target_attr] = _rebuild_lbp_target(
+            getattr(taa_config, target_attr),
+            effective_default,
+            group,
             model,
             target_attr,
             model_store,
         )
-        replacements[target_attr] = new_config
 
     return dataclasses.replace(taa_config, **replacements)
+
+
+def _partition_overrides(
+    model: Model,
+    overrides: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Partition flat/LBP overrides and run the pre-resolution guards."""
+    valid_fields = {f.name for f in dataclasses.fields(model)}
+    lbp_overrides = {
+        key: value for key, value in overrides.items() if key in LBP_OVERRIDE_KEYS
+    }
+    flat_overrides = {
+        key: value for key, value in overrides.items() if key not in LBP_OVERRIDE_KEYS
+    }
+
+    unknown = set(flat_overrides) - valid_fields
+    if unknown:
+        valid = valid_fields | set(LBP_OVERRIDE_KEYS)
+        raise ValueError(
+            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
+            f"Valid fields: {sorted(valid)}"
+        )
+
+    if lbp_overrides and "warmup_periods" in flat_overrides:
+        raise ValueError(
+            "Cannot combine an LBP override with an explicit warmup_periods "
+            "override; warmup_periods is derived from the effective LBP lengths."
+        )
+
+    return flat_overrides, lbp_overrides
 
 
 def _apply_overrides(
@@ -674,28 +729,7 @@ def _apply_overrides(
             an explicit warmup_periods value mixed with an LBP override.
         ModelError: if a rebuilt LBP config violates its invariants.
     """
-    valid_fields = {f.name for f in dataclasses.fields(model)}
-    lbp_overrides = {
-        key: value for key, value in overrides.items() if key in LBP_OVERRIDE_KEYS
-    }
-    flat_overrides = {
-        key: value for key, value in overrides.items() if key not in LBP_OVERRIDE_KEYS
-    }
-
-    unknown = set(flat_overrides) - valid_fields
-    if unknown:
-        valid = valid_fields | set(LBP_OVERRIDE_KEYS)
-        raise ValueError(
-            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
-            f"Valid fields: {sorted(valid)}"
-        )
-
-    if lbp_overrides and "warmup_periods" in flat_overrides:
-        raise ValueError(
-            "Cannot combine an LBP override with an explicit warmup_periods "
-            "override; warmup_periods is derived from the effective LBP lengths."
-        )
-
+    flat_overrides, lbp_overrides = _partition_overrides(model, overrides)
     resolved_flat_overrides = {
         key: _resolve_override_value(key, value, model, model_store)
         for key, value in flat_overrides.items()
