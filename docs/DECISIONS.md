@@ -5,6 +5,35 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-28] LBP CLI override bridge
+
+**Decision:** The twelve flat LBP `--set` aliases for lengths, units, and
+weights project onto the four optional `TaaConfig` LBP slots. The existing
+integer sweep grammar supports the lengths and weights aliases; string-valued
+unit sweeps remain out of scope.
+
+Five rules govern the bridge:
+
+1. Rebuilt configs are strict: counts must match and weights must sum to 100.
+   Missing values are not auto-filled.
+2. An unset per-universe target seeds from the effective default. A default
+   changed in the same batch is rebuilt first and becomes that seed.
+3. LBP overrides fail for non-TAA models and for a missing targeted default.
+4. Weight overrides accept integer lists only. Symbol resolution remains
+   deferred to #5.
+5. `warmup_periods` is rederived from the rebuilt TAA config. Mixing an LBP
+   override with an explicit warmup override is rejected.
+
+**Rationale:** Model-config unification moved LBP state off the flat `Model`,
+but CLI override plumbing still validated and replaced only flat fields. The
+bridge restores the advertised runtime surface while preserving Model Store
+validation and the derived warmup invariant.
+
+**Deferred:** INI hydration does not seed a partial per-universe LBP definition
+from the default. That shorthand is useful but is separate from the CLI bridge.
+
+Spec: `docs/specs/2026-07-28-fix-lbp-cli-overrides.md`.
+
 ## [2026-07-27] Top-level `.tassall_cache/` root
 
 **Decision:** The default disk-cache root moves out from beneath `data/` to the

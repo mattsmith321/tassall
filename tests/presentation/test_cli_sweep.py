@@ -336,6 +336,36 @@ class TestCoerceValue:
         with pytest.raises(ValueError, match="int"):
             _coerce_value("num_assets", "1.5")
 
+    @pytest.mark.parametrize(
+        ("param", "raw", "expected"),
+        [
+            ("lbp_lengths", "3,6,12", [3, 6, 12]),
+            ("lbp_units", "M,M,M", ["M", "M", "M"]),
+            ("lbp_weights", "63,21,11,5", [63, 21, 11, 5]),
+            ("possession_lbp_lengths", "6", [6]),
+        ],
+    )
+    def test_lbp_override_alias(self, param, raw, expected):
+        assert _coerce_value(param, raw) == expected
+
+    @pytest.mark.parametrize("raw", ["3 6 12", "3, 6 ,12"])
+    def test_lbp_override_mixed_separators(self, raw):
+        assert _coerce_value("lbp_lengths", raw) == [3, 6, 12]
+
+    def test_lbp_weight_symbol_raises(self):
+        with pytest.raises(ValueError):
+            _coerce_value("lbp_weights", "EQ")
+
+    @pytest.mark.parametrize("raw", ["", "  ", ","])
+    def test_empty_lbp_override_raises(self, raw):
+        with pytest.raises(ValueError, match="empty list"):
+            _coerce_value("lbp_lengths", raw)
+
+    def test_unknown_field_lists_lbp_aliases(self):
+        with pytest.raises(ValueError) as exc_info:
+            _coerce_value("lpb_lengths", "6")
+        assert "lbp_lengths" in str(exc_info.value)
+
 
 # ---------------------------------------------------------------------------
 # _parse_set_arg

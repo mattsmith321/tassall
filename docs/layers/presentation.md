@@ -196,8 +196,8 @@ Model column.
 | `--generate-excel` | per-run hub-and-spoke workbook |
 | `--summary-excel` | one batch summary workbook (independent of the above) |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; repeatable |
-| `--set PARAM=VALUE` | fixed override for all runs; values coerced via `Model` type hints; ticker fields resolved post-load |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; repeatable |
+| `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
 | `--force-refresh` | bypass market-data disk cache reads |
@@ -223,6 +223,13 @@ The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Data Source but
 intentionally omits the Excel-only Notes column (19 CLI columns versus 20 in
 the batch workbook).
+
+LBP `--set` aliases cover lengths, units, and weights for the default and all
+three per-universe targets. Commas or whitespace separate list items. Empty
+lists are rejected at the CLI edge. `--sweep` retains its integer-only grammar,
+so it supports LBP lengths and integer weights but not string-valued units.
+Nested consistency is enforced after model load by the Orchestrator; changing a
+list count requires matching units and weights, and weights must sum to 100.
 
 ---
 

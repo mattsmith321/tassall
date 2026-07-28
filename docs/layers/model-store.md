@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-22
+**Last synced with code:** 2026-07-28
 
 ---
 
@@ -31,6 +31,7 @@ behavior; `tests/fixtures.py` loads named test models from `configs/test/`.
 src/tassall/model_store/
     __init__.py
     model_store.py          ← ModelStore: resolution + hydration (entry point)
+    lbp_override_keys.py    <- flat LBP override grammar shared with CLI/Orchestrator
     backfill_registry.py    ← BackfillRegistry: configured backfills.ini lookup
     riskfree_registry.py    ← RiskFreeRegistry: source-conditional RISKFREE lookup
 ```
@@ -132,6 +133,20 @@ in Windows filenames).
      configs (default and per-universe).
    - Anything else → `ModelError`, fail fast.
 5. Return the frozen-shape `Model`.
+
+### Override-time LBP validation
+
+The CLI and Orchestrator share the twelve flat LBP projection aliases from
+`lbp_override_keys.py`. They cover lengths, units, and weights for the default,
+possession, offensive, and defensive LBP targets. The CLI coerces `--set`
+values; the Orchestrator projects them onto the nested `TaaConfig`.
+
+Override-time rebuilding deliberately reuses `ModelStore._validate_lbp`, so
+length/unit/weight counts must match and weights must sum to 100 exactly as they
+do during INI hydration. An unset per-universe target seeds from the effective
+default, including a default changed in the same override batch. The rebuilt
+configuration also reuses `_derive_warmup` so `Model.warmup_periods` continues
+to equal the maximum stored LBP length.
 
 ---
 
@@ -282,7 +297,8 @@ so far live only in code/spec docs:
   prefixes parse into per-universe `LbpConfig`s; `TaaConfig.lbp(universe)`
   resolves them over the default.
 - **`warmup_periods` derived at hydration** — `max(lengths)` across default
-  and per-universe LBP configs; 0 for buy-and-hold strategies.
+  and per-universe LBP configs; 0 for buy-and-hold strategies. LBP CLI/sweep
+  overrides rederive it after rebuilding the nested config.
 - **Backfill chains parse here, splice in Market Data** — the grammar,
   registry lookup, and recursion guard are Model Store concerns; the
   resulting `TickerConfig.backfill` chain is consumed by the Fetcher.
