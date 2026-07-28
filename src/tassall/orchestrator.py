@@ -219,7 +219,7 @@ class Orchestrator:
                 timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
                 run_id = f"{config.name}_Results_{timestamp}"
                 logger.info("[%s] run_id=%s", label, run_id)
-                print(f"[{run_number:>{counter_width}}/{total_runs}] {config.name}")
+                print(f"[{run_number:>{counter_width}}/{total_runs}] {label}")
 
                 if spec.overrides:
                     config = _apply_overrides(config, spec.overrides, self.model_store)

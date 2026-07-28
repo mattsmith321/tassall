@@ -1275,6 +1275,19 @@ class TestRunIdFromHydratedModelName:
         assert "[1/1] VFINX" in out
         assert token not in out
 
+    def test_heartbeat_shows_variant_when_present(self, tmp_path, capsys):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        token = f"{ini.as_posix()}:VFINX"
+
+        self._run_specs(
+            tmp_path,
+            [RunSpec(model_name=token, variant="lbp_weights=EQ")],
+        )
+
+        out = capsys.readouterr().out
+        assert "[1/1] VFINX [lbp_weights=EQ]" in out
+
     def test_heartbeat_counter_width_tracks_total(self, tmp_path, capsys):
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
