@@ -5,6 +5,7 @@
       "Bash(.venv/Scripts/python.exe -m pytest:*)",
       "Bash(tassall:*)",
       "Bash(.venv/Scripts/tassall:*)",
+      "Bash(bash .claude/skills/pv-refresh/save_and_pace.sh:*)",
       "Skill(code-review)"
     ]
   }

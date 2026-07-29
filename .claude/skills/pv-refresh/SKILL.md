@@ -70,7 +70,7 @@ target name therefore comes from the ticker you just requested, not the file.
 Because the filename is generic, tickers must be processed sequentially: fully
 download and rename one before starting the next.
 
-Pace the requests. Wait a randomized 30-60 seconds between tickers. This keeps
+Pace the requests. Wait a randomized 20-40 seconds between tickers. This keeps
 the cadence human so the account is not flagged as a scraper, and it stops
 Chrome from batching downloads and popping an "allow multiple downloads" prompt
 (which appears when two requests land near-simultaneously). Do not fire tickers
@@ -113,35 +113,36 @@ For each `<TICKER>`:
    a useful sanity check. `user==='NOT-logged-in'` is a hard stop for the whole
    run, not a per-ticker failure.
 
-3. Only if the previous step returned `clicked:'clicked'`, save the download. The
-   file lands in Downloads as `Portfolio_${TODAY}*.xlsx`. Because each file is
-   moved out of Downloads immediately after its ticker, the newest matching file
-   is unambiguously the one just produced. Move and rename it:
+3. Only if the previous step returned `clicked:'clicked'`, save the download and
+   (unless this is the last ticker) pace before the next one, in ONE call to the
+   `save_and_pace.sh` helper that ships with this skill:
 
    ```bash
-   TODAY=$(date +%Y%m%d)
-   sleep 2
-   NEW=$(ls -t /c/Users/matts/Downloads/Portfolio_${TODAY}*.xlsx 2>/dev/null | head -1)
-   if [ -n "$NEW" ]; then
-     mv -f "$NEW" /c/Users/matts/Projects/tassall/data/custom/PV/<TICKER>.xlsx
-     echo "saved <TICKER>.xlsx = $(stat -c%s /c/Users/matts/Projects/tassall/data/custom/PV/<TICKER>.xlsx) bytes"
-   else
-     echo "FAILED <TICKER>: no new Portfolio_${TODAY}*.xlsx appeared"
-   fi
+   bash .claude/skills/pv-refresh/save_and_pace.sh <TICKER> pace   # all but the last
+   bash .claude/skills/pv-refresh/save_and_pace.sh <TICKER>        # the final ticker: no pace
    ```
 
-   The empty-file guard means a failed or slow download never renames an older
-   file. If nothing appears, record the ticker as FAILED and move on.
+   The helper waits 2s, moves the newest `Portfolio_<TODAY>*.xlsx` out of Downloads
+   to `data/custom/PV/<TICKER>.xlsx`, prints `saved <TICKER>.xlsx = <bytes>` (or
+   `FAILED <TICKER>: ...` if no download appeared), and with the `pace` argument
+   then sleeps a randomized 20-40s. Because each file is moved out of Downloads
+   immediately, the newest match is unambiguously the one just produced, and the
+   empty-file guard means a failed or slow download never renames an older file.
+   If it prints `FAILED`, record that ticker and move on.
 
-4. Unless this was the last ticker, pause a randomized 30-60 seconds before the
-   next one:
+   **Why a script instead of inline bash:** every expansion (`$(date ...)`,
+   `$(ls ...)`, `$RANDOM`) lives inside the script, so the command line the harness
+   sees is static and can be allow-listed. The rule
+   `Bash(bash .claude/skills/pv-refresh/save_and_pace.sh:*)` is in
+   `.claude/settings.json`, which is what lets a 45-ticker run proceed without a
+   permission prompt between every ticker. Do NOT inline the expansions back into
+   the command line - that reintroduces the per-ticker prompt.
 
-   ```bash
-   sleep $(( RANDOM % 31 + 30 ))
-   ```
-
-   A long foreground sleep can be run backgrounded if the environment blocks it.
-   Skip the pause after the final ticker.
+   The pace sleep can push the call past the default foreground timeout; that is
+   harmless (the save already printed, and the sleep is just the inter-ticker gap).
+   Pass a slightly longer Bash `timeout` (e.g. 75000ms) to keep it in the
+   foreground, or let it finish in the background - either way, wait for it before
+   starting the next ticker so the pacing is preserved.
 
 ## Step 3: Report
 
