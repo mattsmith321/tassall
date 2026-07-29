@@ -653,7 +653,7 @@ def _print_dry_run(rows: list[tuple[str, str, str]]) -> None:
 
     rows: list of (section_name, file_label, variant) tuples.
     """
-    print("=== Dry Run — Resolved Models ===")
+    print("=== Dry Run - Resolved Models ===")
     for section_name, file_label, variant in rows:
         label = f"{section_name} [{file_label}]"
         if variant:
@@ -822,13 +822,13 @@ def main() -> None:
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
             "\n"
             "Target grammar:\n"
-            "  NAME              bare section name — ambiguous matches across\n"
+            "  NAME              bare section name - ambiguous matches across\n"
             "                    files all run, each tagged with its source file\n"
             "  file.ini          every section in that file\n"
             "  file.ini:SECTION  exactly one model, unambiguous\n"
             "\n"
             "--sweep requires the resolved target set to contain exactly one\n"
-            "model — use file.ini:SECTION to disambiguate if needed.\n"
+            "model - use file.ini:SECTION to disambiguate if needed.\n"
             "\n"
             "--sweep glob formats:\n"
             "  [lo-hi]       inclusive integer range, step 1\n"
@@ -943,7 +943,7 @@ def main() -> None:
             os.environ,
             app_config.default_log_level,
         ),
-        format="%(asctime)s %(levelname)-8s %(name)s — %(message)s",
+        format="%(asctime)s %(levelname)-8s %(name)s - %(message)s",
         datefmt="%H:%M:%S",
     )
 

@@ -125,12 +125,12 @@ class Fetcher:
                 return df
             else:
                 logger.info(
-                    "Disk cache stale: %s / %s — re-fetching", source_key, ticker
+                    "Disk cache stale: %s / %s - re-fetching", source_key, ticker
                 )
         elif self._force_refresh:
             logger.info("Force refresh: %s / %s", source_key, ticker)
         else:
-            logger.info("No cache: %s / %s — fetching", source_key, ticker)
+            logger.info("No cache: %s / %s - fetching", source_key, ticker)
 
         # 3. Live fetch
         source = self._resolve_source(source_key, ticker)
