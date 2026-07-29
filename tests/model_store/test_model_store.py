@@ -701,7 +701,7 @@ class TestSourceOverride:
                 ["VFINX"],
             ),
             (
-                "configs/test/portfolio-test.ini:portfolio-test",
+                "configs/test/PORTFOLIO-TEST.ini:portfolio-test",
                 "PV",
                 ["VTSMX", "VGTSX", "VBMFX"],
             ),
