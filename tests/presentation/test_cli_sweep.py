@@ -37,7 +37,9 @@ from tassall.presentation.cli import (
     _parse_glob,
     _parse_set_arg,
     _parse_sweep_arg,
+    _preflight_source,
     _resolve_log_level,
+    _sweep_override_and_label,
     _unwrap_optional,
 )
 
@@ -193,6 +195,31 @@ class TestParseSweepArg:
         assert param == "lbp_weights"
         assert groups == [[-5, 10]]
 
+    def test_source_brace_set(self):
+        assert _parse_sweep_arg("source={TIINGO,PV}") == (
+            "source",
+            ["TIINGO", "PV"],
+        )
+
+    @pytest.mark.parametrize(
+        "arg",
+        [
+            "source={}",
+            "source={PV,}",
+            "source={PV,,YF}",
+            "source={PV",
+            "source=PV}",
+            "source=TIINGO PV",
+            "source=TIINGO,PV",
+        ],
+    )
+    def test_source_requires_well_formed_brace_set(self, arg):
+        with pytest.raises(ValueError):
+            _parse_sweep_arg(arg)
+
+    def test_source_sweep_value_stays_scalar(self):
+        assert _sweep_override_and_label("source", "PV") == ("PV", "source=PV")
+
 
 # ---------------------------------------------------------------------------
 # _expand_sweeps
@@ -330,6 +357,43 @@ class TestExpandSweeps:
             "lbp_weights=EX",
             "lbp_weights=-EX",
         ]
+
+    def test_source_set_builds_scalar_overrides_and_labels(self):
+        specs = _expand_sweeps("TDM", ["source={TIINGO,PV}"])
+
+        assert [spec.overrides["source"] for spec in specs] == ["TIINGO", "PV"]
+        assert [spec.variant for spec in specs] == [
+            "source=TIINGO",
+            "source=PV",
+        ]
+
+    def test_source_crosses_with_numeric_sweep(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["source={TIINGO,PV}", "lbp_lengths=[6-12:6]"],
+        )
+
+        assert len(specs) == 4
+        assert {
+            (spec.overrides["source"], tuple(spec.overrides["lbp_lengths"]))
+            for spec in specs
+        } == {
+            ("TIINGO", (6,)),
+            ("TIINGO", (12,)),
+            ("PV", (6,)),
+            ("PV", (12,)),
+        }
+
+    def test_source_crosses_with_ev(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["source={TIINGO,PV}", "lbp_weights=EV(25)"],
+            lbp_length_count=2,
+        )
+
+        assert len(specs) == 10
+        assert {spec.overrides["source"] for spec in specs} == {"TIINGO", "PV"}
+        assert all(isinstance(spec.overrides["source"], str) for spec in specs)
 
     def test_ev_expands_before_cartesian_product(self):
         specs = _expand_sweeps(
@@ -587,6 +651,10 @@ class TestCoerceValueTickerFields:
         val = _coerce_value("possession_tickers", "BIL")
         assert val == ["BIL"]
 
+    def test_traded_tickers_field(self):
+        val = _coerce_value("tickers", "SPY EFA")
+        assert val == ["SPY", "EFA"]
+
     def test_single_tickerconfig_field_returns_str(self):
         """Single TickerConfig fields return str at coerce time."""
         val = _coerce_value("risk_free_ticker", "RISKFREE")
@@ -674,6 +742,11 @@ class TestTickerSweep:
         assert len(specs) == 1
         assert specs[0].overrides["offensive_tickers"] == ["VFINX"]
 
+    def test_traded_tickers_are_supported(self):
+        specs = _expand_sweeps("ASSET-PV", ["tickers=SPY EFA"])
+
+        assert [spec.overrides["tickers"] for spec in specs] == [["SPY"], ["EFA"]]
+
     def test_model_name_preserved(self):
         specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
         assert all(s.model_name == "ASSET-PV" for s in specs)
@@ -692,6 +765,23 @@ class TestTickerSweep:
         assert len(specs) == 3
         lbps = [s.overrides["lbp_lengths"] for s in specs]
         assert [1] in lbps and [2] in lbps and [3] in lbps
+
+
+class TestPreflightSource:
+    def test_base_override_wins(self):
+        parsed = [_parse_sweep_arg("source={TIINGO,PV}")]
+
+        assert _preflight_source(parsed, {"source": "YF"}) == "YF"
+
+    def test_first_source_sweep_value_used_without_base(self):
+        parsed = [_parse_sweep_arg("source={TIINGO,PV}")]
+
+        assert _preflight_source(parsed, {}) == "TIINGO"
+
+    def test_no_source_returns_none(self):
+        parsed = [_parse_sweep_arg("lbp_weights=EV(25)")]
+
+        assert _preflight_source(parsed, {}) is None
 
 
 # ---------------------------------------------------------------------------
@@ -750,6 +840,27 @@ def ev_config_dir(tmp_path):
             "possession_tickers:\n"
             "offensive_tickers: SPY EFA\n"
             "defensive_tickers: CASHX\n"
+            "lbp_lengths: 3 6\n"
+            "lbp_units: M M\n"
+            "lbp_weights: 50 50\n"
+        ),
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def ev_invalid_source_config_dir(tmp_path):
+    """An EV model that hydrates only when the CLI source override is honored."""
+    _write_ini(
+        tmp_path / "ev-invalid-source.ini",
+        (
+            "[EV_INVALID_SOURCE]\n"
+            "strategy: XDM\n"
+            "description: EV source preflight test\n"
+            "source: UNKNOWN\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: BND\n"
             "lbp_lengths: 3 6\n"
             "lbp_units: M M\n"
             "lbp_weights: 50 50\n"
@@ -906,6 +1017,76 @@ class TestMainArgValidation:
         assert "5 run(s) would be executed." in out
         assert "lbp_weights=[0, 100]" in out
         assert "lbp_weights=[100, 0]" in out
+
+    def test_source_set_makes_ev_preflight_source_aware(
+        self,
+        monkeypatch,
+        ev_invalid_source_config_dir,
+        capsys,
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "EV_INVALID_SOURCE",
+                "--config-dir",
+                str(ev_invalid_source_config_dir),
+                "--set",
+                "source=PV",
+                "--sweep",
+                "lbp_weights=EV(25)",
+                "--dry-run",
+            ],
+        )
+
+        assert "5 run(s) would be executed." in capsys.readouterr().out
+
+    def test_source_sweep_crossed_with_ev_uses_preflight_source(
+        self,
+        monkeypatch,
+        ev_invalid_source_config_dir,
+        capsys,
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "EV_INVALID_SOURCE",
+                "--config-dir",
+                str(ev_invalid_source_config_dir),
+                "--sweep",
+                "source={PV,YF}",
+                "--sweep",
+                "lbp_weights=EV(25)",
+                "--dry-run",
+            ],
+        )
+
+        out = capsys.readouterr().out
+        assert "10 run(s) would be executed." in out
+        assert "source=PV;lbp_weights=[0, 100]" in out
+        assert "source=YF;lbp_weights=[100, 0]" in out
+
+    def test_source_sweep_dry_run_shows_distinct_labels(
+        self,
+        monkeypatch,
+        multi_config_dir,
+        capsys,
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "SOLO",
+                "--config-dir",
+                str(multi_config_dir),
+                "--sweep",
+                "source={TIINGO,PV}",
+                "--dry-run",
+            ],
+        )
+
+        out = capsys.readouterr().out
+        assert "(source=TIINGO)" in out
+        assert "(source=PV)" in out
+        assert "2 run(s) would be executed." in out
 
     @pytest.mark.parametrize(
         "override_args",

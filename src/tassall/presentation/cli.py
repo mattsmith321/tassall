@@ -36,6 +36,7 @@ from tassall.orchestrator import Orchestrator, _print_summary_block
 _MODEL_FIELD_TYPES: dict[str, Any] = {}
 _UNSET = object()
 _EV_MARKER = "__EV__"
+_SCALAR_ENUM_FIELDS = frozenset({"source"})
 
 
 def _is_weight_alias(param: str) -> bool:
@@ -297,7 +298,7 @@ def _parse_glob(s: str) -> list[int]:
 
 
 _TICKER_LIST_FIELD_NAMES = frozenset(
-    {"offensive_tickers", "defensive_tickers", "possession_tickers"}
+    {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}
 )
 
 
@@ -358,6 +359,21 @@ def _parse_weight_sweep(param: str, raw: str) -> list[Any] | None:
     return _parse_weight_symbol_set(raw)
 
 
+def _parse_scalar_enum_sweep(param: str, raw: str, arg: str) -> list[str]:
+    """Parse one strict brace-only scalar string set."""
+    match = re.fullmatch(r"\{([^{}]*)\}", raw)
+    if match is None:
+        raise ValueError(
+            f"--sweep {param} requires a brace set, e.g. "
+            f"{param}={{TIINGO,PV}}; got {arg!r}. "
+            "Use --set for a single value."
+        )
+    tokens = [token.strip() for token in match.group(1).split(",")]
+    if not tokens or any(not token for token in tokens):
+        raise ValueError(f"Empty or malformed source set in --sweep argument: {arg!r}.")
+    return tokens
+
+
 def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     """
     Parse a --sweep argument into a (param_name, values) tuple.
@@ -368,11 +384,16 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
         lbp_lengths=[1-3]         → [[1,2,3]]           (one group)
         lbp_lengths=[1-3] [1-3]  → [[1,2,3],[1,2,3]]   (9 combinations)
 
-    For ticker list fields (offensive_tickers, defensive_tickers, possession_tickers):
+    For ticker list fields (tickers and the three universe ticker fields):
       param_name=TOKEN TOKEN ...
       Space-separated bare ticker tokens. Each token becomes one sweep variant.
       The entire argument must be quoted to prevent shell expansion.
         offensive_tickers=VFINX VGTSX VBMFX → ["VFINX", "VGTSX", "VBMFX"]
+
+    For scalar enum fields:
+      param_name={VALUE,VALUE,...}
+      Source sweeps require a brace set; use --set for a single source.
+        source={TIINGO,PV} → ["TIINGO", "PV"]
 
     Args:
         arg: Full --sweep argument string.
@@ -402,6 +423,9 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
         weight_groups = _parse_weight_sweep(param, raw)
         if weight_groups is not None:
             return param, weight_groups
+
+    if param in _SCALAR_ENUM_FIELDS:
+        return param, _parse_scalar_enum_sweep(param, raw, arg)
 
     globs_str = raw
     glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
@@ -475,7 +499,11 @@ def _normalize_sweep_combos(
 def _sweep_override_and_label(param: str, value: Any) -> tuple[Any, str]:
     """Return the stored override and variant label for one sweep value."""
     if isinstance(value, str):
-        override = value if _is_weight_alias(param) else [value]
+        override = (
+            value
+            if _is_weight_alias(param) or param in _SCALAR_ENUM_FIELDS
+            else [value]
+        )
         return override, f"{param}={value}"
     label = f"{param}={value[0]}" if len(value) == 1 else f"{param}={value}"
     return value, label
@@ -715,6 +743,21 @@ def _has_ev_sweep(parsed: list[tuple[str, list[Any]]]) -> bool:
     )
 
 
+def _preflight_source(
+    parsed: list[tuple[str, list[Any]]],
+    base_overrides: dict[str, Any],
+) -> str | None:
+    """Return one effective source for source-dependent EV preflight hydration."""
+    source = base_overrides.get("source")
+    if isinstance(source, str):
+        return source
+    for param, values in parsed:
+        if param == "source" and values:
+            value = values[0]
+            return value if isinstance(value, str) else None
+    return None
+
+
 def _lbp_length_count_for_ev(
     parsed: list[tuple[str, list[Any]]],
     base_overrides: dict[str, Any],
@@ -730,7 +773,11 @@ def _lbp_length_count_for_ev(
     ):
         raise ValueError("EV cannot be combined with an lbp_lengths override")
 
-    model = store.load_section(file_path, section_name)
+    model = store.load_section(
+        file_path,
+        section_name,
+        source_override=_preflight_source(parsed, base_overrides),
+    )
     if model.taa_config is None or model.taa_config.default_lbp is None:
         raise ModelError(
             f"Model '{model.name}' has no default LBP config required by EV"
@@ -817,6 +864,7 @@ def main() -> None:
             "  tassall TDM --set lbp_weights=EQ\n"
             "  tassall TDM --set possession_lbp_lengths=6\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
+            "  tassall TDM --sweep source={TIINGO,PV}\n"
             "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"
             "  tassall TDM --sweep lbp_weights=EV(25)\n"
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
@@ -834,6 +882,7 @@ def main() -> None:
             "  [lo-hi]       inclusive integer range, step 1\n"
             "  [lo-hi:step]  inclusive integer range with step\n"
             "  {a,b,c}       explicit integer value list\n"
+            "  source={A,B}  source-key set; use --set for one source\n"
             "  {EQ,EX,...}   LBP weight-symbol set\n"
             "                Prefix a symbol with - to reverse it (e.g. -EX).\n"
             "  EV(x)         all model-level LBP weight distributions; x is\n"
@@ -910,6 +959,7 @@ def main() -> None:
             "[lo-hi:step], or {a,b,c}. Repeatable for multi-param sweeps. "
             "Weight aliases also accept {EQ,EX,...}; prefix a symbol with - "
             "to reverse it. lbp_weights accepts EV(x), which cannot be reversed. "
+            "Source accepts a brace set such as source={TIINGO,PV}. "
             "EV cannot combine with an lbp_lengths override. "
             "Requires the resolved target set to contain exactly one model. "
             "Example: --sweep lbp_lengths=[1-12]"

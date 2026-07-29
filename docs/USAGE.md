@@ -193,7 +193,16 @@ tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,
 tassall TDM --set lbp_weights=-KW
 tassall TDM --set possession_lbp_lengths=6
 tassall TDM --set possession_lbp_weights=EQ
+tassall TDM --set source=PV
+tassall configs/test/VFINX-TEST.ini:VFINX-Test --set tickers=SPY
 ```
+
+`source` is the one load-time override. It replaces the model source before
+Model Store parses any ticker, so every bare traded, universe, benchmark,
+risk-free, and backfill-chain token uses the effective source. An explicitly
+prefixed token such as `FRED|DGS10` remains pinned. Ticker overrides are bare
+symbols and inherit the effective model source; the CLI does not accept a
+`SOURCE|` prefix in ticker override values.
 
 LBP lengths, units, and weights must have matching counts, and weights must sum
 to 100. Partial count changes are not auto-filled. An unset per-universe target
@@ -218,6 +227,7 @@ Glob formats:
 [lo-hi]       inclusive integer range, step 1
 [lo-hi:step]  inclusive integer range with step
 {a,b,c}       explicit integer value list
+source={A,B}  one run per source key; braces are required
 {EQ,-EX,...}  one run per LBP weight symbol
 EV(x)         every model-level LBP weight distribution in steps of x
 ```
@@ -231,10 +241,18 @@ they remain consistent.
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
+tassall TDM --sweep "source={TIINGO,PV}"
 tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}
 tassall TDM --sweep possession_lbp_weights={EQ,-KW}
 tassall TDM --sweep lbp_weights=EV(25)
+tassall TDM --set source=PV --sweep lbp_weights=EV(25)
 ```
+
+Source sweeps use a strict brace-only scalar grammar. Empty members, unmatched
+braces, comma-separated values without braces, and bare space-separated values
+are rejected. Use `--set source=PV` for a single source. Source values normalize
+to uppercase during Model Store hydration; sweep labels preserve the casing
+entered on the command line.
 
 `EV(x)` is available only for model-level `lbp_weights`. Its step must be one
 of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution of 100

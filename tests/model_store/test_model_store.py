@@ -642,6 +642,104 @@ def _write_ini(path: Path, content: str) -> Path:
     return path
 
 
+class TestSourceOverride:
+    @staticmethod
+    def _assert_pv_tdm(model: Model) -> None:
+        assert model.source == "PV"
+        ticker_lists = (
+            model.possession_tickers,
+            model.offensive_tickers,
+            model.defensive_tickers,
+        )
+        assert all(tc.source == "PV" for items in ticker_lists for tc in items)
+        assert model.benchmark_ticker.source == "PV"
+        assert model.risk_free_ticker.source == "PV"
+        assert model.risk_free_ticker.ticker == "CASHX"
+
+        spy = model.offensive_tickers[0]
+        assert spy.ticker == "SPY"
+        assert spy.source == "PV"
+        assert spy.backfill is not None
+        assert spy.backfill.ticker == "VFINX"
+        assert spy.backfill.source == "PV"
+        assert spy.backfill.backfill is not None
+        assert spy.backfill.backfill.ticker == "SPY"
+        assert spy.backfill.backfill.source == "LZP"
+
+    def test_load_applies_source_override_during_hydration(self):
+        store = ModelStore()
+        original = store.load("configs/tdm.ini:TDM")
+        model = store.load(
+            "configs/tdm.ini:TDM",
+            source_override=" pv ",
+        )
+
+        assert original.source == "TIINGO"
+        assert original.risk_free_ticker.source == "TIINGO"
+        assert original.risk_free_ticker.ticker == "BIL"
+        self._assert_pv_tdm(model)
+
+    def test_load_section_applies_source_override_during_hydration(self):
+        model = ModelStore().load_section(
+            Path("configs/tdm.ini"),
+            "TDM",
+            source_override="PV",
+        )
+
+        self._assert_pv_tdm(model)
+
+    def test_empty_source_override_raises_clear_error(self):
+        with pytest.raises(ModelError, match="source must not be empty"):
+            ModelStore().load("configs/tdm.ini:TDM", source_override="")
+
+    @pytest.mark.parametrize(
+        ("target", "source", "expected_tickers"),
+        [
+            (
+                "configs/test/VFINX-TEST.ini:VFINX-Test",
+                "TIINGO",
+                ["VFINX"],
+            ),
+            (
+                "configs/test/portfolio-test.ini:portfolio-test",
+                "PV",
+                ["VTSMX", "VGTSX", "VBMFX"],
+            ),
+        ],
+    )
+    def test_buy_and_hold_tickers_follow_source_override(
+        self,
+        target,
+        source,
+        expected_tickers,
+    ):
+        model = ModelStore().load(target, source_override=source)
+
+        assert [tc.ticker for tc in model.tickers] == expected_tickers
+        assert all(tc.source == source for tc in model.tickers)
+
+    def test_explicit_source_prefix_remains_pinned(self, tmp_path):
+        ini = _write_ini(
+            tmp_path / "pinned.ini",
+            (
+                "[PINNED]\n"
+                "description: explicit source\n"
+                "strategy: ASSET\n"
+                "ticker: FRED|DGS10\n"
+            ),
+        )
+
+        model = ModelStore().load_section(
+            ini,
+            "PINNED",
+            source_override="PV",
+        )
+
+        assert model.source == "PV"
+        assert model.tickers[0].source == "FRED"
+        assert model.tickers[0].ticker == "DGS10"
+
+
 _CONFIGURED_DEFAULTS = (
     "[DEFAULT]\n"
     "source: FRED\n"
