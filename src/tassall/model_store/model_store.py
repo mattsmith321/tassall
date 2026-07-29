@@ -135,6 +135,7 @@ class ModelStore:
         self,
         model_name: str,
         config_dir: Path | None = None,
+        source_override: str | None = None,
     ) -> Model:
         """
         Load and return a fully hydrated Model for the given model name.
@@ -158,9 +159,18 @@ class ModelStore:
             )
 
         file_path, section_name = matches[0]
-        return self.load_section(file_path, section_name)
+        return self.load_section(
+            file_path,
+            section_name,
+            source_override=source_override,
+        )
 
-    def load_section(self, file_path: Path, section_name: str) -> Model:
+    def load_section(
+        self,
+        file_path: Path,
+        section_name: str,
+        source_override: str | None = None,
+    ) -> Model:
         """
         Load and hydrate one specific section from one specific file.
 
@@ -173,7 +183,11 @@ class ModelStore:
         if section_name not in config:
             raise ModelError(f"Section '[{section_name}]' not found in '{file_path}'")
 
-        return self._hydrate(section_name, config[section_name])
+        return self._hydrate(
+            section_name,
+            config[section_name],
+            source_override=source_override,
+        )
 
     # ------------------------------------------------------------------
     # Resolution — bare name / filename / file:section grammar
@@ -387,11 +401,21 @@ class ModelStore:
 
         return taa_config, portfolio_config, warmup_periods
 
-    def _hydrate(self, model_name: str, raw: configparser.SectionProxy) -> Model:
+    def _hydrate(
+        self,
+        model_name: str,
+        raw: configparser.SectionProxy,
+        source_override: str | None = None,
+    ) -> Model:
         try:
             description = self._require(raw, "description", model_name)
             strategy = self._require(raw, "strategy", model_name).upper()
-            source = raw.get("source", "YF").strip().upper()
+            raw_source = (
+                source_override
+                if source_override is not None
+                else raw.get("source", "YF")
+            )
+            source = raw_source.strip().upper()
 
             core = self._parse_core(model_name, raw, source)
             # Uppercased at parse time — indicator keys are stable contracts

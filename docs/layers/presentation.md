@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-07-28
+**Last synced with code:** 2026-07-29
 
 ---
 
@@ -83,6 +83,13 @@ Written when the CLI runs with `--excel-results`. File:
 
 **Tab order:** `Model | Parameters | Metrics | Possession | Offensive |
 Defensive | <asset tabs, sorted>`
+
+**Parameters ticker rendering:** Model Identity includes the effective model
+source. Traded, universe, benchmark, and risk-free tickers render as bare
+symbols when their source matches that run source. A differing source keeps its
+`SOURCE|` prefix, and optional validity dates keep the
+`:valid_from:valid_to` suffix. The traded-ticker row is present for ASSET and
+PORTFOLIO models.
 
 **Hub tabs** (Model, Offensive, Defensive, each asset) share one layout:
 - Performance Summary table (strategy row + benchmark row). Start/End Date
@@ -196,7 +203,7 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook |
 | `--excel-summary` | one batch summary workbook (independent of the above) |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
@@ -245,6 +252,14 @@ load by the Orchestrator; changing a list count requires matching units and
 weights, and weights must sum to 100. EV cannot be reversed; bare `-EV(x)`
 receives the dedicated "EV cannot be reversed" error, while `{-EV(x)}` is an
 unknown symbol set member.
+
+`source` is a scalar, brace-only string sweep: `source={TIINGO,PV}` produces
+one run per source and stores a scalar string in each `RunSpec`. A fixed
+`--set source=PV` is consumed by the Orchestrator before Model Store hydration;
+all remaining overrides apply afterward. Bare ticker overrides, including
+`Model.tickers` for ASSET and PORTFOLIO, resolve against that effective source.
+EV preflight hydration uses the fixed source override or the first source
+sweep value because LBP arity is source-independent.
 
 ---
 

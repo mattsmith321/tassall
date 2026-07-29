@@ -33,6 +33,7 @@ test_excel.py — Presentation layer Excel test suite.
 from __future__ import annotations
 
 import tempfile
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -807,6 +808,51 @@ class TestBuildParametersTable:
         rows = build_parameters_table(_make_model())
         for _, val, _ in rows:
             assert isinstance(val, str), f"Non-string value: {val!r}"
+
+    def test_source_row_follows_strategy(self):
+        rows = build_parameters_table(_make_model())
+        keys = [key for key, _, is_sec in rows if not is_sec]
+        values = {key: value for key, value, is_sec in rows if not is_sec}
+
+        assert keys.index("Source") == keys.index("Strategy") + 1
+        assert values["Source"] == "YF"
+
+    def test_ticker_rows_use_effective_source_and_preserve_date_bounds(self):
+        model = replace(
+            _make_model(),
+            source="PV",
+            tickers=[
+                TickerConfig(
+                    ticker="SPY",
+                    source="PV",
+                    valid_from=date(2020, 1, 1),
+                )
+            ],
+            possession_tickers=[TickerConfig(ticker="EFA", source="PV")],
+            offensive_tickers=[TickerConfig(ticker="DGS10", source="FRED")],
+            defensive_tickers=[TickerConfig(ticker="BND", source="PV")],
+            benchmark_ticker=TickerConfig(
+                ticker="SPY",
+                source="PV",
+                valid_from=date(2010, 1, 1),
+                valid_to=date(2020, 12, 31),
+            ),
+            risk_free_ticker=TickerConfig(
+                ticker="DTB3",
+                source="FRED",
+                valid_to=date(2020, 12, 31),
+            ),
+        )
+
+        rows = build_parameters_table(model)
+        values = {key: value for key, value, is_sec in rows if not is_sec}
+
+        assert values["Traded Tickers"] == "SPY:2020-01-01:"
+        assert values["Possession Tickers"] == "EFA"
+        assert values["Offensive Tickers"] == "FRED|DGS10"
+        assert values["Defensive Tickers"] == "BND"
+        assert values["Benchmark Ticker"] == "SPY:2010-01-01:2020-12-31"
+        assert values["Risk-Free Ticker"] == "FRED|DTB3::2020-12-31"
 
 
 # ===========================================================================

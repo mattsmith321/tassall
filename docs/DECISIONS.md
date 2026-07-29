@@ -5,6 +5,34 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-29] Model source overrides resolve at load time
+
+**Decision:** The model-level `source` field is a first-class `--set` and
+`--sweep` override. It is the one `RunSpec` override consumed during
+`ModelStore.load()` rather than after hydration because it supplies the default
+source used to resolve ticker contracts. Every bare traded, universe,
+benchmark, risk-free, and recursive backfill token follows the effective
+source. Explicit `SOURCE|` nodes remain pinned.
+
+Source sweeps use a strict brace-only scalar grammar such as
+`source={TIINGO,PV}`. CLI ticker overrides remain bare and inherit the effective
+model source. `Model.tickers` participates in the same override resolution as
+the three TAA universe fields.
+
+**Rationale:** Fetching and cache selection route through
+`TickerConfig.source`, which is fixed during Model Store hydration. Applying
+`source` afterward changed only the summary label and silently fetched from
+the original source. Load-time injection keeps all resolution in Model Store
+and leaves downstream contracts unchanged.
+
+**Partially supersedes:** The decision recorded in
+`docs/specs/2026-04-29-fix-set-ticker-coercion.md` said that source was not
+CLI-overridable and the INI was its only declaration point. That restriction
+is reversed for the model-level field. The same decision's prohibition on
+`SOURCE|` prefixes in CLI ticker tokens remains in force.
+
+Spec: `docs/specs/2026-07-29-fix-97-source-override.md`. Closes #97.
+
 ## [2026-07-28] Reversed LBP weight symbols
 
 **Decision:** A single leading `-` reverses the final integer list produced by

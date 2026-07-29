@@ -372,6 +372,28 @@ class TestApplyOverrides:
         assert [tc.ticker for tc in result.offensive_tickers] == ["EFA", "EEM"]
         assert all(tc.source == model.source for tc in result.offensive_tickers)
 
+    def test_offensive_ticker_override_uses_preloaded_source_override(self):
+        model = replace(make_model(), source="PV")
+        result = _apply_overrides(
+            model,
+            {"offensive_tickers": ["SPY", "EFA"]},
+            self._store(),
+        )
+
+        assert [tc.ticker for tc in result.offensive_tickers] == ["SPY", "EFA"]
+        assert all(tc.source == "PV" for tc in result.offensive_tickers)
+
+    def test_traded_ticker_list_override_resolved_with_model_source(self):
+        model = replace(make_model(), source="PV")
+        result = _apply_overrides(
+            model,
+            {"tickers": ["SPY", "EFA"]},
+            self._store(),
+        )
+
+        assert [tc.ticker for tc in result.tickers] == ["SPY", "EFA"]
+        assert all(tc.source == "PV" for tc in result.tickers)
+
     def test_single_ticker_override_resolved(self):
         model = make_model()
         result = _apply_overrides(model, {"benchmark_ticker": "AGG"}, self._store())
@@ -1276,6 +1298,111 @@ def _make_fake_prices():
         prices=pd.DataFrame({"VFINX": range(60)}, index=idx),
         coverage_gaps=[],
     )
+
+
+class TestSourceOverrideRunBatch:
+    @staticmethod
+    def _fake_downstream(orch: Orchestrator) -> None:
+        fake_strategy = MagicMock()
+        fake_strategy.run.side_effect = lambda **kw: _make_fake_result()
+        orch._build_strategy = MagicMock(return_value=fake_strategy)
+        orch.analytics_layer = MagicMock()
+        orch.analytics_layer.compute.return_value = _make_mock_metrics()
+
+    def test_source_is_loaded_before_traded_ticker_override(self, tmp_path):
+        ini = tmp_path / "asset.ini"
+        ini.write_text(
+            "[ASSET]\n"
+            "strategy: ASSET\n"
+            "description: source ordering\n"
+            "source: TIINGO\n"
+            "ticker: VFINX\n",
+            encoding="utf-8",
+        )
+        captured_models: list[Model] = []
+
+        with (
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+            patch.object(Orchestrator, "validate_frequency_compatibility"),
+        ):
+            orch = Orchestrator()
+            orch.market_data = MagicMock()
+
+            def capture_model(model: Model):
+                captured_models.append(model)
+                return _make_fake_prices()
+
+            orch.market_data.fetch.side_effect = capture_model
+            self._fake_downstream(orch)
+            records = orch.run_batch(
+                runs=[
+                    RunSpec(
+                        model_name=f"{ini.as_posix()}:ASSET",
+                        overrides={"source": " pv ", "tickers": ["SPY"]},
+                    )
+                ],
+                output_dir=tmp_path,
+            )
+
+        assert len(captured_models) == 1
+        model = captured_models[0]
+        assert model.source == "PV"
+        assert [tc.ticker for tc in model.tickers] == ["SPY"]
+        assert all(tc.source == "PV" for tc in model.tickers)
+        assert records[0].data_source == "PV"
+
+    def test_source_variants_reach_distinct_source_adapters(self, tmp_path):
+        ini = tmp_path / "asset.ini"
+        ini.write_text(
+            "[ASSET]\n"
+            "strategy: ASSET\n"
+            "description: source routing\n"
+            "source: TIINGO\n"
+            "ticker: SPY>\n"
+            "risk_free_ticker: SPY>\n"
+            "benchmark_ticker: SPY>\n"
+            "start_date: 2020-01-01\n"
+            "end_date: 2020-03-31\n",
+            encoding="utf-8",
+        )
+        index = pd.date_range("2019-12-31", "2020-03-31", freq="B")
+        frame = pd.DataFrame(
+            {"adj_close": [100.0 + i for i in range(len(index))]},
+            index=index,
+        )
+        yf_source = MagicMock()
+        yf_source.fetch.return_value = frame
+        yf_source.frequency_for.return_value = "D"
+        pv_source = MagicMock()
+        pv_source.fetch.return_value = frame
+        pv_source.frequency_for.return_value = "D"
+
+        with patch(
+            "tassall.orchestrator.build_registry",
+            return_value={"YF": yf_source, "PV": pv_source},
+        ):
+            orch = Orchestrator(cache_dir=tmp_path / "cache")
+            self._fake_downstream(orch)
+            records = orch.run_batch(
+                runs=[
+                    RunSpec(
+                        model_name=f"{ini.as_posix()}:ASSET",
+                        overrides={"source": "YF"},
+                        variant="source=YF",
+                    ),
+                    RunSpec(
+                        model_name=f"{ini.as_posix()}:ASSET",
+                        overrides={"source": "PV"},
+                        variant="source=PV",
+                    ),
+                ],
+                output_dir=tmp_path,
+            )
+
+        yf_source.fetch.assert_called_once_with("SPY")
+        pv_source.fetch.assert_called_once_with("SPY")
+        assert [record.data_source for record in records] == ["YF", "PV"]
 
 
 class TestRunIdFromHydratedModelName:

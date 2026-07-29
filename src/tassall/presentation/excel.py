@@ -813,19 +813,25 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     def _row(key: str, val: object) -> None:
         rows.append((str(key), str(val) if val is not None else "", False))
 
+    def _fmt_ticker(tc: TickerConfig, run_source: str) -> str:
+        prefix = f"{tc.source}|" if tc.source != run_source else ""
+        value = f"{prefix}{tc.ticker}"
+        if tc.valid_from or tc.valid_to:
+            value += f":{tc.valid_from or ''}:{tc.valid_to or ''}"
+        return value
+
     def _tc_str(tc_list: list[TickerConfig]) -> str:
-        parts = []
-        for tc in tc_list:
-            s = f"{tc.source}|{tc.ticker}"
-            if tc.valid_from or tc.valid_to:
-                s += f":{tc.valid_from or ''}:{tc.valid_to or ''}"
-            parts.append(s)
-        return ", ".join(parts) if parts else "(none)"
+        return (
+            ", ".join(_fmt_ticker(tc, model.source) for tc in tc_list)
+            if tc_list
+            else "(none)"
+        )
 
     _sec("Model Identity")
     _row("Name", model.name)
     _row("Description", model.description)
     _row("Strategy", model.strategy)
+    _row("Source", model.source)
     if model.link is not None:
         _row("Link", model.link)
 
@@ -836,6 +842,8 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _row("Trading Frequency", model.trading_frequency)
 
     _sec("Universe Compositions")
+    if model.tickers:
+        _row("Traded Tickers", _tc_str(model.tickers))
     _row("Possession Tickers", _tc_str(model.possession_tickers) or "(derived)")
     _row("Offensive Tickers", _tc_str(model.offensive_tickers))
     _row("Defensive Tickers", _tc_str(model.defensive_tickers))
@@ -854,8 +862,8 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _sec("Reference Tickers")
     bm = model.benchmark_ticker
     rf = model.risk_free_ticker
-    _row("Benchmark Ticker", f"{bm.source}|{bm.ticker}")
-    _row("Risk-Free Ticker", f"{rf.source}|{rf.ticker}")
+    _row("Benchmark Ticker", _fmt_ticker(bm, model.source))
+    _row("Risk-Free Ticker", _fmt_ticker(rf, model.source))
 
     return rows
 

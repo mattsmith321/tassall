@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-28
+**Last synced with code:** 2026-07-29
 
 ---
 
@@ -94,8 +94,10 @@ API:
 - `resolve(target, config_dir=None) -> list[(Path, section_name)]` — the
   grammar above. A per-call `config_dir` scopes only that scan/lookup to one
   directory; it does not redirect support files.
-- `load_section(file_path, section_name) -> Model` — hydrate one section.
-- `load(model_name, config_dir=None) -> Model` — thin wrapper: resolve, then
+- `load_section(file_path, section_name, source_override=None) -> Model` - hydrate
+  one section, optionally replacing the parse-time default source.
+- `load(model_name, config_dir=None, source_override=None) -> Model` - thin
+  wrapper: resolve, then
   load if exactly one match; zero or multiple matches raise `ModelError`
   pointing at the explicit forms.
 
@@ -125,6 +127,8 @@ in Windows filenames).
    `YF|SPY`), source (default `YF`,
    uppercased), `status` (default empty, normalized lowercase), `notes`
    (default empty, freeform), and output/timestamp settings.
+   When `source_override` is present, it replaces the INI source before this
+   step and is stripped and uppercased in `_hydrate`.
 4. **Strategy dispatch** on the `strategy` key:
    - `ASSET` — no sub-config; `warmup_periods = 0`.
    - `PORTFOLIO` — builds `PortfolioConfig` (weights must match `tickers`
@@ -322,6 +326,11 @@ so far live only in code/spec docs:
   the raw token produced invalid Windows paths).
 - **`TickerConfig.source` resolved at parse time** — never None downstream;
   the Fetcher just does `registry[config.source]`.
+- **Model source is a load-time override input** - `source` is the one
+  `RunSpec` override consumed during Model Store load because it controls
+  ticker resolution. It becomes the default for every bare `Model.tickers`,
+  universe, reference, and recursive backfill token. Explicit `SOURCE|`
+  prefixes remain pinned.
 - **`RISKFREE` is resolved at parse time** - the logical token maps through
   `RiskFreeRegistry` to a concrete source/ticker chain before normal ticker
   parsing, so downstream contracts and layers remain unchanged.

@@ -4,7 +4,7 @@ import dataclasses
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from tassall.allocation.allocation import AllocationLayer
 from tassall.analytics.analytics import AnalyticsLayer
@@ -207,7 +207,12 @@ class Orchestrator:
             config: Model | None = None
 
             try:
-                config = self.model_store.load(model_name, config_dir=config_dir)
+                source_override = _source_override(spec.overrides)
+                config = self.model_store.load(
+                    model_name,
+                    config_dir=config_dir,
+                    source_override=source_override,
+                )
                 summary_name = spec.display_name or config.name
 
                 # Filesystem- and log-facing identifiers always come from the
@@ -221,8 +226,13 @@ class Orchestrator:
                 logger.info("[%s] run_id=%s", label, run_id)
                 print(f"[{run_number:>{counter_width}}/{total_runs}] {label}")
 
-                if spec.overrides:
-                    config = _apply_overrides(config, spec.overrides, self.model_store)
+                remaining = _post_load_overrides(spec.overrides)
+                if remaining:
+                    config = _apply_overrides(
+                        config,
+                        remaining,
+                        self.model_store,
+                    )
 
                 summary_records.append(
                     self._execute_loaded_run(
@@ -496,9 +506,19 @@ class Orchestrator:
 # ---------------------------------------------------------------------------
 
 _TICKER_LIST_FIELDS = frozenset(
-    {"offensive_tickers", "defensive_tickers", "possession_tickers"}
+    {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}
 )
 _TICKER_SINGLE_FIELDS = frozenset({"risk_free_ticker", "benchmark_ticker"})
+
+
+def _source_override(overrides: dict[str, Any]) -> str | None:
+    """Return the source value consumed during Model Store loading."""
+    return cast("str | None", overrides.get("source"))
+
+
+def _post_load_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
+    """Return overrides that remain after the load-time source input."""
+    return {key: value for key, value in overrides.items() if key != "source"}
 
 
 def _build_failure_record(
