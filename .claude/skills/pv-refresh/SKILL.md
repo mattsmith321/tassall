@@ -3,17 +3,18 @@ name: pv-refresh
 description: >
   Refresh the PortfolioVisualizer reference .xlsx files in data/custom/PV that
   are used to validate TASSALL's TDM/ADM output against PV. Pulls each ticker
-  listed in configs/assets.ini from legacy PortfolioVisualizer using Matt's
+  listed in configs/assets.ini from legacy PortfolioVisualizer using the user's
   already-logged-in Chrome session, downloads the Excel export, and saves it as
-  <TICKER>.xlsx. Use when Matt asks to refresh, update, or re-pull the PV data.
+  <TICKER>.xlsx. Use when the user asks to refresh, update, or re-pull the PV
+  data.
 ---
 
 # pv-refresh
 
 Automates the manual chore of re-pulling PortfolioVisualizer (PV) backtest
-exports that back the TDM/ADM cross-check. Matt's PV login is required for full
-history, so this runs through his own Chrome session via the `claude-in-chrome`
-tools rather than any headless script.
+exports that back the TDM/ADM cross-check. The user's PV login is required for
+full history, so this runs through their own Chrome session via the
+`claude-in-chrome` tools rather than any headless script.
 
 ## What this does
 
@@ -23,17 +24,19 @@ backtest for that single ticker, downloads the Excel export, and saves it into
 
 ## Prerequisites
 
-- Chrome open with Matt logged in to portfoliovisualizer.com. The results page
-  shows "Matt" at the top right and a note like "available data for ... [<start>
-  - <end>]". If it does not show Matt logged in, STOP and tell Matt to log in;
-  do not proceed, because a logged-out pull silently truncates history.
+- Chrome open with the user logged in to portfoliovisualizer.com. When logged in
+  the navbar shows a "Logout" link plus account items ("Edit Account", "My
+  Models"); logged out it shows a login link instead. If not logged in, STOP and
+  tell the user to log in; do not proceed, because a logged-out pull silently
+  truncates history.
 - The `claude-in-chrome` skill/tools loaded (invoke it if not already active).
-- Matt's PV "Asset Backfills" setting is as he wants it for this pull. Backfills
-  splice a proxy series behind a ticker's real inception (e.g. TLT is mapped to
-  VUSTX, which is why TLT exports history back to the 1980s). This changes what
-  lands in the file, so before starting, confirm with Matt whether the current
-  backfill mappings are the ones he wants validated this run. Surface each
-  ticker's returned data range (see step 2) so he can eyeball surprises.
+- The user's PV "Asset Backfills" setting is as they want it for this pull.
+  Backfills splice a proxy series behind a ticker's real inception (e.g. TLT is
+  mapped to VUSTX, which is why TLT exports history back to the 1980s). This
+  changes what lands in the file, so before starting, confirm with the user
+  whether the current backfill mappings are the ones they want validated this
+  run. Surface each ticker's returned data range (see step 2) so they can
+  eyeball surprises.
 - `data/custom/PV/` is fully gitignored, so overwrites produce no git diff and
   there is no commit step. Never touch `configs/private/`.
 
@@ -70,8 +73,8 @@ download and rename one before starting the next.
 Pace the requests. Wait a randomized 30-60 seconds between tickers. This keeps
 the cadence human so the account is not flagged as a scraper, and it stops
 Chrome from batching downloads and popping an "allow multiple downloads" prompt
-(which Matt saw when two requests landed near-simultaneously). Do not fire
-tickers back to back.
+(which appears when two requests land near-simultaneously). Do not fire tickers
+back to back.
 
 For each `<TICKER>`:
 
@@ -87,20 +90,22 @@ For each `<TICKER>`:
    call. This is more robust than screenshotting and coordinate-clicking: the
    Excel link is a `javascript:void(0)` element with a JS handler, and calling
    `.click()` on it fires that handler. Only click when the results header is
-   present, Matt is logged in, and there is no error alert; otherwise report the
+   present, the user is logged in, and there is no error alert; otherwise report the
    ticker as FAILED and move on without renaming anything:
 
    ```js
    const hdr = Array.from(document.querySelectorAll('h1,h2,h3'))
      .map(h=>h.textContent.trim())
      .find(t=>/Portfolio Analysis Results/i.test(t)) || null;
-   const user = (document.querySelector('.navbar')||document.body).textContent.match(/Matt/)
-     ? 'Matt-logged-in' : 'NOT-logged-in';
+   const nav = document.querySelector('.navbar') || document.body;
+   const loggedIn = !!Array.from(nav.querySelectorAll('a'))
+     .find(a=>/log ?out|sign ?out/i.test(a.textContent) || /logout|signout/i.test(a.getAttribute('href')||''));
+   const user = loggedIn ? 'logged-in' : 'NOT-logged-in';
    const a = Array.from(document.querySelectorAll('a')).find(a=>a.textContent.trim()==='Excel');
    const err = Array.from(document.querySelectorAll('.alert-danger, .alert-error'))
      .map(e=>e.textContent.trim());
    let clicked='no-excel-link';
-   if (hdr && a && err.length===0 && user==='Matt-logged-in'){ a.click(); clicked='clicked'; }
+   if (hdr && a && err.length===0 && loggedIn){ a.click(); clicked='clicked'; }
    ({hdr, user, err, clicked})
    ```
 
@@ -146,7 +151,7 @@ in, that is a hard stop reported at the top, not a per-ticker failure.
 
 ## Notes
 
-- The URL template is a fixed contract from Matt's manual process. Swap only the
+- The URL template is a fixed contract from the user's manual process. Swap only the
   `symbol1=` value; leave `frequency=4`, `allocation1_1=100`, `initialAmount`,
   and `startYear=1935` untouched.
 - A fresh pull differs from the committed file only by having a later end date
