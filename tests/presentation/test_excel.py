@@ -854,6 +854,12 @@ class TestBuildParametersTable:
         assert values["Benchmark Ticker"] == "SPY:2010-01-01:2020-12-31"
         assert values["Risk-Free Ticker"] == "FRED|DTB3::2020-12-31"
 
+    def test_empty_possession_renders_derived(self):
+        # _make_model() leaves possession_tickers empty (derived from offense).
+        rows = build_parameters_table(_make_model())
+        values = {key: value for key, value, is_sec in rows if not is_sec}
+        assert values["Possession Tickers"] == "(derived)"
+
 
 # ===========================================================================
 # TestOutputPath

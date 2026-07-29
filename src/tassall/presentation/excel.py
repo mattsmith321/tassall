@@ -844,7 +844,10 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _sec("Universe Compositions")
     if model.tickers:
         _row("Traded Tickers", _tc_str(model.tickers))
-    _row("Possession Tickers", _tc_str(model.possession_tickers) or "(derived)")
+    _row(
+        "Possession Tickers",
+        _tc_str(model.possession_tickers) if model.possession_tickers else "(derived)",
+    )
     _row("Offensive Tickers", _tc_str(model.offensive_tickers))
     _row("Defensive Tickers", _tc_str(model.defensive_tickers))
 

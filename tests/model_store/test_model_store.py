@@ -688,6 +688,10 @@ class TestSourceOverride:
 
         self._assert_pv_tdm(model)
 
+    def test_empty_source_override_raises_clear_error(self):
+        with pytest.raises(ModelError, match="source must not be empty"):
+            ModelStore().load("configs/tdm.ini:TDM", source_override="")
+
     @pytest.mark.parametrize(
         ("target", "source", "expected_tickers"),
         [

@@ -416,6 +416,11 @@ class ModelStore:
                 else raw.get("source", "YF")
             )
             source = raw_source.strip().upper()
+            if not source:
+                raise ModelError(
+                    f"Model '{model_name}': source must not be empty "
+                    "(check the INI 'source' field or a --set source= override)."
+                )
 
             core = self._parse_core(model_name, raw, source)
             # Uppercased at parse time — indicator keys are stable contracts
