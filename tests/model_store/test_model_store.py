@@ -643,6 +643,42 @@ def _write_ini(path: Path, content: str) -> Path:
     return path
 
 
+_REQUIRED_DEFAULT_VALUES = (
+    ("source", "Tiingo"),
+    ("trading_frequency", "ME"),
+    ("num_assets", "1"),
+    ("start_date", "2020-01-01"),
+    ("end_date", "2020-12-31"),
+    ("start_balance", "1000"),
+    ("risk_free_ticker", "RISKFREE"),
+    ("benchmark_ticker", "SPY"),
+    ("inflation_ticker", "CUSTOM|CPI"),
+    ("timestamp_format", "%Y%m%d_%H%M%S"),
+)
+
+
+def _required_defaults_ini(
+    omitted_key: str | None = None,
+    *,
+    source: str | None = None,
+) -> str:
+    lines = ["[DEFAULT]"]
+    for key, value in _REQUIRED_DEFAULT_VALUES:
+        if key == omitted_key:
+            continue
+        if key == "source" and source is not None:
+            value = source
+        lines.append(f"{key}: {value}")
+    return "\n".join(lines) + "\n"
+
+
+def _write_minimal_asset_model(path: Path) -> Path:
+    return _write_ini(
+        path,
+        "[MODEL]\nstrategy: ASSET\ndescription: model\nticker: SPY\n",
+    )
+
+
 class TestSourceOverride:
     @staticmethod
     def _assert_pv_tdm(model: Model) -> None:
@@ -741,13 +777,90 @@ class TestSourceOverride:
         assert model.tickers[0].ticker == "DGS10"
 
 
+class TestRequiredDefaults:
+    @pytest.mark.parametrize(
+        "missing_key",
+        [
+            "source",
+            "trading_frequency",
+            "num_assets",
+            "start_balance",
+            "risk_free_ticker",
+            "benchmark_ticker",
+            "inflation_ticker",
+            "timestamp_format",
+        ],
+    )
+    def test_missing_required_default_names_key_and_configured_path(
+        self,
+        tmp_path: Path,
+        missing_key: str,
+    ) -> None:
+        defaults_path = _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(omitted_key=missing_key),
+        )
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        with pytest.raises(ModelError) as exc_info:
+            ModelStore(config_dir=tmp_path).load("MODEL")
+
+        message = str(exc_info.value)
+        assert missing_key in message
+        assert str(defaults_path) in message
+        assert "missing or empty" in message
+
+    def test_source_override_succeeds_when_baseline_source_is_missing(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(omitted_key="source"),
+        )
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path).load(
+            "MODEL",
+            source_override=" pv ",
+        )
+
+        assert model.source == "PV"
+        assert model.tickers[0].source == "PV"
+        assert model.benchmark_ticker.source == "PV"
+
+    def test_empty_default_source_uses_required_default_error(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        defaults_path = _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(source=""),
+        )
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        with pytest.raises(ModelError) as exc_info:
+            ModelStore(config_dir=tmp_path).load("MODEL")
+
+        message = str(exc_info.value)
+        assert "required configuration value 'source'" in message
+        assert "missing or empty" in message
+        assert str(defaults_path) in message
+        assert "source must not be empty" not in message
+
+
 _CONFIGURED_DEFAULTS = (
     "[DEFAULT]\n"
     "source: FRED\n"
+    "trading_frequency: ME\n"
+    "num_assets: 1\n"
     "risk_free_ticker: FRED|DTB3\n"
+    "benchmark_ticker: SPY\n"
+    "inflation_ticker: CUSTOM|CPI\n"
     "start_date: 2020-01-01\n"
     "end_date: 2020-12-31\n"
     "start_balance: 10000\n"
+    "timestamp_format: %Y%m%d_%H%M%S\n"
 )
 
 

@@ -422,7 +422,7 @@ class ModelStore:
             raw_source = (
                 source_override
                 if source_override is not None
-                else raw.get("source", "YF")
+                else self._require_default(raw, "source", model_name)
             )
             source = raw_source.strip().upper()
             if not source:
@@ -496,21 +496,25 @@ class ModelStore:
             possession_tickers=self._parse_ticker_list(
                 raw, "possession_tickers", source
             ),
-            trading_frequency=raw.get("trading_frequency", "ME").strip(),
-            num_assets=int(raw.get("num_assets", 1)),
+            trading_frequency=self._require_default(
+                raw, "trading_frequency", model_name
+            ),
+            num_assets=int(self._require_default(raw, "num_assets", model_name)),
             start_date=self._parse_date(raw, "start_date", model_name),
             end_date=self._parse_date(raw, "end_date", model_name),
-            start_balance=float(raw.get("start_balance", 10000.0)),
+            start_balance=float(
+                self._require_default(raw, "start_balance", model_name)
+            ),
             risk_free_ticker=self._parse_ticker(
-                raw.get("risk_free_ticker", "RISKFREE").strip(), source
+                self._require_default(raw, "risk_free_ticker", model_name), source
             ),
             benchmark_ticker=self._parse_ticker(
-                raw.get("benchmark_ticker", "YF|SPY").strip(), source
+                self._require_default(raw, "benchmark_ticker", model_name), source
             ),
             inflation_ticker=self._parse_ticker(
-                raw.get("inflation_ticker", "CUSTOM|CPI").strip(), source
+                self._require_default(raw, "inflation_ticker", model_name), source
             ),
-            timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
+            timestamp_format=self._require_default(raw, "timestamp_format", model_name),
         )
 
     def _parse_lbp_config(
@@ -882,6 +886,22 @@ class ModelStore:
         if not value:
             raise ModelError(
                 f"Model '{model_name}': required field '{key}' is missing or empty"
+            )
+        return value
+
+    def _require_default(
+        self,
+        raw: configparser.SectionProxy,
+        key: str,
+        model_name: str,
+    ) -> str:
+        value = raw.get(key, "").strip()
+        if not value:
+            raise ModelError(
+                f"Model '{model_name}': required configuration value '{key}' is "
+                f"missing or empty; define it in the model section, its file-local "
+                f"[DEFAULT], or the configured defaults file "
+                f"'{self._defaults_path}'."
             )
         return value
 
