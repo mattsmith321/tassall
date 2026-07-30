@@ -26,6 +26,7 @@ authoritative grammar reference.
 from __future__ import annotations
 
 import configparser
+import dataclasses
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,14 @@ from tassall.model_store.riskfree_registry import (
 
 class ModelError(Exception):
     """Raised when a model config cannot be loaded or parsed."""
+
+
+class LbpSymbolError(ModelError):
+    """Raised when an LBP weight symbol cannot be resolved."""
+
+    def __init__(self, symbol: str) -> None:
+        self.symbol = symbol
+        super().__init__(f"LBP weight symbol '{symbol}' could not be resolved")
 
 
 def validate_model_status(model_name: str, status: str) -> str:
@@ -571,6 +580,142 @@ class ModelStore:
                 f"({valid_symbols}) nor an integer list: '{value}'"
             )
 
+    def _seed_and_validate_lbp(
+        self,
+        seed: LbpConfig,
+        replacements: dict[str, Any],
+        model_name: str,
+        context: str,
+    ) -> LbpConfig:
+        """Replace selected LBP fields on a seed, resolve symbols, and validate."""
+        effective_lengths = replacements.get("lengths", seed.lengths)
+        effective_units = replacements.get("units", seed.units)
+        weights = replacements.get("weights")
+        if isinstance(weights, str) and is_weight_symbol(weights):
+            try:
+                resolved_weights = resolve_weight_symbol(
+                    weights,
+                    effective_lengths,
+                    effective_units,
+                )
+            except ValueError as exc:
+                raise LbpSymbolError(weights) from exc
+            replacements = {**replacements, "weights": resolved_weights}
+
+        candidate = dataclasses.replace(seed, **replacements)
+        self._validate_lbp(
+            candidate.lengths,
+            candidate.units,
+            candidate.weights,
+            model_name,
+            context,
+        )
+        return candidate
+
+    def _parse_lbp_weight_replacement(
+        self,
+        raw: configparser.SectionProxy,
+        key: str,
+        model_name: str,
+    ) -> list[int] | str | None:
+        """Parse one optional weight replacement without resolving symbols."""
+        value = raw.get(key, "").strip()
+        if not value:
+            return None
+        if is_weight_symbol(value):
+            return value
+        try:
+            return [int(item) for item in value.split()]
+        except ValueError:
+            valid_symbols = ", ".join(sorted(WEIGHT_SYMBOLS))
+            raise ModelError(
+                f"Model '{model_name}': '{key}' is neither a known weight symbol "
+                f"({valid_symbols}) nor an integer list: '{value}'"
+            )
+
+    def _collect_universe_lbp_replacements(
+        self,
+        raw: configparser.SectionProxy,
+        model_name: str,
+        prefix: str,
+    ) -> dict[str, Any]:
+        """Collect only non-empty effective per-universe LBP fields."""
+        replacements: dict[str, Any] = {}
+        lengths = self._parse_int_list_optional(
+            raw,
+            f"{prefix}lbp_lengths",
+            model_name,
+        )
+        units = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
+        weights = self._parse_lbp_weight_replacement(
+            raw,
+            f"{prefix}lbp_weights",
+            model_name,
+        )
+        weighting = raw.get(f"{prefix}lbp_weighting", "").strip()
+
+        for field_name, value in (
+            ("lengths", lengths),
+            ("units", units),
+            ("weights", weights),
+        ):
+            if value is not None:
+                replacements[field_name] = value
+        if weighting:
+            replacements["weighting"] = weighting.upper()
+        return replacements
+
+    def _parse_universe_lbp(
+        self,
+        raw: configparser.SectionProxy,
+        model_name: str,
+        prefix: str,
+        default_lbp: LbpConfig | None,
+    ) -> LbpConfig | None:
+        """Parse one per-universe LBP, seeding partial fields from the default."""
+        lengths_key = f"{prefix}lbp_lengths"
+        units_key = f"{prefix}lbp_units"
+        weights_key = f"{prefix}lbp_weights"
+        replacements = self._collect_universe_lbp_replacements(
+            raw,
+            model_name,
+            prefix,
+        )
+
+        if not replacements:
+            return None
+
+        universe = prefix.rstrip("_")
+        if default_lbp is None:
+            if "lengths" not in replacements:
+                raise ModelError(
+                    f"Model '{model_name}': {universe} LBP fields are present but "
+                    f"'{lengths_key}' is missing or empty and no default LBP exists "
+                    "to seed from"
+                )
+            parsed = self._parse_lbp_config(raw, model_name, prefix)
+            assert parsed is not None
+            return parsed
+
+        try:
+            return self._seed_and_validate_lbp(
+                default_lbp,
+                replacements,
+                model_name,
+                f"{universe} LBP",
+            )
+        except LbpSymbolError as exc:
+            cause = exc.__cause__
+            assert isinstance(cause, ValueError)
+            raise ModelError(
+                f"Model '{model_name}': '{weights_key}' symbol '{exc.symbol}': {cause}"
+            ) from cause
+        except ModelError as exc:
+            raise ModelError(
+                f"{exc}. LBP fields for this target: {lengths_key}, {units_key}, "
+                f"{weights_key}."
+            ) from exc
+
     def _validate_lbp_override_completeness(
         self,
         model_name: str,
@@ -641,9 +786,24 @@ class ModelStore:
             )
 
         default_lbp = self._parse_lbp_config(raw, model_name, prefix="")
-        possession_lbp = self._parse_lbp_config(raw, model_name, prefix="possession_")
-        offensive_lbp = self._parse_lbp_config(raw, model_name, prefix="offensive_")
-        defensive_lbp = self._parse_lbp_config(raw, model_name, prefix="defensive_")
+        possession_lbp = self._parse_universe_lbp(
+            raw,
+            model_name,
+            "possession_",
+            default_lbp,
+        )
+        offensive_lbp = self._parse_universe_lbp(
+            raw,
+            model_name,
+            "offensive_",
+            default_lbp,
+        )
+        defensive_lbp = self._parse_universe_lbp(
+            raw,
+            model_name,
+            "defensive_",
+            default_lbp,
+        )
 
         self._validate_lbp_override_completeness(
             model_name,

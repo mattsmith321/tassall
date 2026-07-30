@@ -29,11 +29,8 @@ from tassall.market_data import (
     build_registry,
 )
 from tassall.model_store.lbp_override_keys import LBP_OVERRIDE_KEYS
-from tassall.model_store.lbp_weights import (
-    is_weight_symbol,
-    resolve_weight_symbol,
-)
 from tassall.model_store.model_store import (
+    LbpSymbolError,
     ModelError,
     ModelStore,
     validate_model_status,
@@ -577,32 +574,6 @@ def _resolve_override_value(
     return value
 
 
-def _validate_lbp_override(
-    config: LbpConfig,
-    model: Model,
-    target_attr: str,
-    model_store: ModelStore,
-) -> None:
-    """Validate one rebuilt LBP config and add CLI aliases to any error."""
-    target_name = target_attr.removesuffix("_lbp")
-    context = f"{target_name} LBP override"
-    aliases = [
-        key for key, (attr, _) in LBP_OVERRIDE_KEYS.items() if attr == target_attr
-    ]
-    try:
-        model_store._validate_lbp(
-            config.lengths,
-            config.units,
-            config.weights,
-            model.name,
-            context,
-        )
-    except ModelError as exc:
-        raise ModelError(
-            f"{exc}. Override flags for this target: {', '.join(aliases)}."
-        ) from exc
-
-
 def _group_lbp_overrides(
     lbp_overrides: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
@@ -623,33 +594,6 @@ def _weight_alias_for_target(target_attr: str) -> str:
         for key, (attr, sub_field) in LBP_OVERRIDE_KEYS.items()
         if attr == target_attr and sub_field == "weights"
     )
-
-
-def _resolve_lbp_override_symbol(
-    current: LbpConfig,
-    group: dict[str, Any],
-    model: Model,
-    target_attr: str,
-) -> dict[str, Any]:
-    """Resolve one override weight symbol against effective lengths and units."""
-    weights = group.get("weights")
-    if not isinstance(weights, str) or not is_weight_symbol(weights):
-        return group
-
-    effective_lengths = group.get("lengths", current.lengths)
-    effective_units = group.get("units", current.units)
-    try:
-        resolved = resolve_weight_symbol(
-            weights,
-            effective_lengths,
-            effective_units,
-        )
-    except ValueError as exc:
-        weights_alias = _weight_alias_for_target(target_attr)
-        raise ModelError(
-            f"Model '{model.name}': '{weights_alias}' symbol '{weights}': {exc}"
-        ) from exc
-    return {**group, "weights": resolved}
 
 
 def _rebuild_lbp_target(
@@ -674,15 +618,28 @@ def _rebuild_lbp_target(
             )
         current = fallback
 
-    group = _resolve_lbp_override_symbol(current, group, model, target_attr)
-    new_config = dataclasses.replace(current, **group)
-    _validate_lbp_override(
-        new_config,
-        model,
-        target_attr,
-        model_store,
-    )
-    return new_config
+    target_name = target_attr.removesuffix("_lbp")
+    try:
+        return model_store._seed_and_validate_lbp(
+            current,
+            group,
+            model.name,
+            f"{target_name} LBP override",
+        )
+    except LbpSymbolError as exc:
+        cause = exc.__cause__
+        assert isinstance(cause, ValueError)
+        weights_alias = _weight_alias_for_target(target_attr)
+        raise ModelError(
+            f"Model '{model.name}': '{weights_alias}' symbol '{exc.symbol}': {cause}"
+        ) from cause
+    except ModelError as exc:
+        aliases = [
+            key for key, (attr, _) in LBP_OVERRIDE_KEYS.items() if attr == target_attr
+        ]
+        raise ModelError(
+            f"{exc}. Override flags for this target: {', '.join(aliases)}."
+        ) from exc
 
 
 def _apply_lbp_overrides(

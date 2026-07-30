@@ -22,7 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tassall.contracts import Model, Universe
+from tassall.contracts import LbpConfig, Model, Universe
 from tassall.model_store.model_store import ModelError, ModelStore
 
 CONFIGS_DIR = Path("configs")
@@ -1380,7 +1380,7 @@ class TestPerUniverseLbpOverrides:
         assert model.taa_config.possession_lbp is not None
         assert model.taa_config.possession_lbp.weights == [11, 22, 67]
 
-    def test_orphan_prefixed_weight_symbol_is_ignored(self, tmp_path):
+    def test_orphan_prefixed_weight_symbol_seeds_from_default(self, tmp_path):
         _write_ini(
             tmp_path / "m.ini",
             (
@@ -1397,7 +1397,10 @@ class TestPerUniverseLbpOverrides:
             ),
         )
         model = make_model_store().load("M", tmp_path)
-        assert model.taa_config.possession_lbp is None
+        assert model.taa_config.possession_lbp is not None
+        assert model.taa_config.possession_lbp.lengths == [12]
+        assert model.taa_config.possession_lbp.units == ["M"]
+        assert model.taa_config.possession_lbp.weights == [100]
 
     def test_known_symbol_error_names_prefixed_field(self, tmp_path):
         _write_ini(
@@ -1476,8 +1479,6 @@ class TestPerUniverseLbpOverrides:
                 "defensive_tickers: AGG\n"
                 "lbp_lengths: 6\nlbp_units: M\nlbp_weights: 100\n"
                 "defensive_lbp_lengths: 24\n"
-                "defensive_lbp_units: M\n"
-                "defensive_lbp_weights: 100\n"
             ),
         )
         model = make_model_store().load("M", tmp_path)
@@ -1500,6 +1501,301 @@ class TestPerUniverseLbpOverrides:
         )
         with pytest.raises(ModelError, match="per-universe LBP overrides"):
             make_model_store().load("BAD", tmp_path)
+
+
+UNIVERSE_LBP_TARGETS = [
+    ("possession_", "possession_lbp"),
+    ("offensive_", "offensive_lbp"),
+    ("defensive_", "defensive_lbp"),
+]
+
+
+class TestSeededPerUniverseLbp:
+    def _load(self, tmp_path: Path, extra: str = "") -> Model:
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: seeded universe override\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 3 6 12\n"
+                "lbp_units: M M M\n"
+                "lbp_weights: 50 30 20\n"
+                f"{extra}"
+            ),
+        )
+        return make_model_store().load("M", tmp_path)
+
+    @pytest.mark.parametrize(("prefix", "attribute"), UNIVERSE_LBP_TARGETS)
+    def test_lengths_only_inherit_units_and_weights(
+        self,
+        tmp_path,
+        prefix,
+        attribute,
+    ):
+        model = self._load(tmp_path, f"{prefix}lbp_lengths: 1 3 6\n")
+
+        config = getattr(model.taa_config, attribute)
+        assert config is not None
+        assert config.lengths == [1, 3, 6]
+        assert config.units == ["M", "M", "M"]
+        assert config.weights == [50, 30, 20]
+
+    @pytest.mark.parametrize(("prefix", "attribute"), UNIVERSE_LBP_TARGETS)
+    def test_equal_symbol_only_inherits_lengths_and_units(
+        self,
+        tmp_path,
+        prefix,
+        attribute,
+    ):
+        model = self._load(tmp_path, f"{prefix}lbp_weights: EQ\n")
+
+        config = getattr(model.taa_config, attribute)
+        assert config is not None
+        assert config.lengths == [3, 6, 12]
+        assert config.units == ["M", "M", "M"]
+        assert config.weights == [33, 33, 34]
+
+    @pytest.mark.parametrize(("prefix", "attribute"), UNIVERSE_LBP_TARGETS)
+    def test_kw_uses_effective_lengths_and_units(
+        self,
+        tmp_path,
+        prefix,
+        attribute,
+    ):
+        model = self._load(
+            tmp_path,
+            (
+                f"{prefix}lbp_lengths: 21 3 6\n"
+                f"{prefix}lbp_units: D M M\n"
+                f"{prefix}lbp_weights: KW\n"
+            ),
+        )
+
+        config = getattr(model.taa_config, attribute)
+        assert config is not None
+        assert config.lengths == [21, 3, 6]
+        assert config.units == ["D", "M", "M"]
+        assert config.weights == [67, 22, 11]
+
+    @pytest.mark.parametrize(("prefix", "attribute"), UNIVERSE_LBP_TARGETS)
+    def test_weighting_only_inherits_other_fields(
+        self,
+        tmp_path,
+        prefix,
+        attribute,
+    ):
+        model = self._load(tmp_path, f"{prefix}lbp_weighting: RANK\n")
+
+        config = getattr(model.taa_config, attribute)
+        assert config is not None
+        assert config.lengths == [3, 6, 12]
+        assert config.units == ["M", "M", "M"]
+        assert config.weights == [50, 30, 20]
+        assert config.weighting == "RANK"
+
+    def test_numeric_weights_without_lengths_are_applied(self, tmp_path):
+        model = self._load(tmp_path, "offensive_lbp_weights: 60 30 10\n")
+
+        assert model.taa_config.offensive_lbp is not None
+        assert model.taa_config.offensive_lbp.lengths == [3, 6, 12]
+        assert model.taa_config.offensive_lbp.weights == [60, 30, 10]
+
+    @pytest.mark.parametrize(("prefix", "attribute"), UNIVERSE_LBP_TARGETS)
+    def test_count_mismatch_names_universe_and_prefixed_keys(
+        self,
+        tmp_path,
+        prefix,
+        attribute,
+    ):
+        with pytest.raises(ModelError) as exc_info:
+            self._load(tmp_path, f"{prefix}lbp_lengths: 1 3\n")
+
+        message = str(exc_info.value)
+        universe = attribute.removesuffix("_lbp")
+        assert f"{universe} LBP" in message
+        assert "(got 2, 3, 3)" in message
+        assert f"{prefix}lbp_lengths" in message
+        assert f"{prefix}lbp_units" in message
+        assert f"{prefix}lbp_weights" in message
+
+    def test_lowercase_possession_rank_is_rejected_for_breadth(self, tmp_path):
+        with pytest.raises(ModelError, match="BREADTH.*RANK"):
+            self._load(
+                tmp_path,
+                ("possession_mode: BREADTH\npossession_lbp_weighting: rank\n"),
+            )
+
+    def test_file_default_prefixed_value_triggers_override(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[DEFAULT]\n"
+                "offensive_lbp_weights: 60 30 10\n"
+                "\n"
+                "[M]\n"
+                "description: inherited universe override\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 3 6 12\n"
+                "lbp_units: M M M\n"
+                "lbp_weights: 50 30 20\n"
+            ),
+        )
+
+        model = make_model_store().load("M", tmp_path)
+
+        assert model.taa_config.offensive_lbp is not None
+        assert model.taa_config.offensive_lbp.weights == [60, 30, 10]
+
+    def test_blank_prefixed_value_does_not_trigger_override(self, tmp_path):
+        model = self._load(tmp_path, "offensive_lbp_weights:\n")
+        assert model.taa_config.offensive_lbp is None
+
+    def test_no_default_lengths_only_use_independent_defaults(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: no default lengths only\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "possession_lbp_lengths: 1 3 6\n"
+                "offensive_lbp_lengths: 1 3 6\n"
+                "defensive_lbp_lengths: 1 3 6\n"
+            ),
+        )
+
+        model = make_model_store().load("M", tmp_path)
+
+        for attribute in (
+            "possession_lbp",
+            "offensive_lbp",
+            "defensive_lbp",
+        ):
+            config = getattr(model.taa_config, attribute)
+            assert config is not None
+            assert config.units == ["M", "M", "M"]
+            assert config.weights == [33, 33, 34]
+            assert config.weighting == "PERF"
+
+    def test_no_default_weights_only_raise(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: no default weights only\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "offensive_lbp_weights: 60 30 10\n"
+            ),
+        )
+
+        with pytest.raises(ModelError, match="offensive_lbp_lengths.*no default"):
+            make_model_store().load("M", tmp_path)
+
+    @pytest.mark.parametrize(
+        ("ini_extra", "cli_overrides"),
+        [
+            (
+                "offensive_lbp_lengths: 1 3 6\n",
+                {"offensive_lbp_lengths": [1, 3, 6]},
+            ),
+            (
+                "offensive_lbp_weights: EQ\n",
+                {"offensive_lbp_weights": "EQ"},
+            ),
+        ],
+    )
+    def test_ini_and_cli_seeded_configs_match(
+        self,
+        tmp_path,
+        ini_extra,
+        cli_overrides,
+    ):
+        from tassall.orchestrator import _apply_overrides
+
+        ini_model = self._load(tmp_path, ini_extra)
+        baseline = self._load(tmp_path)
+        cli_model = _apply_overrides(
+            baseline,
+            cli_overrides,
+            make_model_store(),
+        )
+
+        assert ini_model.taa_config.offensive_lbp == cli_model.taa_config.offensive_lbp
+
+    def test_ini_and_cli_count_mismatch_share_counts_and_keep_hints(self, tmp_path):
+        from tassall.orchestrator import _apply_overrides
+
+        with pytest.raises(ModelError) as ini_exc_info:
+            self._load(tmp_path, "offensive_lbp_lengths: 1 3\n")
+
+        baseline = self._load(tmp_path)
+        with pytest.raises(ModelError) as cli_exc_info:
+            _apply_overrides(
+                baseline,
+                {"offensive_lbp_lengths": [1, 3]},
+                make_model_store(),
+            )
+
+        assert type(ini_exc_info.value) is type(cli_exc_info.value) is ModelError
+        assert "(got 2, 3, 3)" in str(ini_exc_info.value)
+        assert "(got 2, 3, 3)" in str(cli_exc_info.value)
+        assert "offensive_lbp_lengths" in str(ini_exc_info.value)
+        assert "LBP fields for this target" in str(ini_exc_info.value)
+        assert "Override flags for this target" in str(cli_exc_info.value)
+
+
+class TestTrackedBaaLbpRegression:
+    def test_aggressive_no_default_configs_and_warmup_are_unchanged(self):
+        model = make_model_store().load("configs/baa.ini:BAA-Aggressive")
+
+        assert model.taa_config.default_lbp is None
+        assert model.taa_config.possession_lbp == LbpConfig(
+            lengths=[1, 3, 6, 12],
+            units=["M", "M", "M", "M"],
+            weights=[63, 21, 11, 5],
+            weighting="PERF",
+        )
+        assert model.taa_config.offensive_lbp == LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+            weighting="PERF",
+        )
+        assert model.taa_config.defensive_lbp == LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+            weighting="PERF",
+        )
+        assert model.warmup_periods == 12
+
+    def test_balanced_default_config_and_warmup_are_unchanged(self):
+        model = make_model_store().load("configs/baa.ini:BAA-Balanced")
+
+        assert model.taa_config.default_lbp == LbpConfig(
+            lengths=[1, 3, 6, 12],
+            units=["M", "M", "M", "M"],
+            weights=[63, 21, 11, 5],
+            weighting="PERF",
+        )
+        assert model.taa_config.possession_lbp is None
+        assert model.taa_config.offensive_lbp is None
+        assert model.taa_config.defensive_lbp is None
+        assert model.warmup_periods == 12
 
 
 # ---------------------------------------------------------------------------
