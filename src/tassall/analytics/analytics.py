@@ -10,6 +10,8 @@ benchmark, and produces MetricsResult.
   - Compute all performance metrics from BacktestResult.portfolio_value and
     BacktestResult.period_returns.
   - Derive rf period returns from result.price_data for Sharpe/Sortino.
+  - Derive inflation period returns from result.price_data for real End
+    Balance, real CAGR, and annual inflation reference values.
   - Read the benchmark value/returns from the unified frames (they are
     pre-computed in the Simulation layer — never recompounded here) and
     compute a parallel MetricsResult for the benchmark.
@@ -156,6 +158,14 @@ class AnalyticsLayer:
             rf_returns.mean(),
         )
 
+        # --- Inflation returns ---
+        inflation_returns = _compute_inflation_period_returns(
+            price_data=result.price_data,
+            inflation_ticker=model.inflation_ticker.ticker,
+            trading_frequency=model.trading_frequency,
+            weights_index=result.portfolio_value.index,
+        )
+
         # --- Benchmark portfolio value and returns (pre-computed in SimulationLayer) ---
         bm_ticker = model.benchmark_ticker.ticker
         # These unified frames are populated by the Simulation layer before
@@ -191,6 +201,7 @@ class AnalyticsLayer:
             model_name=model.name,
             run_context=run_context,
             is_benchmark=False,
+            inflation_returns=inflation_returns,
         )
 
         # --- Benchmark metrics ---
@@ -206,9 +217,11 @@ class AnalyticsLayer:
             model_name=bm_name,
             run_context=run_context,
             is_benchmark=True,
+            inflation_returns=inflation_returns,
         )
 
         metrics.benchmark_metrics = bm_metrics
+        metrics.annual_inflation = _compute_annual_inflation(inflation_returns)
 
         # --- Per-universe MetricsResult ---
         metrics.universe_metrics = _compute_universe_metrics(
@@ -335,6 +348,74 @@ def _compute_rf_period_returns(
 
     rf_aligned.name = "rf_return"
     return rf_aligned
+
+
+def _compute_inflation_period_returns(
+    price_data: PriceData,
+    inflation_ticker: str,
+    trading_frequency: str,
+    weights_index: pd.DatetimeIndex,
+) -> pd.Series:
+    """
+    Derive inflation returns and align them to the live portfolio periods.
+
+    Missing inflation is nonfatal. Genuine native observation bounds mask
+    leading and trailing periods that the forward-filled price matrix would
+    otherwise make appear covered.
+    """
+    unavailable = pd.Series(
+        np.nan,
+        index=weights_index,
+        name="inflation_return",
+        dtype=float,
+    )
+    bounds = price_data.observation_bounds.get(inflation_ticker)
+    if inflation_ticker not in price_data.prices.columns or bounds is None:
+        logger.warning(
+            "Inflation data unavailable for '%s'; real metrics will be NaN",
+            inflation_ticker,
+        )
+        return unavailable
+
+    inflation_prices = price_data.prices[[inflation_ticker]]
+    # Daily resampling introduces calendar rows absent from the joined market
+    # matrix (notably weekends). Fill those calendar-only rows before pct_change
+    # so a Monday does not acquire a synthetic leading NaN.
+    inflation_period = inflation_prices.resample(trading_frequency).last().ffill()
+    inflation_raw = inflation_period.pct_change(1)[inflation_ticker]
+    inflation_aligned = inflation_raw.reindex(weights_index, method="ffill")
+
+    first_observation, last_observation = bounds
+    outside_coverage = (inflation_aligned.index < first_observation) | (
+        inflation_aligned.index > last_observation
+    )
+    inflation_aligned.loc[outside_coverage] = np.nan
+    inflation_aligned.name = "inflation_return"
+
+    if inflation_aligned.isna().any():
+        missing = inflation_aligned[inflation_aligned.isna()]
+        logger.warning(
+            "Inflation data for '%s' does not cover %d live period(s); "
+            "observation bounds are %s to %s, first unavailable period is %s. "
+            "Nominal metrics remain valid; real metrics will be NaN",
+            inflation_ticker,
+            len(missing),
+            first_observation.date(),
+            last_observation.date(),
+            missing.index[0].date(),
+        )
+
+    return inflation_aligned
+
+
+def _compute_annual_inflation(inflation_returns: pd.Series) -> dict[int, float]:
+    """Compound aligned inflation by calendar year without skipping gaps."""
+    annual = inflation_returns.resample("YE").apply(
+        lambda values: (
+            float("nan") if values.isna().any() else float((1.0 + values).prod() - 1.0)
+        )
+    )
+    return {int(timestamp.year): float(value) for timestamp, value in annual.items()}
 
 
 def _compute_cagr(period_returns: pd.Series, periods_per_year: float) -> float:
@@ -847,6 +928,7 @@ def _compute_metrics(
     model_name: str,
     run_context: "RunContext",
     is_benchmark: bool,
+    inflation_returns: pd.Series | None = None,
 ) -> MetricsResult:
     """
     Compute all MetricsResult fields from the provided series.
@@ -866,6 +948,9 @@ def _compute_metrics(
     model_name : str
     run_context : RunContext
     is_benchmark : bool
+    inflation_returns : pd.Series, optional
+        Period inflation returns aligned to the portfolio. Real metrics remain
+        NaN when this is absent or contains any unavailable period.
 
     Returns
     -------
@@ -954,6 +1039,17 @@ def _compute_metrics(
         periods_per_year,
     )
 
+    real_cagr = float("nan")
+    real_end_balance = float("nan")
+    if inflation_returns is not None:
+        aligned_inflation = inflation_returns.reindex(period_returns.index)
+        if not aligned_inflation.isna().any():
+            real_period_returns = (1.0 + period_returns) / (
+                1.0 + aligned_inflation
+            ) - 1.0
+            real_cagr = _compute_cagr(real_period_returns, periods_per_year)
+            real_end_balance = float(start_balance * (1.0 + real_period_returns).prod())
+
     return MetricsResult(
         model_name=model_name,
         run_context=run_context,
@@ -999,6 +1095,8 @@ def _compute_metrics(
         market_correlation=corr_val,
         tracking_error=te_val,
         information_ratio=ir_val,
+        real_cagr=real_cagr,
+        real_end_balance=real_end_balance,
         benchmark_metrics=None,  # caller sets this
     )
 

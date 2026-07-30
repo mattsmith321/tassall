@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -466,9 +467,7 @@ class Orchestrator:
 
         Raises FrequencyCompatibilityError if any incompatibility is detected.
         """
-        monthly_tickers = [
-            ticker for ticker, freq in prices.source_frequencies.items() if freq == "ME"
-        ]
+        monthly_tickers = _monthly_incompatible_tickers(prices, model)
 
         if not monthly_tickers:
             return
@@ -502,10 +501,40 @@ class Orchestrator:
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
 
+
+def _monthly_incompatible_tickers(prices: PriceData, model: Model) -> list[str]:
+    """
+    Monthly-native tickers that constrain the model's trading frequency.
+
+    The inflation ticker is a reference series (a deflator, not tradeable data),
+    so it is excluded unless the same bare symbol is also independently required
+    by a traded/universe/rf/benchmark role.
+    """
+    monthly_tickers = [
+        ticker for ticker, freq in prices.source_frequencies.items() if freq == "ME"
+    ]
+    independently_required = {
+        config.ticker
+        for config in (
+            model.tickers
+            + model.possession_tickers
+            + model.offensive_tickers
+            + model.defensive_tickers
+            + [model.risk_free_ticker, model.benchmark_ticker]
+        )
+    }
+    inflation_ticker = model.inflation_ticker.ticker
+    if inflation_ticker not in independently_required:
+        return [ticker for ticker in monthly_tickers if ticker != inflation_ticker]
+    return monthly_tickers
+
+
 _TICKER_LIST_FIELDS = frozenset(
     {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}
 )
-_TICKER_SINGLE_FIELDS = frozenset({"risk_free_ticker", "benchmark_ticker"})
+_TICKER_SINGLE_FIELDS = frozenset(
+    {"risk_free_ticker", "benchmark_ticker", "inflation_ticker"}
+)
 
 
 def _source_override(overrides: dict[str, Any]) -> str | None:
@@ -821,6 +850,8 @@ def _build_summary_record(
         market_corr=metrics.market_correlation,
         ulcer_index=metrics.ulcer_index,
         upi=metrics.ulcer_performance_index,
+        real_end_balance=metrics.real_end_balance,
+        real_cagr=metrics.real_cagr,
     )
 
 
@@ -828,7 +859,7 @@ _SUMMARY_HEADER = (
     "Model,Strategy,Status,Data Source,Variant,Start Date,End Date,"
     "Initial Balance,Final Balance,"
     "CAGR,Stdev,Best Year,Worst Year,Max. Drawdown,Sharpe Ratio,Sortino Ratio,"
-    "US Mkt Correlation,Ulcer Index,UPI"
+    "US Mkt Correlation,Ulcer Index,UPI,Real End Balance,Real CAGR"
 )
 
 
@@ -846,6 +877,10 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
 
     The block is always printed even for a single-model run.
     """
+
+    def _finite(value: float, fmt: str) -> str:
+        return format(value, fmt) if math.isfinite(value) else "n/a"
+
     print()
     print("=== Run Summary ===")
     print(_SUMMARY_HEADER)
@@ -865,7 +900,9 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
                 f"{r.max_drawdown:.4f},"
                 f"{r.sharpe:.4f},{r.sortino:.4f},"
                 f"{r.market_corr:.4f},"
-                f"{r.ulcer_index:.4f},{r.upi:.4f}"
+                f"{r.ulcer_index:.4f},{r.upi:.4f},"
+                f"{_finite(r.real_end_balance, '.0f')},"
+                f"{_finite(r.real_cagr, '.4f')}"
             )
 
 

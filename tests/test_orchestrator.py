@@ -119,6 +119,21 @@ class TestAllDailyCompatibility:
 
 
 class TestMonthlySourceRestrictions:
+    @pytest.mark.parametrize("frequency", ["D", "W-FRI"])
+    def test_monthly_inflation_does_not_restrict_submonthly_model(self, frequency):
+        prices = make_price_data({"SPY": "D", "CPI": "ME"})
+        model = make_model(trading_frequency=frequency, lbp_units=["D"])
+        Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_monthly_inflation_symbol_used_by_execution_still_raises(self):
+        prices = make_price_data({"SPY": "D", "CPI": "ME"})
+        model = replace(
+            make_model(trading_frequency="D"),
+            tickers=[TickerConfig(ticker="CPI", source="CUSTOM")],
+        )
+        with pytest.raises(FrequencyCompatibilityError, match="CPI"):
+            Orchestrator.validate_frequency_compatibility(prices, model)
+
     def test_monthly_source_monthly_trading_passes(self):
         """Monthly source with monthly trading frequency and monthly LBP — valid."""
         prices = make_price_data({"SPY": "D", "CASH": "ME"})
@@ -399,6 +414,18 @@ class TestApplyOverrides:
         result = _apply_overrides(model, {"benchmark_ticker": "AGG"}, self._store())
         assert result.benchmark_ticker.ticker == "AGG"
         assert result.benchmark_ticker.source == model.source
+
+    def test_inflation_ticker_override_resolved(self):
+        from tassall.presentation.cli import _parse_set_arg
+
+        model = make_model()
+        key, value = _parse_set_arg("inflation_ticker=CUSTOM|CPI")
+        result = _apply_overrides(
+            model,
+            {key: value},
+            self._store(),
+        )
+        assert result.inflation_ticker == TickerConfig(ticker="CPI", source="CUSTOM")
 
     def test_ticker_override_consults_backfill_registry(self):
         """Documented behavior: overrides resolve via ModelStore's full token
@@ -949,6 +976,8 @@ def _make_summary_records() -> list[RunSummaryRecord]:
         market_corr=0.74,
         ulcer_index=0.0801,
         upi=1.2776,
+        real_end_balance=75_000.0,
+        real_cagr=0.0712,
         strategy="XDM",
         status="benchmark",
         data_source="YF",
@@ -1000,7 +1029,7 @@ class TestPrintSummaryBlock:
         assert (
             "TDM,XDM,benchmark,YF,,1998-01-01,2026-02-28,10000,155759,"
             "0.1024,0.1246,0.2987,-0.1827,-0.2107,0.6800,1.0200,"
-            "0.7400,0.0801,1.2776" in out
+            "0.7400,0.0801,1.2776,75000,0.0712" in out
         )
 
     def test_failed_row_shows_error_and_stops(self, capsys):
@@ -1014,9 +1043,19 @@ class TestPrintSummaryBlock:
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
         assert "Model,Strategy,Status,Data Source,Variant" in out
+        assert "UPI,Real End Balance,Real CAGR" in out
         assert "Notes" not in out
         assert "Excel-only note" not in out
         assert "failure note" not in out
+
+    def test_nonfinite_real_values_print_na(self, capsys):
+        record = replace(
+            _make_summary_records()[0],
+            real_end_balance=float("nan"),
+            real_cagr=float("nan"),
+        )
+        _print_summary_block([record])
+        assert ",n/a,n/a" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------
@@ -1377,10 +1416,13 @@ class TestSourceOverrideRunBatch:
         pv_source = MagicMock()
         pv_source.fetch.return_value = frame
         pv_source.frequency_for.return_value = "D"
+        custom_source = MagicMock()
+        custom_source.fetch.side_effect = FileNotFoundError("CPI fixture omitted")
+        custom_source.frequency_for.return_value = "ME"
 
         with patch(
             "tassall.orchestrator.build_registry",
-            return_value={"YF": yf_source, "PV": pv_source},
+            return_value={"YF": yf_source, "PV": pv_source, "CUSTOM": custom_source},
         ):
             orch = Orchestrator(cache_dir=tmp_path / "cache")
             self._fake_downstream(orch)

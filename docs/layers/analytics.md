@@ -44,12 +44,13 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   `portfolio_value` / `period_returns` (live index, NaN-free model
   series); the unified frames' column keys and NaN policy (benchmark
   column read directly — this layer no longer compounds a benchmark
-  itself); `price_data.prices` for deriving risk-free period returns;
+  itself); `price_data.prices` for deriving risk-free and inflation period
+  returns; `price_data.observation_bounds` for genuine CPI coverage;
   `allocations.chosen_assets` / `allocations.possession` for held-period
   masking.
 - **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `trading_frequency` (annualisation), `start_balance`,
-  `risk_free_ticker`, `benchmark_ticker`, `name`, and the universe ticker
+  `risk_free_ticker`, `benchmark_ticker`, `inflation_ticker`, `name`, and the universe ticker
   lists (allocation-stats ordering).
 - **`RunContext`** — execution metadata built by the Orchestrator; threaded
   onto every `MetricsResult` so Presentation can name files and stamp
@@ -57,14 +58,17 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
 
 ### Output
 
-This layer produces two types — canonical definitions, full field lists
-(48 fields on `MetricsResult`), and semantics live in their docstrings in
+This layer produces two types — canonical definitions, full field lists,
+and semantics live in their docstrings in
 `src/tassall/contracts.py`:
 
 - **`MetricsResult`** — the complete metrics set, including the nested
   `universe_metrics` / `asset_metrics` / `allocation_stats` /
   `benchmark_metrics` results. All return metrics are decimal floats
   (0.10 = 10%); `max_drawdown` is stored negative.
+  `real_end_balance` and `real_cagr` are Fisher-deflated reference metrics;
+  `annual_inflation` is the precomputed calendar-year series used by
+  Presentation. Missing full-window CPI leaves the real pair as `NaN`.
 - **`AllocationStats`** — held-period selection statistics.
 
 Producer behavior for `allocation_stats` (held-period masking):
@@ -86,21 +90,30 @@ Producer behavior for `allocation_stats` (held-period masking):
    trading frequency, `pct_change`, ffill-align to the portfolio index.
    Any NaN after alignment raises `ValueError` (missing rf data is a data
    problem, never silently filled).
-3. **Benchmark series** — read straight from the unified frames
+3. **Inflation period returns** — resample the concrete
+   `Model.inflation_ticker` price series like rf, align it to the live portfolio
+   index, and mask dates outside `PriceData.observation_bounds`. Missing or
+   leading/trailing-short CPI logs a warning and returns `NaN`; it never raises.
+4. **Benchmark series** — read straight from the unified frames
    (`portfolio_values_df[bm]`, `period_returns_df[bm]`); not recompounded
    here.
-4. **Model metrics** then **benchmark metrics** via the same
+5. **Model metrics** then **benchmark metrics** via the same
    `_compute_metrics()` helper — the benchmark is compared against itself
    (`is_benchmark=True`), so its `active_return`/`beta`/`alpha` etc. are
    zeroed and it carries no nested benchmark.
-5. **`universe_metrics`** — full `MetricsResult` for the
+   The same helper computes `real_cagr` and `real_end_balance` from
+   `(1 + nominal_return) / (1 + inflation_return) - 1`.
+6. **Annual inflation** — compound the aligned series by calendar year. A year
+   containing any masked period is `NaN`; covered boundary partial years
+   compound normally.
+7. **`universe_metrics`** — full `MetricsResult` for the
    offensive/defensive always-invested hypothetical columns: NaN periods
    dropped (Decision 7), value recompounded from the surviving returns,
    rf/benchmark realigned; skipped below 2 usable periods.
-6. **`asset_metrics`** — same treatment for every ticker column of
+8. **`asset_metrics`** — same treatment for every ticker column of
    `period_returns_df` (everything except the model/offensive/defensive
    keys). These keys drive the Excel per-asset tabs.
-7. **`allocation_stats`** — held-period stats (see Contracts → Output).
+9. **`allocation_stats`** — held-period stats (see Contracts → Output).
 
 ---
 
@@ -112,6 +125,9 @@ choices verified against real PortfolioVisualizer output.
 | Metric | Formula | Note |
 |---|---|---|
 | CAGR | `(1 + gm_period)^ppy − 1`, `gm_period = prod(1+r)^(1/N) − 1` | NOT elapsed-calendar-days — that doesn't match PV |
+| Real return | `(1 + nominal_r) / (1 + inflation_r) − 1` | Fisher deflation |
+| Real End Balance | `start_balance × prod(1 + real_r)` | start-date dollars; full CPI coverage required |
+| Real CAGR | existing CAGR helper on `real_r` | full CPI coverage required |
 | Sharpe | `mean(excess) / std(excess, ddof=1) × √ppy` | excess = period − rf |
 | Sortino | `mean(excess) / √(mean(min(0, excess)²)) × √ppy` | denominator over **all N periods**, not just negatives |
 | Alpha | OLS intercept × ppy | arithmetic annualisation, not geometric |
@@ -131,6 +147,8 @@ choices verified against real PortfolioVisualizer output.
   `np.corrcoef` — single-period inputs return 0.0, never raise.
 - `abs(std) < 1e-14` for near-zero dispersion checks (not `== 0.0`).
 - NaN in aligned rf data → `ValueError` with the first NaN date named.
+- NaN in aligned inflation data → nominal metrics remain valid; the real pair
+  is `NaN`, annual uncovered years are `NaN`, and a warning names the shortfall.
 - Sub-2-period universe/asset columns are skipped, not zero-filled.
 
 ---

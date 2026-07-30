@@ -666,6 +666,11 @@ class TestCoerceValueTickerFields:
         assert val == "SPY"
         assert isinstance(val, str)
 
+    def test_inflation_ticker_explicit_source_returns_str(self):
+        val = _coerce_value("inflation_ticker", "CUSTOM|CPI")
+        assert val == "CUSTOM|CPI"
+        assert isinstance(val, str)
+
     def test_numeric_fields_unaffected(self):
         assert _coerce_value("indicators", "LBP,DD") == ["LBP", "DD"]
         assert _coerce_value("num_assets", "2") == 2
@@ -700,6 +705,16 @@ class TestFileLabel:
 
 
 class TestTickerSweep:
+    def test_inflation_ticker_sweep_preserves_explicit_sources(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["inflation_ticker=CUSTOM|CPI CUSTOM|ALT_CPI"],
+        )
+        assert [spec.overrides["inflation_ticker"] for spec in specs] == [
+            "CUSTOM|CPI",
+            "CUSTOM|ALT_CPI",
+        ]
+
     def test_three_tickers_produce_three_specs(self):
         specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX VGTSX VBMFX"])
         assert len(specs) == 3

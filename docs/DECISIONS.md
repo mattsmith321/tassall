@@ -5,6 +5,36 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-30] Inflation awareness is reference context, not a mode
+
+**Decision:** Every model carries a concrete `inflation_ticker`, defaulting to
+`CUSTOM|CPI`. CPI is always fetched through the ordinary single-ticker path and
+flows through `PriceData` to Analytics. It does not use the source-conditional
+`RISKFREE` token, enter Simulation, or transform nominal model results.
+
+Analytics Fisher-deflates model and benchmark period returns to produce only
+Real End Balance and Real CAGR, and precomputes calendar-year inflation for the
+Annual Returns tables. This concentrates useful purchasing-power context
+without proliferating real variants of every metric or introducing a global
+real/nominal mode.
+
+CPIAUCNS is baked into committed `custom_data/CPI.csv` rather than fetched live:
+every model needs it, but historical backtests do not need network freshness or
+a mandatory FRED key. The artifact is baseline-seeded and tested as a complete
+monthly range. Its generator carries a missing source observation month forward
+before calculating returns, preserving the next observed CPI endpoint.
+
+Inflation is exempt from execution-frequency compatibility and ordinary
+`_check_coverage` only when it has no independent execution/reference role.
+Leading/trailing CPI coverage comes from genuine native
+`PriceData.observation_bounds`, never the forward-filled matrix. A shortfall or
+inflation-only missing file is nonfatal: nominal metrics remain intact, annual
+uncovered years are `NaN`, and the full-window real pair is gated to `NaN`.
+The fetch window reaches at least one month before `start_date` so daily/weekly
+mid-month starts include the prior CPI observation.
+
+Spec: `docs/specs/2026-07-29-feat-101-inflation-awareness.md`. Closes #101.
+
 ## [2026-07-30] Per-universe INI LBP definitions seed from the default
 
 **Decision:** Any non-empty per-universe LBP field in an effective INI section

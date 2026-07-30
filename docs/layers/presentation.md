@@ -59,7 +59,9 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   per-row Ticker column when backfill provenance exists.
 - **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys
   decide which per-asset tabs exist; `allocation_stats` fills the Metrics
-  sheet's allocation table; `run_context.run_id` names the output file.
+  sheet's allocation table; `annual_inflation` fills every hub's annual table;
+  the real pair fills the Metrics and summary products; `run_context.run_id`
+  names the output file.
 - **`Model`** (hydration behavior: `model-store.md`). Read for the
   Parameters tab, `benchmark_ticker`, and risk-free tab gating
   (`taa_config.possession_mode`, ticker-list membership).
@@ -85,7 +87,7 @@ Written when the CLI runs with `--excel-results`. File:
 Defensive | <asset tabs, sorted>`
 
 **Parameters ticker rendering:** Model Identity includes the effective model
-source. Traded, universe, benchmark, and risk-free tickers render as bare
+source. Traded, universe, benchmark, risk-free, and inflation tickers render as bare
 symbols when their source matches that run source. A differing source keeps its
 `SOURCE|` prefix, and optional validity dates keep the
 `:valid_from:valid_to` suffix. The traded-ticker row is present for ASSET and
@@ -100,11 +102,16 @@ PORTFOLIO models.
   `#9C0006` font); a per-ticker coverage gap without a model-level
   shortfall keeps the plain requested date with the yellow `warn_bg`
   background,
-- Annual Returns table,
+- Annual Returns table with `Inflation` immediately after `Year`,
 - Monthly Returns table (long format; gains a Ticker column when backfill
   provenance reveals splice transitions),
 - four stacked line charts (Cumulative Return, Compound Return, Balance,
   Drawdown) with Model/benchmark cross-series where those sheets exist.
+
+The Metrics sheet places `Real End Balance` after End Balance and
+`Real CAGR (inflation-adjusted)` after nominal CAGR for both strategy and
+benchmark. Non-finite real values render blank. The hub Performance Summary
+remains nominal.
 
 **Possession tab:** row T₀ (last warmup period — indicators fired, nothing
 held yet) then one row per live period. Columns: Date, Possession, Asset,
@@ -146,9 +153,9 @@ run loop completes. File: `output/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
-and 20 columns. `Status` is column C, between Strategy and Data Source;
+and 22 columns. `Status` is column C, between Strategy and Data Source;
 `Notes` is the final column and is written as literal, unwrapped text. The
-console block has 19 columns: it shares the same order through UPI but omits
+console block has 21 columns: it shares the same order through Real CAGR but omits
 Notes because freeform commas would break its CSV-style alignment. The two
 surfaces are therefore intentionally not exact mirrors. Number formats reuse
 the per-run workbook's conventions.
@@ -169,7 +176,8 @@ filters or suppresses execution; sorting/filtering remains an Excel action.
 colour-scale palette (`_CLR_SCALE_BAD` `#F8696B` / `_CLR_SCALE_GOOD`
 `#63BE7B`; the old zero-centred `#FF6666`/`#66CC66` helper was dead code,
 removed 2026-07-19):
-- higher-is-better (green high): Final Balance, CAGR, Best Year, Worst
+- higher-is-better (green high): Final Balance, CAGR, Real End Balance,
+  Real CAGR, Best Year, Worst
   Year, Max. Drawdown (stored negative — closer to zero is better),
   Sharpe, Sortino, UPI;
 - lower-is-better (green low): Ulcer Index;

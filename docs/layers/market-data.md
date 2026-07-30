@@ -56,7 +56,7 @@ Consumes a hydrated `Model` — canonical definition in
 Fields this layer reads:
 
 - **Ticker lists** — `tickers` (ASSET/PORTFOLIO), the three TAA universe
-  lists, `risk_free_ticker`, `benchmark_ticker`. Every `TickerConfig` arrives
+  lists, `risk_free_ticker`, `benchmark_ticker`, `inflation_ticker`. Every `TickerConfig` arrives
   fully parsed: `source` is always resolved (never None — the Fetcher just
   does `registry[config.source]`) and `backfill` is a ready-to-traverse
   recursive chain. Token grammar and parsing live in `model-store.md`
@@ -75,15 +75,17 @@ docstring in `src/tassall/contracts.py`. Supporting type: `CoverageGap`
 
 Downstream touchpoints: the Indicator layer applies `availability`; the
 Orchestrator validates `source_frequencies`; Presentation renders
-`source_tickers` (splice provenance) and `coverage_gaps` (date flags).
+`source_tickers` (splice provenance) and `coverage_gaps` (date flags);
+Analytics reads `observation_bounds` for CPI coverage.
 
 ---
 
 ## Fetch Pipeline — `MarketData.fetch(model)`
 
 1. **Collect configs** — union of `model.tickers` (ASSET/PORTFOLIO traded
-   list), the three TAA universe lists, `risk_free_ticker`, and
-   `benchmark_ticker`. Deduplicated by `(ticker, source)` pair.
+   list), the three TAA universe lists, `risk_free_ticker`,
+   `benchmark_ticker`, and `inflation_ticker`. Deduplicated by
+   `(ticker, source)` pair.
 2. **Fetch each ticker** via `Fetcher` (full available history):
    session cache → disk cache (if fresh) → live fetch from source adapter.
 3. **Resolve backfill chains** — `Fetcher` recurses through
@@ -92,10 +94,16 @@ Orchestrator validates `source_frequencies`; Presentation renders
    The +1 exists because `pct_change(N)` needs N+1 price points. Bar→calendar
    conversion is frequency-aware (`ME` → calendar months, `W-*` → weeks,
    `D`/`B` → days; unknown → N×31 days, deliberately generous).
+   The common start is widened to at least one calendar month before
+   `start_date`, without changing `_warmup_start()`, so monthly CPI has a prior
+   observation for daily/weekly mid-month starts.
 5. **Build the price matrix** (date × ticker, `adj_close`), then forward-fill
    **calendar-mismatch NaNs only**: after the outer join, rows that exist
    solely because another source publishes on that date (e.g. FRED holidays)
    get ffilled; genuine gaps on a ticker's own trading days are left NaN.
+   At the same point, record each ticker's first/last genuine non-NaN native
+   observation surviving `valid_from`/`valid_to` in
+   `PriceData.observation_bounds`.
 6. **Build the availability mask** — captured **before** the general ffill so
    NaNs are still meaningful; then apply `valid_from`/`valid_to` bounds.
 7. **Coverage check** (see Coverage Validation) → `coverage_gaps` or raise.
@@ -104,6 +112,11 @@ Orchestrator validates `source_frequencies`; Presentation renders
    detection unreachable).
 8. **General ffill + daily returns** (`pct_change` of ffilled prices).
 9. Assemble and return `PriceData`.
+
+A missing inflation-only `CUSTOM|CPI` file is caught narrowly and logged so
+nominal execution can continue. If the same `(ticker, source)` is independently
+required by a traded, universe, risk-free, or benchmark role, the exception
+still propagates.
 
 ---
 
@@ -156,6 +169,10 @@ per-ticker via `frequency_for()`. Consumers include `[SAVINGS]` and `[CD]`
 (tracked rate histories) plus `[CHECKING]` and `[CASH]` (all-zero monthly
 returns, producing flat indexes at 1.0). `CUSTOM|CASH` is the literal 0% asset;
 it is distinct from the renamed private PV money-market series `PV|CASHX`.
+`CUSTOM|CPI` is the baseline-seeded, gap-free monthly CPIAUCNS deflator used on
+every run. Its generator forward-fills a source month with no observation
+(October 2025) before computing returns, preserving the next observed CPI
+endpoint and the committed monthly-cadence invariant.
 
 PV/LZP workbooks are exported without a stylesheet default style, so openpyxl
 emits a benign `UserWarning: Workbook contains no default style` on every read.
@@ -244,6 +261,10 @@ offensive + defensive; the benchmark and risk-free are exempt), clipped to
   in calendar days raises `DataCoverageError`, aborting that model's run.
   Caught per-model in `Orchestrator.run_batch()` — batch continues.
 
+Inflation does not enter `_check_coverage()`. Analytics applies its separate,
+nonfatal leading/trailing contract from `observation_bounds`; the committed CPI
+artifact is tested to contain every month between its endpoints.
+
 ---
 
 ## Frequency Compatibility (consumed by Orchestrator)
@@ -252,9 +273,11 @@ offensive + defensive; the benchmark and risk-free are exempt), clipped to
   frequency, built from the registry that `MarketData.__init__` receives
   (the Orchestrator always passes `self._registry`).
 - `Orchestrator.validate_frequency_compatibility(prices, model)` runs
-  immediately post-fetch, before any other layer: any `"ME"`-native ticker
+  immediately post-fetch, before any other layer: any `"ME"`-native execution ticker
   forces `trading_frequency="ME"` and all-`"M"` LBP units, else
   `FrequencyCompatibilityError` (caught per-model; batch continues).
+  The inflation ticker is excluded only when its bare symbol is not
+  independently used by a traded/universe/rf/benchmark role.
 
 ---
 
