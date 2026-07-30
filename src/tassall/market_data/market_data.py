@@ -148,8 +148,9 @@ class MarketData:
         availability = self._build_availability_mask(prices, all_configs)
 
         # Check data coverage BEFORE ffill for the same reason — genuine NaN
-        # runs are the signal. (Calendar-mismatch NaNs were already filled
-        # selectively in _build_price_matrix, so remaining NaNs are real.)
+        # runs are the signal. Only interior calendar-mismatch rows were filled
+        # selectively in _build_price_matrix, so remaining NaNs — including
+        # leading/trailing foreign rows — are real gaps.
         # Leading/trailing gaps → CoverageGap entries on PriceData.
         # Significant internal gaps → DataCoverageError (aborts this model run).
         coverage_gaps = _check_coverage(prices, model)
@@ -279,6 +280,7 @@ class MarketData:
         native_indices: dict[
             str, pd.Index
         ] = {}  # ticker → windowed date index, pre-join
+        native_observed_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]] = {}
         config_by_ticker = {config.ticker: config for config in configs}
 
         for ticker, df in raw_by_ticker.items():
@@ -296,6 +298,13 @@ class MarketData:
             ]
             adj_close_series[ticker] = series
             native_indices[ticker] = series.index  # capture before join
+
+            observed = series.dropna().index
+            if len(observed):
+                native_observed_bounds[ticker] = (
+                    pd.Timestamp(observed.min()),
+                    pd.Timestamp(observed.max()),
+                )
 
             bounds = _observation_bounds(series, config_by_ticker.get(ticker))
             if bounds is not None:
@@ -316,7 +325,7 @@ class MarketData:
         # rows, equity tickers have NaN — not because data is missing but because
         # they don't trade on that date. Fill only those foreign-row NaNs; leave
         # genuine gaps on native trading days intact for the availability mask.
-        _ffill_foreign_rows(prices, native_indices)
+        _ffill_foreign_rows(prices, native_indices, native_observed_bounds)
 
         # Build source_tickers only if any ticker has backfill provenance
         source_tickers_df: pd.DataFrame | None = None
@@ -325,10 +334,12 @@ class MarketData:
             st = st.reindex(prices.index)  # align to combined price index
 
             # Apply same foreign-row ffill as prices
-            _ffill_foreign_rows(st, native_indices)
+            _ffill_foreign_rows(st, native_indices, native_observed_bounds)
 
             # Only keep if at least one ticker has rows from a different source ticker
-            has_backfill = any((st[col] != col).any() for col in st.columns)
+            has_backfill = any(
+                ((st[col] != col) & st[col].notna()).any() for col in st.columns
+            )
             if has_backfill:
                 source_tickers_df = st
 
@@ -450,14 +461,30 @@ def _observation_bounds(
 def _ffill_foreign_rows(
     frame: pd.DataFrame,
     native_indices: dict[str, pd.Index],
+    native_observed_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]],
 ) -> None:
-    """Forward-fill calendar-mismatch rows in place for each ticker."""
+    """Forward-fill interior calendar-mismatch rows in place for each ticker.
+
+    A row is *foreign* to a ticker when it is not one of the ticker's native
+    rows (`native_indices`). Only foreign rows inside the ticker's non-NaN
+    native span (`native_observed_bounds` — first/last non-NaN observation,
+    NOT validity-trimmed; validity is enforced solely by the availability
+    mask) are filled. Leading foreign rows already stay NaN (nothing precedes
+    them); trailing foreign rows are left NaN so absence of data is not
+    fabricated into flat periods. A ticker with no non-NaN observation fills
+    nothing. (issue #106)
+    """
     for ticker, native_idx in native_indices.items():
         if ticker not in frame.columns:
             continue
-        foreign_mask = ~frame.index.isin(native_idx)
+        bounds = native_observed_bounds.get(ticker)
+        if bounds is None:
+            continue  # no non-NaN observation → leave every foreign row NaN
+        first_obs, last_obs = bounds
+        interior = (frame.index >= first_obs) & (frame.index <= last_obs)
+        foreign_mask = ~frame.index.isin(native_idx) & interior
         if foreign_mask.any():
-            frame.loc[foreign_mask, ticker] = frame[ticker].ffill()[foreign_mask]
+            frame.loc[foreign_mask, ticker] = frame[ticker].ffill().loc[foreign_mask]
 
 
 def _period_days_for_freq(freq: str) -> int:

@@ -612,6 +612,15 @@ class TestSelectiveFfill:
             "SPY must be unavailable on genuine NaN date"
         )
 
+        # This must be filled before availability is captured. Checking final
+        # prices would be insufficient because the later general ffill repairs
+        # interior calendar mismatches too.
+        interior_foreign_date = pd.Timestamp("2018-01-06")
+        assert interior_foreign_date not in prices["SPY"].index
+        assert result.availability.loc[interior_foreign_date, "SPY"], (
+            "SPY must be available on an interior calendar-mismatch row"
+        )
+
         # Calendar-mismatch rows → prices filled, no NaN for DTB3-origin rows
         native_spy_idx = pd.date_range("2014-01-02", "2018-12-31", freq="B")
         foreign_rows = result.prices.index[~result.prices.index.isin(native_spy_idx)]
@@ -621,6 +630,61 @@ class TestSelectiveFfill:
         assert not result.prices.loc[foreign_rows, "SPY"].isna().any(), (
             "SPY must have no NaN on calendar-mismatch (foreign) rows"
         )
+
+    def test_valid_to_mid_series_does_not_create_fatal_internal_gap(self):
+        """
+        The selective-fill bound is the non-NaN native span, not the
+        validity-filtered observation_bounds span. Foreign rows between native
+        observations that straddle valid_to must therefore be filled before
+        coverage scanning, while availability still enforces valid_to.
+        """
+        stale_index = pd.DatetimeIndex(
+            ["2017-12-31", "2018-01-31", "2018-04-30"], name="date"
+        )
+        prices = {
+            "STALE": pd.DataFrame(
+                {
+                    "ticker": ["STALE"] * len(stale_index),
+                    "adj_close": [99.0, 100.0, 103.0],
+                },
+                index=stale_index,
+            ),
+            "SPY": make_daily_prices("SPY", "2017-12-01", "2018-04-30"),
+        }
+        model = Model(
+            name="valid_to_selective_fill",
+            description="",
+            strategy="ASSET",
+            tickers=[
+                TickerConfig(ticker="STALE", source="PV", valid_to=date(2018, 1, 31))
+            ],
+            trading_frequency="ME",
+            start_date=date(2018, 1, 1),
+            end_date=date(2018, 4, 30),
+            risk_free_ticker=TickerConfig(ticker="SPY", source="YF"),
+            benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        )
+
+        # A validity-filtered selective-fill bound would raise
+        # DataCoverageError here before fetch() could return.
+        result = make_market_data(prices).fetch(model)
+
+        straddling = result.prices.loc["2018-02-01":"2018-04-29", "STALE"]
+        assert straddling.notna().all()
+        out_of_validity = result.availability.loc["2018-02-01":, "STALE"]
+        assert not out_of_validity.any()
+
+    def test_leading_foreign_rows_remain_unavailable(self, basic_model):
+        prices = default_price_map()
+        prices["IEF"] = make_daily_prices("IEF", "2018-01-02", "2024-12-31")
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        leading = result.availability.loc[
+            result.availability.index < pd.Timestamp("2018-01-02"), "IEF"
+        ]
+        assert not leading.empty
+        assert not leading.any()
 
 
 # ---------------------------------------------------------------------------
@@ -836,6 +900,17 @@ class TestSourceTickerProvenance:
         result = make_market_data(price_map).fetch(model)
         assert result.source_tickers is None
 
+    def test_source_tickers_none_for_unequal_end_without_backfill(self):
+        price_map = {
+            "SPY": make_daily_prices("SPY", "2009-01-02", "2020-12-31"),
+            "IEF": make_daily_prices("IEF", "2009-01-02", "2019-12-31"),
+            "BIL": make_daily_prices("BIL", "2009-01-02", "2020-12-31"),
+        }
+
+        result = make_market_data(price_map).fetch(_make_provenance_model())
+
+        assert result.source_tickers is None
+
 
 # ---------------------------------------------------------------------------
 # _warmup_start(): frequency-aware warmup window computation
@@ -919,6 +994,7 @@ class TestInflationObservationBounds:
             pd.Timestamp("2013-12-31"),
             pd.Timestamp("2023-11-30"),
         )
+        assert not result.availability.loc["2023-12", "CPI"].any()
         assert result.prices.loc["2023-12", "CPI"].notna().all()
 
     def test_valid_dates_filter_actual_observations_without_clamping(self, basic_model):
@@ -949,6 +1025,8 @@ class TestInflationObservationBounds:
         result = make_market_data(prices).fetch(basic_model)
 
         assert "CPI" not in result.observation_bounds
+        assert not result.availability["CPI"].any()
+        assert result.prices["CPI"].isna().all()
 
     def test_default_price_data_bounds_are_independent_empty_dicts(self):
         empty = pd.DataFrame()

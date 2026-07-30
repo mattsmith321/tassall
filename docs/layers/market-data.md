@@ -98,11 +98,15 @@ Analytics reads `observation_bounds` for CPI coverage.
    `start_date`, without changing `_warmup_start()`, so monthly CPI has a prior
    observation for daily/weekly mid-month starts.
 5. **Build the price matrix** (date × ticker, `adj_close`), then forward-fill
-   **calendar-mismatch NaNs only**: after the outer join, rows that exist
-   solely because another source publishes on that date (e.g. FRED holidays)
-   get ffilled; genuine gaps on a ticker's own trading days are left NaN.
-   At the same point, record each ticker's first/last genuine non-NaN native
-   observation surviving `valid_from`/`valid_to` in
+   **interior calendar-mismatch NaNs only**: after the outer join, a foreign
+   row that exists solely because another source publishes on that date (e.g.
+   a FRED holiday) is filled only when it falls between the ticker's first and
+   last non-NaN native observations. Leading and trailing foreign rows remain
+   NaN as genuine absence of data; native present-but-NaN rows remain untouched.
+   The fill span is deliberately not validity-filtered — `valid_from` /
+   `valid_to` are enforced by the availability mask in step 6. At the same
+   point, separately record each ticker's first/last genuine non-NaN native
+   observation surviving those validity bounds in
    `PriceData.observation_bounds`.
 6. **Build the availability mask** — captured **before** the general ffill so
    NaNs are still meaningful; then apply `valid_from`/`valid_to` bounds.
@@ -300,9 +304,11 @@ so far live only in code/spec docs:
 - **`validate_frequency_compatibility` lives on the Orchestrator** — only the
   Orchestrator holds both the fetched frequencies and the model config; this
   layer just supplies `source_frequencies`.
-- **Availability mask built before ffill** — NaN meaning must be captured
-  before gap-filling; calendar-mismatch rows are ffilled selectively first,
-  genuine gaps stay NaN for the mask.
+- **Availability mask built before general ffill** — NaN meaning must be
+  captured before gap-filling. Interior foreign calendar-mismatch rows are
+  selectively filled first, bounded by the ticker's non-NaN native span;
+  leading/trailing foreign rows and native gaps remain NaN for the mask.
+  `valid_from` / `valid_to` are then applied only to availability.
 - **Splice = ratio adjustment at first overlap** — backfill tails are scaled,
   not pasted raw; primary data is never altered.
 - **Backfill defaults via `configs/backfills.ini`** — inline `>` chains

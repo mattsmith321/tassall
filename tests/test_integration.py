@@ -8,15 +8,23 @@ import numpy as np
 import pandas as pd
 
 from tassall.allocation.allocation import AllocationLayer
-from tassall.contracts import LbpConfig, Model, TaaConfig, TickerConfig
+from tassall.contracts import (
+    LbpConfig,
+    Model,
+    PortfolioConfig,
+    TaaConfig,
+    TickerConfig,
+)
 from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.orchestrator import Orchestrator
+from tassall.presentation.excel import format_effective_window
 from tassall.signals.signals import SignalLayer
 from tassall.simulation.simulation import SimulationLayer
+from tassall.strategies.buy_and_hold import BuyAndHoldAsset, BuyAndHoldPortfolio
 from tassall.strategies.dual_momentum import ExtendedDualMomentum
 
 
@@ -151,3 +159,117 @@ def test_monthly_backfill_remains_complete_through_daily_lbp_pipeline(
 
     assert not result.portfolio_value.empty
     assert np.isfinite(result.portfolio_value.to_numpy()).all()
+
+
+def _make_foreign_tail_frames() -> dict[str, pd.DataFrame]:
+    stale_index = pd.date_range("2025-12-31", "2026-04-30", freq="ME")
+    stale = pd.DataFrame(
+        {
+            "ticker": ["STALE"] * len(stale_index),
+            "adj_close": 100.0 + np.arange(len(stale_index), dtype=float),
+        },
+        index=pd.DatetimeIndex(stale_index, name="date"),
+    )
+
+    live_index = pd.date_range("2025-12-01", "2026-06-30", freq="B")
+    live = pd.DataFrame(
+        {
+            "ticker": ["LIVE"] * len(live_index),
+            "adj_close": 100.0 + np.arange(len(live_index), dtype=float),
+        },
+        index=pd.DatetimeIndex(live_index, name="date"),
+    )
+    return {"STALE": stale, "LIVE": live}
+
+
+def _make_foreign_tail_market_data(frames: dict[str, pd.DataFrame]) -> MarketData:
+    fetcher = MagicMock(spec=Fetcher)
+
+    def fetch(config: TickerConfig) -> pd.DataFrame:
+        if config.ticker == "CPI":
+            raise FileNotFoundError("synthetic integration fixture omits CPI")
+        return frames[config.ticker]
+
+    fetcher.fetch.side_effect = fetch
+    return MarketData(fetcher=fetcher)
+
+
+def _make_stale_asset_model() -> Model:
+    return Model(
+        name="STALE-ASSET",
+        description="Synthetic stale single-asset model",
+        strategy="ASSET",
+        tickers=[TickerConfig(ticker="STALE", source="PV")],
+        source="PV",
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 30),
+        trading_frequency="ME",
+        risk_free_ticker=TickerConfig(ticker="LIVE", source="YF"),
+        benchmark_ticker=TickerConfig(ticker="LIVE", source="YF"),
+    )
+
+
+def _make_mixed_portfolio_model() -> Model:
+    return Model(
+        name="MIXED-TAIL",
+        description="Synthetic mixed live/stale portfolio",
+        strategy="PORTFOLIO",
+        tickers=[
+            TickerConfig(ticker="STALE", source="PV"),
+            TickerConfig(ticker="LIVE", source="YF"),
+        ],
+        source="PV",
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 6, 30),
+        trading_frequency="ME",
+        num_assets=2,
+        risk_free_ticker=TickerConfig(ticker="LIVE", source="YF"),
+        benchmark_ticker=TickerConfig(ticker="LIVE", source="YF"),
+        portfolio_config=PortfolioConfig(weights=[50, 50], rebalance_frequency="ME"),
+    )
+
+
+def test_stale_single_asset_tail_clips_and_flags_effective_window() -> None:
+    model = _make_stale_asset_model()
+    prices = _make_foreign_tail_market_data(_make_foreign_tail_frames()).fetch(model)
+
+    trailing = [
+        gap
+        for gap in prices.coverage_gaps
+        if gap.ticker == "STALE" and gap.gap_type == "trailing"
+    ]
+    assert len(trailing) == 1
+    assert trailing[0].data_end == date(2026, 4, 30)
+
+    tail = prices.availability.loc["2026-05-01":, "STALE"]
+    assert not tail.empty
+    assert not tail.any()
+
+    result = BuyAndHoldAsset(simulation_layer=SimulationLayer()).run(prices, model)
+
+    assert result.effective_end == date(2026, 4, 30)
+    assert result.end_shortfall is True
+    assert format_effective_window(model, result)[1] == "2026-04-30*"
+    assert result.portfolio_value.index[-1] == pd.Timestamp("2026-04-30")
+    assert result.period_returns_df is not None
+    assert result.period_returns_df.index[-1] == pd.Timestamp("2026-04-30")
+
+
+def test_stale_ticker_in_live_portfolio_flags_without_clipping() -> None:
+    model = _make_mixed_portfolio_model()
+    prices = _make_foreign_tail_market_data(_make_foreign_tail_frames()).fetch(model)
+
+    assert any(
+        gap.ticker == "STALE" and gap.gap_type == "trailing"
+        for gap in prices.coverage_gaps
+    )
+    tail = prices.availability.loc["2026-05-01":, "STALE"]
+    assert not tail.empty
+    assert not tail.any()
+
+    result = BuyAndHoldPortfolio(simulation_layer=SimulationLayer()).run(prices, model)
+
+    assert result.effective_end == date(2026, 6, 30)
+    assert result.end_shortfall is False
+    assert format_effective_window(model, result)[1] == "2026-06-30"
+    assert result.portfolio_value.index[-1] == pd.Timestamp("2026-06-30")
