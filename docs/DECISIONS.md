@@ -5,6 +5,37 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-30] Foreign-row fills stop at native observed edges
+
+**Decision:** `_ffill_foreign_rows` fills only foreign rows between a ticker's
+first and last non-NaN native observations. Pre-join native indices determine
+whether a row is foreign; a separate, non-validity-filtered `dropna()` span
+determines whether that foreign row is interior. Native present-but-NaN rows
+remain untouched, and tickers with no non-NaN native observation fill nothing.
+The same rule applies to price and backfill-provenance frames; null provenance
+does not itself count as evidence of a backfill.
+
+`valid_from` and `valid_to` remain exclusively availability rules rather than
+fill-span bounds. This keeps foreign rows between native observations
+continuous for coverage checking while still making them ineligible outside
+the configured validity window.
+
+**Rationale:** The selective-fill assumption recorded inline by commit
+`409b59e` was incomplete: filling every foreign row also fabricated stale
+leading/trailing price tails before availability and coverage were captured.
+Bounding by the raw native index still failed when a trailing native row was
+present but NaN; bounding by validity-filtered observation bounds instead
+could turn an intentional out-of-validity span into a fatal internal coverage
+gap. The non-NaN, non-validity-filtered native span avoids both failures.
+
+A stale ticker always produces an unavailable tail and a per-ticker coverage
+flag. Simulation shortens `effective_end` and decorates the summary only when
+the entire traded universe is dark; a stale member of an otherwise-live
+universe remains flag-only, preserving the existing effective-window contract.
+
+Spec: `docs/specs/2026-07-30-fix-106-ffill-foreign-trailing.md`.
+Refs #106.
+
 ## [2026-07-30] ModelStore shared defaults come only from configured INI
 
 **Decision:** During INI hydration, `source`, `trading_frequency`,
