@@ -154,6 +154,26 @@ units; daily lengths convert at 21 trading days per month. The other symbols
 depend only on the number of lookback lengths. Explicit integer lists such as
 `lbp_weights: 60 25 10 5` remain supported.
 
+Per-universe LBP fields seed from the model-level default. Specify only the
+fields that differ:
+
+```ini
+lbp_lengths:   3 6 12
+lbp_units:     M M M
+lbp_weights:   50 30 20
+lbp_weighting: PERF
+
+offensive_lbp_lengths: 1 3 6
+```
+
+The offensive config inherits `M M M`, `50 30 20`, and `PERF`. Any non-empty
+per-universe lengths, units, weights, or weighting value triggers the override,
+including a value inherited from `[DEFAULT]`; blank values are absent. Counts
+remain strict: changing the number of lengths also requires matching units and
+weights unless the inherited counts already match. A model with no default LBP
+must provide lengths for every per-universe config; omitted units and weights
+then retain the independent monthly/equal defaults.
+
 Prefix any symbol with `-` to reverse its final resolved distribution. For
 example, `-EX` on three lookback slots resolves to `[14, 29, 57]`, the reverse
 of `EX` `[57, 29, 14]`. `-KW` on lengths `[1, 3, 6]` resolves to

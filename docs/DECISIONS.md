@@ -5,6 +5,28 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-30] Per-universe INI LBP definitions seed from the default
+
+**Decision:** Any non-empty per-universe LBP field in an effective INI section
+materializes that universe's config. When a model-level default exists, the
+universe seeds from it and replaces only the supplied lengths, units, weights,
+or weighting. Weight symbols resolve against the effective post-seed lengths
+and units. The completed config must retain matching list counts and weights
+that sum to 100; a mismatch raises rather than substituting generic values.
+
+INI hydration and CLI override application share one neutral Model Store-owned
+seed, symbol-resolution, replacement, and validation core. ConfigParser parsing
+and caller-specific error messages remain in their respective callers. Models
+without a default still require per-universe lengths and retain the existing
+monthly-unit, equal-weight, and `PERF` defaults.
+
+**Rationale:** This extends rule 2 of the 2026-07-28 "LBP CLI override bridge"
+to INI hydration and prevents the two configuration paths from drifting.
+Triggering on any effective field also replaces the prior silent drop of
+per-universe units, weights, or weighting when lengths were absent.
+
+Spec: `docs/specs/2026-07-29-feat-102-lbp-ini-seed-from-default.md`. Closes #102.
+
 ## [2026-07-29] Model source overrides resolve at load time
 
 **Decision:** The model-level `source` field is a first-class `--set` and

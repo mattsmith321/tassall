@@ -139,6 +139,25 @@ in Windows filenames).
    - Anything else → `ModelError`, fail fast.
 5. Return the frozen-shape `Model`.
 
+### Per-universe INI LBP seeding
+
+A non-empty possession, offensive, or defensive `lbp_lengths`, `lbp_units`,
+`lbp_weights`, or `lbp_weighting` value materializes that universe's
+`LbpConfig`. Effective values inherited through the ConfigParser `[DEFAULT]`
+cascade count; blank values do not.
+
+When a model-level default LBP exists, the universe config seeds from it and
+replaces only the supplied fields. A weight symbol resolves after supplied or
+inherited lengths and units establish the effective target. The finished
+candidate then runs normal LBP validation, so changing a field's cardinality
+without matching the other lists raises `ModelError`; it never falls back to
+monthly units or equal weights.
+
+Without a model-level default, a triggered universe must provide lengths. Its
+remaining omitted fields retain the existing independent defaults: monthly
+units, equal weights, and `PERF`. All three universes remain required when any
+per-universe LBP is present without a model-level default.
+
 ### INI LBP weight symbols
 
 During INI hydration, `lbp_weights` accepts either the existing
@@ -184,10 +203,13 @@ values; the Orchestrator projects them onto the nested `TaaConfig`. Weight
 symbols resolve against the effective target immediately before replacement
 and normal validation.
 
-Override-time rebuilding deliberately reuses `ModelStore._validate_lbp`, so
-length/unit/weight counts must match and weights must sum to 100 exactly as they
-do during INI hydration. An unset per-universe target seeds from the effective
-default, including a default changed in the same override batch. The rebuilt
+INI seeding and override-time rebuilding share the Model Store-owned
+`_seed_and_validate_lbp` core. It resolves a symbol against effective lengths
+and units, performs one dataclass replacement, and reuses `_validate_lbp`.
+Parsing and caller-specific error hints remain outside the helper. Therefore
+length/unit/weight counts must match and weights must sum to 100 exactly in both
+paths. An unset CLI per-universe target seeds from the effective default,
+including a default changed in the same override batch. The rebuilt
 configuration also reuses `_derive_warmup` so `Model.warmup_periods` continues
 to equal the maximum stored LBP length.
 
@@ -278,7 +300,7 @@ Configuration and ticker failures raise `ModelError` with actionable context:
   guardrail, enforced at parse time)
 - LBP: lengths/units/weights count mismatch; weights not summing to 100;
   per-universe overrides present with neither a default LBP nor complete
-  per-universe coverage
+  per-universe coverage; a no-default universe field set without lengths
 - PORTFOLIO: missing weights; weight/ticker count mismatch; sum ≠ 100
 - possession: mode not `ABSOLUTE`/`BREADTH`; breadth threshold < 1;
   `BREADTH` combined with `RANK` weighting on the possession universe
@@ -348,7 +370,8 @@ so far live only in code/spec docs:
   overrides.
 - **Per-universe LBP overrides are active** — all six `{universe}_lbp_*` INI
   prefixes parse into per-universe `LbpConfig`s; `TaaConfig.lbp(universe)`
-  resolves them over the default.
+  resolves them over the default. A partial per-universe INI definition seeds
+  from the model-level default and strictly validates the finished config.
 - **INI weight symbols resolve during hydration** - `EQ`, `EX`, `LL`, `LS`,
   and `KW` become concrete integer lists before validation. The hydrated
   contract and downstream layers remain unchanged. A leading `-` reverses the
