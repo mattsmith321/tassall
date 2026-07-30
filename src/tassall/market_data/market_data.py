@@ -297,21 +297,9 @@ class MarketData:
             adj_close_series[ticker] = series
             native_indices[ticker] = series.index  # capture before join
 
-            observed_index = pd.DatetimeIndex(series.dropna().index)
-            config = config_by_ticker.get(ticker)
-            if config is not None and config.valid_from is not None:
-                observed_index = observed_index[
-                    observed_index >= pd.Timestamp(config.valid_from)
-                ]
-            if config is not None and config.valid_to is not None:
-                observed_index = observed_index[
-                    observed_index <= pd.Timestamp(config.valid_to)
-                ]
-            if not observed_index.empty:
-                observation_bounds[ticker] = (
-                    pd.Timestamp(observed_index[0]),
-                    pd.Timestamp(observed_index[-1]),
-                )
+            bounds = _observation_bounds(series, config_by_ticker.get(ticker))
+            if bounds is not None:
+                observation_bounds[ticker] = bounds
 
             # Extract ticker column for backfill provenance
             if "ticker" in df.columns:
@@ -436,6 +424,27 @@ class MarketData:
 # ---------------------------------------------------------------------------
 # Module-level helpers
 # ---------------------------------------------------------------------------
+
+
+def _observation_bounds(
+    series: pd.Series, config: "TickerConfig | None"
+) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """
+    First/last genuine non-NaN native observation surviving valid_from/valid_to.
+
+    Returns None when no genuine observation survives windowing and the
+    ticker's validity bounds (the caller then omits the ticker entirely).
+    """
+    observed_index = pd.DatetimeIndex(series.dropna().index)
+    if config is not None and config.valid_from is not None:
+        observed_index = observed_index[
+            observed_index >= pd.Timestamp(config.valid_from)
+        ]
+    if config is not None and config.valid_to is not None:
+        observed_index = observed_index[observed_index <= pd.Timestamp(config.valid_to)]
+    if observed_index.empty:
+        return None
+    return pd.Timestamp(observed_index[0]), pd.Timestamp(observed_index[-1])
 
 
 def _ffill_foreign_rows(

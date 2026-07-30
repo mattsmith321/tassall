@@ -467,24 +467,7 @@ class Orchestrator:
 
         Raises FrequencyCompatibilityError if any incompatibility is detected.
         """
-        monthly_tickers = [
-            ticker for ticker, freq in prices.source_frequencies.items() if freq == "ME"
-        ]
-        independently_required = {
-            config.ticker
-            for config in (
-                model.tickers
-                + model.possession_tickers
-                + model.offensive_tickers
-                + model.defensive_tickers
-                + [model.risk_free_ticker, model.benchmark_ticker]
-            )
-        }
-        inflation_ticker = model.inflation_ticker.ticker
-        if inflation_ticker not in independently_required:
-            monthly_tickers = [
-                ticker for ticker in monthly_tickers if ticker != inflation_ticker
-            ]
+        monthly_tickers = _monthly_incompatible_tickers(prices, model)
 
         if not monthly_tickers:
             return
@@ -517,6 +500,34 @@ class Orchestrator:
 # ---------------------------------------------------------------------------
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
+
+
+def _monthly_incompatible_tickers(prices: PriceData, model: Model) -> list[str]:
+    """
+    Monthly-native tickers that constrain the model's trading frequency.
+
+    The inflation ticker is a reference series (a deflator, not tradeable data),
+    so it is excluded unless the same bare symbol is also independently required
+    by a traded/universe/rf/benchmark role.
+    """
+    monthly_tickers = [
+        ticker for ticker, freq in prices.source_frequencies.items() if freq == "ME"
+    ]
+    independently_required = {
+        config.ticker
+        for config in (
+            model.tickers
+            + model.possession_tickers
+            + model.offensive_tickers
+            + model.defensive_tickers
+            + [model.risk_free_ticker, model.benchmark_ticker]
+        )
+    }
+    inflation_ticker = model.inflation_ticker.ticker
+    if inflation_ticker not in independently_required:
+        return [ticker for ticker in monthly_tickers if ticker != inflation_ticker]
+    return monthly_tickers
+
 
 _TICKER_LIST_FIELDS = frozenset(
     {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}

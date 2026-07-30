@@ -714,6 +714,21 @@ def _xl_col(col_idx: int) -> str:
 # ===========================================================================
 
 
+def _write_num_or_blank(ws: Any, row: int, col: int, val: Any, style: Any) -> None:
+    """Write a number, or a blank cell when the value is NaN/None."""
+    if pd.notna(val):
+        ws.write_number(row, col, val, style)
+    else:
+        ws.write_blank(row, col, None, style)
+
+
+def _is_blank_value(val: Any) -> bool:
+    """True when a cell value should render blank (None or a non-finite number)."""
+    return val is None or (
+        isinstance(val, (int, float)) and not math.isfinite(float(val))
+    )
+
+
 def build_annual_hub_table(
     col_key: str,
     result: BacktestResult,
@@ -1712,28 +1727,16 @@ def _write_annual_section(
 
         ws.write_number(excel_row, 0, int(year), styles["integer"])
 
-        inflation = row["Inflation"]
-        if pd.notna(inflation):
-            ws.write_number(excel_row, 1, inflation, styles["percent"])
-        else:
-            ws.write_blank(excel_row, 1, None, styles["percent"])
-
-        # Return (col 2), Cumulative Return (col 3), Compound Return (col 4)
+        # Inflation (col 1), Return (col 2), Cumulative (col 3), Compound (col 4)
         for col_idx, col_name in enumerate(
-            ["Return", "Cumulative Return", "Compound Return"], start=2
+            ["Inflation", "Return", "Cumulative Return", "Compound Return"], start=1
         ):
-            val = row[col_name]
-            if pd.notna(val):
-                ws.write_number(excel_row, col_idx, val, styles["percent"])
-            else:
-                ws.write_blank(excel_row, col_idx, None, styles["percent"])
+            _write_num_or_blank(
+                ws, excel_row, col_idx, row[col_name], styles["percent"]
+            )
 
         # Balance (col 5)
-        val = row["Balance"]
-        if pd.notna(val):
-            ws.write_number(excel_row, 5, val, styles["currency"])
-        else:
-            ws.write_blank(excel_row, 5, None, styles["currency"])
+        _write_num_or_blank(ws, excel_row, 5, row["Balance"], styles["currency"])
 
     last_data_row = hdr_row + n_years
     _add_table(ws, hdr_row, 0, last_data_row, len(_ANNUAL_COLS) - 1, _ANNUAL_COLS)
@@ -2520,7 +2523,7 @@ def _write_metric_cell(
     styles: dict[str, Any],
 ) -> None:
     """Write one tbl_metrics value cell with type-appropriate formatting."""
-    if val == "N/A" or val == "" or val is None:
+    if val in ("N/A", "", None):
         ws.write(row, col, val if val is not None else "", styles["default"])
     elif not isinstance(val, (int, float)):
         ws.write(row, col, str(val), styles["default"])
@@ -2755,7 +2758,7 @@ def _write_batch_cell(
     styles: dict[str, Any],
 ) -> None:
     """Write one batch-summary cell with type-appropriate formatting."""
-    if val is None or (isinstance(val, (int, float)) and not math.isfinite(float(val))):
+    if _is_blank_value(val):
         ws.write_blank(row, col, None, styles["default"])
     elif col_name == "Notes":
         ws.write_string(row, col, str(val), styles["default"])
