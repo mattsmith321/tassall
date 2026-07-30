@@ -5,6 +5,27 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-30] sync_assets source defaults come only from configured INI
+
+**Decision:** `utilities/sync_assets.py` resolves the source for a bare ticker
+only from its section, its file-local `[DEFAULT]`, or the global
+`configs/defaults.ini` baseline. It has no code-level source fallback. A bare
+ticker whose source is missing or blank at every effective tier raises
+`SyncAssetsError` when the token is parsed. Explicitly sourced tokens remain
+valid without a default source, so the check is lazy rather than per-section.
+
+**Rationale:** The utility's hard-coded `"YF"` fallback duplicated and
+contradicted the configured `Tiingo` baseline. Failing when a bare ticker
+actually needs an unresolved default keeps `defaults.ini` authoritative
+without rejecting fully sourced mappings or tickerless `[DEFAULT]` blocks.
+
+**Supersedes:** The ModelStore defaults decision below recorded that the
+separate utility was unchanged and tracked by #107. This addendum completes
+that follow-up without altering the historical entry.
+
+Spec: `docs/specs/2026-07-30-fix-107-sync-assets-source-single-source.md`.
+Refs #107.
+
 ## [2026-07-30] Foreign-row fills stop at native observed edges
 
 **Decision:** `_ffill_foreign_rows` fills only foreign rows between a ticker's

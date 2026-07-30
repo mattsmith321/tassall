@@ -288,6 +288,88 @@ def test_global_default_source_governs_unsourced_sections(tmp_path: Path) -> Non
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("field", ["tickers", "benchmark_ticker", "ticker"])
+def test_bare_ticker_without_resolved_source_raises(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    config_dir = tmp_path / "configs"
+    assets_file = config_dir / "assets.ini"
+    _write(config_dir / "models.ini", f"[MODEL]\n{field}: SPY\n")
+
+    with pytest.raises(sync_assets.SyncAssetsError) as exc_info:
+        sync_assets.collect_occurrences(config_dir, assets_file)
+
+    assert str(exc_info.value) == (
+        "Ticker token 'SPY' has no explicit source and no non-empty source "
+        "resolves from the section, file-local [DEFAULT], or defaults.ini"
+    )
+
+
+def test_source_less_defaults_with_bare_ticker_field_raises(tmp_path: Path) -> None:
+    config_dir = tmp_path / "configs"
+    assets_file = config_dir / "assets.ini"
+    _write(
+        config_dir / "defaults.ini",
+        """
+        [DEFAULT]
+        benchmark_ticker: SPY
+        """,
+    )
+
+    with pytest.raises(
+        sync_assets.SyncAssetsError,
+        match="no explicit source and no non-empty source resolves",
+    ):
+        sync_assets.collect_occurrences(config_dir, assets_file)
+
+
+def test_blank_section_source_does_not_fall_through_to_global(
+    tmp_path: Path,
+) -> None:
+    config_dir = tmp_path / "configs"
+    assets_file = config_dir / "assets.ini"
+    _write(config_dir / "defaults.ini", "[DEFAULT]\nsource: Tiingo\n")
+    _write(
+        config_dir / "models.ini",
+        """
+        [MODEL]
+        source:
+        tickers: SPY
+        """,
+    )
+
+    with pytest.raises(
+        sync_assets.SyncAssetsError,
+        match="no explicit source and no non-empty source resolves",
+    ):
+        sync_assets.collect_occurrences(config_dir, assets_file)
+
+
+def test_fully_sourced_tokens_do_not_require_a_default_source(
+    tmp_path: Path,
+) -> None:
+    config_dir = tmp_path / "configs"
+    assets_file = config_dir / "assets.ini"
+    _write(
+        config_dir / "models.ini",
+        """
+        [DEFAULT]
+        description: No ticker fields or source
+
+        [MODEL]
+        tickers: YF|SPY PV|FOO
+        """,
+    )
+
+    used = sync_assets.ordinary_tickers(
+        sync_assets.collect_occurrences(config_dir, assets_file)
+    )
+
+    assert "SPY" in used
+    assert "FOO" not in used
+
+
 def test_empty_source_token_raises(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(config_dir / "models.ini", "[M]\ntickers: |SPY\n")
