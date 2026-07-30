@@ -124,7 +124,7 @@ in Windows filenames).
 3. **Core fields** — tickers lists, trading_frequency (default `ME`),
    num_assets (1), start_balance (10000), risk_free_ticker (INI default
    `RISKFREE`, resolved from the model source), benchmark_ticker (default
-   `YF|SPY`), source (default `YF`,
+   `YF|SPY`), inflation_ticker (default concrete `CUSTOM|CPI`), source (default `YF`,
    uppercased), `status` (default empty, normalized lowercase), `notes`
    (default empty, freeform), and output/timestamp settings.
    When `source_override` is present, it replaces the INI source before this

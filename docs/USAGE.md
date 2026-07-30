@@ -126,6 +126,14 @@ and any warnings or error one-liners. Diagnostic logging is opt-in:
 `--debug` takes precedence over `--info`. A truthy `TASSALL_DEBUG` environment
 variable also selects DEBUG and cannot be downgraded by `--info`.
 
+Every run also loads the committed `CUSTOM|CPI` reference from
+`custom_data/CPI.csv`. Run Summary appends Real End Balance and Real CAGR.
+Per-run workbooks show the same pair on Metrics and a precomputed Inflation
+column on every Annual Returns table. These are reference readouts only:
+strategy execution and all existing nominal metrics remain nominal. If CPI does
+not cover the requested window, nominal results still complete, the real pair
+renders `n/a`/blank, and a warning names the shortfall.
+
 ---
 
 ## INI / LBP Configuration
@@ -219,10 +227,20 @@ tassall configs/test/assets-test.ini:SPY-Test --set tickers=VFINX
 
 `source` is the one load-time override. It replaces the model source before
 Model Store parses any ticker, so every bare traded, universe, benchmark,
-risk-free, and backfill-chain token uses the effective source. An explicitly
-prefixed token such as `FRED|DGS10` remains pinned. Ticker overrides are bare
-symbols and inherit the effective model source; the CLI does not accept a
-`SOURCE|` prefix in ticker override values.
+risk-free, inflation, and backfill-chain token uses the effective source. An explicitly
+prefixed token such as `FRED|DGS10` remains pinned. Ticker overrides may be bare
+symbols (which inherit the effective model source) or explicit
+`SOURCE|TICKER` values.
+
+`inflation_ticker` is a normal single-ticker field and may be overridden
+directly:
+
+```powershell
+tassall TDM --set inflation_ticker=CUSTOM|CPI
+```
+
+It is not the `RISKFREE` indirection token and has no source-conditional
+resolution path.
 
 LBP lengths, units, and weights must have matching counts, and weights must sum
 to 100. Partial count changes are not auto-filled. An unset per-universe target

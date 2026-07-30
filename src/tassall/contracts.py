@@ -193,7 +193,8 @@ class RunSummaryRecord:
 
     status is the model's normalized disposition/role tag; notes is its
     freeform explanation. For failed runs: failed=True, error_msg carries
-    the exception string, and all numeric fields are 0.0. status and notes
+    the exception string, required numeric fields are 0.0, and defaulted real
+    fields remain NaN. status and notes
     are retained when Model hydration completed before the failure, and are
     empty only when loading failed before a Model was available.
     """
@@ -216,6 +217,8 @@ class RunSummaryRecord:
     market_corr: float
     ulcer_index: float
     upi: float
+    real_end_balance: float = float("nan")
+    real_cagr: float = float("nan")
     strategy: str = ""  # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"
     status: str = ""  # "excluded" | "benchmark" | "" (undocumented)
     data_source: str = ""  # config.source   — e.g. "YF", "PV", "TIINGO", "LZP"
@@ -233,7 +236,7 @@ class PriceData:
     Consumed by: Indicator (prices + availability), Simulation (prices),
                  Analytics (rf derivation), Orchestrator (source_frequencies
                  compatibility check), Presentation (source_tickers,
-                 coverage_gaps).
+                 coverage_gaps), Analytics (observation_bounds).
 
     Covers the full warmup window through end_date — warmup truncation
     happens once, in the Simulation layer.
@@ -241,6 +244,8 @@ class PriceData:
     availability is captured BEFORE the general ffill (NaN = genuinely no
     data that day), then valid_from/valid_to bounds are applied; prices are
     ffilled afterward and returns are pct_change of the ffilled prices.
+    observation_bounds captures genuine native first/last observations before
+    those fills and after valid_from/valid_to filtering.
     """
 
     prices: pd.DataFrame  # date × ticker, daily adj_close
@@ -254,6 +259,11 @@ class PriceData:
     source_frequencies: dict[str, str]  # ticker → native frequency of its source
     # "D" = daily, "ME" = monthly
     # populated by MarketData from source registry
+    observation_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]] = field(
+        default_factory=dict
+    )
+    # first/last genuine non-NaN native observation per ticker; absent means
+    # no observations survived windowing and valid_from/valid_to filtering
     coverage_gaps: list["CoverageGap"] = field(default_factory=list)
     # leading/trailing gaps for model-universe tickers
     # empty = all tickers have full simulation window coverage
@@ -345,6 +355,8 @@ class Model:
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups
     feed Market Data fetching and Simulation's per-asset column universe.
+    Risk-free, benchmark, and inflation are reference tickers; inflation is a
+    concrete ordinary TickerConfig, not RISKFREE indirection.
 
     Exactly one of taa_config / portfolio_config is non-None for TAA /
     PORTFOLIO models respectively; both are None for ASSET.
@@ -374,12 +386,15 @@ class Model:
     source: str = "YF"
     timestamp_format: str = "%Y%m%d_%H%M%S"
 
-    # Risk-free and benchmark — all strategies
+    # Reference tickers — all strategies
     risk_free_ticker: TickerConfig = field(
         default_factory=lambda: TickerConfig(ticker="DTB3", source="FRED")
     )
     benchmark_ticker: TickerConfig = field(
         default_factory=lambda: TickerConfig(ticker="VFINX", source="YF")
+    )
+    inflation_ticker: TickerConfig = field(
+        default_factory=lambda: TickerConfig(ticker="CPI", source="CUSTOM")
     )
 
     # Indicator list — TAA strategies only; empty for ASSET/PORTFOLIO
@@ -750,6 +765,12 @@ class MetricsResult:
     market_correlation: float  # Pearson correlation with benchmark returns
     tracking_error: float  # annualised std of active returns
     information_ratio: float  # active_return / tracking_error
+
+    # Inflation-aware reference metrics. NaN/None means inflation was
+    # unavailable for the full requested window; nominal metrics remain valid.
+    real_cagr: float = float("nan")
+    real_end_balance: float = float("nan")
+    annual_inflation: dict[int, float] | None = None
 
     # Per-universe and per-asset MetricsResult (computed by AnalyticsLayer)
     # Keys match BacktestResult DataFrame column keys.

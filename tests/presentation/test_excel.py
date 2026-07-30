@@ -289,12 +289,15 @@ def _make_metrics(
             market_correlation=_TDM_CORR if not is_bm else 0.99,
             tracking_error=0.106 if not is_bm else 0.0,
             information_ratio=0.11 if not is_bm else 0.0,
+            real_cagr=0.071 if not is_bm else 0.061,
+            real_end_balance=98_000.0 if not is_bm else 82_000.0,
             benchmark_metrics=None,
         )
 
     m = _m(model_name)
     if with_benchmark:
         m.benchmark_metrics = _m("Vanguard 500 Index Investor", is_bm=True)
+    m.annual_inflation = {1998: 0.016, 1999: 0.022, 2000: 0.034}
     # Minimal allocation_stats so _write_allocation_table has at least one data row.
     # VFINX is the offensive ticker and chosen asset in _make_model / _make_backtest_result.
     m.allocation_stats = {
@@ -540,14 +543,26 @@ class TestBuildAnnualHubTable:
         assert not df.empty
 
     def test_expected_columns(self):
-        """Annual table has Return, Cumulative Return, Compound Return, Balance — no Drawdown."""
+        """Annual table includes precomputed Inflation and no Drawdown."""
         result = _make_backtest_result(n=24)
         df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert "Inflation" in df.columns
         assert "Return" in df.columns
         assert "Cumulative Return" in df.columns
         assert "Compound Return" in df.columns
         assert "Balance" in df.columns
         assert "Drawdown" not in df.columns
+
+    def test_inflation_is_reindexed_to_annual_rows(self):
+        result = _make_backtest_result(n=24)
+        df = build_annual_hub_table(
+            COL_KEY_MODEL,
+            result,
+            _make_model(),
+            annual_inflation={1998: 0.016},
+        )
+        assert np.isclose(df.loc[1998, "Inflation"], 0.016)
+        assert np.isnan(df.loc[1999, "Inflation"])
 
     def test_integer_year_index(self):
         result = _make_backtest_result(n=24, start="1998-01-31")
@@ -738,6 +753,23 @@ class TestBuildMetricsTable:
         df = build_metrics_table(metrics, _make_model())
         assert "Annualized Return (CAGR)" in df["Metric"].values
 
+    def test_real_rows_follow_nominal_counterparts_and_include_benchmark(self):
+        metrics = _make_metrics()
+        df = build_metrics_table(metrics, _make_model())
+        labels = df["Metric"].tolist()
+        assert labels.index("Real End Balance") == labels.index("End Balance") + 1
+        assert labels.index("Real CAGR (inflation-adjusted)") == (
+            labels.index("Annualized Return (CAGR)") + 1
+        )
+        end_row = df[df["Metric"] == "Real End Balance"].iloc[0]
+        cagr_row = df[df["Metric"] == "Real CAGR (inflation-adjusted)"].iloc[0]
+        assert np.isclose(end_row["Strategy"], metrics.real_end_balance)
+        assert np.isclose(
+            end_row["Benchmark"],
+            metrics.benchmark_metrics.real_end_balance,
+        )
+        assert np.isclose(cagr_row["Strategy"], metrics.real_cagr)
+
     def test_sharpe_value_correct(self):
         metrics = _make_metrics()
         df = build_metrics_table(metrics, _make_model())
@@ -797,6 +829,11 @@ class TestBuildParametersTable:
         data_rows = {key: val for key, val, is_sec in rows if not is_sec}
         assert "Name" in data_rows
         assert data_rows["Name"] == "MyModel"
+
+    def test_inflation_ticker_row_present(self):
+        rows = build_parameters_table(_make_model())
+        data_rows = {key: value for key, value, is_sec in rows if not is_sec}
+        assert data_rows["Inflation Ticker"] == "CUSTOM|CPI"
 
     def test_no_empty_section_headers(self):
         rows = build_parameters_table(_make_model())
@@ -968,6 +1005,68 @@ class TestExcelFileOutput:
             assert "Possession" in wb.sheetnames
             assert "Offensive" in wb.sheetnames
             assert "Defensive" in wb.sheetnames
+            wb.close()
+
+    def test_real_nan_cells_are_blank_on_metrics_sheet(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            metrics.real_end_balance = float("nan")
+            metrics.real_cagr = float("nan")
+            assert metrics.benchmark_metrics is not None
+            metrics.benchmark_metrics.real_end_balance = float("nan")
+            metrics.benchmark_metrics.real_cagr = float("nan")
+            ExcelPresenter().render(
+                result,
+                metrics,
+                model=_make_model(),
+                output_dir=Path(tmpdir),
+            )
+            path = next(Path(tmpdir).glob("*.xlsx"))
+            wb = openpyxl.load_workbook(path, data_only=True)
+            ws = wb["Metrics"]
+            rows = {
+                row[0].value: (row[1].value, row[2].value)
+                for row in ws.iter_rows(min_col=1, max_col=3)
+            }
+            assert rows["Real End Balance"] == (None, None)
+            assert rows["Real CAGR (inflation-adjusted)"] == (None, None)
+            wb.close()
+
+    def test_inflation_header_is_on_every_populated_hub_and_asset_tab(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            metrics.universe_metrics = {
+                COL_KEY_OFFENSIVE: _make_metrics(with_benchmark=False),
+                COL_KEY_DEFENSIVE: _make_metrics(with_benchmark=False),
+            }
+            metrics.asset_metrics = {
+                "VFINX": _make_metrics(model_name="VFINX", with_benchmark=False)
+            }
+            ExcelPresenter().render(
+                result,
+                metrics,
+                model=_make_model(),
+                output_dir=Path(tmpdir),
+            )
+            path = next(Path(tmpdir).glob("*.xlsx"))
+            wb = openpyxl.load_workbook(path, read_only=True)
+            for sheet_name in ("Model", "Offensive", "Defensive", "VFINX"):
+                values = {
+                    cell.value for row in wb[sheet_name].iter_rows() for cell in row
+                }
+                assert "Inflation" in values
             wb.close()
 
     def test_sheet_order_has_model_first(self):
@@ -1644,6 +1743,8 @@ def _make_summary_record(
         market_corr=0.74,
         ulcer_index=0.05,
         upi=2.0,
+        real_end_balance=31_000.0,
+        real_cagr=0.075,
         strategy=strategy,
         status=status,
         data_source=data_source,
@@ -1710,6 +1811,8 @@ class TestWriteBatchSummary:
             "US Mkt Correlation",
             "Ulcer Index",
             "UPI",
+            "Real End Balance",
+            "Real CAGR",
             "Notes",
         ]
         assert _BATCH_SUMMARY_COLS == expected
@@ -1753,6 +1856,26 @@ class TestWriteBatchSummary:
             assert row[-1] == "Reference"
             wb.close()
 
+    def test_nonfinite_real_values_render_blank(self):
+        try:
+            import openpyxl
+        except ImportError:
+            pytest.skip("openpyxl not available for round-trip validation")
+
+        record = replace(
+            _make_summary_record(),
+            real_end_balance=float("nan"),
+            real_cagr=float("nan"),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
+            wb = openpyxl.load_workbook(path, data_only=True)
+            ws = wb["Summary"]
+            headers = [cell.value for cell in ws[1]]
+            assert ws.cell(2, headers.index("Real End Balance") + 1).value is None
+            assert ws.cell(2, headers.index("Real CAGR") + 1).value is None
+            wb.close()
+
     def test_shifted_column_widths_and_notes_width(self):
         try:
             import openpyxl
@@ -1772,8 +1895,8 @@ class TestWriteBatchSummary:
             assert dimensions[(2, 4)] > 12  # Strategy through Data Source
             assert dimensions[(5, 5)] > 20  # Variant
             assert dimensions[(6, 7)] > 12  # Start/End Date
-            assert dimensions[(8, 19)] > 14  # balances and metrics
-            assert dimensions[(20, 20)] > 60  # Notes
+            assert dimensions[(8, 21)] > 14  # balances and metrics
+            assert dimensions[(22, 22)] > 60  # Notes
             wb.close()
 
     def test_color_scale_applied_once_per_directional_column(self, monkeypatch):
@@ -1806,6 +1929,8 @@ class TestWriteBatchSummary:
             "Sortino Ratio": True,
             "Ulcer Index": False,  # confirmed: lower = green
             "UPI": True,
+            "Real End Balance": True,
+            "Real CAGR": True,
         }
         from xlsxwriter.utility import xl_col_to_name
 
@@ -1942,7 +2067,7 @@ class TestWriteBatchSummary:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path, data_only=False)
-            cell = wb["Summary"]["T2"]
+            cell = wb["Summary"]["V2"]
             assert cell.value == "=1+1"
             assert cell.data_type == "s"
             wb.close()

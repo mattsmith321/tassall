@@ -11,16 +11,30 @@ PriceData assembly. Tests use a stub Fetcher that returns synthetic data
 from __future__ import annotations
 
 import logging
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
 
-from tassall.contracts import LbpConfig, Model, PriceData, TaaConfig, TickerConfig
+from tassall.analytics.analytics import (
+    _compute_inflation_period_returns,
+    _compute_metrics,
+    _get_periods_per_year,
+)
+from tassall.contracts import (
+    LbpConfig,
+    Model,
+    PriceData,
+    RunContext,
+    TaaConfig,
+    TickerConfig,
+)
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.market_data.sources.base_source import BaseSource
+from tassall.market_data.sources.custom_source import CustomSource
 from tests.conftest import make_daily_prices
 
 # ---------------------------------------------------------------------------
@@ -33,8 +47,14 @@ def make_stub_fetcher(price_map: dict[str, pd.DataFrame]) -> Fetcher:
     Return a Fetcher mock whose fetch() returns the DataFrame from price_map
     keyed by TickerConfig.ticker.
     """
+
+    def fetch(config: TickerConfig) -> pd.DataFrame:
+        if config.ticker == "CPI" and config.ticker not in price_map:
+            raise FileNotFoundError("synthetic CPI fixture omitted")
+        return price_map[config.ticker]
+
     fetcher = MagicMock(spec=Fetcher)
-    fetcher.fetch.side_effect = lambda tc: price_map[tc.ticker]
+    fetcher.fetch.side_effect = fetch
     return fetcher
 
 
@@ -43,7 +63,7 @@ def default_price_map() -> dict[str, pd.DataFrame]:
     Provide a default set of synthetic price series covering a wide date range
     so that windowing tests have data to cut into.
     """
-    tickers = ["SPY", "IEF", "BIL", "TB3MS"]
+    tickers = ["SPY", "IEF", "BIL", "TB3MS", "CPI"]
     return {
         t: make_daily_prices(t, "2010-01-04", "2024-12-31", start_price=100.0)
         for t in tickers
@@ -127,7 +147,7 @@ class TestDeduplication:
         MarketData(fetcher=fetcher).fetch(basic_model)
 
         called_tickers = set(c.args[0].ticker for c in fetcher.fetch.call_args_list)
-        expected = {"SPY", "IEF", "BIL", "TB3MS"}
+        expected = {"SPY", "IEF", "BIL", "TB3MS", "CPI"}
         assert called_tickers == expected
 
 
@@ -869,6 +889,214 @@ class TestWarmupStart:
             result, model = self._warmup_start(basic_model, "QE", warmup=12)
         assert result == model.start_date - timedelta(days=13 * 31)
         assert "unrecognised trading_frequency" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Inflation observation provenance and graceful fetch degradation
+# ---------------------------------------------------------------------------
+
+
+class TestInflationObservationBounds:
+    @staticmethod
+    def _monthly_cpi(
+        start: str = "2013-12-31", end: str = "2023-12-31"
+    ) -> pd.DataFrame:
+        index = pd.date_range(start, end, freq="ME")
+        return pd.DataFrame(
+            {"adj_close": [100.0 + i for i in range(len(index))]},
+            index=pd.DatetimeIndex(index, name="date"),
+        )
+
+    def test_bounds_use_non_nan_native_observations(self, basic_model):
+        prices = default_price_map()
+        cpi = self._monthly_cpi()
+        cpi.loc[pd.Timestamp("2023-12-31"), "adj_close"] = float("nan")
+        prices["CPI"] = cpi
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        assert result.observation_bounds["CPI"] == (
+            pd.Timestamp("2013-12-31"),
+            pd.Timestamp("2023-11-30"),
+        )
+        assert result.prices.loc["2023-12", "CPI"].notna().all()
+
+    def test_valid_dates_filter_actual_observations_without_clamping(self, basic_model):
+        prices = default_price_map()
+        prices["CPI"] = self._monthly_cpi()
+        model = replace(
+            basic_model,
+            inflation_ticker=TickerConfig(
+                ticker="CPI",
+                source="CUSTOM",
+                valid_from=date(2014, 1, 15),
+                valid_to=date(2023, 11, 15),
+            ),
+        )
+
+        result = make_market_data(prices).fetch(model)
+
+        assert result.observation_bounds["CPI"] == (
+            pd.Timestamp("2014-01-31"),
+            pd.Timestamp("2023-10-31"),
+        )
+
+    def test_ticker_with_no_surviving_observation_is_omitted(self, basic_model):
+        prices = default_price_map()
+        prices["CPI"] = self._monthly_cpi()
+        prices["CPI"]["adj_close"] = float("nan")
+
+        result = make_market_data(prices).fetch(basic_model)
+
+        assert "CPI" not in result.observation_bounds
+
+    def test_default_price_data_bounds_are_independent_empty_dicts(self):
+        empty = pd.DataFrame()
+        first = PriceData(
+            prices=empty,
+            returns=empty,
+            availability=empty,
+            date_range=(date(2020, 1, 1), date(2020, 1, 1)),
+            tickers=[],
+            source_frequencies={},
+        )
+        second = PriceData(
+            prices=empty,
+            returns=empty,
+            availability=empty,
+            date_range=(date(2020, 1, 1), date(2020, 1, 1)),
+            tickers=[],
+            source_frequencies={},
+        )
+        first.observation_bounds["X"] = (
+            pd.Timestamp("2020-01-01"),
+            pd.Timestamp("2020-01-01"),
+        )
+        assert second.observation_bounds == {}
+
+
+class TestInflationFetchDegradation:
+    @staticmethod
+    def _missing_fetcher(missing_ticker: str) -> Fetcher:
+        prices = default_price_map()
+        fetcher = MagicMock(spec=Fetcher)
+
+        def fetch(config: TickerConfig) -> pd.DataFrame:
+            if config.ticker == missing_ticker:
+                raise FileNotFoundError(config.ticker)
+            return prices[config.ticker]
+
+        fetcher.fetch.side_effect = fetch
+        return fetcher
+
+    def test_inflation_only_missing_file_is_nonfatal(self, basic_model, caplog):
+        market_data = MarketData(fetcher=self._missing_fetcher("CPI"))
+        with caplog.at_level(logging.WARNING):
+            result = market_data.fetch(basic_model)
+        assert "CPI" not in result.prices
+        assert "Inflation data unavailable" in caplog.text
+
+    def test_missing_cpi_under_custom_data_dir_degrades_to_nan(
+        self,
+        basic_model,
+        tmp_path,
+    ):
+        prices = default_price_map()
+        ordinary_source = MagicMock(spec=BaseSource)
+        ordinary_source.fetch.side_effect = lambda ticker: prices[ticker]
+        ordinary_source.frequency_for.return_value = "D"
+        registry = {
+            "YF": ordinary_source,
+            "FRED": ordinary_source,
+            "CUSTOM": CustomSource(data_dir=tmp_path / "empty-custom-data"),
+        }
+        fetcher = Fetcher(registry=registry, cache_dir=tmp_path / "cache")
+
+        result = MarketData(fetcher=fetcher, registry=registry).fetch(basic_model)
+        live_index = result.prices.resample("ME").last().index
+        live_index = live_index[
+            (live_index.date >= basic_model.start_date)
+            & (live_index.date <= basic_model.end_date)
+        ]
+        inflation = _compute_inflation_period_returns(
+            result,
+            "CPI",
+            "ME",
+            live_index,
+        )
+
+        assert "CPI" not in result.prices
+        assert inflation.isna().all()
+
+    def test_shared_real_role_missing_file_still_raises(self, basic_model):
+        model = replace(
+            basic_model,
+            offensive_tickers=[
+                TickerConfig(ticker="CPI", source="CUSTOM"),
+                *basic_model.offensive_tickers,
+            ],
+        )
+        market_data = MarketData(fetcher=self._missing_fetcher("CPI"))
+        with pytest.raises(FileNotFoundError, match="CPI"):
+            market_data.fetch(model)
+
+    def test_non_inflation_missing_file_still_raises(self, basic_model):
+        market_data = MarketData(fetcher=self._missing_fetcher("IEF"))
+        with pytest.raises(FileNotFoundError, match="IEF"):
+            market_data.fetch(basic_model)
+
+
+class TestInflationWindowWidening:
+    @pytest.mark.parametrize("frequency", ["D", "W-FRI"])
+    def test_midmonth_start_has_complete_inflation_and_finite_real_cagr(
+        self,
+        basic_model,
+        frequency,
+    ):
+        prices = default_price_map()
+        cpi_index = pd.date_range("2019-01-31", "2019-08-31", freq="ME")
+        prices["CPI"] = pd.DataFrame(
+            {"adj_close": 100.0 * (1.002 ** pd.RangeIndex(len(cpi_index)))},
+            index=pd.DatetimeIndex(cpi_index, name="date"),
+        )
+        model = replace(
+            basic_model,
+            trading_frequency=frequency,
+            warmup_periods=0,
+            start_date=date(2019, 6, 10),
+            end_date=date(2019, 8, 31),
+        )
+
+        price_data = make_market_data(prices).fetch(model)
+        live_index = price_data.prices.resample(frequency).last().index
+        live_index = live_index[
+            (live_index.date >= model.start_date) & (live_index.date <= model.end_date)
+        ]
+        inflation = _compute_inflation_period_returns(
+            price_data,
+            "CPI",
+            frequency,
+            live_index,
+        )
+
+        assert inflation.notna().all()
+        nominal = pd.Series(0.001, index=live_index)
+        metrics = _compute_metrics(
+            portfolio_value=model.start_balance * (1.0 + nominal).cumprod(),
+            period_returns=nominal,
+            rf_returns=pd.Series(0.0, index=live_index),
+            benchmark_returns=nominal,
+            periods_per_year=_get_periods_per_year(frequency),
+            start_balance=model.start_balance,
+            model_name=model.name,
+            run_context=RunContext(
+                run_id="inflation_window",
+                timestamp=datetime(2026, 7, 30),
+            ),
+            is_benchmark=False,
+            inflation_returns=inflation,
+        )
+        assert pd.notna(metrics.real_cagr)
 
 
 # ---------------------------------------------------------------------------

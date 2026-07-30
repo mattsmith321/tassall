@@ -22,7 +22,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tassall.contracts import LbpConfig, Model, Universe
+from tassall.contracts import LbpConfig, Model, TickerConfig, Universe
 from tassall.model_store.model_store import ModelError, ModelStore
 
 CONFIGS_DIR = Path("configs")
@@ -123,6 +123,7 @@ class TestTDMTestLoad:
         assert TDM_TEST.risk_free_ticker.source == "PV"
         assert TDM_TEST.risk_free_ticker.ticker == "CASHX"
         assert TDM_TEST.benchmark_ticker.source == "PV"
+        assert TDM_TEST.inflation_ticker == TickerConfig(ticker="CPI", source="CUSTOM")
 
     def test_lbp_fields(self):
         from tests.fixtures import TDM_TEST

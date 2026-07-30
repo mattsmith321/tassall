@@ -120,10 +120,12 @@ def test_monthly_backfill_remains_complete_through_daily_lbp_pipeline(
         "OLD_OFF": _make_monthly_prices("OLD_OFF", 0.01),
         "OLD_DEF": _make_monthly_prices("OLD_DEF", 0.005),
         "OLD_RF": _make_monthly_prices("OLD_RF", 0.001),
+        "CPI": _make_monthly_prices("CPI", 0.002),
     }
     registry = {
         "DAILY": _make_frequency_source(daily_frames, "D"),
         "MONTHLY": _make_frequency_source(monthly_frames, "ME"),
+        "CUSTOM": _make_frequency_source({"CPI": monthly_frames["CPI"]}, "ME"),
     }
     market_data = MarketData(
         fetcher=Fetcher(registry=registry, cache_dir=tmp_path),
@@ -135,7 +137,7 @@ def test_monthly_backfill_remains_complete_through_daily_lbp_pipeline(
     Orchestrator.validate_frequency_compatibility(prices, model)
     result = _make_strategy().run(prices=prices, model=model)
 
-    assert set(prices.source_frequencies.values()) == {"D"}
+    assert set(prices.source_frequencies.values()) == {"D", "ME"}
     assert prices.source_tickers is not None
     assert set(prices.source_tickers["OFF"].dropna()) == {"OLD_OFF"}
     weekend_month_ends = pd.DatetimeIndex(

@@ -18,6 +18,7 @@ TICKER_FIELDS = frozenset(
         "defensive_tickers",
         "risk_free_ticker",
         "benchmark_ticker",
+        "inflation_ticker",
     }
 )
 PUBLIC_SOURCES = frozenset({"YF", "TIINGO"})

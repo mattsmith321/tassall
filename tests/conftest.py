@@ -86,6 +86,7 @@ def basic_model() -> Model:
         start_balance=10_000.0,
         risk_free_ticker=TickerConfig(ticker="TB3MS", source="FRED"),
         benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
         source="YF",
         timestamp_format="%Y%m%d_%H%M%S",
     )

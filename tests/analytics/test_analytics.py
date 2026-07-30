@@ -39,10 +39,12 @@ from tassall.analytics.analytics import (
     AnalyticsLayer,
     _compute_allocation_stats,
     _compute_alpha_treynor,
+    _compute_annual_inflation,
     _compute_asset_metrics,
     _compute_cagr,
     _compute_calmar,
     _compute_drawdown_series,
+    _compute_inflation_period_returns,
     _compute_max_drawdown,
     _compute_max_drawdown_duration,
     _compute_max_drawdown_end,
@@ -1297,6 +1299,116 @@ _TDM_BM_RETURNS = [
     0.014384276988321787,
     -0.007706347596836416,
 ]
+
+
+class TestInflationAwareness:
+    def test_inflation_returns_mask_trailing_native_coverage_gap(self):
+        price_index = pd.date_range("2019-12-31", "2020-12-31", freq="ME")
+        cpi_prices = pd.DataFrame(
+            {"CPI": 100.0 * (1.002 ** np.arange(len(price_index)))},
+            index=price_index,
+        )
+        price_data = PriceData(
+            prices=cpi_prices,
+            returns=cpi_prices.pct_change(),
+            availability=cpi_prices.notna(),
+            date_range=(price_index[0].date(), price_index[-1].date()),
+            tickers=["CPI"],
+            source_frequencies={"CPI": "ME"},
+            observation_bounds={"CPI": (price_index[0], price_index[-1])},
+        )
+        weights_index = pd.date_range("2020-01-31", "2021-01-31", freq="ME")
+
+        inflation = _compute_inflation_period_returns(
+            price_data,
+            "CPI",
+            "ME",
+            weights_index,
+        )
+
+        assert inflation.loc[:"2020-12-31"].notna().all()
+        assert np.isnan(inflation.loc[pd.Timestamp("2021-01-31")])
+
+    def test_real_metrics_use_fisher_deflated_period_returns(self):
+        index = pd.date_range("2020-01-31", periods=12, freq="ME")
+        nominal = pd.Series(0.01, index=index)
+        inflation = pd.Series(0.002, index=index)
+        portfolio_value = 10_000.0 * (1.0 + nominal).cumprod()
+
+        metrics = _compute_metrics(
+            portfolio_value=portfolio_value,
+            period_returns=nominal,
+            rf_returns=pd.Series(0.0, index=index),
+            benchmark_returns=nominal,
+            periods_per_year=12.0,
+            start_balance=10_000.0,
+            model_name="REAL",
+            run_context=_make_run_context("REAL_Results"),
+            is_benchmark=False,
+            inflation_returns=inflation,
+        )
+
+        expected_real = (1.0 + nominal) / (1.0 + inflation) - 1.0
+        assert np.isclose(
+            metrics.real_cagr,
+            _compute_cagr(expected_real, 12.0),
+        )
+        assert np.isclose(
+            metrics.real_end_balance,
+            10_000.0 * (1.0 + expected_real).prod(),
+        )
+        benchmark_metrics = _compute_metrics(
+            portfolio_value=portfolio_value,
+            period_returns=nominal,
+            rf_returns=pd.Series(0.0, index=index),
+            benchmark_returns=nominal,
+            periods_per_year=12.0,
+            start_balance=10_000.0,
+            model_name="BENCHMARK",
+            run_context=_make_run_context("BENCHMARK_Results"),
+            is_benchmark=True,
+            inflation_returns=inflation,
+        )
+        assert np.isfinite(benchmark_metrics.real_cagr)
+        assert np.isfinite(benchmark_metrics.real_end_balance)
+
+    def test_real_metrics_are_nan_when_any_inflation_period_is_masked(self):
+        index = pd.date_range("2020-01-31", periods=12, freq="ME")
+        nominal = pd.Series(0.01, index=index)
+        inflation = pd.Series(0.002, index=index)
+        inflation.loc[pd.Timestamp("2020-06-30")] = np.nan
+
+        metrics = _compute_metrics(
+            portfolio_value=10_000.0 * (1.0 + nominal).cumprod(),
+            period_returns=nominal,
+            rf_returns=pd.Series(0.0, index=index),
+            benchmark_returns=nominal,
+            periods_per_year=12.0,
+            start_balance=10_000.0,
+            model_name="MASKED",
+            run_context=_make_run_context("MASKED_Results"),
+            is_benchmark=False,
+            inflation_returns=inflation,
+        )
+
+        assert np.isnan(metrics.real_cagr)
+        assert np.isnan(metrics.real_end_balance)
+
+    def test_annual_inflation_mixed_year_nan_and_partial_year_finite(self):
+        full_year = pd.date_range("2020-01-31", periods=12, freq="ME")
+        partial_year = pd.date_range("2021-01-31", periods=3, freq="ME")
+        known_year = pd.date_range("2022-01-31", periods=12, freq="ME")
+        inflation = pd.Series(
+            [0.01] * 12 + [0.005] * 3 + [0.002] * 12,
+            index=full_year.append(partial_year).append(known_year),
+        )
+        inflation.loc[pd.Timestamp("2020-12-31")] = np.nan
+
+        annual = _compute_annual_inflation(inflation)
+
+        assert np.isnan(annual[2020])
+        assert np.isclose(annual[2021], (1.005**3) - 1.0)
+        assert np.isclose(annual[2022], (1.002**12) - 1.0)
 
 
 # ===========================================================================

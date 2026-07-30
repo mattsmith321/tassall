@@ -22,6 +22,7 @@ import logging
 from datetime import date, timedelta
 
 import pandas as pd
+from dateutil.relativedelta import relativedelta
 
 from tassall.contracts import CoverageGap, Model, PriceData, TickerConfig
 from tassall.market_data.fetcher import Fetcher
@@ -69,9 +70,10 @@ class MarketData:
 
         Steps:
           1. Collect all unique TickerConfig objects from all universes
-             plus risk_free and benchmark.
+             plus risk_free, benchmark, and inflation references.
           2. Fetch each via Fetcher (cache → source → splice).
-          3. Window to [model.start_date - warmup, model.end_date].
+          3. Window to the earlier of indicator warmup or one month before
+             model.start_date, through model.end_date.
           4. Build adj_close price matrix (date × ticker).
           5. Build availability mask from valid_from / valid_to.
           6. Compute daily returns from adj_close.
@@ -93,24 +95,53 @@ class MarketData:
 
         # Fetch full history for each ticker (deduplicated by ticker+source key)
         raw_by_ticker: dict[str, pd.DataFrame] = {}
+        inflation_key = (model.inflation_ticker.ticker, model.inflation_ticker.source)
+        independently_required_keys = {
+            (config.ticker, config.source)
+            for config in (
+                model.tickers
+                + model.possession_tickers
+                + model.offensive_tickers
+                + model.defensive_tickers
+                + [model.risk_free_ticker, model.benchmark_ticker]
+            )
+        }
         for config in all_configs:
             ticker = config.ticker
             logger.debug("MarketData: processing ticker %s", ticker)
-            df = self._fetcher.fetch(config)
+            try:
+                df = self._fetcher.fetch(config)
+            except FileNotFoundError:
+                config_key = (config.ticker, config.source)
+                if (
+                    config_key == inflation_key
+                    and inflation_key not in independently_required_keys
+                ):
+                    logger.warning(
+                        "Inflation data unavailable for %s|%s; nominal metrics "
+                        "will continue and real metrics will be unavailable",
+                        config.source,
+                        config.ticker,
+                    )
+                    continue
+                raise
             raw_by_ticker[ticker] = df
 
         # Determine the windowed date range
-        window_start = self._warmup_start(model)
+        window_start = min(
+            self._warmup_start(model),
+            model.start_date - relativedelta(months=1),
+        )
         window_end = model.end_date
         logger.info(
-            "MarketData: windowing to %s → %s (warmup start → end_date)",
+            "MarketData: windowing to %s → %s (fetch window start → end_date)",
             window_start,
             window_end,
         )
 
         # Build the adj_close price matrix, windowed
-        prices, source_tickers = self._build_price_matrix(
-            raw_by_ticker, window_start, window_end
+        prices, source_tickers, observation_bounds = self._build_price_matrix(
+            raw_by_ticker, all_configs, window_start, window_end
         )
 
         # Build availability mask BEFORE ffill — NaNs are meaningful here
@@ -142,6 +173,7 @@ class MarketData:
             date_range=(actual_start, actual_end),
             tickers=tickers,
             source_frequencies=source_frequencies,
+            observation_bounds=observation_bounds,
             coverage_gaps=coverage_gaps,
             source_tickers=source_tickers,
         )
@@ -160,14 +192,18 @@ class MarketData:
         (unusual, but not prevented).
 
         Includes possession, offensive, defensive universes, plus
-        risk_free_ticker and benchmark_ticker.
+        risk_free_ticker, benchmark_ticker, and inflation_ticker.
         """
         all_configs = (
             model.tickers  # ASSET and PORTFOLIO
             + model.possession_tickers
             + model.offensive_tickers
             + model.defensive_tickers
-            + [model.risk_free_ticker, model.benchmark_ticker]
+            + [
+                model.risk_free_ticker,
+                model.benchmark_ticker,
+                model.inflation_ticker,
+            ]
         )
 
         seen: set[tuple[str, str | None]] = set()
@@ -197,8 +233,6 @@ class MarketData:
         Any unrecognised frequency falls back to timedelta(days=N*31) which
         is intentionally generous to avoid under-fetching.
         """
-        from dateutil.relativedelta import relativedelta
-
         n = model.warmup_periods + 1  # +1: pct_change(N) needs N+1 price points
         freq = model.trading_frequency
 
@@ -224,19 +258,28 @@ class MarketData:
     def _build_price_matrix(
         self,
         raw_by_ticker: dict[str, pd.DataFrame],
+        configs: list[TickerConfig],
         window_start: date,
         window_end: date,
-    ) -> tuple[pd.DataFrame, pd.DataFrame | None]:
+    ) -> tuple[
+        pd.DataFrame,
+        pd.DataFrame | None,
+        dict[str, tuple[pd.Timestamp, pd.Timestamp]],
+    ]:
         """
-        Returns (prices, source_tickers).
+        Returns (prices, source_tickers, observation_bounds).
         source_tickers is None if no backfill was detected
         (all ticker columns equal their canonical key).
+        observation_bounds records the first/last genuine non-NaN native
+        observation surviving each ticker's valid_from/valid_to bounds.
         """
         adj_close_series: dict[str, pd.Series] = {}
         source_ticker_series: dict[str, pd.Series] = {}
+        observation_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]] = {}
         native_indices: dict[
             str, pd.Index
         ] = {}  # ticker → windowed date index, pre-join
+        config_by_ticker = {config.ticker: config for config in configs}
 
         for ticker, df in raw_by_ticker.items():
             if "adj_close" not in df.columns:
@@ -253,6 +296,22 @@ class MarketData:
             ]
             adj_close_series[ticker] = series
             native_indices[ticker] = series.index  # capture before join
+
+            observed_index = pd.DatetimeIndex(series.dropna().index)
+            config = config_by_ticker.get(ticker)
+            if config is not None and config.valid_from is not None:
+                observed_index = observed_index[
+                    observed_index >= pd.Timestamp(config.valid_from)
+                ]
+            if config is not None and config.valid_to is not None:
+                observed_index = observed_index[
+                    observed_index <= pd.Timestamp(config.valid_to)
+                ]
+            if not observed_index.empty:
+                observation_bounds[ticker] = (
+                    pd.Timestamp(observed_index[0]),
+                    pd.Timestamp(observed_index[-1]),
+                )
 
             # Extract ticker column for backfill provenance
             if "ticker" in df.columns:
@@ -285,7 +344,7 @@ class MarketData:
             if has_backfill:
                 source_tickers_df = st
 
-        return prices, source_tickers_df
+        return prices, source_tickers_df, observation_bounds
 
     def _build_source_frequencies(
         self,

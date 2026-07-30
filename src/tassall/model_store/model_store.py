@@ -507,6 +507,9 @@ class ModelStore:
             benchmark_ticker=self._parse_ticker(
                 raw.get("benchmark_ticker", "YF|SPY").strip(), source
             ),
+            inflation_ticker=self._parse_ticker(
+                raw.get("inflation_ticker", "CUSTOM|CPI").strip(), source
+            ),
             timestamp_format=raw.get("timestamp_format", "%Y%m%d_%H%M%S").strip(),
         )
 

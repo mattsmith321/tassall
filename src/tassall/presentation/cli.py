@@ -300,10 +300,17 @@ def _parse_glob(s: str) -> list[int]:
 _TICKER_LIST_FIELD_NAMES = frozenset(
     {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}
 )
+_TICKER_SINGLE_FIELD_NAMES = frozenset(
+    {"risk_free_ticker", "benchmark_ticker", "inflation_ticker"}
+)
 
 
 def _is_ticker_list_field(param: str) -> bool:
     return param in _TICKER_LIST_FIELD_NAMES
+
+
+def _is_ticker_single_field(param: str) -> bool:
+    return param in _TICKER_SINGLE_FIELD_NAMES
 
 
 def _is_integer_token(value: str) -> bool:
@@ -384,11 +391,14 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
         lbp_lengths=[1-3]         → [[1,2,3]]           (one group)
         lbp_lengths=[1-3] [1-3]  → [[1,2,3],[1,2,3]]   (9 combinations)
 
-    For ticker list fields (tickers and the three universe ticker fields):
+    For ticker fields (tickers, the three universe fields, and single ticker
+    references):
       param_name=TOKEN TOKEN ...
       Space-separated bare ticker tokens. Each token becomes one sweep variant.
       The entire argument must be quoted to prevent shell expansion.
         offensive_tickers=VFINX VGTSX VBMFX → ["VFINX", "VGTSX", "VBMFX"]
+        inflation_ticker=CUSTOM|CPI CUSTOM|ALT_CPI
+          → ["CUSTOM|CPI", "CUSTOM|ALT_CPI"]
 
     For scalar enum fields:
       param_name={VALUE,VALUE,...}
@@ -415,7 +425,7 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     param = arg[:eq].strip().replace("-", "_")
     raw = arg[eq + 1 :].strip()
 
-    if _is_ticker_list_field(param):
+    if _is_ticker_list_field(param) or _is_ticker_single_field(param):
         tokens = [t.strip() for t in raw.split() if t.strip()]
         return param, tokens  # list[str] - one value per variant
 
@@ -501,7 +511,11 @@ def _sweep_override_and_label(param: str, value: Any) -> tuple[Any, str]:
     if isinstance(value, str):
         override = (
             value
-            if _is_weight_alias(param) or param in _SCALAR_ENUM_FIELDS
+            if (
+                _is_weight_alias(param)
+                or param in _SCALAR_ENUM_FIELDS
+                or _is_ticker_single_field(param)
+            )
             else [value]
         )
         return override, f"{param}={value}"

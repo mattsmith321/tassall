@@ -60,6 +60,7 @@ presentational grouping (acceptable in Presentation layer); no business logic.
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -123,11 +124,11 @@ _TABLE_STYLE = "Table Style Medium 6"
 # ---------------------------------------------------------------------------
 _SUMMARY_TITLE_ROW = 0  # "Performance Summary" heading row
 _SUMMARY_HDR_ROW = 1  # Table header row
-_ANNUAL_TABLE_COLS = 5  # Year + Return + Cumulative Return + Compound Return + Balance
+_ANNUAL_TABLE_COLS = 6  # Year + Inflation + Return + Cum Return + Compound + Balance
 _MONTHLY_TABLE_COLS = (
     6  # Date + Return + Cumulative Return + Compound Return + Balance + Drawdown
 )
-_CHART_START_COL = 7  # = _ANNUAL_TABLE_COLS + 2
+_CHART_START_COL = 8  # = _ANNUAL_TABLE_COLS + 2
 
 # Chart sizing / positioning — adjust these to move/resize all charts at once
 _CHART_TOP_ROW_OFFSET = (
@@ -163,7 +164,14 @@ _SUMMARY_CURR_COLS = frozenset({"Initial Balance", "Final Balance"})
 _SUMMARY_RATIO_COLS = frozenset({"Sharpe", "Sortino", "Ulcer Index", "UPI"})
 
 # Annual table columns (Drawdown removed — not meaningful at annual level)
-_ANNUAL_COLS = ["Year", "Return", "Cumulative Return", "Compound Return", "Balance"]
+_ANNUAL_COLS = [
+    "Year",
+    "Inflation",
+    "Return",
+    "Cumulative Return",
+    "Compound Return",
+    "Balance",
+]
 
 # Monthly (long-format) table columns
 _MONTHLY_COLS = [
@@ -191,6 +199,7 @@ _METRIC_SECTION_MARKERS = frozenset(
 _METRIC_PCT_METRICS = frozenset(
     {
         "Annualized Return (CAGR)",
+        "Real CAGR (inflation-adjusted)",
         "Standard Deviation (annualized)",
         "Maximum Drawdown",
         "Arithmetic Mean (monthly)",
@@ -215,7 +224,9 @@ _METRIC_PCT_METRICS = frozenset(
         "Market Correlation",
     }
 )
-_METRIC_CURRENCY_METRICS = frozenset({"Start Balance", "End Balance"})
+_METRIC_CURRENCY_METRICS = frozenset(
+    {"Start Balance", "End Balance", "Real End Balance"}
+)
 _METRIC_INTEGER_METRICS = frozenset(
     {
         "Number of Periods",
@@ -251,12 +262,22 @@ _BATCH_SUMMARY_COLS = [
     "US Mkt Correlation",
     "Ulcer Index",
     "UPI",
+    "Real End Balance",
+    "Real CAGR",
     "Notes",
 ]
 _BATCH_PCT_COLS = frozenset(
-    {"CAGR", "Stdev", "Best Year", "Worst Year", "Max. Drawdown", "US Mkt Correlation"}
+    {
+        "CAGR",
+        "Stdev",
+        "Best Year",
+        "Worst Year",
+        "Max. Drawdown",
+        "US Mkt Correlation",
+        "Real CAGR",
+    }
 )
-_BATCH_CURR_COLS = frozenset({"Initial Balance", "Final Balance"})
+_BATCH_CURR_COLS = frozenset({"Initial Balance", "Final Balance", "Real End Balance"})
 _BATCH_RATIO_COLS = frozenset({"Sharpe Ratio", "Sortino Ratio", "Ulcer Index", "UPI"})
 
 # Direction-aware 3-colour scale per column: True = higher is better.
@@ -276,6 +297,8 @@ _BATCH_CF_DIRECTIONS: dict[str, bool] = {
     "Sortino Ratio": True,
     "Ulcer Index": False,  # confirmed: lower = green (drawdown pain metric)
     "UPI": True,
+    "Real End Balance": True,
+    "Real CAGR": True,
 }
 
 # ---------------------------------------------------------------------------
@@ -357,6 +380,7 @@ class ExcelPresenter:
             result,
             model,
             styles,
+            annual_inflation=metrics.annual_inflation,
             bm_metrics=bm_metrics,
             hub_sheet_names=hub_sheet_names,
             coverage_gaps=coverage_gaps,
@@ -375,6 +399,7 @@ class ExcelPresenter:
             result,
             model,
             styles,
+            annual_inflation=metrics.annual_inflation,
             bm_metrics=bm_metrics,
             hub_sheet_names=hub_sheet_names,
         )
@@ -386,6 +411,7 @@ class ExcelPresenter:
             result,
             model,
             styles,
+            annual_inflation=metrics.annual_inflation,
             bm_metrics=bm_metrics,
             hub_sheet_names=hub_sheet_names,
         )
@@ -689,12 +715,15 @@ def _xl_col(col_idx: int) -> str:
 
 
 def build_annual_hub_table(
-    col_key: str, result: BacktestResult, model: Model
+    col_key: str,
+    result: BacktestResult,
+    model: Model,
+    annual_inflation: dict[int, float] | None = None,
 ) -> pd.DataFrame | None:
     """
     Build the Annual Returns table for a hub tab by resampling monthly data.
 
-    Columns: Return | Cumulative Return | Compound Return | Balance
+    Columns: Inflation | Return | Cumulative Return | Compound Return | Balance
     Index: integer year.
 
     Resampling period_returns to annual is presentational grouping only —
@@ -733,8 +762,10 @@ def build_annual_hub_table(
     balance.index = balance.index.year
 
     idx = annual_ret.index
+    inflation = pd.Series(annual_inflation or {}, dtype=float)
     return pd.DataFrame(
         {
+            "Inflation": inflation.reindex(idx).values,
             "Return": annual_ret.reindex(idx).values,
             "Cumulative Return": cum_ret.reindex(idx).values,
             "Compound Return": compound_ret.reindex(idx).values,
@@ -865,8 +896,10 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _sec("Reference Tickers")
     bm = model.benchmark_ticker
     rf = model.risk_free_ticker
+    inflation = model.inflation_ticker
     _row("Benchmark Ticker", _fmt_ticker(bm, model.source))
     _row("Risk-Free Ticker", _fmt_ticker(rf, model.source))
+    _row("Inflation Ticker", _fmt_ticker(inflation, model.source))
 
     return rows
 
@@ -1275,9 +1308,19 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
             "Benchmark": start_bal * (1 + _bm("total_return", 0.0)) if bm else "N/A",
         },
         {
+            "Metric": "Real End Balance",
+            "Strategy": metrics.real_end_balance,
+            "Benchmark": _bm("real_end_balance"),
+        },
+        {
             "Metric": "Annualized Return (CAGR)",
             "Strategy": metrics.cagr,
             "Benchmark": _bm("cagr"),
+        },
+        {
+            "Metric": "Real CAGR (inflation-adjusted)",
+            "Strategy": metrics.real_cagr,
+            "Benchmark": _bm("real_cagr"),
         },
         {
             "Metric": "Standard Deviation (annualized)",
@@ -1651,7 +1694,7 @@ def _write_annual_section(
     """
     Write 'Annual Returns' heading + table starting at start_row.
 
-    Columns: Year | Return | Cumulative Return | Compound Return | Balance
+    Columns: Year | Inflation | Return | Cumulative Return | Compound Return | Balance
     Returns number of data rows written (0 if empty).
     """
     if annual_df is None or annual_df.empty:
@@ -1669,9 +1712,15 @@ def _write_annual_section(
 
         ws.write_number(excel_row, 0, int(year), styles["integer"])
 
-        # Return (col 1), Cumulative Return (col 2), Compound Return (col 3)
+        inflation = row["Inflation"]
+        if pd.notna(inflation):
+            ws.write_number(excel_row, 1, inflation, styles["percent"])
+        else:
+            ws.write_blank(excel_row, 1, None, styles["percent"])
+
+        # Return (col 2), Cumulative Return (col 3), Compound Return (col 4)
         for col_idx, col_name in enumerate(
-            ["Return", "Cumulative Return", "Compound Return"], start=1
+            ["Return", "Cumulative Return", "Compound Return"], start=2
         ):
             val = row[col_name]
             if pd.notna(val):
@@ -1679,19 +1728,19 @@ def _write_annual_section(
             else:
                 ws.write_blank(excel_row, col_idx, None, styles["percent"])
 
-        # Balance (col 4)
+        # Balance (col 5)
         val = row["Balance"]
         if pd.notna(val):
-            ws.write_number(excel_row, 4, val, styles["currency"])
+            ws.write_number(excel_row, 5, val, styles["currency"])
         else:
-            ws.write_blank(excel_row, 4, None, styles["currency"])
+            ws.write_blank(excel_row, 5, None, styles["currency"])
 
     last_data_row = hdr_row + n_years
     _add_table(ws, hdr_row, 0, last_data_row, len(_ANNUAL_COLS) - 1, _ANNUAL_COLS)
 
-    # Sign CF on Return (1), Cumulative Return (2), Compound Return (3)
+    # Sign CF on Return (2), Cumulative Return (3), Compound Return (4)
     if n_years > 0:
-        for col_idx in (1, 2, 3):
+        for col_idx in (2, 3, 4):
             col_range = (
                 f"{_xl_col(col_idx)}{hdr_row + 2}:{_xl_col(col_idx)}{last_data_row + 1}"
             )
@@ -2011,11 +2060,11 @@ def _set_hub_column_widths(ws: Any, ticker_shift: int) -> None:
     ws.set_column(0, 0, 20)  # Name / Year / Date
     if ticker_shift:
         ws.set_column(1, 1, 10)  # Ticker (new)
-    ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)  # Return
-    ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)  # Cumulative Return
-    ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)  # Compound Return
-    ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)  # Balance
-    ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)  # Drawdown
+    ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)  # Inflation / Return
+    ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)  # Return / Cumulative
+    ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)  # Cumulative / Compound
+    ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)  # Compound / Balance
+    ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)  # Balance / Drawdown
     ws.set_column(
         6 + ticker_shift, 12 + ticker_shift, 14
     )  # Std Dev .. Market Correlation
@@ -2062,6 +2111,7 @@ def write_hub_sheet(
     result: BacktestResult,
     model: Model,
     styles: dict[str, Any],
+    annual_inflation: dict[int, float] | None = None,
     bm_metrics: MetricsResult | None = None,
     hub_sheet_names: set[str] | None = None,
     coverage_gaps: "list[CoverageGap] | None" = None,
@@ -2103,7 +2153,12 @@ def write_hub_sheet(
 
     # 2. Annual Returns table  (blank row separator, then heading inside writer)
     annual_start = next_row + 1  # +1 blank row
-    annual_df = build_annual_hub_table(col_key, result, model)
+    annual_df = build_annual_hub_table(
+        col_key,
+        result,
+        model,
+        annual_inflation=annual_inflation,
+    )
     n_years = 0
     if annual_df is not None and not annual_df.empty:
         n_years = _write_annual_section(ws, annual_df, annual_start, styles)
@@ -2177,6 +2232,7 @@ def write_asset_sheet(
         result,
         model,
         styles,
+        annual_inflation=metrics.annual_inflation,
         bm_metrics=bm_metrics,
         hub_sheet_names=hub_sheet_names,
     )
@@ -2468,6 +2524,8 @@ def _write_metric_cell(
         ws.write(row, col, val if val is not None else "", styles["default"])
     elif not isinstance(val, (int, float)):
         ws.write(row, col, str(val), styles["default"])
+    elif not math.isfinite(float(val)):
+        ws.write_blank(row, col, None, styles["default"])
     elif metric_name in _METRIC_CURRENCY_METRICS:
         ws.write_number(row, col, val, styles["currency"])
     elif metric_name in _METRIC_YEAR_METRICS:
@@ -2697,7 +2755,7 @@ def _write_batch_cell(
     styles: dict[str, Any],
 ) -> None:
     """Write one batch-summary cell with type-appropriate formatting."""
-    if val is None:
+    if val is None or (isinstance(val, (int, float)) and not math.isfinite(float(val))):
         ws.write_blank(row, col, None, styles["default"])
     elif col_name == "Notes":
         ws.write_string(row, col, str(val), styles["default"])
@@ -2833,6 +2891,8 @@ def write_batch_summary(
                 "US Mkt Correlation": r.market_corr,
                 "Ulcer Index": r.ulcer_index,
                 "UPI": r.upi,
+                "Real End Balance": r.real_end_balance,
+                "Real CAGR": r.real_cagr,
                 "Notes": r.notes,
             }
 
