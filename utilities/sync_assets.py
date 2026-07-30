@@ -37,7 +37,7 @@ class TickerOccurrence:
     """One bare ticker together with its resolved source provenance."""
 
     ticker: str
-    source: str | None
+    source: str
 
 
 def _parse_token(token: str, default_source: str | None) -> TickerOccurrence:
@@ -50,7 +50,13 @@ def _parse_token(token: str, default_source: str | None) -> TickerOccurrence:
         if not source:
             raise SyncAssetsError(f"Ticker token {token!r} has an empty source")
     else:
-        source = default_source.upper() if default_source else None
+        if default_source is None:
+            raise SyncAssetsError(
+                f"Ticker token {token!r} has no explicit source and no non-empty "
+                f"source resolves from the section, file-local [DEFAULT], or "
+                f"defaults.ini"
+            )
+        source = default_source
         ticker_part = primary
 
     ticker = ticker_part.split(":", 1)[0].strip().upper()
@@ -81,13 +87,18 @@ def _scan_model_file(
     mappings: list[dict[str, str] | configparser.SectionProxy] = [raw_defaults]
     mappings.extend(parser[section] for section in parser.sections())
 
-    # Source fallback mirrors ModelStore's layered read: section value →
-    # file-local [DEFAULT] (via SectionProxy.get) → global defaults.ini →
-    # the "YF" code default.
-    fallback_source = raw_defaults.get("source", "YF")
+    # Source cascade: an explicit SOURCE| prefix on the token, else the
+    # section / file-local [DEFAULT] value, else the global defaults.ini
+    # baseline. A bare token that resolves no non-empty source in any tier
+    # fails loud in _parse_token rather than assuming a divergent literal.
+    fallback_source = raw_defaults.get("source")
 
     for values in mappings:
-        default_source = (values.get("source") or fallback_source).strip().upper()
+        raw_source = values.get("source")
+        if raw_source is None:
+            raw_source = fallback_source
+        normalized = raw_source.strip().upper() if raw_source is not None else ""
+        default_source = normalized or None
         for field in TICKER_FIELDS:
             value = values.get(field, "").strip()
             for token in value.split():
@@ -129,7 +140,7 @@ def ordinary_tickers(occurrences: list[TickerOccurrence]) -> set[str]:
             continue
         if not ORDINARY_TICKER_RE.fullmatch(ticker):
             continue
-        if occurrence.source is None or occurrence.source in PUBLIC_SOURCES:
+        if occurrence.source in PUBLIC_SOURCES:
             qualifying.add(ticker)
     return qualifying
 
