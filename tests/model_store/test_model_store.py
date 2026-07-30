@@ -2,7 +2,7 @@
 Tests for ModelStore.
 
 Covers:
-  - configs/test fixture models (TDM/ADM/VFINX/PORTFOLIO/BAA) load correctly
+  - configs/test fixture models (TDM/ADM/SPY/PORTFOLIO/BAA) load correctly
   - defaults.ini cascade: section > file-local [DEFAULT] > global defaults
   - warmup_periods derived from max lbp_length across all universe configs
   - LBP parsing: unit/weight defaults, validation (count mismatch, sum != 100)
@@ -148,39 +148,39 @@ class TestTDMTestLoad:
 
 
 # ---------------------------------------------------------------------------
-# Test config loading — VFINX-TEST
+# Test config loading - SPY-TEST
 # ---------------------------------------------------------------------------
 
 
-class TestVFINXTestLoad:
-    """Verifies that the VFINX-TEST fixture config loads and has expected fields."""
+class TestSPYTestLoad:
+    """Verifies that the SPY-Test fixture config loads and has expected fields."""
 
     def test_loads_without_error(self):
-        from tests.fixtures import VFINX_TEST
+        from tests.fixtures import SPY_TEST
 
-        assert isinstance(VFINX_TEST, Model)
+        assert isinstance(SPY_TEST, Model)
 
     def test_identity_fields(self):
-        from tests.fixtures import VFINX_TEST
+        from tests.fixtures import SPY_TEST
 
-        assert VFINX_TEST.name == "VFINX-Test"
-        assert VFINX_TEST.strategy == "ASSET"
+        assert SPY_TEST.name == "SPY-Test"
+        assert SPY_TEST.strategy == "ASSET"
 
     def test_offensive_ticker(self):
-        from tests.fixtures import VFINX_TEST
+        from tests.fixtures import SPY_TEST
 
-        assert VFINX_TEST.tickers[0].ticker == "VFINX"
+        assert SPY_TEST.tickers[0].ticker == "SPY"
 
     def test_warmup_periods_zero(self):
-        from tests.fixtures import VFINX_TEST
+        from tests.fixtures import SPY_TEST
 
-        assert VFINX_TEST.warmup_periods == 0
+        assert SPY_TEST.warmup_periods == 0
 
     def test_pv_source(self):
-        from tests.fixtures import VFINX_TEST
+        from tests.fixtures import SPY_TEST
 
-        assert VFINX_TEST.risk_free_ticker.source == "PV"
-        assert VFINX_TEST.tickers[0].source == "PV"
+        assert SPY_TEST.risk_free_ticker.source == "PV"
+        assert SPY_TEST.tickers[0].source == "PV"
 
 
 # ---------------------------------------------------------------------------
@@ -490,7 +490,7 @@ class TestPortfolioTestLoad:
     def test_identity_fields(self):
         from tests.fixtures import PORTFOLIO_TEST
 
-        assert PORTFOLIO_TEST.name == "portfolio-test"
+        assert PORTFOLIO_TEST.name == "BH-Three-Funds-Test"
         assert PORTFOLIO_TEST.strategy == "PORTFOLIO"
 
     def test_portfolio_weights(self):
@@ -532,7 +532,7 @@ class TestBAATestLoad:
     def test_identity_fields(self):
         from tests.fixtures import BAA_TEST
 
-        assert BAA_TEST.name == "BAA-Test"
+        assert BAA_TEST.name == "BAA-Aggressive-Test"
         assert BAA_TEST.strategy == "BAA"
 
     def test_possession_mode(self):
@@ -696,12 +696,12 @@ class TestSourceOverride:
         ("target", "source", "expected_tickers"),
         [
             (
-                "configs/test/VFINX-TEST.ini:VFINX-Test",
+                "configs/test/assets-test.ini:SPY-Test",
                 "TIINGO",
-                ["VFINX"],
+                ["SPY"],
             ),
             (
-                "configs/test/PORTFOLIO-TEST.ini:portfolio-test",
+                "configs/test/portfolios-test.ini:BH-Three-Funds-Test",
                 "PV",
                 ["VTSMX", "VGTSX", "VBMFX"],
             ),

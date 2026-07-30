@@ -1,18 +1,23 @@
 """
-tests/fixtures.py — Shared named test model fixtures.
+tests/fixtures.py - Shared named test model fixtures.
 
 These are realistic, named model configs loaded from configs/test/.
 Use these when a test needs a model that represents a real strategy shape.
 
-Do NOT use these for unit tests that need controlled minimal inputs —
+Do NOT use these for unit tests that need controlled minimal inputs -
 those tests should keep their own local make_model() helpers. This file
 is for integration-adjacent tests that need a named, stable, realistic
 model, not for layer-mechanics tests that need controlled synthetic data.
 
+Naming convention:
+    - File:  configs/test/<name>-test.ini  (lowercase, mirroring the regular
+      configs/<name>.ini filename).
+    - Model: <RegularModelName>-Test  (the regular model's casing + -Test).
+
 Adding a new strategy:
-    1. Create configs/test/{STRATEGY}-TEST.ini
-    2. Add a load_test_model("{STRATEGY}-TEST") call below
-    3. Export the constant in __all__
+    1. Create configs/test/<name>-test.ini.
+    2. Add a load_test_model("<RegularModelName>-Test") call below.
+    3. Export the constant in __all__.
 """
 
 from __future__ import annotations
@@ -31,20 +36,20 @@ def load_test_model(name: str) -> Model:
 
 
 # ---------------------------------------------------------------------------
-# Pre-loaded constants — import these directly in tests
+# Pre-loaded constants - import these directly in tests
 # ---------------------------------------------------------------------------
 
 ADM_TEST: Model = load_test_model("ADM-Test")
 TDM_TEST: Model = load_test_model("TDM-Test")
-VFINX_TEST: Model = load_test_model("VFINX-Test")
-PORTFOLIO_TEST: Model = load_test_model("portfolio-test")
-BAA_TEST: Model = load_test_model("BAA-Test")
+SPY_TEST: Model = load_test_model("SPY-Test")
+PORTFOLIO_TEST: Model = load_test_model("BH-Three-Funds-Test")
+BAA_TEST: Model = load_test_model("BAA-Aggressive-Test")
 
 __all__ = [
     "load_test_model",
     "ADM_TEST",
     "TDM_TEST",
-    "VFINX_TEST",
+    "SPY_TEST",
     "PORTFOLIO_TEST",
     "BAA_TEST",
 ]

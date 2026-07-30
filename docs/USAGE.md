@@ -194,7 +194,7 @@ tassall TDM --set lbp_weights=-KW
 tassall TDM --set possession_lbp_lengths=6
 tassall TDM --set possession_lbp_weights=EQ
 tassall TDM --set source=PV
-tassall configs/test/VFINX-TEST.ini:VFINX-Test --set tickers=SPY
+tassall configs/test/assets-test.ini:SPY-Test --set tickers=VFINX
 ```
 
 `source` is the one load-time override. It replaces the model source before
