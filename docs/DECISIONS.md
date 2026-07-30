@@ -5,6 +5,32 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-30] ModelStore shared defaults come only from configured INI
+
+**Decision:** During INI hydration, `source`, `trading_frequency`,
+`num_assets`, `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
+`inflation_ticker`, and `timestamp_format` must resolve through the model
+section, its file-local `[DEFAULT]`, or the configured global `defaults.ini`.
+ModelStore has no code-level fallback literals for these shared defaults. A
+missing or empty effective value raises `ModelError` naming the key and the
+configured defaults path. A non-empty load-time source override still takes
+precedence, while an empty override retains the source-specific error.
+
+**Rationale:** The fallback literals duplicated values already owned by
+`defaults.ini`, and three copies had drifted: source `YF` versus `Tiingo`,
+start balance `10000` versus `1000`, and benchmark `YF|SPY` versus bare `SPY`.
+Failing at hydration keeps the three-tier INI cascade authoritative and makes
+an incomplete custom configuration diagnosable instead of silently changing
+model behavior.
+
+**Supersedes:** Earlier descriptions of code-level ModelStore defaults are
+historical. Current shared defaults come from the configured INI cascade.
+Programmatic `Model` defaults and the separate `sync_assets.py` utility are
+unchanged; the utility's mirrored source fallback is tracked in #107.
+
+Spec: `docs/specs/2026-07-30-fix-105-model-store-defaults-single-source.md`.
+Refs #105.
+
 ## [2026-07-30] Inflation awareness is reference context, not a mode
 
 **Decision:** Every model carries a concrete `inflation_ticker`, defaulting to

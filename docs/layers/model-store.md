@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-29
+**Last synced with code:** 2026-07-30
 
 ---
 
@@ -117,16 +117,23 @@ in Windows filenames).
 
 ## Hydration Pipeline — `load_section()` / `_hydrate()`
 
-1. **Defaults cascade** — section value → file-local `[DEFAULT]` → global
-   `configs/defaults.ini`. (`interpolation=None`; `%` is literal.)
-2. **Required fields** — `description` and `strategy` must be present;
+1. **Defaults cascade:** section value, then file-local `[DEFAULT]`, then the
+   configured global `defaults.ini`. (`interpolation=None`; `%` is literal.)
+   The configured `defaults.ini` is ModelStore's sole source of shared defaults;
+   there are no code-level fallback literals for its keys. Each default-owned
+   key must resolve to a non-empty value through the cascade or hydration raises
+   `ModelError` naming the key and configured defaults path.
+2. **Required fields:** `description` and `strategy` must be present;
    `start_date` / `end_date` must parse as `YYYY-MM-DD`.
-3. **Core fields** — tickers lists, trading_frequency (default `ME`),
-   num_assets (1), start_balance (10000), risk_free_ticker (INI default
-   `RISKFREE`, resolved from the model source), benchmark_ticker (default
-   `YF|SPY`), inflation_ticker (default concrete `CUSTOM|CPI`), source (default `YF`,
-   uppercased), `status` (default empty, normalized lowercase), `notes`
-   (default empty, freeform), and output/timestamp settings.
+3. **Core fields:** ticker lists, `trading_frequency`, `num_assets`,
+   `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
+   `inflation_ticker`, `source`, `status`, `notes`, and output/timestamp
+   settings. The current global baseline supplies `source: Tiingo`,
+   `trading_frequency: ME`, `num_assets: 1`, `start_balance: 1000`,
+   `risk_free_ticker: RISKFREE`, `benchmark_ticker: SPY`,
+   `inflation_ticker: CUSTOM|CPI`, and `timestamp_format: %Y%m%d_%H%M%S`.
+   `source` is uppercased; `status` defaults to empty and is normalized to
+   lowercase; `notes` defaults to empty and remains freeform.
    When `source_override` is present, it replaces the INI source before this
    step and is stripped and uppercased in `_hydrate`.
 4. **Strategy dispatch** on the `strategy` key:
@@ -343,6 +350,10 @@ so far live only in code/spec docs:
   `configs/private/` is still scanned recursively.
 - **One parser instance per file** — file-local `[DEFAULT]` must never leak
   across files; never batch multiple model files into one `ConfigParser`.
+- **Configured INI owns shared ModelStore defaults** - default-owned keys must
+  resolve through the section, file-local `[DEFAULT]`, or configured global
+  `defaults.ini`. Missing or empty values fail with `ModelError`; ModelStore
+  does not supply code-level literals for those keys.
 - **`RunSpec.model_name` is a lookup key only** — display and filesystem
   identifiers always come from the hydrated `Model.name` (2026-07 bugfix:
   the raw token produced invalid Windows paths).

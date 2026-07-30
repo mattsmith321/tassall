@@ -201,6 +201,20 @@ class TestRiskFreeIntegration:
         self, tmp_path: Path
     ) -> None:
         _write(
+            tmp_path / "defaults.ini",
+            "[DEFAULT]\n"
+            "source: Tiingo\n"
+            "trading_frequency: ME\n"
+            "num_assets: 1\n"
+            "start_date: 2020-01-01\n"
+            "end_date: 2020-12-31\n"
+            "start_balance: 1000\n"
+            "risk_free_ticker: RISKFREE\n"
+            "benchmark_ticker: SPY\n"
+            "inflation_ticker: CUSTOM|CPI\n"
+            "timestamp_format: %Y%m%d_%H%M%S\n",
+        )
+        _write(
             tmp_path / "model.ini",
             "[MODEL]\nstrategy: ASSET\ndescription: model\n"
             "source: Tiingo\nticker: SPY\n"
