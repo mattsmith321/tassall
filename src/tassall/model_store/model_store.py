@@ -522,63 +522,56 @@ class ModelStore:
         prefix: "" for model-level default, "possession_" / "offensive_" / "defensive_"
         """
         lengths = self._parse_int_list_optional(raw, f"{prefix}lbp_lengths", model_name)
-
         if lengths is None:
             return None
 
-        units = self._parse_str_list_optional(raw, f"{prefix}lbp_units")
-        units = units or ["M"] * len(lengths)
-        weights = self._parse_lbp_weights(
-            raw,
-            f"{prefix}lbp_weights",
-            lengths,
-            units,
+        fields = self._collect_universe_lbp_replacements(raw, model_name, prefix)
+        context = "default" if not prefix else prefix.rstrip("_")
+        return self._lbp_from_fields(
+            fields,
             model_name,
+            f"{prefix}lbp_weights",
+            f"{context} LBP",
         )
-        weighting = raw.get(f"{prefix}lbp_weighting") or None
 
-        if weights is None:
+    def _lbp_from_fields(
+        self,
+        fields: dict[str, Any],
+        model_name: str,
+        weights_key: str,
+        context: str,
+    ) -> LbpConfig:
+        """
+        Build a complete LbpConfig from collected fields, applying the standalone
+        fallbacks (M units, equal weights, PERF weighting) for anything absent.
+
+        Requires fields["lengths"]. A weight symbol in fields["weights"] is
+        resolved against these lengths/units. Shared by the model-level default
+        parse and the no-default per-universe parse so both build identically.
+        """
+        lengths = fields["lengths"]
+        units = fields.get("units") or ["M"] * len(lengths)
+        weights = fields.get("weights")
+        if isinstance(weights, str):
+            try:
+                weights = resolve_weight_symbol(weights, lengths, units)
+            except ValueError as exc:
+                raise ModelError(
+                    f"Model '{model_name}': '{weights_key}' symbol '{weights}': {exc}"
+                )
+        elif weights is None:
             equal = 100 // len(lengths)
             weights = [equal] * len(lengths)
             weights[-1] += 100 - sum(weights)
 
-        context = "default" if not prefix else prefix.rstrip("_")
-        self._validate_lbp(lengths, units, weights, model_name, f"{context} LBP")
-
+        weighting = fields.get("weighting") or "PERF"
+        self._validate_lbp(lengths, units, weights, model_name, context)
         return LbpConfig(
             lengths=lengths,
             units=units,
             weights=weights,
-            weighting=(weighting or "PERF").strip().upper(),
+            weighting=weighting.strip().upper(),
         )
-
-    def _parse_lbp_weights(
-        self,
-        raw: configparser.SectionProxy,
-        key: str,
-        lengths: list[int],
-        units: list[str],
-        model_name: str,
-    ) -> list[int] | None:
-        """Parse an explicit integer list or resolve an INI weight symbol."""
-        value = raw.get(key, "").strip()
-        if not value:
-            return None
-        if is_weight_symbol(value):
-            try:
-                return resolve_weight_symbol(value, lengths, units)
-            except ValueError as exc:
-                raise ModelError(
-                    f"Model '{model_name}': '{key}' symbol '{value}': {exc}"
-                )
-        try:
-            return [int(item) for item in value.split()]
-        except ValueError:
-            valid_symbols = ", ".join(sorted(WEIGHT_SYMBOLS))
-            raise ModelError(
-                f"Model '{model_name}': '{key}' is neither a known weight symbol "
-                f"({valid_symbols}) nor an integer list: '{value}'"
-            )
 
     def _seed_and_validate_lbp(
         self,
@@ -693,9 +686,12 @@ class ModelStore:
                     f"'{lengths_key}' is missing or empty and no default LBP exists "
                     "to seed from"
                 )
-            parsed = self._parse_lbp_config(raw, model_name, prefix)
-            assert parsed is not None
-            return parsed
+            return self._lbp_from_fields(
+                replacements,
+                model_name,
+                weights_key,
+                f"{universe} LBP",
+            )
 
         try:
             return self._seed_and_validate_lbp(
