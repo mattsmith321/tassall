@@ -5,6 +5,54 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-31] Workbook "written -> path" confirmations demoted to INFO
+
+**Decision:** The per-workbook "Presentation/Summary/Debug Excel written -> path"
+confirmations move from `print()` (shown at every tier) to `logger.info`, so they
+are hidden at the quiet WARNING default and appear only at `--info` / `--debug`.
+The redundant paired "render()/write_batch_summary() complete -> path" INFO logs
+are removed, leaving a single INFO confirmation per workbook. The batch
+"N workbook(s) written ... not auto-opened" note stays `print()` (product output).
+
+**Rationale:** Auto-open (same-day entry below) makes the workbook appear in the
+OS viewer, so the printed path is a redundant confirmation of something the user
+now sees directly. For suppressed batch runs the always-on "N workbook(s) written"
+note already reports the outcome. Quiet default runs are cleaner as a result.
+
+**Supersedes:** The `docs/specs/2026-07-20-refactor-log-levels.md` classification
+(that spec's section 2.2 / 3.4 and the "product print" table) which listed the
+"...Excel written -> path" confirmations as always-on product output. That
+decision predates auto-open; with the file now opening on its own, the
+confirmations are diagnostics, not product. The heartbeat, Run Summary, dry-run
+report, and per-run error one-liner remain product `print()` as before.
+
+## [2026-07-31] CLI Excel output auto-opens with an expansion gate
+
+**Decision:** Excel files requested through the CLI open in the operating
+system's default application after the run loop completes. Per-model results
+and debug workbooks open only when every positional target maps one-to-one to a
+model. `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous bare names
+suppress per-model opening and print the number of unique workbooks written.
+The single batch summary always opens on the CLI and opens after per-model
+workbooks so it is the final launch.
+
+Opening is best-effort: launcher failures log a warning and never fail the run.
+Duplicate written paths are removed while preserving write order. At the
+Orchestrator API boundary, `open_per_model` and `open_summary` both default to
+false so programmatic Excel output retains its existing no-GUI behavior.
+
+**Rationale:** An explicit CLI Excel flag means the user wants to inspect the
+result immediately, while expansion-shaped commands must not unexpectedly
+open many windows. The summary is always one workbook, so it is safe and useful
+to open for every CLI invocation shape. API opt-in keeps automation and tests
+free of desktop side effects.
+
+**Rejected:** A separate opt-in flag and a `--no-open` opt-out were rejected;
+the target-expansion gate is the only CLI guard.
+
+Spec: `docs/specs/2026-07-31-feat-111-auto-open-excel.md`.
+Refs #111.
+
 ## [2026-07-31] Ticker sweeps use brace variants and explicit-pool EV
 
 **Decision:** Ticker fields no longer accept bare space-separated `--sweep`

@@ -12,9 +12,12 @@ All market data I/O is mocked. These tests do not touch disk or network.
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import date
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from unittest.mock import MagicMock, call, patch
 
 import pandas as pd
 import pytest
@@ -35,6 +38,8 @@ from tassall.orchestrator import (
     Orchestrator,
     _apply_overrides,
     _build_summary_record,
+    _dump_debug_excel,
+    _open_file,
     _print_summary_block,
 )
 
@@ -1670,3 +1675,283 @@ class TestRunIdFromHydratedModelName:
             "VFINX (file_a.ini)",
             "VFINX (file_b.ini)",
         ]
+
+
+class TestExcelAutoOpen:
+    _INI_BODY = "[VFINX]\nstrategy: ASSET\ndescription: test\ntickers: VFINX\n"
+
+    def _run_batch(
+        self,
+        tmp_path,
+        *,
+        run_count: int = 1,
+        render_paths: list[Path] | None = None,
+        dump_paths: list[Path | None] | None = None,
+        **run_batch_kwargs,
+    ):
+        ini = tmp_path / "auto-open.ini"
+        ini.write_text(self._INI_BODY, encoding="utf-8")
+        specs = [
+            RunSpec(model_name=f"{ini.as_posix()}:VFINX") for _ in range(run_count)
+        ]
+        summary_path = tmp_path / "batch_Summary.xlsx"
+
+        with (
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+            patch.object(Orchestrator, "validate_frequency_compatibility"),
+            patch("tassall.orchestrator._open_file") as open_file,
+            patch(
+                "tassall.orchestrator.write_batch_summary",
+                return_value=summary_path,
+            ) as write_summary,
+            patch("tassall.orchestrator._dump_debug_excel") as dump_debug,
+        ):
+            orch = Orchestrator()
+            orch.market_data = MagicMock()
+            orch.market_data.fetch.return_value = _make_fake_prices()
+            fake_strategy = MagicMock()
+            fake_strategy.run.side_effect = lambda **kwargs: _make_fake_result()
+            orch._build_strategy = MagicMock(return_value=fake_strategy)
+            orch.analytics_layer = MagicMock()
+            orch.analytics_layer.compute.return_value = _make_mock_metrics()
+            orch.excel_presenter = MagicMock()
+            if render_paths is not None:
+                orch.excel_presenter.render.side_effect = render_paths
+            if dump_paths is not None:
+                dump_debug.side_effect = dump_paths
+
+            orch.run_batch(
+                runs=specs,
+                config_dir=tmp_path,
+                output_dir=tmp_path,
+                **run_batch_kwargs,
+            )
+
+        return open_file, write_summary, dump_debug, summary_path
+
+    def test_results_path_opens_for_single_run(self, tmp_path):
+        results_path = tmp_path / "results.xlsx"
+        open_file, _, _, _ = self._run_batch(
+            tmp_path,
+            render_paths=[results_path],
+            excel_results=True,
+            open_per_model=True,
+        )
+
+        open_file.assert_called_once_with(results_path)
+
+    def test_suppressed_paths_print_count_without_opening(self, tmp_path, capsys):
+        paths = [tmp_path / "first.xlsx", tmp_path / "second.xlsx"]
+        open_file, _, _, _ = self._run_batch(
+            tmp_path,
+            run_count=2,
+            render_paths=paths,
+            excel_results=True,
+            open_per_model=False,
+        )
+
+        open_file.assert_not_called()
+        assert (
+            f"2 workbook(s) written to {tmp_path} (batch run, not auto-opened)"
+            in capsys.readouterr().out
+        )
+
+    def test_summary_opens_after_suppressed_per_model_paths(self, tmp_path, capsys):
+        results_path = tmp_path / "results.xlsx"
+        open_file, _, _, summary_path = self._run_batch(
+            tmp_path,
+            render_paths=[results_path],
+            excel_results=True,
+            excel_summary=True,
+            open_per_model=False,
+            open_summary=True,
+        )
+
+        open_file.assert_called_once_with(summary_path)
+        assert "1 workbook(s) written" in capsys.readouterr().out
+
+    def test_results_open_before_summary(self, tmp_path):
+        results_path = tmp_path / "results.xlsx"
+        open_file, _, _, summary_path = self._run_batch(
+            tmp_path,
+            render_paths=[results_path],
+            excel_results=True,
+            excel_summary=True,
+            open_per_model=True,
+            open_summary=True,
+        )
+
+        assert open_file.call_args_list == [call(results_path), call(summary_path)]
+
+    def test_missing_debug_writer_opens_nothing_and_prints_no_note(
+        self, tmp_path, capsys
+    ):
+        open_file, _, _, _ = self._run_batch(
+            tmp_path,
+            dump_paths=[None],
+            excel_dump=True,
+            open_per_model=True,
+        )
+
+        open_file.assert_not_called()
+        assert "workbook(s) written" not in capsys.readouterr().out
+
+    def test_summary_api_default_does_not_open(self, tmp_path):
+        open_file, write_summary, _, _ = self._run_batch(
+            tmp_path,
+            excel_summary=True,
+        )
+
+        write_summary.assert_called_once()
+        open_file.assert_not_called()
+
+    def test_no_excel_flags_open_nothing(self, tmp_path):
+        open_file, _, _, _ = self._run_batch(tmp_path)
+
+        open_file.assert_not_called()
+
+    def test_duplicate_paths_open_once(self, tmp_path):
+        shared_path = tmp_path / "shared.xlsx"
+        open_file, _, _, _ = self._run_batch(
+            tmp_path,
+            run_count=2,
+            render_paths=[shared_path, shared_path],
+            excel_results=True,
+            open_per_model=True,
+        )
+
+        open_file.assert_called_once_with(shared_path)
+
+    def test_duplicate_paths_report_one_workbook(self, tmp_path, capsys):
+        shared_path = tmp_path / "shared.xlsx"
+        self._run_batch(
+            tmp_path,
+            run_count=2,
+            render_paths=[shared_path, shared_path],
+            excel_results=True,
+            open_per_model=False,
+        )
+
+        assert "1 workbook(s) written" in capsys.readouterr().out
+
+
+def _debug_excel_inputs():
+    prices = make_price_data({"SPY": "D"})
+    index = prices.prices.index
+    indicators = MagicMock(by_universe={})
+    signals = MagicMock(by_universe={})
+    decisions = MagicMock(
+        decisions=pd.DataFrame({"decision": ["SPY"] * len(index)}, index=index),
+        final_assets=pd.DataFrame({"asset": ["SPY"] * len(index)}, index=index),
+        final_possession=pd.Series(["offensive"] * len(index), index=index),
+    )
+    allocation = MagicMock(
+        weights=pd.DataFrame({"SPY": [1.0] * len(index)}, index=index),
+        possession=pd.Series(["offensive"] * len(index), index=index),
+        chosen_assets=pd.DataFrame({"asset": ["SPY"] * len(index)}, index=index),
+        signal_period=pd.Series(index, index=index),
+    )
+    result = MagicMock(
+        portfolio_value=pd.Series(range(len(index)), index=index),
+        period_returns=pd.Series([0.0] * len(index), index=index),
+        period_returns_df=None,
+        portfolio_values_df=None,
+        drawdown_df=None,
+        annual_returns_df=None,
+    )
+    return prices, indicators, signals, decisions, allocation, result
+
+
+class TestDebugExcelReturnPath:
+    def test_returns_written_path(self, tmp_path):
+        prices, indicators, signals, decisions, allocation, result = (
+            _debug_excel_inputs()
+        )
+
+        path = _dump_debug_excel(
+            run_id="MODEL_Results_20260731T120000",
+            model_name="MODEL",
+            prices=prices,
+            indicators=indicators,
+            signals=signals,
+            decisions=decisions,
+            allocation=allocation,
+            result=result,
+            output_dir=tmp_path,
+        )
+
+        assert path == tmp_path / "MODEL_Results_20260731T120000_Debug.xlsx"
+        assert path.exists()
+
+    def test_returns_none_without_xlsxwriter(self, tmp_path):
+        prices, indicators, signals, decisions, allocation, result = (
+            _debug_excel_inputs()
+        )
+        with patch.dict(sys.modules, {"xlsxwriter": None}):
+            path = _dump_debug_excel(
+                run_id="MODEL_Results_20260731T120000",
+                model_name="MODEL",
+                prices=prices,
+                indicators=indicators,
+                signals=signals,
+                decisions=decisions,
+                allocation=allocation,
+                result=result,
+                output_dir=tmp_path,
+            )
+
+        assert path is None
+
+
+class TestOpenFile:
+    def test_windows_uses_startfile(self, tmp_path):
+        path = tmp_path / "book.xlsx"
+        with (
+            patch("tassall.orchestrator.sys.platform", "win32"),
+            patch("tassall.orchestrator.os.startfile", create=True) as startfile,
+        ):
+            _open_file(path)
+
+        startfile.assert_called_once_with(str(path))
+
+    @pytest.mark.parametrize(
+        ("platform", "command"),
+        [("darwin", "open"), ("linux", "xdg-open")],
+    )
+    def test_posix_uses_platform_launcher(self, tmp_path, platform, command):
+        path = tmp_path / "book.xlsx"
+        with (
+            patch("tassall.orchestrator.sys.platform", platform),
+            patch("tassall.orchestrator.subprocess.run") as run,
+        ):
+            _open_file(path)
+
+        run.assert_called_once_with([command, str(path)], check=True)
+
+    def test_os_error_is_swallowed_and_logged(self, tmp_path, caplog):
+        path = tmp_path / "book.xlsx"
+        with (
+            caplog.at_level(logging.WARNING, logger="tassall.orchestrator"),
+            patch("tassall.orchestrator.sys.platform", "win32"),
+            patch(
+                "tassall.orchestrator.os.startfile",
+                side_effect=OSError("launch failed"),
+                create=True,
+            ),
+        ):
+            _open_file(path)
+
+        assert "Could not auto-open" in caplog.text
+
+    def test_called_process_error_is_swallowed_and_logged(self, tmp_path, caplog):
+        path = tmp_path / "book.xlsx"
+        error = subprocess.CalledProcessError(1, ["xdg-open", str(path)])
+        with (
+            caplog.at_level(logging.WARNING, logger="tassall.orchestrator"),
+            patch("tassall.orchestrator.sys.platform", "linux"),
+            patch("tassall.orchestrator.subprocess.run", side_effect=error),
+        ):
+            _open_file(path)
+
+        assert "Could not auto-open" in caplog.text

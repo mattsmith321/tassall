@@ -777,6 +777,18 @@ def _check_sweep_restriction(
         )
 
 
+def _auto_open_per_model(
+    args: argparse.Namespace,
+    resolved: list[tuple[Path, str]],
+) -> bool:
+    """Return whether per-model workbooks should auto-open for this CLI run."""
+    if args.all or args.sweep:
+        return False
+    if any(target.strip().lower().endswith(".ini") for target in args.models):
+        return False
+    return len(resolved) == len(args.models)
+
+
 def _encode_target(file_path: Path, section_name: str) -> str:
     """Encode a resolved (file_path, section_name) pair as an explicit
     'file.ini:SECTION' token — always unambiguous to ModelStore.resolve()."""
@@ -1056,20 +1068,22 @@ def main() -> None:
         "--excel-dump",
         action="store_true",
         help="Write raw layer DataFrames to Excel for debugging "
-        "(outputs/{model}_Results_{timestamp}_Debug.xlsx)",
+        "(outputs/{model}_Results_{timestamp}_Debug.xlsx). Auto-opens for "
+        "single or individually named model runs",
     )
     parser.add_argument(
         "--excel-results",
         action="store_true",
         help="Write formatted presentation Excel output "
-        "(outputs/{model}_Results_{timestamp}.xlsx)",
+        "(outputs/{model}_Results_{timestamp}.xlsx). Auto-opens for single "
+        "or individually named model runs",
     )
     parser.add_argument(
         "--excel-summary",
         action="store_true",
         help="Write one consolidated summary workbook for "
         "the whole batch, one row per run "
-        "(outputs/{batch_run_id}_Summary.xlsx)",
+        "(outputs/{batch_run_id}_Summary.xlsx). Always auto-opens",
     )
     parser.add_argument(
         "--sweep",
@@ -1185,6 +1199,8 @@ def main() -> None:
         excel_results=args.excel_results,
         excel_summary=args.excel_summary,
         output_dir=app_config.output_dir,
+        open_per_model=_auto_open_per_model(args, resolved),
+        open_summary=True,
     )
 
     _print_summary_block(records)
