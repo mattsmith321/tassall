@@ -5,6 +5,27 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-31] Workbook "written -> path" confirmations demoted to INFO
+
+**Decision:** The per-workbook "Presentation/Summary/Debug Excel written -> path"
+confirmations move from `print()` (shown at every tier) to `logger.info`, so they
+are hidden at the quiet WARNING default and appear only at `--info` / `--debug`.
+The redundant paired "render()/write_batch_summary() complete -> path" INFO logs
+are removed, leaving a single INFO confirmation per workbook. The batch
+"N workbook(s) written ... not auto-opened" note stays `print()` (product output).
+
+**Rationale:** Auto-open (same-day entry below) makes the workbook appear in the
+OS viewer, so the printed path is a redundant confirmation of something the user
+now sees directly. For suppressed batch runs the always-on "N workbook(s) written"
+note already reports the outcome. Quiet default runs are cleaner as a result.
+
+**Supersedes:** The `docs/specs/2026-07-20-refactor-log-levels.md` classification
+(that spec's section 2.2 / 3.4 and the "product print" table) which listed the
+"...Excel written -> path" confirmations as always-on product output. That
+decision predates auto-open; with the file now opening on its own, the
+confirmations are diagnostics, not product. The heartbeat, Run Summary, dry-run
+report, and per-run error one-liner remain product `print()` as before.
+
 ## [2026-07-31] CLI Excel output auto-opens with an expansion gate
 
 **Decision:** Excel files requested through the CLI open in the operating

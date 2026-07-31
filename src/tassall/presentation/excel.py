@@ -428,8 +428,7 @@ class ExcelPresenter:
             )
 
         wb.close()
-        logger.info("ExcelPresenter.render() complete -> %s", path)
-        print(f"[{metrics.model_name}] Presentation Excel written -> {path}")
+        logger.info("[%s] Presentation Excel written -> %s", metrics.model_name, path)
         return path
 
 
@@ -2936,6 +2935,5 @@ def write_batch_summary(
     )  # Notes
 
     wb.close()
-    logger.info("write_batch_summary() complete -> %s", path)
-    print(f"[batch] Summary Excel written -> {path}")
+    logger.info("[batch] Summary Excel written -> %s", path)
     return path

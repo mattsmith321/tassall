@@ -117,8 +117,9 @@ tassall TDM --excel-dump
 ## Console Verbosity
 
 The built-in default log level is **WARNING** (`quiet` in `tassall.toml`): normal runs show the per-model heartbeat,
-the final Run Summary, product confirmations such as written-workbook paths,
-and any warnings or error one-liners. Diagnostic logging is opt-in:
+the final Run Summary, the batch "N workbook(s) written" note, and any warnings or error one-liners. Per-workbook
+"written -> path" confirmations are INFO-level (with auto-open the file appearing is the confirmation), so they are
+hidden at the quiet default. Diagnostic logging is opt-in:
 
 | Invocation | Level | Additional output |
 |---|---|---|

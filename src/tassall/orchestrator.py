@@ -1070,7 +1070,7 @@ def _dump_debug_excel(
             df_out.to_excel(writer, sheet_name=sheet_name, index=True)
             _autofit_columns(writer, sheet_name, df_out)
 
-    print(f"[{model_name}] Debug Excel written → {path}")
+    logger.info("[%s] Debug Excel written -> %s", model_name, path)
     return path
 
 

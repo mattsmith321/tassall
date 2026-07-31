@@ -240,10 +240,13 @@ edge-loaded config supplies `output_dir` to every workbook-writing path.
 
 Console output uses two channels. `print()` is reserved for product output that
 must appear at every tier: the per-model heartbeat, Run Summary, dry-run report,
-clean per-run error one-liner, and workbook-written confirmations. Diagnostic
-output uses `logging`: INFO provides the pipeline narrative, DEBUG adds detailed
-plumbing/DataFrames/tracebacks, and WARNING or higher remains visible by
-default.
+clean per-run error one-liner, and the batch "N workbook(s) written ... not
+auto-opened" note. Per-workbook "written -> path" confirmations are `logging` at
+INFO, not `print` -- with auto-open (#111) the file appearing is the
+confirmation, so at the quiet default the path lines are suppressed. Diagnostic
+output uses `logging`: INFO provides the pipeline narrative and the workbook
+paths, DEBUG adds detailed plumbing/DataFrames/tracebacks, and WARNING or higher
+remains visible by default.
 
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Data Source but
