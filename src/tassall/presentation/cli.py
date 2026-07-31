@@ -313,6 +313,98 @@ def _is_ticker_single_field(param: str) -> bool:
     return param in _TICKER_SINGLE_FIELD_NAMES
 
 
+def _dedupe_preserve_order(values: list[str]) -> list[str]:
+    """Return unique string values in their first-seen order."""
+    return list(dict.fromkeys(values))
+
+
+def _powerset_nonempty(pool: list[str]) -> list[list[str]]:
+    """Return every non-empty, unordered subset in stable combination order."""
+    return [
+        list(combo)
+        for size in range(1, len(pool) + 1)
+        for combo in itertools.combinations(pool, size)
+    ]
+
+
+def _parse_ticker_ev_pool(raw_pool: str, arg: str) -> list[str]:
+    """Validate and dedupe the space-separated pool inside an EV(...) token."""
+    if "," in raw_pool:
+        raise ValueError(
+            "EV pool is space-separated, not comma-separated; use "
+            f"EV(SPY VEU), not EV(SPY,VEU); got {arg!r}"
+        )
+    pool = _dedupe_preserve_order(raw_pool.split())
+    if not pool:
+        raise ValueError(f"EV pool is empty in --sweep argument: {arg!r}")
+    return pool
+
+
+def _ticker_list_field_variants(
+    param: str, elements: list[str], arg: str
+) -> list[list[str]]:
+    """Turn brace elements into multi-ticker variants; blanks only for possession."""
+    if param != "possession_tickers" and any(not element for element in elements):
+        raise ValueError(
+            "Blank ticker sweep elements are allowed only for "
+            f"possession_tickers; got {arg!r}"
+        )
+    return [element.split() for element in elements]
+
+
+def _ticker_single_field_variants(
+    param: str, elements: list[str], arg: str
+) -> list[str]:
+    """Turn brace elements into single-ticker variants; exactly one token each."""
+    variants: list[str] = []
+    for element in elements:
+        tokens = element.split()
+        if len(tokens) != 1:
+            raise ValueError(
+                f"Each {param} sweep element must contain exactly one ticker; "
+                f"got {arg!r}"
+            )
+        variants.append(tokens[0])
+    return variants
+
+
+def _parse_ticker_brace_variants(param: str, body: str, arg: str) -> list[Any]:
+    """Split a brace-set body into list-field or single-field ticker variants."""
+    elements = [element.strip() for element in body.split(",")]
+    if not any(elements):
+        raise ValueError(
+            f"Ticker sweep set must contain at least one non-blank element: {arg!r}"
+        )
+    if _is_ticker_list_field(param):
+        return _ticker_list_field_variants(param, elements, arg)
+    return _ticker_single_field_variants(param, elements, arg)
+
+
+def _parse_ticker_sweep(param: str, raw: str, arg: str) -> list[Any]:
+    """Parse brace-set or EV ticker sweep syntax into complete variants."""
+    if re.fullmatch(r"-EV\(.*\)", raw, flags=re.IGNORECASE):
+        raise ValueError("EV cannot be reversed")
+
+    ev_match = re.fullmatch(r"EV\((.*)\)", raw, flags=re.IGNORECASE)
+    if ev_match is not None:
+        if _is_ticker_single_field(param):
+            raise ValueError(
+                "EV enumerates multi-ticker subsets; not valid for a "
+                f"single-ticker field ({param})"
+            )
+        pool = _parse_ticker_ev_pool(ev_match.group(1), arg)
+        return _powerset_nonempty(pool)
+
+    match = re.fullmatch(r"\{(.*)\}", raw, flags=re.DOTALL)
+    if match is None:
+        raise ValueError(
+            f"--sweep {param} requires a brace set (e.g. "
+            f"{param}={{SPY VEU, SPY VXUS}}) or EV(...); got {arg!r}. "
+            "Use --set for a single value."
+        )
+    return _parse_ticker_brace_variants(param, match.group(1), arg)
+
+
 def _is_integer_token(value: str) -> bool:
     """Return whether a sweep-set token is an integer."""
     try:
@@ -393,12 +485,16 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
 
     For ticker fields (tickers, the three universe fields, and single ticker
     references):
-      param_name=TOKEN TOKEN ...
-      Space-separated bare ticker tokens. Each token becomes one sweep variant.
-      The entire argument must be quoted to prevent shell expansion.
-        offensive_tickers=VFINX VGTSX VBMFX → ["VFINX", "VGTSX", "VBMFX"]
-        inflation_ticker=CUSTOM|CPI CUSTOM|ALT_CPI
-          → ["CUSTOM|CPI", "CUSTOM|ALT_CPI"]
+      List fields use brace sets whose comma-separated elements are variants;
+      whitespace within an element forms one multi-ticker universe. List fields
+      also accept EV(pool) to enumerate every non-empty subset of a
+      space-separated pool. Only possession_tickers permits blank elements.
+        offensive_tickers={SPY VEU,SPY VXUS}
+          → [["SPY", "VEU"], ["SPY", "VXUS"]]
+        possession_tickers={SPY,} → [["SPY"], []]
+        offensive_tickers=EV(SPY VEU) → [["SPY"], ["VEU"], ["SPY", "VEU"]]
+      Single ticker fields require a brace set with exactly one token per
+      element and do not accept EV or blanks.
 
     For scalar enum fields:
       param_name={VALUE,VALUE,...}
@@ -409,8 +505,9 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
         arg: Full --sweep argument string.
 
     Returns:
-        (param_name, values) where values is list[str] for ticker fields or
-        list[list[int]] for numeric fields.
+        (param_name, values), where ticker list fields return list[list[str]],
+        ticker single fields return list[str], and numeric fields return grouped
+        integer lists.
 
     Raises:
         ValueError: if the argument cannot be parsed.
@@ -418,16 +515,15 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     Examples:
         >>> _parse_sweep_arg("lbp_lengths=[1-3]")
         ('lbp_lengths', [[1, 2, 3]])
-        >>> _parse_sweep_arg("offensive_tickers=SPY EFA IEF")
-        ('offensive_tickers', ['SPY', 'EFA', 'IEF'])
+        >>> _parse_sweep_arg("offensive_tickers={SPY VEU,SPY VXUS}")
+        ('offensive_tickers', [['SPY', 'VEU'], ['SPY', 'VXUS']])
     """
     eq = arg.index("=")
     param = arg[:eq].strip().replace("-", "_")
     raw = arg[eq + 1 :].strip()
 
     if _is_ticker_list_field(param) or _is_ticker_single_field(param):
-        tokens = [t.strip() for t in raw.split() if t.strip()]
-        return param, tokens  # list[str] - one value per variant
+        return param, _parse_ticker_sweep(param, raw, arg)
 
     if _is_weight_alias(param):
         weight_groups = _parse_weight_sweep(param, raw)
@@ -480,10 +576,13 @@ def _parse_sweep_args(sweep_args: list[str]) -> list[tuple[str, list[Any]]]:
 
 
 def _normalize_sweep_groups(
+    param: str,
     groups: list[Any],
     lbp_length_count: int | None,
 ) -> list[Any]:
     """Normalize one parameter's groups and expand EV before any product."""
+    if _is_ticker_list_field(param) or _is_ticker_single_field(param):
+        return groups
     step = _ev_step(groups)
     if step is not None:
         if lbp_length_count is None:
@@ -501,13 +600,16 @@ def _normalize_sweep_combos(
     """Normalize ticker, symbol, numeric, and EV values into parameter combos."""
     per_param_combos: list[tuple[str, list[Any]]] = []
     for param, groups in parsed:
-        combos = _normalize_sweep_groups(groups, lbp_length_count)
+        combos = _normalize_sweep_groups(param, groups, lbp_length_count)
         per_param_combos.append((param, combos))
     return per_param_combos
 
 
 def _sweep_override_and_label(param: str, value: Any) -> tuple[Any, str]:
     """Return the stored override and variant label for one sweep value."""
+    if _is_ticker_list_field(param):
+        label_value = "+".join(value) if value else "none"
+        return value, f"{param}={label_value}"
     if isinstance(value, str):
         override = (
             value
@@ -881,6 +983,9 @@ def main() -> None:
             "  tassall TDM --sweep source={TIINGO,PV}\n"
             "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"
             "  tassall TDM --sweep lbp_weights=EV(25)\n"
+            '  tassall TDM --sweep "offensive_tickers={SPY VEU,SPY VXUS}"\n'
+            '  tassall TDM --sweep "possession_tickers={SPY,}"\n'
+            '  tassall TDM --sweep "offensive_tickers=EV(SPY VEU VTI)"\n'
             "  tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01\n"
             "\n"
             "Target grammar:\n"
@@ -899,6 +1004,10 @@ def main() -> None:
             "  source={A,B}  source-key set; use --set for one source\n"
             "  {EQ,EX,...}   LBP weight-symbol set\n"
             "                Prefix a symbol with - to reverse it (e.g. -EX).\n"
+            "  FIELD={A B,C} ticker-list variants; spaces join one universe\n"
+            "                possession_tickers alone permits a blank element\n"
+            "  FIELD={A,B}   single-ticker variants; no blanks or multi-ticker\n"
+            "  EV(A B C)     all non-empty ticker-list subsets (unordered)\n"
             "  EV(x)         all model-level LBP weight distributions; x is\n"
             "                5, 10, 20, or 25\n"
             "                EV cannot be reversed.\n"
@@ -974,7 +1083,12 @@ def main() -> None:
             "Weight aliases also accept {EQ,EX,...}; prefix a symbol with - "
             "to reverse it. lbp_weights accepts EV(x), which cannot be reversed. "
             "Source accepts a brace set such as source={TIINGO,PV}. "
-            "EV cannot combine with an lbp_lengths override. "
+            "Ticker fields require brace sets; list fields group whitespace-"
+            "separated tickers within each comma-separated variant. Only "
+            "possession_tickers accepts a blank variant. Ticker list fields "
+            "also accept EV(A B C) for all non-empty subsets. Bare ticker "
+            "sweeps are rejected; use --set for one value. "
+            "Weight EV cannot combine with an lbp_lengths override. "
             "Requires the resolved target set to contain exactly one model. "
             "Example: --sweep lbp_lengths=[1-12]"
         ),

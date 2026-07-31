@@ -211,7 +211,7 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook |
 | `--excel-summary` | one batch summary workbook (independent of the above) |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
@@ -264,10 +264,28 @@ unknown symbol set member.
 `source` is a scalar, brace-only string sweep: `source={TIINGO,PV}` produces
 one run per source and stores a scalar string in each `RunSpec`. A fixed
 `--set source=PV` is consumed by the Orchestrator before Model Store hydration;
-all remaining overrides apply afterward. Bare ticker overrides, including
-`Model.tickers` for ASSET and PORTFOLIO, resolve against that effective source.
+all remaining overrides apply afterward. Bare ticker overrides supplied by
+`--set`, including `Model.tickers` for ASSET and PORTFOLIO, resolve against that
+effective source.
 EV preflight hydration uses the fixed source override or the first source
 sweep value because LBP arity is source-independent.
+
+Ticker `--sweep` values are dispatched by field name before numeric and weight
+grammar. Ticker-list fields use brace sets in which commas separate variants
+and whitespace within an element forms one multi-ticker universe, such as
+`offensive_tickers={SPY VEU,SPY VXUS}`. Single-ticker fields also require braces
+but permit exactly one token per element. The former bare space-separated
+ticker sweep grammar is rejected; `--set` remains the one-value path.
+
+A blank brace element is allowed only for `possession_tickers`, where it stores
+`[]` and preserves the existing derived-possession behavior in Indicator and
+Signal. All other ticker fields reject blanks at parse time, and every set must
+contain at least one non-blank element. Ticker-list `EV(SPY VEU VTI)` enumerates
+all non-empty unordered subsets of a deduplicated, order-preserving explicit
+pool. It expands immediately, can combine with `lbp_lengths`, cannot be
+reversed, and has no count cap. This ticker EV shape is deliberately distinct
+from weight `EV(x)`, whose integer is a simplex step and whose model arity is
+resolved during preflight.
 
 ---
 
