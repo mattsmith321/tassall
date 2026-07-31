@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Optional
@@ -27,7 +28,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tassall.contracts import RunSpec
+from tassall.contracts import RunSpec, TickerConfig
+from tassall.orchestrator import _apply_overrides
 from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
     _coerce_value,
@@ -42,6 +44,7 @@ from tassall.presentation.cli import (
     _sweep_override_and_label,
     _unwrap_optional,
 )
+from tests.fixtures import TDM_TEST
 
 # ---------------------------------------------------------------------------
 # _parse_glob
@@ -704,82 +707,242 @@ class TestFileLabel:
 # ---------------------------------------------------------------------------
 
 
-class TestTickerSweep:
-    def test_inflation_ticker_sweep_preserves_explicit_sources(self):
+class TestTickerBraceSweep:
+    def test_multi_ticker_variants(self):
+        specs = _expand_sweeps("TDM", ["offensive_tickers={SPY VEU, SPY VXUS}"])
+        assert [spec.overrides["offensive_tickers"] for spec in specs] == [
+            ["SPY", "VEU"],
+            ["SPY", "VXUS"],
+        ]
+
+    def test_three_single_ticker_list_variants(self):
+        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers={SPY, VEU, VTI}"])
+        assert [spec.overrides["offensive_tickers"] for spec in specs] == [
+            ["SPY"],
+            ["VEU"],
+            ["VTI"],
+        ]
+
+    def test_multi_ticker_variant_label(self):
+        specs = _expand_sweeps("TDM", ["offensive_tickers={SPY VEU}"])
+        assert specs[0].variant == "offensive_tickers=SPY+VEU"
+
+    def test_model_name_and_base_overrides_are_preserved(self):
+        specs = _expand_sweeps(
+            "ASSET-PV",
+            ["offensive_tickers={SPY,VEU}"],
+            base_overrides={"start_balance": 50_000.0},
+        )
+        assert all(spec.model_name == "ASSET-PV" for spec in specs)
+        assert all(spec.overrides["start_balance"] == 50_000.0 for spec in specs)
+
+    def test_cross_product_with_numeric_sweep(self):
         specs = _expand_sweeps(
             "TDM",
-            ["inflation_ticker=CUSTOM|CPI CUSTOM|ALT_CPI"],
+            [
+                "offensive_tickers={SPY VEU,SPY VXUS}",
+                "lbp_lengths=[6-12:6]",
+            ],
         )
+        assert len(specs) == 4
+        assert {tuple(spec.overrides["offensive_tickers"]) for spec in specs} == {
+            ("SPY", "VEU"),
+            ("SPY", "VXUS"),
+        }
+        assert {tuple(spec.overrides["lbp_lengths"]) for spec in specs} == {
+            (6,),
+            (12,),
+        }
+
+    @pytest.mark.parametrize("param", ["tickers", "defensive_tickers"])
+    def test_other_ticker_list_fields_use_brace_variants(self, param):
+        specs = _expand_sweeps("TDM", [f"{param}={{SPY VEU,EFA}}"])
+        assert [spec.overrides[param] for spec in specs] == [
+            ["SPY", "VEU"],
+            ["EFA"],
+        ]
+
+    @pytest.mark.parametrize("raw", ["{}", "{ }", "{,}"])
+    def test_set_requires_non_blank_element(self, raw):
+        with pytest.raises(ValueError, match="at least one non-blank"):
+            _parse_sweep_arg(f"possession_tickers={raw}")
+
+
+class TestTickerSingleFieldBrace:
+    def test_inflation_ticker_preserves_explicit_sources(self):
+        specs = _expand_sweeps("TDM", ["inflation_ticker={CUSTOM|CPI,CUSTOM|ALT_CPI}"])
         assert [spec.overrides["inflation_ticker"] for spec in specs] == [
             "CUSTOM|CPI",
             "CUSTOM|ALT_CPI",
         ]
 
-    def test_three_tickers_produce_three_specs(self):
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX VGTSX VBMFX"])
-        assert len(specs) == 3
+    def test_bare_single_ticker_is_rejected(self):
+        with pytest.raises(ValueError, match="brace set"):
+            _parse_sweep_arg("inflation_ticker=CPI")
 
-    def test_each_spec_has_single_element_raw_list(self):
-        """Each override is list[str] with one element at expansion time."""
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX VGTSX"])
-        for spec in specs:
-            assert "offensive_tickers" in spec.overrides
-            val = spec.overrides["offensive_tickers"]
-            assert isinstance(val, list)
-            assert len(val) == 1
-            assert isinstance(val[0], str)
+    def test_multi_token_single_ticker_element_is_rejected(self):
+        with pytest.raises(ValueError, match="exactly one ticker"):
+            _parse_sweep_arg("benchmark_ticker={SPY VEU}")
 
-    def test_ticker_values_correct(self):
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
-        raw_tickers = [s.overrides["offensive_tickers"][0] for s in specs]
-        assert raw_tickers == ["SPY", "EFA"]
+    def test_blank_single_ticker_element_is_rejected(self):
+        with pytest.raises(ValueError, match="exactly one ticker"):
+            _parse_sweep_arg("risk_free_ticker={CASH,}")
 
-    def test_variant_label_contains_ticker(self):
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
-        assert "SPY" in specs[0].variant
-        assert "EFA" in specs[1].variant
 
-    def test_cross_product_ticker_and_numeric(self):
-        """2 tickers x 2 lbp values = 4 specs."""
-        specs = _expand_sweeps(
-            "TDM", ["offensive_tickers=SPY EFA", "lbp_lengths=[6-12:6]"]
+class TestTickerBlank:
+    def test_trailing_blank_variant(self):
+        specs = _expand_sweeps("TDM", ["possession_tickers={SPY,}"])
+        assert [spec.overrides["possession_tickers"] for spec in specs] == [
+            ["SPY"],
+            [],
+        ]
+        assert specs[1].variant == "possession_tickers=none"
+
+    def test_leading_blank_variant(self):
+        specs = _expand_sweeps("TDM", ["possession_tickers={,SPY}"])
+        assert [spec.overrides["possession_tickers"] for spec in specs] == [
+            [],
+            ["SPY"],
+        ]
+
+    @pytest.mark.parametrize(
+        "param", ["tickers", "offensive_tickers", "defensive_tickers"]
+    )
+    def test_blank_rejected_for_non_possession_list_fields(self, param):
+        with pytest.raises(ValueError, match="only for possession_tickers"):
+            _parse_sweep_arg(f"{param}={{SPY,}}")
+
+    def test_empty_override_passes_through_to_model(self):
+        model = replace(
+            TDM_TEST,
+            possession_tickers=[TickerConfig(ticker="SPY", source="YF")],
         )
-        assert len(specs) == 4
-        raw_tickers = [s.overrides["offensive_tickers"][0] for s in specs]
-        lbps = [s.overrides["lbp_lengths"] for s in specs]
-        assert "SPY" in raw_tickers
-        assert "EFA" in raw_tickers
-        assert [6] in lbps
-        assert [12] in lbps
+        store = MagicMock()
 
-    def test_single_ticker_produces_one_spec(self):
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=VFINX"])
-        assert len(specs) == 1
-        assert specs[0].overrides["offensive_tickers"] == ["VFINX"]
+        result = _apply_overrides(model, {"possession_tickers": []}, store)
 
-    def test_traded_tickers_are_supported(self):
-        specs = _expand_sweeps("ASSET-PV", ["tickers=SPY EFA"])
+        assert result.possession_tickers == []
+        store._parse_ticker.assert_not_called()
 
-        assert [spec.overrides["tickers"] for spec in specs] == [["SPY"], ["EFA"]]
-
-    def test_model_name_preserved(self):
-        specs = _expand_sweeps("ASSET-PV", ["offensive_tickers=SPY EFA"])
-        assert all(s.model_name == "ASSET-PV" for s in specs)
-
-    def test_base_overrides_present_in_all_specs(self):
-        base = {"start_balance": 50000.0}
-        specs = _expand_sweeps(
-            "ASSET-PV", ["offensive_tickers=SPY EFA"], base_overrides=base
+    def test_blank_sweep_variant_reaches_model_as_empty_list(self):
+        specs = _expand_sweeps("TDM", ["possession_tickers={SPY,}"])
+        model = replace(
+            TDM_TEST,
+            possession_tickers=[TickerConfig(ticker="ORIGINAL", source="YF")],
         )
-        for spec in specs:
-            assert spec.overrides["start_balance"] == 50000.0
+        store = MagicMock()
+        store._parse_ticker.side_effect = lambda token, default_source: TickerConfig(
+            ticker=token, source=default_source
+        )
 
-    def test_existing_numeric_sweep_unaffected(self):
-        """Numeric sweeps still work correctly after ticker support added."""
+        models = [_apply_overrides(model, spec.overrides, store) for spec in specs]
+
+        assert [[tc.ticker for tc in item.possession_tickers] for item in models] == [
+            ["SPY"],
+            [],
+        ]
+
+
+class TestTickerEvPowerset:
+    def test_three_ticker_pool_has_exact_ordered_powerset(self):
+        specs = _expand_sweeps("TDM", ["offensive_tickers=EV(SPY VEU VTI)"])
+        assert [spec.overrides["offensive_tickers"] for spec in specs] == [
+            ["SPY"],
+            ["VEU"],
+            ["VTI"],
+            ["SPY", "VEU"],
+            ["SPY", "VTI"],
+            ["VEU", "VTI"],
+            ["SPY", "VEU", "VTI"],
+        ]
+
+    def test_two_ticker_pool_has_three_variants(self):
+        specs = _expand_sweeps("TDM", ["offensive_tickers=EV(A B)"])
+        assert [spec.overrides["offensive_tickers"] for spec in specs] == [
+            ["A"],
+            ["B"],
+            ["A", "B"],
+        ]
+
+    def test_pool_is_deduped_in_input_order(self):
+        specs = _expand_sweeps("TDM", ["offensive_tickers=EV(SPY SPY VEU)"])
+        assert [spec.overrides["offensive_tickers"] for spec in specs] == [
+            ["SPY"],
+            ["VEU"],
+            ["SPY", "VEU"],
+        ]
+
+    @pytest.mark.parametrize("raw", ["EV()", "EV( )"])
+    def test_empty_pool_is_rejected(self, raw):
+        with pytest.raises(ValueError, match="EV pool is empty"):
+            _parse_sweep_arg(f"offensive_tickers={raw}")
+
+    def test_comma_separated_pool_is_rejected(self):
+        with pytest.raises(ValueError, match="space-separated"):
+            _parse_sweep_arg("offensive_tickers=EV(SPY,VEU)")
+
+    def test_reversed_ev_is_rejected(self):
+        with pytest.raises(ValueError, match="EV cannot be reversed"):
+            _parse_sweep_arg("offensive_tickers=-EV(SPY VEU)")
+
+    def test_ev_is_rejected_for_single_ticker_field(self):
+        with pytest.raises(ValueError, match="not valid for a single-ticker field"):
+            _parse_sweep_arg("risk_free_ticker=EV(SPY VEU)")
+
+    def test_cross_product_with_lbp_lengths_skips_weight_ev_guard(self):
+        args = ["offensive_tickers=EV(SPY VEU)", "lbp_lengths=[6-12:6]"]
+        parsed = [_parse_sweep_arg(arg) for arg in args]
+        store = MagicMock()
+
+        assert (
+            cli_module._lbp_length_count_for_ev(
+                parsed, {}, store, Path("unused.ini"), "TDM"
+            )
+            is None
+        )
+        store.load_section.assert_not_called()
+        assert len(_expand_sweeps("TDM", args)) == 6
+
+
+class TestTickerSweepErrors:
+    @pytest.mark.parametrize(
+        "arg", ["offensive_tickers=SPY", "offensive_tickers=SPY EFA"]
+    )
+    def test_bare_ticker_sweep_is_rejected_with_guidance(self, arg):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(arg)
+        message = str(exc_info.value)
+        assert "--set" in message
+        assert "{" in message
+        assert "EV(...)" in message
+
+
+class TestExistingSweepsUnaffected:
+    def test_weight_ev(self):
+        specs = _expand_sweeps("TDM", ["lbp_weights=EV(25)"], lbp_length_count=2)
+        assert [spec.overrides["lbp_weights"] for spec in specs] == [
+            [0, 100],
+            [25, 75],
+            [50, 50],
+            [75, 25],
+            [100, 0],
+        ]
+
+    def test_source_set(self):
+        specs = _expand_sweeps("TDM", ["source={TIINGO,PV}"])
+        assert [spec.overrides["source"] for spec in specs] == ["TIINGO", "PV"]
+
+    def test_numeric_sweep(self):
         specs = _expand_sweeps("TDM", ["lbp_lengths=[1-3]"])
-        assert len(specs) == 3
-        lbps = [s.overrides["lbp_lengths"] for s in specs]
-        assert [1] in lbps and [2] in lbps and [3] in lbps
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == [
+            [1],
+            [2],
+            [3],
+        ]
+
+    def test_weight_symbol_set(self):
+        specs = _expand_sweeps("TDM", ["lbp_weights={EX,-EX}"])
+        assert [spec.overrides["lbp_weights"] for spec in specs] == ["EX", "-EX"]
 
 
 class TestPreflightSource:

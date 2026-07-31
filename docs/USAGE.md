@@ -267,6 +267,9 @@ Glob formats:
 {a,b,c}       explicit integer value list
 source={A,B}  one run per source key; braces are required
 {EQ,-EX,...}  one run per LBP weight symbol
+FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe
+FIELD={A,B}   single-ticker-field variants; one ticker per element
+EV(A B C)     every non-empty subset of a ticker-list pool
 EV(x)         every model-level LBP weight distribution in steps of x
 ```
 
@@ -284,6 +287,9 @@ tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}
 tassall TDM --sweep possession_lbp_weights={EQ,-KW}
 tassall TDM --sweep lbp_weights=EV(25)
 tassall TDM --set source=PV --sweep lbp_weights=EV(25)
+tassall TDM --sweep "offensive_tickers={SPY VEU,SPY VXUS}"
+tassall TDM --sweep "possession_tickers={SPY,}"
+tassall TDM --sweep "offensive_tickers=EV(SPY VEU VTI)"
 ```
 
 Source sweeps use a strict brace-only scalar grammar. Empty members, unmatched
@@ -292,9 +298,31 @@ are rejected. Use `--set source=PV` for a single source. Source values normalize
 to uppercase during Model Store hydration; sweep labels preserve the casing
 entered on the command line.
 
-`EV(x)` is available only for model-level `lbp_weights`. Its step must be one
-of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution of 100
-over the loaded model's default LBP length count, including zero-weight
+Ticker sweeps also use a strict brace grammar. For list fields (`tickers`,
+`offensive_tickers`, `defensive_tickers`, `possession_tickers`), commas separate
+variants and whitespace within one element forms a multi-ticker universe:
+`offensive_tickers={SPY VEU,SPY VXUS}` produces two two-ticker variants. Only
+`possession_tickers` permits a blank element; for example `{SPY,}` adds an empty
+possession variant, which retains the model's downstream derived-possession
+behavior. A ticker set must contain at least one non-blank element, so `{}`,
+`{ }`, and `{,}` are rejected. Blank elements on every other ticker field are
+also rejected.
+
+Single-ticker fields (`risk_free_ticker`, `benchmark_ticker`, and
+`inflation_ticker`) require the same brace form, but every element must contain
+exactly one ticker and none may be blank. Bare ticker sweep values are no longer
+accepted; use `--set` for one value.
+
+`EV(SPY VEU VTI)` on a ticker-list field enumerates all `2^n - 1` non-empty,
+unordered subsets of its explicit, whitespace-separated pool. Duplicate pool
+members are removed in first-seen order. Comma-separated pools, reversal, empty
+pools, and ticker EV on a single-ticker field are rejected. Ticker EV expands
+immediately and may be combined with `lbp_lengths` overrides; it has no model
+arity dependency and no variant-count cap.
+
+Weight `EV(x)` is available only for model-level `lbp_weights`. Its step must
+be one of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution
+of 100 over the loaded model's default LBP length count, including zero-weight
 corners. It cannot be combined with a model-level `lbp_lengths` override from
 either `--set` or `--sweep`. There is intentionally no variant-count cap;
 counts grow combinatorially with the number of lookback slots. EV cannot be

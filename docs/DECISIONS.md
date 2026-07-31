@@ -5,6 +5,41 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-31] Ticker sweeps use brace variants and explicit-pool EV
+
+**Decision:** Ticker fields no longer accept bare space-separated `--sweep`
+values. Ticker-list fields use brace sets whose comma-separated elements are
+variants and whose whitespace-separated tokens form one multi-ticker universe.
+Single-ticker fields use the same braces but require exactly one token per
+element. A blank element is allowed only for `possession_tickers`, where `[]`
+preserves the established downstream inheritance from `offensive_tickers`; all
+other blanks and sets with no non-blank element fail at parse time.
+
+Ticker-list `EV(SPY VEU VTI)` enumerates every non-empty unordered subset of
+its explicit, deduplicated pool in stable combination order. It cannot be
+reversed and has no subset bounds or variant-count cap. Ticker parsing and
+normalization dispatch by field name, so a leading blank variant remains a
+variant rather than being mistaken for an empty numeric product.
+
+**Rationale:** Brace variants make multi-ticker universes and the intentional
+derived-possession case expressible without overloading whitespace as both a
+variant and universe separator. Field-name dispatch keeps these already
+enumerated ticker values separate from numeric Cartesian products and weight
+symbols.
+
+The `EV` token is intentionally overloaded by field: ticker-list EV carries an
+explicit unordered pool and expands immediately, while model-level
+`lbp_weights=EV(x)` carries an integer simplex step, depends on model LBP arity,
+and enumerates ordered positional weights. The existing weight step whitelist
+and `lbp_lengths` coupling guard therefore remain weights-only.
+
+**Supersedes:** The bare space-separated ticker sweep grammar recorded in
+`docs/specs/2026-04-29-feat-ticker-sweep.md`. That historical spec remains
+unchanged.
+
+Spec: `docs/specs/2026-07-31-feat-114-ticker-sweep-braces-ev.md`.
+Closes #114.
+
 ## [2026-07-30] sync_assets source defaults come only from configured INI
 
 **Decision:** `utilities/sync_assets.py` resolves the source for a bare ticker
