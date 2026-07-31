@@ -340,7 +340,7 @@ class ExcelPresenter:
         metrics: MetricsResult,
         model: Model,
         output_dir: Path | str = Path("output"),
-    ) -> None:
+    ) -> Path:
         import xlsxwriter
 
         output_dir = Path(output_dir)
@@ -430,6 +430,7 @@ class ExcelPresenter:
         wb.close()
         logger.info("ExcelPresenter.render() complete -> %s", path)
         print(f"[{metrics.model_name}] Presentation Excel written -> {path}")
+        return path
 
 
 # ===========================================================================

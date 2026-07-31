@@ -5,6 +5,33 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-07-31] CLI Excel output auto-opens with an expansion gate
+
+**Decision:** Excel files requested through the CLI open in the operating
+system's default application after the run loop completes. Per-model results
+and debug workbooks open only when every positional target maps one-to-one to a
+model. `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous bare names
+suppress per-model opening and print the number of unique workbooks written.
+The single batch summary always opens on the CLI and opens after per-model
+workbooks so it is the final launch.
+
+Opening is best-effort: launcher failures log a warning and never fail the run.
+Duplicate written paths are removed while preserving write order. At the
+Orchestrator API boundary, `open_per_model` and `open_summary` both default to
+false so programmatic Excel output retains its existing no-GUI behavior.
+
+**Rationale:** An explicit CLI Excel flag means the user wants to inspect the
+result immediately, while expansion-shaped commands must not unexpectedly
+open many windows. The summary is always one workbook, so it is safe and useful
+to open for every CLI invocation shape. API opt-in keeps automation and tests
+free of desktop side effects.
+
+**Rejected:** A separate opt-in flag and a `--no-open` opt-out were rejected;
+the target-expansion gate is the only CLI guard.
+
+Spec: `docs/specs/2026-07-31-feat-111-auto-open-excel.md`.
+Refs #111.
+
 ## [2026-07-31] Ticker sweeps use brace variants and explicit-pool EV
 
 **Decision:** Ticker fields no longer accept bare space-separated `--sweep`

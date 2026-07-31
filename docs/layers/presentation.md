@@ -83,6 +83,12 @@ Written when the CLI runs with `--excel-results`. File:
 `output/{run_context.run_id}.xlsx` (run_id is built from the hydrated
 `Model.name` — always filesystem-safe).
 
+On the CLI, the workbook opens automatically only when every positional target
+names one model. `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous
+bare names still write workbooks but suppress opening and print the number
+written. `--excel-dump` follows the same opening rule. Programmatic
+Orchestrator callers opt in separately and default to no GUI launch.
+
 **Tab order:** `Model | Parameters | Metrics | Possession | Offensive |
 Defensive | <asset tabs, sorted>`
 
@@ -152,6 +158,11 @@ Written once per batch when the CLI runs with `--excel-summary`, after the
 run loop completes. File: `output/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
+The CLI always opens a written summary, including for `--all` and `--sweep`.
+When summary and per-model output are both requested, unique per-model paths
+open first in write order and the summary opens last. Programmatic Orchestrator
+callers default to no GUI launch.
+
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
 and 22 columns. `Status` is column C, between Strategy and Data Source;
 `Notes` is the final column and is written as literal, unwrapped text. The
@@ -208,8 +219,8 @@ Model column.
 
 | Flag | Effect |
 |---|---|
-| `--excel-results` | per-run hub-and-spoke workbook |
-| `--excel-summary` | one batch summary workbook (independent of the above) |
+| `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
+| `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
 | `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
@@ -218,7 +229,7 @@ Model column.
 | `--force-refresh` | bypass market-data disk cache reads |
 | `--info` | INFO pipeline narrative across all layers |
 | `--debug` | DEBUG logging, including DataFrame diagnostics and failure tracebacks |
-| `--excel-dump` | raw layer-DataFrame dump - an **Orchestrator debug tool**, not part of this layer |
+| `--excel-dump` | raw layer-DataFrame dump; same CLI auto-open gate as `--excel-results`; an **Orchestrator debug tool**, not part of this layer |
 
 Logging level configuration belongs to `cli.py`. After argument parsing, the
 CLI loads `tassall.toml` once; its `default_level` is the no-flag fallback.
@@ -319,6 +330,9 @@ that so far live only in code/spec docs:
   a filename (2026-07-16 bugfix).
 - **Debug Excel is not Presentation** - `--excel-dump` lives in the
   Orchestrator as a raw audit dump; zero formatting, zero computation.
+- **Excel auto-open is CLI-default and API-opt-in** - per-model workbooks open
+  only when each positional target maps to one model; the summary always opens
+  on the CLI. Both Orchestrator open parameters default to false.
 - **`__init__.py` does not re-export `CliPresenter`** — cli imports the
   Orchestrator, which imports this package for `ExcelPresenter`; the eager
   re-export closed a circular import (fixed 2026-07-16).

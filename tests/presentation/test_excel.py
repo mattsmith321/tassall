@@ -940,11 +940,12 @@ class TestExcelFileOutput:
         with tempfile.TemporaryDirectory() as tmpdir:
             result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
-            ExcelPresenter().render(
+            path = ExcelPresenter().render(
                 result, metrics, model=_make_model(), output_dir=Path(tmpdir)
             )
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1, f"Expected 1 xlsx file, found: {files}"
+            assert path == files[0]
 
     def test_empty_allocation_does_not_warn(self):
         """ASSET (single buy-and-hold) models have no allocation breakdown, so

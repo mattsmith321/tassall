@@ -94,9 +94,11 @@ tassall --all --dry-run
 
 # Formatted Excel workbook per run
 tassall TDM --excel-results
+# Opens automatically for single or individually named model targets.
 
 # One consolidated summary workbook for the whole batch (one row per run)
 tassall tdm.ini --excel-summary
+# The summary always opens automatically, including batch and sweep runs.
 
 # Bypass the market data cache (force fresh fetch)
 tassall TDM --force-refresh
@@ -107,6 +109,7 @@ tassall TDM --debug
 
 # Raw layer DataFrames dumped to Excel
 tassall TDM --excel-dump
+# Opens automatically under the same target rule as --excel-results.
 ```
 
 ---
@@ -344,13 +347,17 @@ resolved later against that run's effective lengths and units.
 | `--force-refresh` | Bypass the market data cache |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
-| `--excel-dump` | Raw layer DataFrames → `output/{model}_debug_{timestamp}.xlsx` |
-| `--excel-results` | Presentation workbook → `output/{model}_Results_{timestamp}.xlsx` |
-| `--excel-summary` | Batch summary workbook → `output/{batch_run_id}_Summary.xlsx` |
+| `--excel-dump` | Raw layer DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
+| `--excel-results` | Presentation workbook -> `output/{model}_Results_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
+| `--excel-summary` | Batch summary workbook -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 
-All Excel output lands in `output/` (gitignored).
+All Excel output lands in `output/` (gitignored). Per-model auto-open is
+suppressed for `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous
+bare names; the CLI prints the number of workbooks written instead. Direct
+Orchestrator API calls never open files unless their explicit open parameters
+are enabled.
 
 ---
 

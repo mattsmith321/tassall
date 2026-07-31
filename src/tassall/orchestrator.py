@@ -3,6 +3,9 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
+import os
+import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -162,6 +165,8 @@ class Orchestrator:
         excel_results: bool = False,
         excel_summary: bool = False,
         output_dir: Path = Path("output"),
+        open_per_model: bool = False,
+        open_summary: bool = False,
     ) -> list[RunSummaryRecord]:
         """
         Run a batch of model runs described by RunSpec objects.
@@ -180,6 +185,10 @@ class Orchestrator:
                             whole batch after the loop completes
                             (outputs/{batch_run_id}_Summary.xlsx).
             output_dir:     Output directory for Excel files.
+            open_per_model: Open each written per-model workbook after the
+                            batch. Defaults to False for API callers.
+            open_summary:   Open the written summary workbook after the batch.
+                            Defaults to False for API callers.
 
         Returns:
             list[RunSummaryRecord] — one record per run (success or failure).
@@ -190,6 +199,7 @@ class Orchestrator:
         logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
 
         summary_records: list[RunSummaryRecord] = []
+        written_paths: list[Path] = []
         total_runs = len(runs)
         counter_width = len(str(total_runs))
 
@@ -242,6 +252,7 @@ class Orchestrator:
                         excel_dump,
                         excel_results,
                         output_dir,
+                        written_paths,
                     )
                 )
 
@@ -258,10 +269,45 @@ class Orchestrator:
                 )
                 continue
 
-        if excel_summary:
-            write_batch_summary(summary_records, batch_run_id, output_dir)
+        self._finalize_excel_outputs(
+            summary_records,
+            batch_run_id,
+            output_dir,
+            written_paths,
+            excel_summary,
+            open_per_model,
+            open_summary,
+        )
 
         return summary_records
+
+    def _finalize_excel_outputs(
+        self,
+        summary_records: list[RunSummaryRecord],
+        batch_run_id: str,
+        output_dir: Path,
+        written_paths: list[Path],
+        excel_summary: bool,
+        open_per_model: bool,
+        open_summary: bool,
+    ) -> None:
+        """Open unique per-model workbooks in write order, then the summary."""
+        unique_paths = list(dict.fromkeys(written_paths))
+        if open_per_model:
+            for path in unique_paths:
+                _open_file(path)
+        elif unique_paths:
+            print(
+                f"{len(unique_paths)} workbook(s) written to {output_dir} "
+                "(batch run, not auto-opened)"
+            )
+
+        if excel_summary:
+            summary_path = write_batch_summary(
+                summary_records, batch_run_id, output_dir
+            )
+            if open_summary:
+                _open_file(summary_path)
 
     def _execute_loaded_run(
         self,
@@ -273,6 +319,7 @@ class Orchestrator:
         excel_dump: bool,
         excel_results: bool,
         output_dir: Path,
+        written_paths: list[Path],
     ) -> RunSummaryRecord:
         """Execute one loaded, overridden model and build its success record."""
         strategy_class = STRATEGY_REGISTRY.get(config.strategy)
@@ -308,7 +355,7 @@ class Orchestrator:
         self._log_run_layers(label, prices, result, metrics)
 
         if excel_dump:
-            _dump_debug_excel(
+            dump_path = _dump_debug_excel(
                 run_id=run_id,
                 model_name=config.name,
                 prices=prices,
@@ -319,12 +366,15 @@ class Orchestrator:
                 result=result,
                 output_dir=output_dir,
             )
+            if dump_path is not None:
+                written_paths.append(dump_path)
 
         if excel_results:
             output_dir.mkdir(parents=True, exist_ok=True)
-            self.excel_presenter.render(
+            results_path = self.excel_presenter.render(
                 result, metrics, model=config, output_dir=output_dir
             )
+            written_paths.append(results_path)
 
         return _build_summary_record(
             config,
@@ -984,7 +1034,7 @@ def _dump_debug_excel(
     allocation: AllocationSeries,
     result: Any,  # BacktestResult — imported locally to avoid circular
     output_dir: Path,
-) -> None:
+) -> Path | None:
     """
     Write a single .xlsx file containing raw DataFrame output from every
     completed layer. One sheet per DataFrame. No formatting, no aggregation.
@@ -998,7 +1048,7 @@ def _dump_debug_excel(
             "xlsxwriter is required for --excel-dump. "
             "Install with: python -m pip install xlsxwriter"
         )
-        return
+        return None
 
     import pandas as pd
 
@@ -1021,6 +1071,20 @@ def _dump_debug_excel(
             _autofit_columns(writer, sheet_name, df_out)
 
     print(f"[{model_name}] Debug Excel written → {path}")
+    return path
+
+
+def _open_file(path: Path) -> None:
+    """Open a workbook in the OS default application without failing a run."""
+    try:
+        if sys.platform == "win32":
+            getattr(os, "startfile")(str(path))
+        elif sys.platform == "darwin":
+            subprocess.run(["open", str(path)], check=True)
+        else:
+            subprocess.run(["xdg-open", str(path)], check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        logger.warning("Could not auto-open %s: %s", path, exc)
 
 
 def _strip_time_from_index(df: "pd.DataFrame") -> "pd.DataFrame":
