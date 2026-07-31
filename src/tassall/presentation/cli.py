@@ -327,6 +327,59 @@ def _powerset_nonempty(pool: list[str]) -> list[list[str]]:
     ]
 
 
+def _parse_ticker_ev_pool(raw_pool: str, arg: str) -> list[str]:
+    """Validate and dedupe the space-separated pool inside an EV(...) token."""
+    if "," in raw_pool:
+        raise ValueError(
+            "EV pool is space-separated, not comma-separated; use "
+            f"EV(SPY VEU), not EV(SPY,VEU); got {arg!r}"
+        )
+    pool = _dedupe_preserve_order(raw_pool.split())
+    if not pool:
+        raise ValueError(f"EV pool is empty in --sweep argument: {arg!r}")
+    return pool
+
+
+def _ticker_list_field_variants(
+    param: str, elements: list[str], arg: str
+) -> list[list[str]]:
+    """Turn brace elements into multi-ticker variants; blanks only for possession."""
+    if param != "possession_tickers" and any(not element for element in elements):
+        raise ValueError(
+            "Blank ticker sweep elements are allowed only for "
+            f"possession_tickers; got {arg!r}"
+        )
+    return [element.split() for element in elements]
+
+
+def _ticker_single_field_variants(
+    param: str, elements: list[str], arg: str
+) -> list[str]:
+    """Turn brace elements into single-ticker variants; exactly one token each."""
+    variants: list[str] = []
+    for element in elements:
+        tokens = element.split()
+        if len(tokens) != 1:
+            raise ValueError(
+                f"Each {param} sweep element must contain exactly one ticker; "
+                f"got {arg!r}"
+            )
+        variants.append(tokens[0])
+    return variants
+
+
+def _parse_ticker_brace_variants(param: str, body: str, arg: str) -> list[Any]:
+    """Split a brace-set body into list-field or single-field ticker variants."""
+    elements = [element.strip() for element in body.split(",")]
+    if not any(elements):
+        raise ValueError(
+            f"Ticker sweep set must contain at least one non-blank element: {arg!r}"
+        )
+    if _is_ticker_list_field(param):
+        return _ticker_list_field_variants(param, elements, arg)
+    return _ticker_single_field_variants(param, elements, arg)
+
+
 def _parse_ticker_sweep(param: str, raw: str, arg: str) -> list[Any]:
     """Parse brace-set or EV ticker sweep syntax into complete variants."""
     if re.fullmatch(r"-EV\(.*\)", raw, flags=re.IGNORECASE):
@@ -339,15 +392,7 @@ def _parse_ticker_sweep(param: str, raw: str, arg: str) -> list[Any]:
                 "EV enumerates multi-ticker subsets; not valid for a "
                 f"single-ticker field ({param})"
             )
-        raw_pool = ev_match.group(1)
-        if "," in raw_pool:
-            raise ValueError(
-                "EV pool is space-separated, not comma-separated; use "
-                f"EV(SPY VEU), not EV(SPY,VEU); got {arg!r}"
-            )
-        pool = _dedupe_preserve_order(raw_pool.split())
-        if not pool:
-            raise ValueError(f"EV pool is empty in --sweep argument: {arg!r}")
+        pool = _parse_ticker_ev_pool(ev_match.group(1), arg)
         return _powerset_nonempty(pool)
 
     match = re.fullmatch(r"\{(.*)\}", raw, flags=re.DOTALL)
@@ -357,31 +402,7 @@ def _parse_ticker_sweep(param: str, raw: str, arg: str) -> list[Any]:
             f"{param}={{SPY VEU, SPY VXUS}}) or EV(...); got {arg!r}. "
             "Use --set for a single value."
         )
-
-    elements = [element.strip() for element in match.group(1).split(",")]
-    if not any(elements):
-        raise ValueError(
-            f"Ticker sweep set must contain at least one non-blank element: {arg!r}"
-        )
-
-    if _is_ticker_list_field(param):
-        if param != "possession_tickers" and any(not element for element in elements):
-            raise ValueError(
-                f"Blank ticker sweep elements are allowed only for "
-                f"possession_tickers; got {arg!r}"
-            )
-        return [element.split() for element in elements]
-
-    variants: list[str] = []
-    for element in elements:
-        tokens = element.split()
-        if len(tokens) != 1:
-            raise ValueError(
-                f"Each {param} sweep element must contain exactly one ticker; "
-                f"got {arg!r}"
-            )
-        variants.append(tokens[0])
-    return variants
+    return _parse_ticker_brace_variants(param, match.group(1), arg)
 
 
 def _is_integer_token(value: str) -> bool:
