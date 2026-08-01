@@ -124,12 +124,21 @@ def enumerate_ev_weights(step: int, arity: int) -> list[list[int]]:
     """
     Return every step-sized distribution of 100 over `arity` ordered slots.
 
-    The first slot is ascending. Zero-weight slots are included.
+    Every slot is strictly positive, and the first slot is ascending. Raises
+    ValueError if `arity * step > 100`, so the step cannot fill every slot.
     """
     if step not in EV_STEPS:
         raise ValueError("EV step must be one of 5, 10, 20, 25")
     if arity < 1:
         raise ValueError("EV arity must be at least 1")
 
-    units = _compositions(100 // step, arity)
-    return [[part * step for part in composition] for composition in units]
+    total = 100 // step
+    if arity > total:
+        raise ValueError(
+            f"EV({step}) cannot fill {arity} slots without a zero weight "
+            f"({arity} slots * step {step} = {arity * step} > 100); "
+            "use a smaller step or fewer LBP lengths"
+        )
+
+    units = _compositions(total - arity, arity)
+    return [[(part + 1) * step for part in composition] for composition in units]

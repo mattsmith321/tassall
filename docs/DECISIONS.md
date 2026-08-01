@@ -5,6 +5,27 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-01] Weight EV preserves LBP arity
+
+**Decision:** Model-level `lbp_weights=EV(x)` enumerates only ordered
+strictly-positive distributions of 100. Every slot receives at least one step,
+so no lookback period drops out during a fixed-arity sweep. When the model has
+more slots than the step can fill (`arity * step > 100`), enumeration fails
+with an actionable error instead of expanding to zero runs.
+
+**Rationale:** A zero-weight slot turns an arity-N model into a lower-arity
+model and duplicates configurations available from a smaller set of lookback
+periods. Positive-only enumeration preserves the arity being tested. The
+result set remains reversal-closed: reversing any positive on-grid
+distribution produces another distribution already in the set, so `-EV(x)`
+remains redundant and rejected.
+
+**Supersedes:** The "ordered non-negative distribution of 100" rule and the
+"EV includes zero-weight corners" clause in `[2026-07-28] LBP weight symbols
+and EV enumeration in CLI overrides`. That historical entry remains unchanged.
+
+Spec: `docs/specs/2026-08-01-fix-117-ev-weights-no-zero.md`. Refs #117.
+
 ## [2026-07-31] Workbook "written -> path" confirmations demoted to INFO
 
 **Decision:** The per-workbook "Presentation/Summary/Debug Excel written -> path"
