@@ -902,6 +902,183 @@ class TestTickerEvPowerset:
         assert len(_expand_sweeps("TDM", args)) == 6
 
 
+class TestLbpLengthsEv:
+    def test_two_equal_pools_have_exact_combinations(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths=EV([1-3] [1-3])"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == [
+            [1, 2],
+            [1, 3],
+            [2, 3],
+        ]
+
+    def test_twelve_value_pair_pool_has_66_unique_sorted_combinations(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths=EV([1-12] [1-12])"])
+        overrides = [spec.overrides["lbp_lengths"] for spec in specs]
+
+        assert len(overrides) == 66
+        assert overrides[0] == [1, 2]
+        assert overrides[-1] == [11, 12]
+        assert overrides == sorted(overrides)
+        assert all(
+            all(left < right for left, right in zip(value, value[1:]))
+            for value in overrides
+        )
+        assert len(overrides) == len({tuple(value) for value in overrides})
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("EV([1-2] [2-3])", [[1, 2], [1, 3], [2, 3]]),
+            ("EV([1-6:2] [1-6:2])", [[1, 3], [1, 5], [3, 5]]),
+            (
+                "EV({1,3,6,12} {1,3,6,12})",
+                [[1, 3], [1, 6], [1, 12], [3, 6], [3, 12], [6, 12]],
+            ),
+            ("EV({3,1,2} {3,1,2})", [[1, 2], [1, 3], [2, 3]]),
+            ("EV({1,1,2} {1,1,2})", [[1, 2]]),
+        ],
+    )
+    def test_pool_forms_and_ordering(self, raw, expected):
+        specs = _expand_sweeps("TDM", [f"lbp_lengths={raw}"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == expected
+
+    def test_single_group_has_singleton_overrides_and_labels(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths=EV([1-3])"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == [
+            [1],
+            [2],
+            [3],
+        ]
+        assert [spec.variant for spec in specs] == [
+            "lbp_lengths=1",
+            "lbp_lengths=2",
+            "lbp_lengths=3",
+        ]
+
+    def test_three_groups_have_four_combinations(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths=EV([1-4] [1-4] [1-4])"])
+        overrides = [spec.overrides["lbp_lengths"] for spec in specs]
+
+        assert overrides == [[1, 2, 3], [1, 2, 4], [1, 3, 4], [2, 3, 4]]
+        assert all(
+            all(left < right for left, right in zip(value, value[1:]))
+            for value in overrides
+        )
+
+    def test_two_slot_variant_label_uses_list_notation(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths=EV([1-2] [1-2])"])
+
+        assert specs[0].variant == "lbp_lengths=[1, 2]"
+
+    def test_cross_product_with_source(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["lbp_lengths=EV([1-3] [1-3])", "source={TIINGO,PV}"],
+        )
+
+        assert len(specs) == 6
+        assert {
+            (tuple(spec.overrides["lbp_lengths"]), spec.overrides["source"])
+            for spec in specs
+        } == {
+            ((1, 2), "TIINGO"),
+            ((1, 2), "PV"),
+            ((1, 3), "TIINGO"),
+            ((1, 3), "PV"),
+            ((2, 3), "TIINGO"),
+            ((2, 3), "PV"),
+        }
+
+    @pytest.mark.parametrize(
+        "raw",
+        ["EV([1-1] [1-1])", "EV([5-5] [3-3])"],
+    )
+    def test_empty_filtered_result_is_rejected(self, raw):
+        arg = f"lbp_lengths={raw}"
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(arg)
+
+        message = str(exc_info.value)
+        assert "no strictly-increasing" in message
+        assert arg in message
+
+    @pytest.mark.parametrize("raw", ["EV()", "EV( )"])
+    def test_empty_pool_is_rejected(self, raw):
+        with pytest.raises(ValueError, match="EV length pool is empty"):
+            _parse_sweep_arg(f"lbp_lengths={raw}")
+
+    def test_residual_junk_is_rejected(self):
+        with pytest.raises(ValueError, match="Unrecognised text"):
+            _parse_sweep_arg("lbp_lengths=EV([1-3] foo)")
+
+    def test_comma_separated_groups_are_rejected(self):
+        with pytest.raises(ValueError, match="space-separated"):
+            _parse_sweep_arg("lbp_lengths=EV([1-3],[1-3])")
+
+    def test_adjacent_groups_are_rejected(self):
+        with pytest.raises(ValueError, match="whitespace-separated"):
+            _parse_sweep_arg("lbp_lengths=EV([1-3][1-3])")
+
+    def test_inner_padding_is_accepted(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths=EV( [1-3]   [1-3] )"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == [
+            [1, 2],
+            [1, 3],
+            [2, 3],
+        ]
+
+    @pytest.mark.parametrize("raw", ["EV ([1-3])", "--EV([1-3])"])
+    def test_noncanonical_ev_like_wrapper_is_rejected(self, raw):
+        with pytest.raises(ValueError, match=r"Malformed EV\(\.\.\.\) argument"):
+            _parse_sweep_arg(f"lbp_lengths={raw}")
+
+    def test_nonempty_body_without_glob_is_rejected(self):
+        with pytest.raises(ValueError, match="Unrecognised text"):
+            _parse_sweep_arg("lbp_lengths=EV(foo)")
+
+    @pytest.mark.parametrize("raw", ["EV([1-3])junk", "EV([1-3]"])
+    def test_malformed_outer_wrapper_is_rejected(self, raw):
+        with pytest.raises(ValueError, match=r"Malformed EV\(\.\.\.\) argument"):
+            _parse_sweep_arg(f"lbp_lengths={raw}")
+
+    def test_malformed_matched_glob_is_rejected(self):
+        with pytest.raises(ValueError, match="Unrecognised sweep glob token"):
+            _parse_sweep_arg("lbp_lengths=EV([1-x] [1-3])")
+
+    def test_reversed_ev_is_rejected(self):
+        with pytest.raises(ValueError, match="EV cannot be reversed"):
+            _parse_sweep_arg("lbp_lengths=-EV([1-3] [1-3])")
+
+    @pytest.mark.parametrize(
+        "param",
+        [
+            "possession_lbp_lengths",
+            "offensive_lbp_lengths",
+            "defensive_lbp_lengths",
+            "num_assets",
+        ],
+    )
+    def test_length_ev_is_rejected_for_other_numeric_fields(self, param):
+        with pytest.raises(ValueError, match="supported only for lbp_lengths"):
+            _parse_sweep_arg(f"{param}=EV([1-3] [1-3])")
+
+    def test_length_only_ev_skips_weight_ev_preflight(self):
+        parsed = [_parse_sweep_arg("lbp_lengths=EV([1-3] [1-3])")]
+        store = MagicMock()
+
+        assert (
+            cli_module._lbp_length_count_for_ev(
+                parsed, {}, store, Path("unused.ini"), "TDM"
+            )
+            is None
+        )
+        store.load_section.assert_not_called()
+
+
 class TestTickerSweepErrors:
     @pytest.mark.parametrize(
         "arg", ["offensive_tickers=SPY", "offensive_tickers=SPY EFA"]
@@ -1317,6 +1494,7 @@ class TestMainArgValidation:
         [
             ["--set", "lbp_lengths=3,6"],
             ["--sweep", "lbp-lengths={3,6}"],
+            ["--sweep", "lbp_lengths=EV([1-3] [1-3])"],
         ],
     )
     def test_ev_lbp_lengths_coupling_guard(

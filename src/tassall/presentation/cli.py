@@ -36,6 +36,7 @@ from tassall.orchestrator import Orchestrator, _print_summary_block
 _MODEL_FIELD_TYPES: dict[str, Any] = {}
 _UNSET = object()
 _EV_MARKER = "__EV__"
+_LENGTHS_EV_MARKER = "__LENGTHS_EV__"
 _SCALAR_ENUM_FIELDS = frozenset({"source"})
 
 
@@ -297,6 +298,96 @@ def _parse_glob(s: str) -> list[int]:
     )
 
 
+def _strictly_increasing_combos(pools: list[list[int]]) -> list[list[int]]:
+    """Return the Cartesian product filtered to strictly-increasing tuples."""
+    return [
+        list(combo)
+        for combo in itertools.product(*pools)
+        if all(left < right for left, right in zip(combo, combo[1:]))
+    ]
+
+
+def _validate_lengths_ev_gap(
+    gap: str,
+    arg: str,
+    *,
+    require_separator: bool,
+) -> None:
+    """Require whitespace-only EV gaps and a separator between adjacent groups."""
+    if "," in gap:
+        raise ValueError(
+            "EV length groups are space-separated, not comma-separated; use "
+            f"EV([1-3] [4-6]), not EV([1-3],[4-6]); got {arg!r}"
+        )
+    if gap and not gap.isspace():
+        raise ValueError(f"Unrecognised text in EV length pool: {arg!r}")
+    if require_separator and not gap:
+        raise ValueError(f"EV length groups must be whitespace-separated: {arg!r}")
+
+
+def _parse_lengths_ev_sweep(body: str, arg: str) -> list[Any]:
+    """Parse and enumerate one strict model-level LBP-length EV body."""
+    if not body.strip():
+        raise ValueError(f"EV length pool is empty in --sweep argument: {arg!r}")
+
+    matches = list(re.finditer(r"\[[^\]]+\]|\{[^}]+\}", body))
+    if not matches:
+        raise ValueError(f"Unrecognised text in EV length pool: {arg!r}")
+
+    _validate_lengths_ev_gap(body[: matches[0].start()], arg, require_separator=False)
+    for left, right in zip(matches, matches[1:]):
+        _validate_lengths_ev_gap(
+            body[left.end() : right.start()], arg, require_separator=True
+        )
+    _validate_lengths_ev_gap(body[matches[-1].end() :], arg, require_separator=False)
+
+    pools = [sorted(dict.fromkeys(_parse_glob(match.group(0)))) for match in matches]
+    combos = _strictly_increasing_combos(pools)
+    if not combos:
+        raise ValueError(
+            f"EV produced no strictly-increasing lbp_lengths combinations: {arg!r}"
+        )
+    return [(_LENGTHS_EV_MARKER, combos)]
+
+
+def _parse_length_ev_if_present(
+    param: str,
+    raw: str,
+    arg: str,
+) -> list[Any] | None:
+    """Parse a numeric-field length EV, or return None for ordinary syntax."""
+    if not re.match(r"-*\s*EV\b", raw, flags=re.IGNORECASE):
+        return None
+
+    ev_match = re.fullmatch(r"(-?)EV\((.*)\)", raw, flags=re.IGNORECASE | re.DOTALL)
+    if ev_match is None:
+        raise ValueError(
+            f"Malformed EV(...) argument: {arg!r}. Expected EV([lo-hi] [lo-hi] ...)."
+        )
+    if ev_match.group(1):
+        raise ValueError("EV cannot be reversed")
+    if param != "lbp_lengths":
+        raise ValueError(
+            f"EV length enumeration is supported only for lbp_lengths; got {param}"
+        )
+    return _parse_lengths_ev_sweep(ev_match.group(2), arg)
+
+
+def _lengths_ev_combos(groups: list[Any]) -> list[list[int]] | None:
+    """Return combinations carried by a length-EV marker, if present."""
+    if len(groups) != 1:
+        return None
+    marker = groups[0]
+    if (
+        isinstance(marker, tuple)
+        and len(marker) == 2
+        and marker[0] == _LENGTHS_EV_MARKER
+        and isinstance(marker[1], list)
+    ):
+        return marker[1]
+    return None
+
+
 _TICKER_LIST_FIELD_NAMES = frozenset(
     {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}
 )
@@ -482,6 +573,9 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
       groups whose Cartesian product generates list values.
         lbp_lengths=[1-3]         → [[1,2,3]]           (one group)
         lbp_lengths=[1-3] [1-3]  → [[1,2,3],[1,2,3]]   (9 combinations)
+      Model-level lbp_lengths also accepts EV around the groups; it enumerates
+      only strictly-increasing combinations.
+        lbp_lengths=EV([1-3] [1-3]) → [[1,2], [1,3], [2,3]] after normalization
 
     For ticker fields (tickers, the three universe fields, and single ticker
     references):
@@ -515,6 +609,8 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     Examples:
         >>> _parse_sweep_arg("lbp_lengths=[1-3]")
         ('lbp_lengths', [[1, 2, 3]])
+        >>> _parse_sweep_arg("lbp_lengths=EV([1-3] [1-3])")
+        ('lbp_lengths', [('__LENGTHS_EV__', [[1, 2], [1, 3], [2, 3]])])
         >>> _parse_sweep_arg("offensive_tickers={SPY VEU,SPY VXUS}")
         ('offensive_tickers', [['SPY', 'VEU'], ['SPY', 'VXUS']])
     """
@@ -533,6 +629,10 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     if param in _SCALAR_ENUM_FIELDS:
         return param, _parse_scalar_enum_sweep(param, raw, arg)
 
+    length_ev_groups = _parse_length_ev_if_present(param, raw, arg)
+    if length_ev_groups is not None:
+        return param, length_ev_groups
+
     globs_str = raw
     glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
     if not glob_tokens:
@@ -546,7 +646,7 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
 
 
 def _ev_step(groups: list[Any]) -> int | None:
-    """Return the step carried by an EV marker, if present."""
+    """Return the step carried by a weight-EV marker, if present."""
     if len(groups) != 1:
         return None
     marker = groups[0]
@@ -583,6 +683,9 @@ def _normalize_sweep_groups(
     """Normalize one parameter's groups and expand EV before any product."""
     if _is_ticker_list_field(param) or _is_ticker_single_field(param):
         return groups
+    length_combos = _lengths_ev_combos(groups)
+    if length_combos is not None:
+        return length_combos
     step = _ev_step(groups)
     if step is not None:
         if lbp_length_count is None:
@@ -864,7 +967,7 @@ def _collect_base_overrides(
 
 
 def _has_ev_sweep(parsed: list[tuple[str, list[Any]]]) -> bool:
-    """Return whether parsed sweeps contain model-level EV enumeration."""
+    """Return whether parsed sweeps contain model-level weight EV."""
     return any(
         param == "lbp_weights" and _ev_step(groups) is not None
         for param, groups in parsed
@@ -893,7 +996,7 @@ def _lbp_length_count_for_ev(
     file_path: Path,
     section_name: str,
 ) -> int | None:
-    """Load the model and return default LBP arity only when EV is present."""
+    """Load the model and return default LBP arity only for weight EV."""
     if not _has_ev_sweep(parsed):
         return None
     if "lbp_lengths" in base_overrides or any(
@@ -995,6 +1098,7 @@ def main() -> None:
             "  tassall TDM --sweep source={TIINGO,PV}\n"
             "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"
             "  tassall TDM --sweep lbp_weights=EV(25)\n"
+            '  tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"\n'
             '  tassall TDM --sweep "offensive_tickers={SPY VEU,SPY VXUS}"\n'
             '  tassall TDM --sweep "possession_tickers={SPY,}"\n'
             '  tassall TDM --sweep "offensive_tickers=EV(SPY VEU VTI)"\n'
@@ -1020,6 +1124,7 @@ def main() -> None:
             "                possession_tickers alone permits a blank element\n"
             "  FIELD={A,B}   single-ticker variants; no blanks or multi-ticker\n"
             "  EV(A B C)     all non-empty ticker-list subsets (unordered)\n"
+            "  EV([lo-hi] ...) strictly-increasing lbp_lengths combinations\n"
             "  EV(x)         all model-level LBP weight distributions; every slot\n"
             "                stays non-zero; x is 5, 10, 20, or 25\n"
             "                EV cannot be reversed.\n"
@@ -1096,6 +1201,8 @@ def main() -> None:
             "[lo-hi:step], or {a,b,c}. Repeatable for multi-param sweeps. "
             "Weight aliases also accept {EQ,EX,...}; prefix a symbol with - "
             "to reverse it. lbp_weights accepts EV(x), which cannot be reversed. "
+            "lbp_lengths accepts EV([glob] [glob] ...) for strictly-increasing "
+            "combinations; length EV is model-level only. "
             "Source accepts a brace set such as source={TIINGO,PV}. "
             "Ticker fields require brace sets; list fields group whitespace-"
             "separated tickers within each comma-separated variant. Only "

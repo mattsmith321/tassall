@@ -222,7 +222,7 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)`; repeatable |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
@@ -264,6 +264,17 @@ grammar, while string-valued unit sweeps remain unsupported. Prefixing a
 symbol with `-` reverses its final resolved distribution, so both `-EX` and
 symbol-set members such as `{EX,-EX}` use the same resolver path.
 
+Model-level `lbp_lengths=EV([glob] [glob] ...)` treats each whitespace-separated
+integer glob as one positional slot. Each pool is deduplicated and sorted
+ascending, then the Cartesian product is filtered to strictly-increasing tuples,
+giving canonical lexicographic length combinations. One group is allowed; groups
+may use different ranges. The parser rejects malformed wrappers, junk or comma
+separators between groups, adjacent groups without whitespace, reversal, use on
+another numeric field, and an empty filtered result. Length EV expands at the CLI
+edge, has no count cap, and does not use weight-EV model preflight. Existing
+Orchestrator validation still rejects any generated length arity that conflicts
+with the configured units or weights.
+
 Model-level `lbp_weights=EV(x)` enumerates every ordered distribution of 100
 over the loaded model's default LBP length count. Steps are restricted to
 `5`, `10`, `20`, or `25`; every slot is at least one step, so zero-weight
@@ -298,9 +309,11 @@ Signal. All other ticker fields reject blanks at parse time, and every set must
 contain at least one non-blank element. Ticker-list `EV(SPY VEU VTI)` enumerates
 all non-empty unordered subsets of a deduplicated, order-preserving explicit
 pool. It expands immediately, can combine with `lbp_lengths`, cannot be
-reversed, and has no count cap. This ticker EV shape is deliberately distinct
-from weight `EV(x)`, whose integer is a simplex step and whose model arity is
-resolved during preflight.
+reversed, and has no count cap. The `EV` token is deliberately overloaded three
+ways by field: ticker-list `EV(pool)` enumerates non-empty unordered subsets;
+model-level `lbp_lengths=EV(globs)` enumerates strictly-increasing positional
+length combinations; and model-level `lbp_weights=EV(x)` uses an integer simplex
+step and resolves model arity during preflight.
 
 ---
 

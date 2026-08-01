@@ -5,6 +5,31 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-01] Length EV enumerates canonical LBP combinations
+
+**Decision:** Model-level `lbp_lengths=EV([glob] [glob] ...)` treats each
+whitespace-separated integer glob as one positional slot. Each pool is
+deduplicated and sorted ascending before its Cartesian product is filtered to
+strictly-increasing tuples. A single group and differing ranges are supported;
+there is no variant-count cap. Length EV is rejected on every other numeric
+field, cannot be reversed, and fails loudly for malformed syntax or an empty
+filtered result.
+
+**Rationale:** Strictly-increasing tuples provide one canonical short-to-long
+representation of each usable length combination, dropping duplicate and
+reversed configurations while preserving positional glob semantics. Strict
+field-aware parsing prevents malformed EV syntax from silently falling through
+to the ordinary numeric glob product.
+
+**Extends:** The `[2026-07-31] Strict ticker sweep grammar and explicit ticker
+EV powersets` rationale that `EV` is intentionally overloaded by field. There
+are now three forms: ticker-list pools enumerate non-empty unordered subsets,
+model-level length globs enumerate strictly-increasing positional products, and
+model-level weight steps enumerate ordered simplex distributions. That earlier
+entry remains unchanged.
+
+Spec: `docs/specs/2026-08-01-feat-118-lbp-lengths-ev.md`. Refs #118.
+
 ## [2026-08-01] Weight EV preserves LBP arity
 
 **Decision:** Model-level `lbp_weights=EV(x)` enumerates only ordered

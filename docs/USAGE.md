@@ -274,6 +274,7 @@ source={A,B}  one run per source key; braces are required
 FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe
 FIELD={A,B}   single-ticker-field variants; one ticker per element
 EV(A B C)     every non-empty subset of a ticker-list pool
+EV([glob] ...) strictly-increasing model-level LBP length combinations
 EV(x)         model-level LBP weight distributions with all slots non-zero
 ```
 
@@ -285,6 +286,7 @@ they remain consistent.
 
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
+tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 tassall TDM --sweep "source={TIINGO,PV}"
 tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}
@@ -323,6 +325,16 @@ members are removed in first-seen order. Comma-separated pools, reversal, empty
 pools, and ticker EV on a single-ticker field are rejected. Ticker EV expands
 immediately and may be combined with `lbp_lengths` overrides; it has no model
 arity dependency and no variant-count cap.
+
+Length `EV([glob] [glob] ...)` is available only for model-level
+`lbp_lengths`. Each whitespace-separated integer glob defines one positional
+slot. The pools are deduplicated and sorted ascending, then their Cartesian
+product is filtered to strictly-increasing tuples, so duplicate and reversed
+length combinations are removed and output is lexicographic. A single group is
+allowed. Malformed syntax, reversal, use on another numeric field, and a filter
+that produces no combinations are rejected instead of falling through to the
+ordinary numeric sweep grammar. Length EV expands immediately, has no
+variant-count cap, and does not trigger weight-EV model preflight.
 
 Weight `EV(x)` is available only for model-level `lbp_weights`. Its step must
 be one of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution
