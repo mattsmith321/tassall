@@ -394,7 +394,7 @@ class TestExpandSweeps:
             lbp_length_count=2,
         )
 
-        assert len(specs) == 10
+        assert len(specs) == 6
         assert {spec.overrides["source"] for spec in specs} == {"TIINGO", "PV"}
         assert all(isinstance(spec.overrides["source"], str) for spec in specs)
 
@@ -405,11 +405,9 @@ class TestExpandSweeps:
             lbp_length_count=2,
         )
         assert [spec.overrides["lbp_weights"] for spec in specs] == [
-            [0, 100],
             [25, 75],
             [50, 50],
             [75, 25],
-            [100, 0],
         ]
         assert all("__EV__" not in spec.variant for spec in specs)
 
@@ -921,11 +919,9 @@ class TestExistingSweepsUnaffected:
     def test_weight_ev(self):
         specs = _expand_sweeps("TDM", ["lbp_weights=EV(25)"], lbp_length_count=2)
         assert [spec.overrides["lbp_weights"] for spec in specs] == [
-            [0, 100],
             [25, 75],
             [50, 50],
             [75, 25],
-            [100, 0],
         ]
 
     def test_source_set(self):
@@ -1021,6 +1017,28 @@ def ev_config_dir(tmp_path):
             "lbp_lengths: 3 6\n"
             "lbp_units: M M\n"
             "lbp_weights: 50 50\n"
+        ),
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def ev_five_slot_config_dir(tmp_path):
+    """A TAA model whose five-slot LBP makes EV(25) infeasible."""
+    _write_ini(
+        tmp_path / "ev-five-slot.ini",
+        (
+            "[EV_FIVE_SLOT]\n"
+            "strategy: XDM\n"
+            "description: EV five-slot test model\n"
+            "source: PV\n"
+            "indicators: LBP\n"
+            "possession_tickers:\n"
+            "offensive_tickers: SPY EFA\n"
+            "defensive_tickers: CASHX\n"
+            "lbp_lengths: 1 3 6 9 12\n"
+            "lbp_units: M M M M M\n"
+            "lbp_weights: 20 20 20 20 20\n"
         ),
     )
     return tmp_path
@@ -1192,9 +1210,37 @@ class TestMainArgValidation:
             ],
         )
         out = capsys.readouterr().out
-        assert "5 run(s) would be executed." in out
-        assert "lbp_weights=[0, 100]" in out
-        assert "lbp_weights=[100, 0]" in out
+        assert "3 run(s) would be executed." in out
+        assert "lbp_weights=[25, 75]" in out
+        assert "lbp_weights=[75, 25]" in out
+        assert "lbp_weights=[0, 100]" not in out
+
+    def test_ev_infeasible_arity_is_clean_error(
+        self,
+        monkeypatch,
+        ev_five_slot_config_dir,
+        capsys,
+    ):
+        with pytest.raises(SystemExit):
+            _run_cli(
+                monkeypatch,
+                [
+                    "EV_FIVE_SLOT",
+                    "--config-dir",
+                    str(ev_five_slot_config_dir),
+                    "--sweep",
+                    "lbp_weights=EV(25)",
+                    "--dry-run",
+                ],
+            )
+
+        err = capsys.readouterr().err
+        assert "EV(25)" in err
+        assert "5 slots" in err
+        assert "125" in err
+        assert "> 100" in err
+        assert "smaller step" in err
+        assert "Traceback" not in err
 
     def test_source_set_makes_ev_preflight_source_aware(
         self,
@@ -1216,7 +1262,7 @@ class TestMainArgValidation:
             ],
         )
 
-        assert "5 run(s) would be executed." in capsys.readouterr().out
+        assert "3 run(s) would be executed." in capsys.readouterr().out
 
     def test_source_sweep_crossed_with_ev_uses_preflight_source(
         self,
@@ -1239,9 +1285,9 @@ class TestMainArgValidation:
         )
 
         out = capsys.readouterr().out
-        assert "10 run(s) would be executed." in out
-        assert "source=PV;lbp_weights=[0, 100]" in out
-        assert "source=YF;lbp_weights=[100, 0]" in out
+        assert "6 run(s) would be executed." in out
+        assert "source=PV;lbp_weights=[25, 75]" in out
+        assert "source=YF;lbp_weights=[75, 25]" in out
 
     def test_source_sweep_dry_run_shows_distinct_labels(
         self,

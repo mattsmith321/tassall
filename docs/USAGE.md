@@ -274,7 +274,7 @@ source={A,B}  one run per source key; braces are required
 FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe
 FIELD={A,B}   single-ticker-field variants; one ticker per element
 EV(A B C)     every non-empty subset of a ticker-list pool
-EV(x)         every model-level LBP weight distribution in steps of x
+EV(x)         model-level LBP weight distributions with all slots non-zero
 ```
 
 The existing integer grammar supports `lbp_lengths` and integer
@@ -326,8 +326,10 @@ arity dependency and no variant-count cap.
 
 Weight `EV(x)` is available only for model-level `lbp_weights`. Its step must
 be one of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution
-of 100 over the loaded model's default LBP length count, including zero-weight
-corners. It cannot be combined with a model-level `lbp_lengths` override from
+of 100 over the loaded model's default LBP length count in which every slot is
+at least one step, so no lookback period drops out. A step too coarse to keep
+every slot positive (`LBP length count * step > 100`) is rejected with an
+error. EV cannot be combined with a model-level `lbp_lengths` override from
 either `--set` or `--sweep`. There is intentionally no variant-count cap;
 counts grow combinatorially with the number of lookback slots. EV cannot be
 reversed; `-EV(x)` is rejected.

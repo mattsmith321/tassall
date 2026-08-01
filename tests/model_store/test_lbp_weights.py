@@ -185,31 +185,71 @@ def test_ev_step_registry_is_exact():
 
 def test_ev_25_two_slots_exact_order():
     assert enumerate_ev_weights(25, 2) == [
-        [0, 100],
         [25, 75],
         [50, 50],
         [75, 25],
-        [100, 0],
     ]
 
 
 @pytest.mark.parametrize(
     ("step", "expected_counts"),
     [
-        (5, [21, 231, 1771, 10626]),
-        (10, [11, 66, 286, 1001]),
-        (20, [6, 21, 56, 126]),
-        (25, [5, 15, 35, 70]),
+        (5, {2: 19, 3: 171, 4: 969, 5: 3876}),
+        (10, {2: 9, 3: 36, 4: 84, 5: 126}),
+        (20, {2: 4, 3: 6, 4: 4, 5: 1}),
+        (25, {2: 3, 3: 3, 4: 1}),
     ],
 )
 def test_ev_counts_and_vector_invariants(step, expected_counts):
-    for arity, expected_count in zip(range(2, 6), expected_counts, strict=True):
+    for arity, expected_count in expected_counts.items():
         vectors = enumerate_ev_weights(step, arity)
         assert len(vectors) == expected_count
         assert all(len(vector) == arity for vector in vectors)
         assert all(sum(vector) == 100 for vector in vectors)
-        assert [0] * (arity - 1) + [100] in vectors
-        assert [100] + [0] * (arity - 1) in vectors
+        assert [0] * (arity - 1) + [100] not in vectors
+        assert [100] + [0] * (arity - 1) not in vectors
+        assert all(all(part >= step for part in vector) for vector in vectors)
+        first_slots = [vector[0] for vector in vectors]
+        assert first_slots == sorted(first_slots)
+
+
+def test_ev_10_two_slots_exact_order():
+    assert enumerate_ev_weights(10, 2) == [
+        [10, 90],
+        [20, 80],
+        [30, 70],
+        [40, 60],
+        [50, 50],
+        [60, 40],
+        [70, 30],
+        [80, 20],
+        [90, 10],
+    ]
+
+
+@pytest.mark.parametrize("step", sorted(EV_STEPS))
+def test_ev_feasibility_boundary(step):
+    total = 100 // step
+    assert enumerate_ev_weights(step, total) == [[step] * total]
+    with pytest.raises(ValueError):
+        enumerate_ev_weights(step, total + 1)
+
+
+@pytest.mark.parametrize("step", sorted(EV_STEPS))
+def test_ev_arity_one_is_full_weight(step):
+    assert enumerate_ev_weights(step, 1) == [[100]]
+
+
+def test_ev_infeasible_step_arity_raises():
+    with pytest.raises(ValueError) as exc_info:
+        enumerate_ev_weights(25, 5)
+
+    message = str(exc_info.value)
+    assert "EV(25)" in message
+    assert "5 slots" in message
+    assert "125" in message
+    assert "> 100" in message
+    assert "smaller step" in message
 
 
 @pytest.mark.parametrize("step", [3, 15, 50])

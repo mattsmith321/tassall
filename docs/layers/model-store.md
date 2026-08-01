@@ -197,9 +197,10 @@ overrides have established the effective lengths and units. Hydrated
 `LbpConfig` values remain concrete integer lists.
 
 The same pure module owns `EV_STEPS` and `enumerate_ev_weights(step, arity)`.
-EV enumeration produces every ordered non-negative composition of 100 for
-steps `5`, `10`, `20`, or `25`. It has no dependency on CLI parsing or another
-application layer.
+EV enumeration produces every ordered strictly-positive composition of 100 for
+steps `5`, `10`, `20`, or `25`, with every slot at least one step. It raises
+when `arity * step > 100`, because no distribution can then keep every slot
+positive. It has no dependency on CLI parsing or another application layer.
 
 ### Override-time LBP validation
 

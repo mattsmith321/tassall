@@ -266,14 +266,15 @@ symbol-set members such as `{EX,-EX}` use the same resolver path.
 
 Model-level `lbp_weights=EV(x)` enumerates every ordered distribution of 100
 over the loaded model's default LBP length count. Steps are restricted to
-`5`, `10`, `20`, or `25`; zero-weight corners are included and there is no
-variant-count cap. EV cannot combine with model-level `lbp_lengths` in either
-`--set` or `--sweep`, and per-universe EV is rejected. A weight alias may
-appear in only one sweep argument. Nested consistency is enforced after model
-load by the Orchestrator; changing a list count requires matching units and
-weights, and weights must sum to 100. EV cannot be reversed; bare `-EV(x)`
-receives the dedicated "EV cannot be reversed" error, while `{-EV(x)}` is an
-unknown symbol set member.
+`5`, `10`, `20`, or `25`; every slot is at least one step, so zero-weight
+corners are excluded. A step too coarse to keep every slot positive raises a
+clean CLI error. There is no variant-count cap. EV cannot combine with
+model-level `lbp_lengths` in either `--set` or `--sweep`, and per-universe EV is
+rejected. A weight alias may appear in only one sweep argument. Nested
+consistency is enforced after model load by the Orchestrator; changing a list
+count requires matching units and weights, and weights must sum to 100. EV
+cannot be reversed; bare `-EV(x)` receives the dedicated "EV cannot be
+reversed" error, while `{-EV(x)}` is an unknown symbol set member.
 
 `source` is a scalar, brace-only string sweep: `source={TIINGO,PV}` produces
 one run per source and stores a scalar string in each `RunSpec`. A fixed
