@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-02] Inflation coverage uses a monthly grid and bounded endpoint ratio
+
+**Decision:** Real metrics and the annual `Inflation` column are computed on a
+monthly CPI grid independent of `trading_frequency`. Real scalars use the
+telescoping endpoint ratio `real_growth = nominal_growth / cpi_growth`. Coverage is
+classified in calendar-month space from native CPI observation bounds against the
+normalized simulated window. When the run extends one CPI month past the last
+published observation, real figures use CPI through that last published month and
+the publication lag logs at INFO. At two or more months stale, or with absent,
+leading, or interior-gap coverage, real scalars are `NaN` and the condition logs at
+WARNING. Missing months are excluded, never imputed.
+
+**Rationale:** CPI is natively monthly, while model periods may be daily, weekly,
+monthly, or quarterly and may use start or end labels. Decoupling CPI from the
+trading grid prevents quarter dropping, weekly-anchor errors, and frequency-driven
+coverage severity. The one-month bound matches the normal publication lag without
+allowing an indefinitely stale real figure. Monthly models retain the existing
+Fisher-deflated values exactly.
+
+**Scope:** Analytics behavior plus existing `MetricsResult` field documentation;
+no schema, Presentation, or Market Data change. Independent of #121.
+
+Spec: `docs/specs/2026-08-02-fix-122-inflation-coverage-window.md`. Refs #122.
+
 ## [2026-08-01] Length EV enumerates canonical LBP combinations
 
 **Decision:** Model-level `lbp_lengths=EV([glob] [glob] ...)` treats each

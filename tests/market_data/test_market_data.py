@@ -19,8 +19,10 @@ import pandas as pd
 import pytest
 
 from tassall.analytics.analytics import (
-    _compute_inflation_period_returns,
+    _calendar_window,
+    _classify_inflation_coverage,
     _compute_metrics,
+    _compute_monthly_inflation,
     _get_periods_per_year,
 )
 from tassall.contracts import (
@@ -1096,11 +1098,12 @@ class TestInflationFetchDegradation:
             (live_index.date >= basic_model.start_date)
             & (live_index.date <= basic_model.end_date)
         ]
-        inflation = _compute_inflation_period_returns(
+        baseline_month, window_end_month = _calendar_window(live_index, "ME")
+        inflation = _compute_monthly_inflation(
             result,
             "CPI",
-            "ME",
-            live_index,
+            baseline_month,
+            window_end_month,
         )
 
         assert "CPI" not in result.prices
@@ -1150,11 +1153,12 @@ class TestInflationWindowWidening:
         live_index = live_index[
             (live_index.date >= model.start_date) & (live_index.date <= model.end_date)
         ]
-        inflation = _compute_inflation_period_returns(
+        baseline_month, window_end_month = _calendar_window(live_index, frequency)
+        inflation = _compute_monthly_inflation(
             price_data,
             "CPI",
-            frequency,
-            live_index,
+            baseline_month,
+            window_end_month,
         )
 
         assert inflation.notna().all()
@@ -1172,7 +1176,14 @@ class TestInflationWindowWidening:
                 timestamp=datetime(2026, 7, 30),
             ),
             is_benchmark=False,
-            inflation_returns=inflation,
+            monthly_inflation=inflation,
+            coverage=_classify_inflation_coverage(
+                inflation,
+                price_data.observation_bounds.get("CPI"),
+                baseline_month,
+                window_end_month,
+            ),
+            inflation_bounds=price_data.observation_bounds.get("CPI"),
         )
         assert pd.notna(metrics.real_cagr)
 
