@@ -30,13 +30,15 @@ backtest for that single ticker, downloads the Excel export, and saves it into
   tell the user to log in; do not proceed, because a logged-out pull silently
   truncates history.
 - The `claude-in-chrome` skill/tools loaded (invoke it if not already active).
-- The user's PV "Asset Backfills" setting is as they want it for this pull.
-  Backfills splice a proxy series behind a ticker's real inception (e.g. TLT is
-  mapped to VUSTX, which is why TLT exports history back to the 1980s). This
-  changes what lands in the file, so before starting, confirm with the user
-  whether the current backfill mappings are the ones they want validated this
-  run. Surface each ticker's returned data range (see step 2) so they can
-  eyeball surprises.
+- PV "Backfill Oldest Share Class" must be OFF. The files in `data/custom/PV/`
+  are raw single-ticker feeds for TASSALL's `PV` source; deep history is spliced
+  inside TASSALL from `configs/backfills.ini` (e.g. `TLT = TLT>VUSTX>LZP|TLT`),
+  not by PV. If PV's backfill is on, TLT.xlsx arrives pre-spliced with VUSTX and
+  TASSALL then chains VUSTX behind it again, double-counting the overlap. Before
+  starting, confirm the setting is off so each export caps at the ticker's own
+  real inception (TLT -> Aug 2002, BND -> May 2007, etc.). Surface each returned
+  range (see step 2) so a ticker that unexpectedly runs deep - a sign backfill
+  is on - is caught.
 - `data/custom/PV/` is fully gitignored, so overwrites produce no git diff and
   there is no commit step. Never touch `configs/private/`.
 
@@ -83,7 +85,7 @@ For each `<TICKER>`:
    lets PV auto-cap to the ticker's real start):
 
    ```
-   https://legacy.portfoliovisualizer.com/backtest-portfolio?s=y&initialAmount=10000&allocation1_1=100&startYear=1935&endYear=&frequency=4&symbol1=<TICKER>
+   https://legacy.portfoliovisualizer.com/backtest-portfolio?s=y&initialAmount=10000&allocation1_1=100&timePeriod=2&startYear=1935&firstMonth=1&endYear=&frequency=4&symbol1=<TICKER>
    ```
 
 2. Verify the page and trigger the download in ONE guarded `javascript_tool`
