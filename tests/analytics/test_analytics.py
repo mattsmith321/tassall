@@ -1618,6 +1618,15 @@ class TestInflationAwareness:
         inflation = pd.Series(0.002, index=index)
         inflation.loc[pd.Timestamp("2020-06-30")] = np.nan
 
+        # Classify the masked series through the real pathway: an interior gap
+        # (June) with genuine bounds around it must resolve to BROKEN, which is
+        # what drives the NaN real pair — not a defaulted coverage argument.
+        baseline_month, window_end_month = _calendar_window(index, "ME")
+        bounds = (baseline_month.to_timestamp(), window_end_month.to_timestamp())
+        coverage = _classify_inflation_coverage(
+            inflation, bounds, baseline_month, window_end_month
+        )
+
         metrics = _compute_metrics(
             portfolio_value=10_000.0 * (1.0 + nominal).cumprod(),
             period_returns=nominal,
@@ -1629,8 +1638,11 @@ class TestInflationAwareness:
             run_context=_make_run_context("MASKED_Results"),
             is_benchmark=False,
             monthly_inflation=inflation,
+            coverage=coverage,
+            inflation_bounds=bounds,
         )
 
+        assert coverage is _InflationCoverage.BROKEN
         assert np.isnan(metrics.real_cagr)
         assert np.isnan(metrics.real_end_balance)
 
