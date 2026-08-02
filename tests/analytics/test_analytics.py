@@ -29,6 +29,7 @@ Mirrors the structure of tests/simulation/test_simulation.py.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 
 import numpy as np
@@ -37,6 +38,8 @@ import pytest
 
 from tassall.analytics.analytics import (
     AnalyticsLayer,
+    _calendar_window,
+    _classify_inflation_coverage,
     _compute_allocation_stats,
     _compute_alpha_treynor,
     _compute_annual_inflation,
@@ -44,13 +47,14 @@ from tassall.analytics.analytics import (
     _compute_cagr,
     _compute_calmar,
     _compute_drawdown_series,
-    _compute_inflation_period_returns,
     _compute_max_drawdown,
     _compute_max_drawdown_duration,
     _compute_max_drawdown_end,
     _compute_max_drawdown_start,
     _compute_metrics,
+    _compute_monthly_inflation,
     _compute_r_squared,
+    _compute_real_metrics,
     _compute_rf_period_returns,
     _compute_sharpe,
     _compute_single_allocation_stats,
@@ -60,6 +64,9 @@ from tassall.analytics.analytics import (
     _compute_universe_metrics,
     _compute_yearly_returns,
     _get_periods_per_year,
+    _InflationCoverage,
+    _log_inflation_coverage,
+    _period_alias,
 )
 from tassall.contracts import (
     AllocationSeries,
@@ -132,6 +139,25 @@ def _make_price_data(
         date_range=(daily_idx[0].date(), daily_idx[-1].date()),
         tickers=tickers,
         source_frequencies={t: "D" for t in tickers},
+    )
+
+
+def _make_cpi_price_data(
+    index: pd.DatetimeIndex,
+    values: list[float],
+    bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
+) -> PriceData:
+    """Build minimal CPI PriceData with explicit native observation bounds."""
+    prices = pd.DataFrame({"CPI": values}, index=index)
+    observation_bounds = {"CPI": bounds or (index[0], index[-1])}
+    return PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=prices.notna(),
+        date_range=(index[0].date(), index[-1].date()),
+        tickers=["CPI"],
+        source_frequencies={"CPI": "ME"},
+        observation_bounds=observation_bounds,
     )
 
 
@@ -1301,6 +1327,215 @@ _TDM_BM_RETURNS = [
 ]
 
 
+class TestInflationCalendarWindow:
+    @pytest.mark.parametrize(
+        ("frequency", "labels", "expected_baseline", "expected_end"),
+        [
+            ("ME", ["2026-07-31", "2026-09-30"], "2026-06", "2026-09"),
+            ("MS", ["2026-07-01", "2026-09-01"], "2026-06", "2026-09"),
+            ("Q", ["2026-09-30"], "2026-06", "2026-09"),
+            ("QS", ["2026-07-01"], "2026-06", "2026-09"),
+            ("D", ["2026-07-15", "2026-09-15"], "2026-06", "2026-09"),
+        ],
+    )
+    def test_normalizes_period_labels_to_month_space(
+        self,
+        frequency,
+        labels,
+        expected_baseline,
+        expected_end,
+    ):
+        baseline, window_end = _calendar_window(pd.DatetimeIndex(labels), frequency)
+
+        assert baseline == pd.Period(expected_baseline, freq="M")
+        assert window_end == pd.Period(expected_end, freq="M")
+
+    def test_q_and_qs_q3_have_exact_same_window_and_three_cpi_months(self):
+        expected_window = (
+            pd.Period("2026-06", freq="M"),
+            pd.Period("2026-09", freq="M"),
+        )
+        q_window = _calendar_window(pd.DatetimeIndex(["2026-09-30"]), "Q")
+        qs_window = _calendar_window(pd.DatetimeIndex(["2026-07-01"]), "QS")
+        price_data = _make_cpi_price_data(
+            pd.date_range("2026-06-30", "2026-09-30", freq="ME"),
+            [100.0, 101.0, 102.0, 103.0],
+        )
+
+        assert q_window == expected_window
+        assert qs_window == expected_window
+        inflation = _compute_monthly_inflation(price_data, "CPI", *q_window)
+        assert inflation.index.to_period("M").tolist() == [
+            pd.Period("2026-07", freq="M"),
+            pd.Period("2026-08", freq="M"),
+            pd.Period("2026-09", freq="M"),
+        ]
+        real_metrics = [
+            _compute_real_metrics(
+                pd.Series([0.0], index=index),
+                inflation,
+                _InflationCoverage.FULL,
+                price_data.observation_bounds["CPI"],
+                4.0,
+                10_000.0,
+            )
+            for index in (
+                pd.DatetimeIndex(["2026-09-30"]),
+                pd.DatetimeIndex(["2026-07-01"]),
+            )
+        ]
+        assert real_metrics[0] == real_metrics[1]
+        assert np.isfinite(real_metrics[0][0])
+        assert np.isclose(real_metrics[0][1], 10_000.0 / (103.0 / 100.0))
+
+    def test_weekly_anchor_is_preserved_at_month_boundary(self):
+        assert _period_alias("W-FRI") == "W-FRI"
+        baseline, window_end = _calendar_window(
+            pd.DatetimeIndex(["2026-01-30"]), "W-FRI"
+        )
+
+        assert baseline == pd.Period("2025-12", freq="M")
+        assert window_end == pd.Period("2026-01", freq="M")
+
+    def test_unknown_frequency_raises(self):
+        with pytest.raises(ValueError, match="Unknown trading_frequency"):
+            _calendar_window(pd.DatetimeIndex(["2026-01-31"]), "NOT-A-FREQ")
+
+
+class TestInflationCoverage:
+    baseline = pd.Period("2026-06", freq="M")
+    window_end = pd.Period("2026-09", freq="M")
+    index = pd.date_range("2026-07-31", "2026-09-30", freq="ME")
+
+    def test_absent_bounds_are_broken(self):
+        inflation = pd.Series([0.01, 0.01, 0.01], index=self.index)
+        assert (
+            _classify_inflation_coverage(
+                inflation, None, self.baseline, self.window_end
+            )
+            is _InflationCoverage.BROKEN
+        )
+
+    def test_leading_gap_is_broken(self):
+        inflation = pd.Series([0.01, 0.01, 0.01], index=self.index)
+        bounds = (pd.Timestamp("2026-07-01"), pd.Timestamp("2026-09-01"))
+        assert (
+            _classify_inflation_coverage(
+                inflation, bounds, self.baseline, self.window_end
+            )
+            is _InflationCoverage.BROKEN
+        )
+
+    def test_interior_nan_is_broken(self):
+        inflation = pd.Series([0.01, np.nan, 0.01], index=self.index)
+        bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-09-30"))
+        assert (
+            _classify_inflation_coverage(
+                inflation, bounds, self.baseline, self.window_end
+            )
+            is _InflationCoverage.BROKEN
+        )
+
+    @pytest.mark.parametrize(
+        ("last_observation", "expected"),
+        [
+            ("2026-09-30", _InflationCoverage.FULL),
+            ("2026-08-31", _InflationCoverage.TRAILING_LAG),
+            ("2026-07-31", _InflationCoverage.TRAILING_STALE),
+        ],
+    )
+    def test_trailing_severity_uses_cpi_months(self, last_observation, expected):
+        last_month = pd.Timestamp(last_observation).to_period("M")
+        values = [
+            0.01 if month <= last_month else np.nan
+            for month in self.index.to_period("M")
+        ]
+        inflation = pd.Series(values, index=self.index)
+        bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp(last_observation))
+
+        assert (
+            _classify_inflation_coverage(
+                inflation, bounds, self.baseline, self.window_end
+            )
+            is expected
+        )
+
+    def test_month_start_native_bound_covers_same_month_return(self):
+        price_data = _make_cpi_price_data(
+            pd.DatetimeIndex(["2026-06-01", "2026-07-01", "2026-08-01"]),
+            [100.0, 101.0, 102.0],
+            (pd.Timestamp("2026-06-01"), pd.Timestamp("2026-08-01")),
+        )
+        window = (
+            pd.Period("2026-06", freq="M"),
+            pd.Period("2026-08", freq="M"),
+        )
+        inflation = _compute_monthly_inflation(price_data, "CPI", *window)
+
+        assert np.isclose(
+            inflation.loc[pd.Timestamp("2026-08-31")], 102.0 / 101.0 - 1.0
+        )
+        assert (
+            _classify_inflation_coverage(
+                inflation,
+                price_data.observation_bounds["CPI"],
+                *window,
+            )
+            is _InflationCoverage.FULL
+        )
+
+    def test_coverage_logging_severity(self, caplog):
+        lag_bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-08-31"))
+        with caplog.at_level(logging.INFO, logger="tassall.analytics"):
+            _log_inflation_coverage(
+                "CPI",
+                _InflationCoverage.TRAILING_LAG,
+                lag_bounds,
+                self.baseline,
+                self.window_end,
+            )
+        assert len(caplog.records) == 1
+        assert caplog.records[0].levelno == logging.INFO
+        assert "one CPI month behind" in caplog.text
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
+            _log_inflation_coverage(
+                "CPI",
+                _InflationCoverage.TRAILING_STALE,
+                (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-07-31")),
+                self.baseline,
+                self.window_end,
+            )
+        assert len(caplog.records) == 1
+        assert caplog.records[0].levelno == logging.WARNING
+        assert "2 CPI months behind" in caplog.text
+
+    def test_full_coverage_emits_no_log(self, caplog):
+        with caplog.at_level(logging.INFO, logger="tassall.analytics"):
+            _log_inflation_coverage(
+                "CPI",
+                _InflationCoverage.FULL,
+                (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-09-30")),
+                self.baseline,
+                self.window_end,
+            )
+        assert not caplog.records
+
+    def test_broken_logging_handles_absent_bounds(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
+            _log_inflation_coverage(
+                "CPI",
+                _InflationCoverage.BROKEN,
+                None,
+                self.baseline,
+                self.window_end,
+            )
+        assert len(caplog.records) == 1
+        assert caplog.records[0].levelno == logging.WARNING
+        assert "observation bounds None" in caplog.text
+
+
 class TestInflationAwareness:
     def test_inflation_returns_mask_trailing_native_coverage_gap(self):
         price_index = pd.date_range("2019-12-31", "2020-12-31", freq="ME")
@@ -1319,11 +1554,12 @@ class TestInflationAwareness:
         )
         weights_index = pd.date_range("2020-01-31", "2021-01-31", freq="ME")
 
-        inflation = _compute_inflation_period_returns(
+        baseline_month, window_end_month = _calendar_window(weights_index, "ME")
+        inflation = _compute_monthly_inflation(
             price_data,
             "CPI",
-            "ME",
-            weights_index,
+            baseline_month,
+            window_end_month,
         )
 
         assert inflation.loc[:"2020-12-31"].notna().all()
@@ -1345,7 +1581,9 @@ class TestInflationAwareness:
             model_name="REAL",
             run_context=_make_run_context("REAL_Results"),
             is_benchmark=False,
-            inflation_returns=inflation,
+            monthly_inflation=inflation,
+            coverage=_InflationCoverage.FULL,
+            inflation_bounds=(index[0] - pd.offsets.MonthEnd(), index[-1]),
         )
 
         expected_real = (1.0 + nominal) / (1.0 + inflation) - 1.0
@@ -1367,7 +1605,9 @@ class TestInflationAwareness:
             model_name="BENCHMARK",
             run_context=_make_run_context("BENCHMARK_Results"),
             is_benchmark=True,
-            inflation_returns=inflation,
+            monthly_inflation=inflation,
+            coverage=_InflationCoverage.FULL,
+            inflation_bounds=(index[0] - pd.offsets.MonthEnd(), index[-1]),
         )
         assert np.isfinite(benchmark_metrics.real_cagr)
         assert np.isfinite(benchmark_metrics.real_end_balance)
@@ -1377,6 +1617,15 @@ class TestInflationAwareness:
         nominal = pd.Series(0.01, index=index)
         inflation = pd.Series(0.002, index=index)
         inflation.loc[pd.Timestamp("2020-06-30")] = np.nan
+
+        # Classify the masked series through the real pathway: an interior gap
+        # (June) with genuine bounds around it must resolve to BROKEN, which is
+        # what drives the NaN real pair — not a defaulted coverage argument.
+        baseline_month, window_end_month = _calendar_window(index, "ME")
+        bounds = (baseline_month.to_timestamp(), window_end_month.to_timestamp())
+        coverage = _classify_inflation_coverage(
+            inflation, bounds, baseline_month, window_end_month
+        )
 
         metrics = _compute_metrics(
             portfolio_value=10_000.0 * (1.0 + nominal).cumprod(),
@@ -1388,9 +1637,12 @@ class TestInflationAwareness:
             model_name="MASKED",
             run_context=_make_run_context("MASKED_Results"),
             is_benchmark=False,
-            inflation_returns=inflation,
+            monthly_inflation=inflation,
+            coverage=coverage,
+            inflation_bounds=bounds,
         )
 
+        assert coverage is _InflationCoverage.BROKEN
         assert np.isnan(metrics.real_cagr)
         assert np.isnan(metrics.real_end_balance)
 
@@ -1409,6 +1661,230 @@ class TestInflationAwareness:
         assert np.isnan(annual[2020])
         assert np.isclose(annual[2021], (1.005**3) - 1.0)
         assert np.isclose(annual[2022], (1.002**12) - 1.0)
+
+    @pytest.mark.parametrize(
+        ("frequency", "labels", "periods_per_year"),
+        [
+            ("ME", pd.date_range("2026-07-31", "2026-09-30", freq="ME"), 12.0),
+            ("Q", pd.DatetimeIndex(["2026-09-30"]), 4.0),
+            ("QS", pd.DatetimeIndex(["2026-07-01"]), 4.0),
+            ("D", pd.date_range("2026-07-01", "2026-09-15", freq="D"), 252.0),
+        ],
+    )
+    def test_one_month_lag_is_finite_at_every_trading_frequency(
+        self, frequency, labels, periods_per_year, caplog
+    ):
+        baseline, window_end = _calendar_window(labels, frequency)
+        monthly_inflation = pd.Series(
+            [0.01, 0.01, np.nan],
+            index=pd.date_range("2026-07-31", "2026-09-30", freq="ME"),
+        )
+        bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-08-31"))
+        coverage = _classify_inflation_coverage(
+            monthly_inflation, bounds, baseline, window_end
+        )
+        nominal = pd.Series(0.001, index=labels)
+
+        real_cagr, real_balance = _compute_real_metrics(
+            nominal,
+            monthly_inflation,
+            coverage,
+            bounds,
+            periods_per_year,
+            10_000.0,
+        )
+
+        expected_growth = float((1.0 + nominal).prod()) / (1.01**2)
+        assert coverage is _InflationCoverage.TRAILING_LAG
+        assert np.isfinite(real_cagr)
+        assert np.isclose(real_balance, 10_000.0 * expected_growth)
+        with caplog.at_level(logging.INFO, logger="tassall.analytics"):
+            _log_inflation_coverage("CPI", coverage, bounds, baseline, window_end)
+        assert len(caplog.records) == 1
+        assert caplog.records[0].levelno == logging.INFO
+
+    @pytest.mark.parametrize(
+        ("monthly_inflation", "bounds"),
+        [
+            (None, None),
+            (
+                pd.Series(
+                    [0.01, np.nan],
+                    index=pd.DatetimeIndex(["2026-07-31", "2026-08-31"]),
+                ),
+                (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-08-31")),
+            ),
+        ],
+    )
+    def test_broken_or_absent_coverage_has_nan_real_metrics(
+        self, monthly_inflation, bounds
+    ):
+        real_cagr, real_balance = _compute_real_metrics(
+            pd.Series([0.01], index=pd.DatetimeIndex(["2026-08-31"])),
+            monthly_inflation,
+            _InflationCoverage.BROKEN,
+            bounds,
+            12.0,
+            10_000.0,
+        )
+
+        assert np.isnan(real_cagr)
+        assert np.isnan(real_balance)
+
+    def test_stale_coverage_has_nan_real_and_nan_affected_year(self):
+        index = pd.DatetimeIndex(
+            ["2025-12-31", "2026-01-31", "2026-02-28", "2026-03-31"]
+        )
+        inflation = pd.Series([0.01, 0.01, np.nan, np.nan], index=index)
+        bounds = (pd.Timestamp("2025-11-30"), pd.Timestamp("2026-01-31"))
+        coverage = _classify_inflation_coverage(
+            inflation,
+            bounds,
+            pd.Period("2025-11", freq="M"),
+            pd.Period("2026-03", freq="M"),
+        )
+
+        real_cagr, real_balance = _compute_real_metrics(
+            pd.Series([0.01] * 4, index=index),
+            inflation,
+            coverage,
+            bounds,
+            12.0,
+            10_000.0,
+        )
+        annual = _compute_annual_inflation(inflation, coverage)
+
+        assert coverage is _InflationCoverage.TRAILING_STALE
+        assert np.isnan(real_cagr)
+        assert np.isnan(real_balance)
+        assert np.isfinite(annual[2025])
+        assert np.isnan(annual[2026])
+
+    def test_leading_gap_year_stays_nan(self):
+        index = pd.date_range("2025-01-31", "2026-03-31", freq="ME")
+        inflation = pd.Series(np.nan, index=index)
+        inflation.loc["2026-01-31":] = 0.01
+        bounds = (pd.Timestamp("2025-12-31"), pd.Timestamp("2026-03-31"))
+        coverage = _classify_inflation_coverage(
+            inflation,
+            bounds,
+            pd.Period("2024-12", freq="M"),
+            pd.Period("2026-03", freq="M"),
+        )
+        annual = _compute_annual_inflation(inflation, coverage)
+
+        assert coverage is _InflationCoverage.BROKEN
+        assert np.isnan(annual[2025])
+        assert np.isfinite(annual[2026])
+
+    def test_interior_gap_year_stays_nan_and_other_year_is_finite(self):
+        index = pd.date_range("2025-01-31", "2026-03-31", freq="ME")
+        inflation = pd.Series(0.01, index=index)
+        inflation.loc[pd.Timestamp("2025-06-30")] = np.nan
+        bounds = (pd.Timestamp("2024-12-31"), pd.Timestamp("2026-03-31"))
+        coverage = _classify_inflation_coverage(
+            inflation,
+            bounds,
+            pd.Period("2024-12", freq="M"),
+            pd.Period("2026-03", freq="M"),
+        )
+        annual = _compute_annual_inflation(inflation, coverage)
+
+        assert coverage is _InflationCoverage.BROKEN
+        assert np.isnan(annual[2025])
+        assert np.isfinite(annual[2026])
+
+    def test_zero_covered_trailing_year_is_absent(self):
+        inflation = pd.Series(
+            [0.01, np.nan],
+            index=pd.DatetimeIndex(["2025-12-31", "2026-01-31"]),
+        )
+
+        annual = _compute_annual_inflation(inflation, _InflationCoverage.TRAILING_LAG)
+
+        assert np.isclose(annual[2025], 0.01)
+        assert 2026 not in annual
+
+    def test_quarterly_annual_inflation_compounds_monthly_values(self):
+        inflation = pd.Series(
+            0.01,
+            index=pd.date_range("2026-01-31", "2026-12-31", freq="ME"),
+        )
+
+        annual = _compute_annual_inflation(inflation, _InflationCoverage.FULL)
+
+        assert np.isclose(annual[2026], 1.01**12 - 1.0)
+
+    @staticmethod
+    def _compute_with_cpi_last_observation(
+        last_observation: pd.Timestamp,
+    ) -> MetricsResult:
+        price_index = pd.date_range("2025-12-31", "2026-09-30", freq="ME")
+        cpi_levels = 100.0 * (1.002 ** np.arange(len(price_index)))
+        last_position = price_index.get_loc(last_observation)
+        cpi_levels[last_position + 1 :] = cpi_levels[last_position]
+        prices = pd.DataFrame(
+            {
+                "CASH": 100.0 * (1.001 ** np.arange(len(price_index))),
+                "VFINX": 100.0 * (1.01 ** np.arange(len(price_index))),
+                "CPI": cpi_levels,
+            },
+            index=price_index,
+        )
+        price_data = PriceData(
+            prices=prices,
+            returns=prices.pct_change(),
+            availability=prices.notna(),
+            date_range=(price_index[0].date(), price_index[-1].date()),
+            tickers=["CASH", "VFINX", "CPI"],
+            source_frequencies={"CASH": "ME", "VFINX": "ME", "CPI": "ME"},
+            observation_bounds={"CPI": (price_index[0], last_observation)},
+        )
+        index = pd.date_range("2026-01-31", "2026-09-30", freq="ME")
+        nominal = pd.Series(0.01, index=index)
+        result = _make_stub_backtest_result(
+            10_000.0 * (1.0 + nominal).cumprod(),
+            nominal,
+            price_data,
+        )
+        model = _make_model(start_date=date(2026, 1, 1), end_date=date(2026, 9, 30))
+        return AnalyticsLayer().compute(result, model, _make_run_context())
+
+    def test_compute_threads_lag_to_strategy_benchmark_and_annual(self, caplog):
+        with caplog.at_level(logging.INFO, logger="tassall.analytics"):
+            metrics = self._compute_with_cpi_last_observation(
+                pd.Timestamp("2026-08-31")
+            )
+
+        assert np.isfinite(metrics.real_cagr)
+        assert np.isfinite(metrics.real_end_balance)
+        assert metrics.benchmark_metrics is not None
+        assert np.isfinite(metrics.benchmark_metrics.real_cagr)
+        assert np.isfinite(metrics.benchmark_metrics.real_end_balance)
+        assert metrics.annual_inflation is not None
+        assert np.isfinite(metrics.annual_inflation[2026])
+        coverage_records = [
+            record
+            for record in caplog.records
+            if "one CPI month behind" in record.message
+        ]
+        assert len(coverage_records) == 1
+        assert coverage_records[0].levelno == logging.INFO
+
+    def test_compute_stale_warns_and_nan_for_strategy_and_benchmark(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
+            metrics = self._compute_with_cpi_last_observation(
+                pd.Timestamp("2026-07-31")
+            )
+
+        assert np.isnan(metrics.real_cagr)
+        assert np.isnan(metrics.real_end_balance)
+        assert metrics.benchmark_metrics is not None
+        assert np.isnan(metrics.benchmark_metrics.real_cagr)
+        assert np.isnan(metrics.benchmark_metrics.real_end_balance)
+        assert metrics.annual_inflation is not None
+        assert np.isnan(metrics.annual_inflation[2026])
+        assert "2 CPI months behind" in caplog.text
 
 
 # ===========================================================================

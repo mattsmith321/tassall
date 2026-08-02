@@ -4,7 +4,7 @@
 **Status:** Built ✓ — PV-verified for TDM
 **Entry point:** `src/tassall/analytics/analytics.py` — `AnalyticsLayer` class
 **Output contract:** `MetricsResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-08-02
 
 ---
 
@@ -66,9 +66,11 @@ and semantics live in their docstrings in
   `universe_metrics` / `asset_metrics` / `allocation_stats` /
   `benchmark_metrics` results. All return metrics are decimal floats
   (0.10 = 10%); `max_drawdown` is stored negative.
-  `real_end_balance` and `real_cagr` are Fisher-deflated reference metrics;
-  `annual_inflation` is the precomputed calendar-year series used by
-  Presentation. Missing full-window CPI leaves the real pair as `NaN`.
+  `real_end_balance` and `real_cagr` are Fisher-equivalent reference metrics
+  computed from nominal and CPI endpoint growth; `annual_inflation` is the
+  precomputed calendar-year series used by Presentation. A normal one-CPI-month
+  publication lag remains finite; broken or at-least-two-month-stale coverage
+  leaves the real pair as `NaN`.
 - **`AllocationStats`** — held-period selection statistics.
 
 Producer behavior for `allocation_stats` (held-period masking):
@@ -90,10 +92,13 @@ Producer behavior for `allocation_stats` (held-period masking):
    trading frequency, `pct_change`, ffill-align to the portfolio index.
    Any NaN after alignment raises `ValueError` (missing rf data is a data
    problem, never silently filled).
-3. **Inflation period returns** — resample the concrete
-   `Model.inflation_ticker` price series like rf, align it to the live portfolio
-   index, and mask dates outside `PriceData.observation_bounds`. Missing or
-   leading/trailing-short CPI logs a warning and returns `NaN`; it never raises.
+3. **Monthly inflation and coverage** — normalize the first and last simulated
+   period labels to CPI calendar months, preserving weekly anchors and treating Q
+   and QS labels as the same represented quarter. Resample the concrete
+   `Model.inflation_ticker` price series to a monthly CPI grid and classify native
+   observation coverage once. A one-CPI-month publication lag logs at INFO;
+   absent, leading/interior-gap, or at-least-two-month-stale coverage logs a
+   warning. Inflation failure remains nonfatal for nominal metrics.
 4. **Benchmark series** — read straight from the unified frames
    (`portfolio_values_df[bm]`, `period_returns_df[bm]`); not recompounded
    here.
@@ -101,11 +106,12 @@ Producer behavior for `allocation_stats` (held-period masking):
    `_compute_metrics()` helper — the benchmark is compared against itself
    (`is_benchmark=True`), so its `active_return`/`beta`/`alpha` etc. are
    zeroed and it carries no nested benchmark.
-   The same helper computes `real_cagr` and `real_end_balance` from
-   `(1 + nominal_return) / (1 + inflation_return) - 1`.
-6. **Annual inflation** — compound the aligned series by calendar year. A year
-   containing any masked period is `NaN`; covered boundary partial years
-   compound normally.
+   The same helper computes `real_cagr` and `real_end_balance` from the endpoint
+   ratio `nominal_growth / cpi_growth`. This telescopes to period-by-period Fisher
+   deflation for monthly models without coupling CPI to trading frequency.
+6. **Annual inflation** — compound the monthly CPI series by calendar year. FULL
+   and one-month-LAG coverage drops only the trailing unavailable month, yielding
+   a covered partial current year. STALE/BROKEN years containing a gap are `NaN`.
 7. **`universe_metrics`** — full `MetricsResult` for the
    offensive/defensive always-invested hypothetical columns: NaN periods
    dropped (Decision 7), value recompounded from the surviving returns,
@@ -125,9 +131,9 @@ choices verified against real PortfolioVisualizer output.
 | Metric | Formula | Note |
 |---|---|---|
 | CAGR | `(1 + gm_period)^ppy − 1`, `gm_period = prod(1+r)^(1/N) − 1` | NOT elapsed-calendar-days — that doesn't match PV |
-| Real return | `(1 + nominal_r) / (1 + inflation_r) − 1` | Fisher deflation |
-| Real End Balance | `start_balance × prod(1 + real_r)` | start-date dollars; full CPI coverage required |
-| Real CAGR | existing CAGR helper on `real_r` | full CPI coverage required |
+| Real growth | `prod(1 + nominal_r) / prod(1 + monthly_inflation)` | Telescoping Fisher endpoint ratio |
+| Real End Balance | `start_balance × real_growth` | Start-date dollars; CPI may trail nominal by at most one month |
+| Real CAGR | `real_growth^(ppy/N) − 1` | Same nominal horizon/annualisation; finite only for FULL/LAG |
 | Sharpe | `mean(excess) / std(excess, ddof=1) × √ppy` | excess = period − rf |
 | Sortino | `mean(excess) / √(mean(min(0, excess)²)) × √ppy` | denominator over **all N periods**, not just negatives |
 | Alpha | OLS intercept × ppy | arithmetic annualisation, not geometric |
@@ -147,8 +153,12 @@ choices verified against real PortfolioVisualizer output.
   `np.corrcoef` — single-period inputs return 0.0, never raise.
 - `abs(std) < 1e-14` for near-zero dispersion checks (not `== 0.0`).
 - NaN in aligned rf data → `ValueError` with the first NaN date named.
-- NaN in aligned inflation data → nominal metrics remain valid; the real pair
-  is `NaN`, annual uncovered years are `NaN`, and a warning names the shortfall.
+- CPI coverage is classified in calendar-month space from native
+  `observation_bounds`: FULL and one-month LAG permit finite real metrics; absent,
+  leading/interior-gap, and at-least-two-month STALE coverage return `NaN` for the
+  real pair while nominal metrics remain valid.
+- The one-month LAG notice is INFO (silent at the default quiet/WARNING level);
+  STALE and BROKEN coverage remain WARNING. CPI is never imputed.
 - Sub-2-period universe/asset columns are skipped, not zero-filled.
 
 ---
@@ -178,6 +188,10 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 - **TDM golden values hardcoded in `TestPVVerification`** — changing any
   formula requires a deliberate re-baseline of
   `tests/analytics/test_analytics.py`, never a quiet constant update.
+- **Inflation uses a trading-frequency-independent monthly grid** — real scalars
+  use the endpoint growth ratio and remain finite only through a bounded one-CPI-
+  month publication lag. Q/QS and weekly labels are normalized to their represented
+  calendar months before coverage is classified.
 
 ---
 

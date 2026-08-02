@@ -10,7 +10,7 @@ benchmark, and produces MetricsResult.
   - Compute all performance metrics from BacktestResult.portfolio_value and
     BacktestResult.period_returns.
   - Derive rf period returns from result.price_data for Sharpe/Sortino.
-  - Derive inflation period returns from result.price_data for real End
+  - Derive monthly inflation returns from result.price_data for real End
     Balance, real CAGR, and annual inflation reference values.
   - Read the benchmark value/returns from the unified frames (they are
     pre-computed in the Simulation layer — never recompounded here) and
@@ -50,6 +50,7 @@ benchmark, and produces MetricsResult.
 
 from __future__ import annotations
 
+import enum
 import logging
 from datetime import date
 from typing import cast
@@ -90,6 +91,15 @@ _PERIODS_PER_YEAR: dict[str, float] = {
     "D": 252.0,
     "B": 252.0,
 }
+
+
+class _InflationCoverage(enum.Enum):
+    """Coverage state for the monthly CPI grid over a backtest window."""
+
+    FULL = "full"
+    TRAILING_LAG = "trailing_lag"
+    TRAILING_STALE = "trailing_stale"
+    BROKEN = "broken"
 
 
 # ===========================================================================
@@ -158,12 +168,31 @@ class AnalyticsLayer:
             rf_returns.mean(),
         )
 
-        # --- Inflation returns ---
-        inflation_returns = _compute_inflation_period_returns(
+        # --- Monthly inflation returns and coverage ---
+        baseline_month, window_end_month = _calendar_window(
+            result.portfolio_value.index, model.trading_frequency
+        )
+        inflation_bounds = result.price_data.observation_bounds.get(
+            model.inflation_ticker.ticker
+        )
+        monthly_inflation = _compute_monthly_inflation(
             price_data=result.price_data,
             inflation_ticker=model.inflation_ticker.ticker,
-            trading_frequency=model.trading_frequency,
-            weights_index=result.portfolio_value.index,
+            baseline_month=baseline_month,
+            window_end_month=window_end_month,
+        )
+        inflation_coverage = _classify_inflation_coverage(
+            monthly_inflation,
+            inflation_bounds,
+            baseline_month,
+            window_end_month,
+        )
+        _log_inflation_coverage(
+            model.inflation_ticker.ticker,
+            inflation_coverage,
+            inflation_bounds,
+            baseline_month,
+            window_end_month,
         )
 
         # --- Benchmark portfolio value and returns (pre-computed in SimulationLayer) ---
@@ -201,7 +230,9 @@ class AnalyticsLayer:
             model_name=model.name,
             run_context=run_context,
             is_benchmark=False,
-            inflation_returns=inflation_returns,
+            monthly_inflation=monthly_inflation,
+            coverage=inflation_coverage,
+            inflation_bounds=inflation_bounds,
         )
 
         # --- Benchmark metrics ---
@@ -217,11 +248,15 @@ class AnalyticsLayer:
             model_name=bm_name,
             run_context=run_context,
             is_benchmark=True,
-            inflation_returns=inflation_returns,
+            monthly_inflation=monthly_inflation,
+            coverage=inflation_coverage,
+            inflation_bounds=inflation_bounds,
         )
 
         metrics.benchmark_metrics = bm_metrics
-        metrics.annual_inflation = _compute_annual_inflation(inflation_returns)
+        metrics.annual_inflation = _compute_annual_inflation(
+            monthly_inflation, inflation_coverage
+        )
 
         # --- Per-universe MetricsResult ---
         metrics.universe_metrics = _compute_universe_metrics(
@@ -350,67 +385,177 @@ def _compute_rf_period_returns(
     return rf_aligned
 
 
-def _compute_inflation_period_returns(
+def _period_alias(trading_frequency: str) -> str:
+    """Map a resample rule to a Period frequency, preserving weekly anchors."""
+    if trading_frequency.startswith("W"):
+        return trading_frequency
+    aliases = {
+        "ME": "M",
+        "MS": "M",
+        "M": "M",
+        "QE": "Q",
+        "Q": "Q",
+        "QS": "Q",
+        "D": "D",
+        "B": "D",
+    }
+    try:
+        return aliases[trading_frequency]
+    except KeyError as exc:
+        raise ValueError(
+            f"Unknown trading_frequency '{trading_frequency}' for calendar window"
+        ) from exc
+
+
+def _calendar_window(
+    portfolio_index: pd.DatetimeIndex, trading_frequency: str
+) -> tuple[pd.Period, pd.Period]:
+    """Return the CPI baseline month and last simulated period's ending month."""
+    period_frequency = _period_alias(trading_frequency)
+    first_period = pd.Period(portfolio_index[0], freq=period_frequency)
+    last_period = pd.Period(portfolio_index[-1], freq=period_frequency)
+    baseline_month = first_period.start_time.to_period("M") - 1
+    window_end_month = last_period.end_time.to_period("M")
+    return baseline_month, window_end_month
+
+
+def _monthly_window_index(
+    baseline_month: pd.Period, window_end_month: pd.Period
+) -> pd.DatetimeIndex:
+    """Return month-end timestamps in the half-open CPI window."""
+    months = pd.period_range(baseline_month + 1, window_end_month, freq="M")
+    return months.to_timestamp("M")
+
+
+def _compute_monthly_inflation(
     price_data: PriceData,
     inflation_ticker: str,
-    trading_frequency: str,
-    weights_index: pd.DatetimeIndex,
+    baseline_month: pd.Period,
+    window_end_month: pd.Period,
 ) -> pd.Series:
     """
-    Derive inflation returns and align them to the live portfolio periods.
+    Derive monthly inflation returns over the normalized backtest window.
 
-    Missing inflation is nonfatal. Genuine native observation bounds mask
-    leading and trailing periods that the forward-filled price matrix would
-    otherwise make appear covered.
+    Missing inflation is nonfatal. Genuine native observation bounds mask trailing
+    months that the forward-filled price matrix would otherwise make appear covered.
     """
     unavailable = pd.Series(
         np.nan,
-        index=weights_index,
+        index=_monthly_window_index(baseline_month, window_end_month),
         name="inflation_return",
         dtype=float,
     )
     bounds = price_data.observation_bounds.get(inflation_ticker)
     if inflation_ticker not in price_data.prices.columns or bounds is None:
-        logger.warning(
-            "Inflation data unavailable for '%s'; real metrics will be NaN",
-            inflation_ticker,
-        )
         return unavailable
 
     inflation_prices = price_data.prices[[inflation_ticker]]
-    # Daily resampling introduces calendar rows absent from the joined market
-    # matrix (notably weekends). Fill those calendar-only rows before pct_change
-    # so a Monday does not acquire a synthetic leading NaN.
-    inflation_period = inflation_prices.resample(trading_frequency).last().ffill()
-    inflation_raw = inflation_period.pct_change(1)[inflation_ticker]
-    inflation_aligned = inflation_raw.reindex(weights_index, method="ffill")
+    inflation_monthly = inflation_prices.resample("ME").last().ffill()
+    inflation_raw = inflation_monthly.pct_change(1)[inflation_ticker]
+    months_index = inflation_raw.index.to_period("M")
+    in_window = (months_index > baseline_month) & (months_index <= window_end_month)
+    monthly_inflation = inflation_raw.loc[in_window].reindex(unavailable.index)
+    last_observation_month = bounds[1].to_period("M")
+    after_coverage = monthly_inflation.index.to_period("M") > last_observation_month
+    monthly_inflation.loc[after_coverage] = np.nan
+    monthly_inflation.name = "inflation_return"
+    return monthly_inflation
 
-    first_observation, last_observation = bounds
-    outside_coverage = (inflation_aligned.index < first_observation) | (
-        inflation_aligned.index > last_observation
+
+def _classify_inflation_coverage(
+    monthly_inflation: pd.Series,
+    inflation_bounds: tuple[pd.Timestamp, pd.Timestamp] | None,
+    baseline_month: pd.Period,
+    window_end_month: pd.Period,
+) -> _InflationCoverage:
+    """Classify CPI coverage from native observation months and calendar bounds."""
+    if inflation_bounds is None:
+        return _InflationCoverage.BROKEN
+    first_observation_month = inflation_bounds[0].to_period("M")
+    last_observation_month = inflation_bounds[1].to_period("M")
+    if baseline_month < first_observation_month:
+        return _InflationCoverage.BROKEN
+    months_index = monthly_inflation.index.to_period("M")
+    covered = monthly_inflation[months_index <= last_observation_month]
+    if covered.empty or covered.isna().any():
+        return _InflationCoverage.BROKEN
+    months_behind = (window_end_month - last_observation_month).n
+    if months_behind <= 0:
+        return _InflationCoverage.FULL
+    return (
+        _InflationCoverage.TRAILING_LAG
+        if months_behind == 1
+        else _InflationCoverage.TRAILING_STALE
     )
-    inflation_aligned.loc[outside_coverage] = np.nan
-    inflation_aligned.name = "inflation_return"
 
-    if inflation_aligned.isna().any():
-        missing = inflation_aligned[inflation_aligned.isna()]
-        logger.warning(
-            "Inflation data for '%s' does not cover %d live period(s); "
-            "observation bounds are %s to %s, first unavailable period is %s. "
-            "Nominal metrics remain valid; real metrics will be NaN",
-            inflation_ticker,
-            len(missing),
-            first_observation.date(),
-            last_observation.date(),
-            missing.index[0].date(),
+
+def _log_inflation_coverage(
+    ticker: str,
+    coverage: _InflationCoverage,
+    inflation_bounds: tuple[pd.Timestamp, pd.Timestamp] | None,
+    baseline_month: pd.Period,
+    window_end_month: pd.Period,
+) -> None:
+    """Log CPI coverage once, with severity appropriate to its shape."""
+    if coverage is _InflationCoverage.FULL:
+        return
+    if coverage is _InflationCoverage.TRAILING_LAG:
+        assert inflation_bounds is not None
+        logger.info(
+            "Inflation data for '%s' is one CPI month behind the window end "
+            "(publication lag); real metrics use CPI through %s (window ends %s).",
+            ticker,
+            inflation_bounds[1].date(),
+            window_end_month,
         )
+        return
+    if coverage is _InflationCoverage.TRAILING_STALE:
+        assert inflation_bounds is not None
+        last_observation = inflation_bounds[1]
+        months_behind = (window_end_month - last_observation.to_period("M")).n
+        logger.warning(
+            "Inflation data for '%s' is %d CPI months behind the window end; "
+            "real metrics unavailable (NaN). Last observation %s, window ends %s. "
+            "Refresh CPI to close the gap.",
+            ticker,
+            months_behind,
+            last_observation.date(),
+            window_end_month,
+        )
+        return
+    bounds_text = (
+        "None"
+        if inflation_bounds is None
+        else f"{inflation_bounds[0].date()} to {inflation_bounds[1].date()}"
+    )
+    logger.warning(
+        "Inflation data for '%s' does not cover the backtest window "
+        "(observation bounds %s, window %s to %s); real metrics unavailable "
+        "(NaN). Nominal metrics remain valid.",
+        ticker,
+        bounds_text,
+        baseline_month,
+        window_end_month,
+    )
 
-    return inflation_aligned
+
+def _drop_trailing_nans(series: pd.Series) -> pd.Series:
+    """Remove only the maximal contiguous trailing run of NaN values."""
+    last_valid = series.last_valid_index()
+    if last_valid is None:
+        return series.iloc[:0]
+    return series.loc[:last_valid]
 
 
-def _compute_annual_inflation(inflation_returns: pd.Series) -> dict[int, float]:
-    """Compound aligned inflation by calendar year without skipping gaps."""
-    annual = inflation_returns.resample("YE").apply(
+def _compute_annual_inflation(
+    monthly_inflation: pd.Series,
+    coverage: _InflationCoverage = _InflationCoverage.BROKEN,
+) -> dict[int, float]:
+    """Compound monthly CPI by year without skipping non-trailing gaps."""
+    series = monthly_inflation
+    if coverage in (_InflationCoverage.FULL, _InflationCoverage.TRAILING_LAG):
+        series = _drop_trailing_nans(series)
+    annual = series.resample("YE").apply(
         lambda values: (
             float("nan") if values.isna().any() else float((1.0 + values).prod() - 1.0)
         )
@@ -448,6 +593,38 @@ def _compute_cagr(period_returns: pd.Series, periods_per_year: float) -> float:
         return 0.0
     gm_period = float(np.prod(1 + period_returns.values) ** (1.0 / n) - 1)
     return float((1.0 + gm_period) ** periods_per_year - 1.0)
+
+
+def _compute_real_metrics(
+    period_returns: pd.Series,
+    monthly_inflation: pd.Series | None,
+    coverage: _InflationCoverage,
+    inflation_bounds: tuple[pd.Timestamp, pd.Timestamp] | None,
+    periods_per_year: float,
+    start_balance: float,
+) -> tuple[float, float]:
+    """Return real CAGR and end balance when CPI is no more than one month stale."""
+    nan_pair = (float("nan"), float("nan"))
+    if (
+        monthly_inflation is None
+        or inflation_bounds is None
+        or coverage not in (_InflationCoverage.FULL, _InflationCoverage.TRAILING_LAG)
+    ):
+        return nan_pair
+    last_observation_month = inflation_bounds[1].to_period("M")
+    months_index = monthly_inflation.index.to_period("M")
+    covered = monthly_inflation[months_index <= last_observation_month].dropna()
+    cpi_growth = float((1.0 + covered).prod())
+    nominal_growth = float((1.0 + period_returns).prod())
+    real_growth = nominal_growth / cpi_growth
+    period_count = len(period_returns)
+    real_cagr = (
+        float(real_growth ** (periods_per_year / period_count) - 1.0)
+        if period_count >= 1
+        else 0.0
+    )
+    real_end_balance = float(start_balance * real_growth)
+    return real_cagr, real_end_balance
 
 
 def _compute_sharpe(
@@ -928,7 +1105,9 @@ def _compute_metrics(
     model_name: str,
     run_context: "RunContext",
     is_benchmark: bool,
-    inflation_returns: pd.Series | None = None,
+    monthly_inflation: pd.Series | None = None,
+    coverage: _InflationCoverage = _InflationCoverage.BROKEN,
+    inflation_bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
 ) -> MetricsResult:
     """
     Compute all MetricsResult fields from the provided series.
@@ -948,9 +1127,12 @@ def _compute_metrics(
     model_name : str
     run_context : RunContext
     is_benchmark : bool
-    inflation_returns : pd.Series, optional
-        Period inflation returns aligned to the portfolio. Real metrics remain
-        NaN when this is absent or contains any unavailable period.
+    monthly_inflation : pd.Series, optional
+        Monthly inflation returns over the normalized calendar window.
+    coverage : _InflationCoverage
+        CPI coverage classification computed once by ``AnalyticsLayer.compute``.
+    inflation_bounds : tuple[pd.Timestamp, pd.Timestamp], optional
+        First and last genuine native CPI observations.
 
     Returns
     -------
@@ -1039,16 +1221,14 @@ def _compute_metrics(
         periods_per_year,
     )
 
-    real_cagr = float("nan")
-    real_end_balance = float("nan")
-    if inflation_returns is not None:
-        aligned_inflation = inflation_returns.reindex(period_returns.index)
-        if not aligned_inflation.isna().any():
-            real_period_returns = (1.0 + period_returns) / (
-                1.0 + aligned_inflation
-            ) - 1.0
-            real_cagr = _compute_cagr(real_period_returns, periods_per_year)
-            real_end_balance = float(start_balance * (1.0 + real_period_returns).prod())
+    real_cagr, real_end_balance = _compute_real_metrics(
+        period_returns,
+        monthly_inflation,
+        coverage,
+        inflation_bounds,
+        periods_per_year,
+        start_balance,
+    )
 
     return MetricsResult(
         model_name=model_name,

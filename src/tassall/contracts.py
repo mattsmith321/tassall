@@ -766,8 +766,11 @@ class MetricsResult:
     tracking_error: float  # annualised std of active returns
     information_ratio: float  # active_return / tracking_error
 
-    # Inflation-aware reference metrics. NaN/None means inflation was
-    # unavailable for the full requested window; nominal metrics remain valid.
+    # Inflation-aware reference metrics use a monthly CPI grid over the covered
+    # window. Finite real values may trail the nominal endpoint by at most one CPI
+    # month. NaN means CPI is absent, gap-broken, or at least two months stale;
+    # nominal metrics remain valid. annual_inflation holds covered calendar-year
+    # values and NaN for years affected by an unaccepted coverage gap.
     real_cagr: float = float("nan")
     real_end_balance: float = float("nan")
     annual_inflation: dict[int, float] | None = None
