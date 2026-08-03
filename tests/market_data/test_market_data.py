@@ -51,7 +51,7 @@ def make_stub_fetcher(price_map: dict[str, pd.DataFrame]) -> Fetcher:
     """
 
     def fetch(config: TickerConfig) -> pd.DataFrame:
-        if config.ticker == "CPI" and config.ticker not in price_map:
+        if config.ticker == "CPIAUCSL" and config.ticker not in price_map:
             raise FileNotFoundError("synthetic CPI fixture omitted")
         return price_map[config.ticker]
 
@@ -65,7 +65,7 @@ def default_price_map() -> dict[str, pd.DataFrame]:
     Provide a default set of synthetic price series covering a wide date range
     so that windowing tests have data to cut into.
     """
-    tickers = ["SPY", "IEF", "BIL", "TB3MS", "CPI"]
+    tickers = ["SPY", "IEF", "BIL", "TB3MS", "CPIAUCSL"]
     return {
         t: make_daily_prices(t, "2010-01-04", "2024-12-31", start_price=100.0)
         for t in tickers
@@ -149,7 +149,7 @@ class TestDeduplication:
         MarketData(fetcher=fetcher).fetch(basic_model)
 
         called_tickers = set(c.args[0].ticker for c in fetcher.fetch.call_args_list)
-        expected = {"SPY", "IEF", "BIL", "TB3MS", "CPI"}
+        expected = {"SPY", "IEF", "BIL", "TB3MS", "CPIAUCSL"}
         assert called_tickers == expected
 
 
@@ -988,25 +988,25 @@ class TestInflationObservationBounds:
         prices = default_price_map()
         cpi = self._monthly_cpi()
         cpi.loc[pd.Timestamp("2023-12-31"), "adj_close"] = float("nan")
-        prices["CPI"] = cpi
+        prices["CPIAUCSL"] = cpi
 
         result = make_market_data(prices).fetch(basic_model)
 
-        assert result.observation_bounds["CPI"] == (
+        assert result.observation_bounds["CPIAUCSL"] == (
             pd.Timestamp("2013-12-31"),
             pd.Timestamp("2023-11-30"),
         )
-        assert not result.availability.loc["2023-12", "CPI"].any()
-        assert result.prices.loc["2023-12", "CPI"].notna().all()
+        assert not result.availability.loc["2023-12", "CPIAUCSL"].any()
+        assert result.prices.loc["2023-12", "CPIAUCSL"].notna().all()
 
     def test_valid_dates_filter_actual_observations_without_clamping(self, basic_model):
         prices = default_price_map()
-        prices["CPI"] = self._monthly_cpi()
+        prices["CPIAUCSL"] = self._monthly_cpi()
         model = replace(
             basic_model,
             inflation_ticker=TickerConfig(
-                ticker="CPI",
-                source="CUSTOM",
+                ticker="CPIAUCSL",
+                source="FRED",
                 valid_from=date(2014, 1, 15),
                 valid_to=date(2023, 11, 15),
             ),
@@ -1014,21 +1014,21 @@ class TestInflationObservationBounds:
 
         result = make_market_data(prices).fetch(model)
 
-        assert result.observation_bounds["CPI"] == (
+        assert result.observation_bounds["CPIAUCSL"] == (
             pd.Timestamp("2014-01-31"),
             pd.Timestamp("2023-10-31"),
         )
 
     def test_ticker_with_no_surviving_observation_is_omitted(self, basic_model):
         prices = default_price_map()
-        prices["CPI"] = self._monthly_cpi()
-        prices["CPI"]["adj_close"] = float("nan")
+        prices["CPIAUCSL"] = self._monthly_cpi()
+        prices["CPIAUCSL"]["adj_close"] = float("nan")
 
         result = make_market_data(prices).fetch(basic_model)
 
-        assert "CPI" not in result.observation_bounds
-        assert not result.availability["CPI"].any()
-        assert result.prices["CPI"].isna().all()
+        assert "CPIAUCSL" not in result.observation_bounds
+        assert not result.availability["CPIAUCSL"].any()
+        assert result.prices["CPIAUCSL"].isna().all()
 
     def test_default_price_data_bounds_are_independent_empty_dicts(self):
         empty = pd.DataFrame()
@@ -1070,13 +1070,17 @@ class TestInflationFetchDegradation:
         return fetcher
 
     def test_inflation_only_missing_file_is_nonfatal(self, basic_model, caplog):
-        market_data = MarketData(fetcher=self._missing_fetcher("CPI"))
+        model = replace(
+            basic_model,
+            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM"),
+        )
+        market_data = MarketData(fetcher=self._missing_fetcher("MISSING_INFLATION"))
         with caplog.at_level(logging.WARNING):
-            result = market_data.fetch(basic_model)
-        assert "CPI" not in result.prices
+            result = market_data.fetch(model)
+        assert "MISSING_INFLATION" not in result.prices
         assert "Inflation data unavailable" in caplog.text
 
-    def test_missing_cpi_under_custom_data_dir_degrades_to_nan(
+    def test_missing_custom_inflation_degrades_to_nan(
         self,
         basic_model,
         tmp_path,
@@ -1091,34 +1095,39 @@ class TestInflationFetchDegradation:
             "CUSTOM": CustomSource(data_dir=tmp_path / "empty-custom-data"),
         }
         fetcher = Fetcher(registry=registry, cache_dir=tmp_path / "cache")
+        model = replace(
+            basic_model,
+            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM"),
+        )
 
-        result = MarketData(fetcher=fetcher, registry=registry).fetch(basic_model)
+        result = MarketData(fetcher=fetcher, registry=registry).fetch(model)
         live_index = result.prices.resample("ME").last().index
         live_index = live_index[
-            (live_index.date >= basic_model.start_date)
-            & (live_index.date <= basic_model.end_date)
+            (live_index.date >= model.start_date) & (live_index.date <= model.end_date)
         ]
         baseline_month, window_end_month = _calendar_window(live_index, "ME")
         inflation = _compute_monthly_inflation(
             result,
-            "CPI",
+            "MISSING_INFLATION",
             baseline_month,
             window_end_month,
         )
 
-        assert "CPI" not in result.prices
+        assert "MISSING_INFLATION" not in result.prices
         assert inflation.isna().all()
 
     def test_shared_real_role_missing_file_still_raises(self, basic_model):
+        missing_inflation = TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM")
         model = replace(
             basic_model,
+            inflation_ticker=missing_inflation,
             offensive_tickers=[
-                TickerConfig(ticker="CPI", source="CUSTOM"),
+                missing_inflation,
                 *basic_model.offensive_tickers,
             ],
         )
-        market_data = MarketData(fetcher=self._missing_fetcher("CPI"))
-        with pytest.raises(FileNotFoundError, match="CPI"):
+        market_data = MarketData(fetcher=self._missing_fetcher("MISSING_INFLATION"))
+        with pytest.raises(FileNotFoundError, match="MISSING_INFLATION"):
             market_data.fetch(model)
 
     def test_non_inflation_missing_file_still_raises(self, basic_model):
@@ -1136,7 +1145,7 @@ class TestInflationWindowWidening:
     ):
         prices = default_price_map()
         cpi_index = pd.date_range("2019-01-31", "2019-08-31", freq="ME")
-        prices["CPI"] = pd.DataFrame(
+        prices["CPIAUCSL"] = pd.DataFrame(
             {"adj_close": 100.0 * (1.002 ** pd.RangeIndex(len(cpi_index)))},
             index=pd.DatetimeIndex(cpi_index, name="date"),
         )
@@ -1156,7 +1165,7 @@ class TestInflationWindowWidening:
         baseline_month, window_end_month = _calendar_window(live_index, frequency)
         inflation = _compute_monthly_inflation(
             price_data,
-            "CPI",
+            "CPIAUCSL",
             baseline_month,
             window_end_month,
         )
@@ -1179,11 +1188,11 @@ class TestInflationWindowWidening:
             monthly_inflation=inflation,
             coverage=_classify_inflation_coverage(
                 inflation,
-                price_data.observation_bounds.get("CPI"),
+                price_data.observation_bounds.get("CPIAUCSL"),
                 baseline_month,
                 window_end_month,
             ),
-            inflation_bounds=price_data.observation_bounds.get("CPI"),
+            inflation_bounds=price_data.observation_bounds.get("CPIAUCSL"),
         )
         assert pd.notna(metrics.real_cagr)
 

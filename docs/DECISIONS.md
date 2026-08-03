@@ -5,6 +5,55 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-02] CPI as a live FRED chain (SA over NSA), retiring the CUSTOM artifact
+
+**Decision:** CPI is now sourced live from FRED as a normal backfill chain,
+`FRED|CPIAUCSL` (seasonally adjusted, 1947+) primary over `FRED|CPIAUCNS` (NSA,
+1913-1946) backfill, replacing the bespoke `utilities/generate_cpi.py` and
+`custom_data/CPI.csv` (`CUSTOM|CPI`), both deleted. `FredApiSource` passes the
+published CPI index levels directly to `adj_close`, with no rate conversion, and
+reports monthly frequency for both series. A live FRED empty response fails fast
+with `ValueError`, distinct from file-backed `FileNotFoundError` degradation.
+
+**Rationale:** The committed artifact required a manual monthly refresh after each
+BLS release and used NSA data while PortfolioVisualizer uses SA. FRED removes the
+refresh burden and moves modern real metrics onto SA. SA reaches only 1947, so the
+NSA tail supplies 1913-1946 history. This reverses issue #121's original
+single-methodology, no-NSA/SA-splice lock with owner approval. Because CPI is
+consumed as period returns, every window beginning after the splice boundary is
+pure SA. The single Dec-1946 to Jan-1947 boundary carries the NSA month-over-month
+return, an acceptable cost for the additional deep history.
+
+The chain lives inline in `defaults.ini`, not in `backfills.ini` or
+`AssetBackfills.xlsx`. CPI is a reference series with a fixed FRED head rather than
+a tradeable universe asset, and the backfill registry stores only a chain tail
+while taking the primary source from the consuming token. Inline configuration
+keeps the full chain together without a workbook dependency.
+
+**Rejected:** a backfill-registry entry; retaining `generate_cpi.py` as an SA floor
+generator; preserving the synthetic `CPI` column label through a FRED alias; and a
+`:VALID_FROM` freeze against seasonal-factor revisions. The change is contained to
+the market-data source layer, `defaults.ini`, and a `contracts.py` default value.
+There is no schema, analytics-logic, presentation, or registry change. It is
+independent of #122.
+
+**Supersedes:** the `[2026-07-30]` "Inflation awareness is reference context, not a
+mode" decision only as it concerns the former default `CUSTOM|CPI` artifact. The
+default is no longer `CUSTOM|CPI`; CPI is no longer baked into committed
+`custom_data/CPI.csv`; and the default now requires a FRED key and network access.
+The new default is `FRED|CPIAUCSL>FRED|CPIAUCNS`, and an empty live response is
+fail-fast.
+
+The "inflation-only missing file is nonfatal" contract is not removed. It still
+applies to an explicit file-backed `CUSTOM` inflation ticker. The
+`market_data.py` `FileNotFoundError` degradation path is unchanged. Every model
+still carries a concrete `inflation_ticker` fetched through the ordinary
+single-ticker path into `PriceData`; CPI still does not use the `RISKFREE` token,
+enter Simulation, or transform nominal results; Analytics still Fisher-deflates to
+Real End Balance and Real CAGR and precomputes calendar-year inflation; inflation
+remains exempt from execution-frequency compatibility; and coverage still derives
+from genuine native `observation_bounds`.
+
 ## [2026-08-02] Inflation coverage uses a monthly grid and bounded endpoint ratio
 
 **Decision:** Real metrics and the annual `Inflation` column are computed on a

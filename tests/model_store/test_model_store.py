@@ -123,7 +123,11 @@ class TestTDMTestLoad:
         assert TDM_TEST.risk_free_ticker.source == "PV"
         assert TDM_TEST.risk_free_ticker.ticker == "CASHX"
         assert TDM_TEST.benchmark_ticker.source == "PV"
-        assert TDM_TEST.inflation_ticker == TickerConfig(ticker="CPI", source="CUSTOM")
+        assert TDM_TEST.inflation_ticker == TickerConfig(
+            ticker="CPIAUCSL",
+            source="FRED",
+            backfill=TickerConfig(ticker="CPIAUCNS", source="FRED"),
+        )
 
     def test_lbp_fields(self):
         from tests.fixtures import TDM_TEST
@@ -652,7 +656,7 @@ _REQUIRED_DEFAULT_VALUES = (
     ("start_balance", "1000"),
     ("risk_free_ticker", "RISKFREE"),
     ("benchmark_ticker", "SPY"),
-    ("inflation_ticker", "CUSTOM|CPI"),
+    ("inflation_ticker", "FRED|CPIAUCSL>FRED|CPIAUCNS"),
     ("timestamp_format", "%Y%m%d_%H%M%S"),
 )
 
@@ -856,7 +860,7 @@ _CONFIGURED_DEFAULTS = (
     "num_assets: 1\n"
     "risk_free_ticker: FRED|DTB3\n"
     "benchmark_ticker: SPY\n"
-    "inflation_ticker: CUSTOM|CPI\n"
+    "inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS\n"
     "start_date: 2020-01-01\n"
     "end_date: 2020-12-31\n"
     "start_balance: 10000\n"

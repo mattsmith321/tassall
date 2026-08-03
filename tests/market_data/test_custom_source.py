@@ -120,25 +120,6 @@ class TestMarketDataDelegation:
 
 
 class TestCommittedArtifact:
-    def test_cpi_csv_is_baseline_seeded_complete_monthly_deflator(self):
-        data_dir = REPO_ROOT / "custom_data"
-        source = CustomSource(data_dir=data_dir)
-        raw = pd.read_csv(data_dir / "CPI.csv")
-        df = source.fetch("CPI")
-
-        assert raw["return"].iloc[0] == 0.0
-        assert source.frequency_for("CPI") == "ME"
-        assert df["adj_close"].iloc[-1] > df["adj_close"].iloc[0]
-        assert (df["adj_close"] > 0).all()
-
-        observed_months = df.index.to_period("M")
-        expected_months = pd.period_range(
-            observed_months[0],
-            observed_months[-1],
-            freq="M",
-        )
-        assert observed_months.equals(expected_months)
-
     def test_savings_csv_loads_and_is_monthly(self):
         source = CustomSource(data_dir=REPO_ROOT / "custom_data")
         df = source.fetch("SAVINGS")

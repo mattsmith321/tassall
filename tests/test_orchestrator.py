@@ -126,17 +126,17 @@ class TestAllDailyCompatibility:
 class TestMonthlySourceRestrictions:
     @pytest.mark.parametrize("frequency", ["D", "W-FRI"])
     def test_monthly_inflation_does_not_restrict_submonthly_model(self, frequency):
-        prices = make_price_data({"SPY": "D", "CPI": "ME"})
+        prices = make_price_data({"SPY": "D", "CPIAUCSL": "ME"})
         model = make_model(trading_frequency=frequency, lbp_units=["D"])
         Orchestrator.validate_frequency_compatibility(prices, model)
 
     def test_monthly_inflation_symbol_used_by_execution_still_raises(self):
-        prices = make_price_data({"SPY": "D", "CPI": "ME"})
+        prices = make_price_data({"SPY": "D", "CPIAUCSL": "ME"})
         model = replace(
             make_model(trading_frequency="D"),
-            tickers=[TickerConfig(ticker="CPI", source="CUSTOM")],
+            tickers=[TickerConfig(ticker="CPIAUCSL", source="FRED")],
         )
-        with pytest.raises(FrequencyCompatibilityError, match="CPI"):
+        with pytest.raises(FrequencyCompatibilityError, match="CPIAUCSL"):
             Orchestrator.validate_frequency_compatibility(prices, model)
 
     def test_monthly_source_monthly_trading_passes(self):
@@ -1406,6 +1406,7 @@ class TestSourceOverrideRunBatch:
             "ticker: SPY>\n"
             "risk_free_ticker: SPY>\n"
             "benchmark_ticker: SPY>\n"
+            "inflation_ticker: CUSTOM|MISSING_INFLATION\n"
             "start_date: 2020-01-01\n"
             "end_date: 2020-03-31\n",
             encoding="utf-8",
@@ -1422,7 +1423,9 @@ class TestSourceOverrideRunBatch:
         pv_source.fetch.return_value = frame
         pv_source.frequency_for.return_value = "D"
         custom_source = MagicMock()
-        custom_source.fetch.side_effect = FileNotFoundError("CPI fixture omitted")
+        custom_source.fetch.side_effect = FileNotFoundError(
+            "MISSING_INFLATION fixture omitted"
+        )
         custom_source.frequency_for.return_value = "ME"
 
         with patch(

@@ -394,7 +394,11 @@ class Model:
         default_factory=lambda: TickerConfig(ticker="VFINX", source="YF")
     )
     inflation_ticker: TickerConfig = field(
-        default_factory=lambda: TickerConfig(ticker="CPI", source="CUSTOM")
+        default_factory=lambda: TickerConfig(
+            ticker="CPIAUCSL",
+            source="FRED",
+            backfill=TickerConfig(ticker="CPIAUCNS", source="FRED"),
+        )
     )
 
     # Indicator list — TAA strategies only; empty for ASSET/PORTFOLIO

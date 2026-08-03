@@ -94,6 +94,7 @@ def _make_model() -> Model:
         defensive_tickers=[_with_monthly_backfill("DEF")],
         risk_free_ticker=_with_monthly_backfill("RF"),
         benchmark_ticker=offensive,
+        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
         indicators=["LBP"],
         taa_config=TaaConfig(
             default_lbp=LbpConfig(
@@ -206,6 +207,7 @@ def _make_stale_asset_model() -> Model:
         trading_frequency="ME",
         risk_free_ticker=TickerConfig(ticker="LIVE", source="YF"),
         benchmark_ticker=TickerConfig(ticker="LIVE", source="YF"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
     )
 
 
@@ -225,6 +227,7 @@ def _make_mixed_portfolio_model() -> Model:
         num_assets=2,
         risk_free_ticker=TickerConfig(ticker="LIVE", source="YF"),
         benchmark_ticker=TickerConfig(ticker="LIVE", source="YF"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
         portfolio_config=PortfolioConfig(weights=[50, 50], rebalance_frequency="ME"),
     )
 
