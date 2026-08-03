@@ -34,7 +34,11 @@ def test_model_defaults():
     assert model.risk_free_ticker.source == "FRED"
     assert model.benchmark_ticker.ticker == "VFINX"
     assert model.benchmark_ticker.source == "YF"
-    assert model.inflation_ticker == TickerConfig(ticker="CPI", source="CUSTOM")
+    assert model.inflation_ticker == TickerConfig(
+        ticker="CPIAUCSL",
+        source="FRED",
+        backfill=TickerConfig(ticker="CPIAUCNS", source="FRED"),
+    )
 
 
 def test_model_config_with_fixture(basic_model):

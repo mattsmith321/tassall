@@ -833,7 +833,7 @@ class TestBuildParametersTable:
     def test_inflation_ticker_row_present(self):
         rows = build_parameters_table(_make_model())
         data_rows = {key: value for key, value, is_sec in rows if not is_sec}
-        assert data_rows["Inflation Ticker"] == "CUSTOM|CPI"
+        assert data_rows["Inflation Ticker"] == "FRED|CPIAUCSL"
 
     def test_no_empty_section_headers(self):
         rows = build_parameters_table(_make_model())

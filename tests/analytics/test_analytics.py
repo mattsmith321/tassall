@@ -148,15 +148,15 @@ def _make_cpi_price_data(
     bounds: tuple[pd.Timestamp, pd.Timestamp] | None = None,
 ) -> PriceData:
     """Build minimal CPI PriceData with explicit native observation bounds."""
-    prices = pd.DataFrame({"CPI": values}, index=index)
-    observation_bounds = {"CPI": bounds or (index[0], index[-1])}
+    prices = pd.DataFrame({"CPIAUCSL": values}, index=index)
+    observation_bounds = {"CPIAUCSL": bounds or (index[0], index[-1])}
     return PriceData(
         prices=prices,
         returns=prices.pct_change(),
         availability=prices.notna(),
         date_range=(index[0].date(), index[-1].date()),
-        tickers=["CPI"],
-        source_frequencies={"CPI": "ME"},
+        tickers=["CPIAUCSL"],
+        source_frequencies={"CPIAUCSL": "ME"},
         observation_bounds=observation_bounds,
     )
 
@@ -1364,7 +1364,7 @@ class TestInflationCalendarWindow:
 
         assert q_window == expected_window
         assert qs_window == expected_window
-        inflation = _compute_monthly_inflation(price_data, "CPI", *q_window)
+        inflation = _compute_monthly_inflation(price_data, "CPIAUCSL", *q_window)
         assert inflation.index.to_period("M").tolist() == [
             pd.Period("2026-07", freq="M"),
             pd.Period("2026-08", freq="M"),
@@ -1375,7 +1375,7 @@ class TestInflationCalendarWindow:
                 pd.Series([0.0], index=index),
                 inflation,
                 _InflationCoverage.FULL,
-                price_data.observation_bounds["CPI"],
+                price_data.observation_bounds["CPIAUCSL"],
                 4.0,
                 10_000.0,
             )
@@ -1470,7 +1470,7 @@ class TestInflationCoverage:
             pd.Period("2026-06", freq="M"),
             pd.Period("2026-08", freq="M"),
         )
-        inflation = _compute_monthly_inflation(price_data, "CPI", *window)
+        inflation = _compute_monthly_inflation(price_data, "CPIAUCSL", *window)
 
         assert np.isclose(
             inflation.loc[pd.Timestamp("2026-08-31")], 102.0 / 101.0 - 1.0
@@ -1478,7 +1478,7 @@ class TestInflationCoverage:
         assert (
             _classify_inflation_coverage(
                 inflation,
-                price_data.observation_bounds["CPI"],
+                price_data.observation_bounds["CPIAUCSL"],
                 *window,
             )
             is _InflationCoverage.FULL
@@ -1488,7 +1488,7 @@ class TestInflationCoverage:
         lag_bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-08-31"))
         with caplog.at_level(logging.INFO, logger="tassall.analytics"):
             _log_inflation_coverage(
-                "CPI",
+                "CPIAUCSL",
                 _InflationCoverage.TRAILING_LAG,
                 lag_bounds,
                 self.baseline,
@@ -1501,7 +1501,7 @@ class TestInflationCoverage:
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
             _log_inflation_coverage(
-                "CPI",
+                "CPIAUCSL",
                 _InflationCoverage.TRAILING_STALE,
                 (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-07-31")),
                 self.baseline,
@@ -1514,7 +1514,7 @@ class TestInflationCoverage:
     def test_full_coverage_emits_no_log(self, caplog):
         with caplog.at_level(logging.INFO, logger="tassall.analytics"):
             _log_inflation_coverage(
-                "CPI",
+                "CPIAUCSL",
                 _InflationCoverage.FULL,
                 (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-09-30")),
                 self.baseline,
@@ -1525,7 +1525,7 @@ class TestInflationCoverage:
     def test_broken_logging_handles_absent_bounds(self, caplog):
         with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
             _log_inflation_coverage(
-                "CPI",
+                "CPIAUCSL",
                 _InflationCoverage.BROKEN,
                 None,
                 self.baseline,
@@ -1540,7 +1540,7 @@ class TestInflationAwareness:
     def test_inflation_returns_mask_trailing_native_coverage_gap(self):
         price_index = pd.date_range("2019-12-31", "2020-12-31", freq="ME")
         cpi_prices = pd.DataFrame(
-            {"CPI": 100.0 * (1.002 ** np.arange(len(price_index)))},
+            {"CPIAUCSL": 100.0 * (1.002 ** np.arange(len(price_index)))},
             index=price_index,
         )
         price_data = PriceData(
@@ -1548,16 +1548,16 @@ class TestInflationAwareness:
             returns=cpi_prices.pct_change(),
             availability=cpi_prices.notna(),
             date_range=(price_index[0].date(), price_index[-1].date()),
-            tickers=["CPI"],
-            source_frequencies={"CPI": "ME"},
-            observation_bounds={"CPI": (price_index[0], price_index[-1])},
+            tickers=["CPIAUCSL"],
+            source_frequencies={"CPIAUCSL": "ME"},
+            observation_bounds={"CPIAUCSL": (price_index[0], price_index[-1])},
         )
         weights_index = pd.date_range("2020-01-31", "2021-01-31", freq="ME")
 
         baseline_month, window_end_month = _calendar_window(weights_index, "ME")
         inflation = _compute_monthly_inflation(
             price_data,
-            "CPI",
+            "CPIAUCSL",
             baseline_month,
             window_end_month,
         )
@@ -1699,7 +1699,7 @@ class TestInflationAwareness:
         assert np.isfinite(real_cagr)
         assert np.isclose(real_balance, 10_000.0 * expected_growth)
         with caplog.at_level(logging.INFO, logger="tassall.analytics"):
-            _log_inflation_coverage("CPI", coverage, bounds, baseline, window_end)
+            _log_inflation_coverage("CPIAUCSL", coverage, bounds, baseline, window_end)
         assert len(caplog.records) == 1
         assert caplog.records[0].levelno == logging.INFO
 
@@ -1827,7 +1827,7 @@ class TestInflationAwareness:
             {
                 "CASH": 100.0 * (1.001 ** np.arange(len(price_index))),
                 "VFINX": 100.0 * (1.01 ** np.arange(len(price_index))),
-                "CPI": cpi_levels,
+                "CPIAUCSL": cpi_levels,
             },
             index=price_index,
         )
@@ -1836,9 +1836,13 @@ class TestInflationAwareness:
             returns=prices.pct_change(),
             availability=prices.notna(),
             date_range=(price_index[0].date(), price_index[-1].date()),
-            tickers=["CASH", "VFINX", "CPI"],
-            source_frequencies={"CASH": "ME", "VFINX": "ME", "CPI": "ME"},
-            observation_bounds={"CPI": (price_index[0], last_observation)},
+            tickers=["CASH", "VFINX", "CPIAUCSL"],
+            source_frequencies={
+                "CASH": "ME",
+                "VFINX": "ME",
+                "CPIAUCSL": "ME",
+            },
+            observation_bounds={"CPIAUCSL": (price_index[0], last_observation)},
         )
         index = pd.date_range("2026-01-31", "2026-09-30", freq="ME")
         nominal = pd.Series(0.01, index=index)

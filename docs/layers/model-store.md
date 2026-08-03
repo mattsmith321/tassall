@@ -131,7 +131,8 @@ in Windows filenames).
    settings. The current global baseline supplies `source: Tiingo`,
    `trading_frequency: ME`, `num_assets: 1`, `start_balance: 1000`,
    `risk_free_ticker: RISKFREE`, `benchmark_ticker: SPY`,
-   `inflation_ticker: CUSTOM|CPI`, and `timestamp_format: %Y%m%d_%H%M%S`.
+   `inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS`, and
+   `timestamp_format: %Y%m%d_%H%M%S`.
    `source` is uppercased; `status` defaults to empty and is normalized to
    lowercase; `notes` defaults to empty and remains freeform.
    When `source_override` is present, it replaces the INI source before this
