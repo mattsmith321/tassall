@@ -130,8 +130,11 @@ hidden at the quiet default. Diagnostic logging is opt-in:
 `--debug` takes precedence over `--info`. A truthy `TASSALL_DEBUG` environment
 variable also selects DEBUG and cannot be downgraded by `--info`.
 
-Every run also loads the committed `CUSTOM|CPI` reference from
-`custom_data/CPI.csv`. Run Summary appends Real End Balance and Real CAGR.
+Every run also loads the `inflation_ticker` reference, sourced live from FRED
+(default `FRED|CPIAUCSL>FRED|CPIAUCNS`: seasonally-adjusted CPI back to 1947,
+spliced over the non-seasonally-adjusted series to 1913). This needs a
+`FRED_API_KEY` and network access, the same as the DTB3 risk-free rate. Run
+Summary appends Real End Balance and Real CAGR.
 Per-run workbooks show the same pair on Metrics and a precomputed Inflation
 column on every Annual Returns table. These are reference readouts only:
 strategy execution and all existing nominal metrics remain nominal. If CPI does
@@ -240,7 +243,7 @@ symbols (which inherit the effective model source) or explicit
 directly:
 
 ```powershell
-tassall TDM --set inflation_ticker=CUSTOM|CPI
+tassall TDM --set inflation_ticker=FRED|CPIAUCNS
 ```
 
 It is not the `RISKFREE` indirection token and has no source-conditional
