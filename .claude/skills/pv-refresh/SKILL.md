@@ -64,6 +64,13 @@ NOT derive it from the existing filenames in `data/custom/PV`. Tickers present i
 the folder but absent from `assets.ini` (e.g. individual stocks) are left alone
 by design.
 
+**Before running, uncomment `[CASHX]` in `configs/assets.ini`.** It ships
+commented out so normal backtests do not resolve it under the default Tiingo
+source (CASHX is not a Tiingo symbol and errors there). CASHX is PV's cash /
+risk-free series, so it must be an active section for `configparser` above to
+include it in the pull. **Re-comment it when the refresh is done** so normal runs
+keep working.
+
 ## Step 2: Refresh each ticker, strictly one at a time
 
 The PV Excel download lands in the Downloads folder as
