@@ -70,7 +70,7 @@ urllib3==2.7.0
     # via requests
 websocket-client==1.9.0
     # via tiingo
-websockets==16.1.1
+websockets==17.0.1
     # via yfinance
 xlsxwriter==3.2.9
     # via tassall (pyproject.toml)
