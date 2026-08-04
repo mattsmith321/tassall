@@ -120,11 +120,19 @@ in Windows filenames).
 1. **Defaults cascade:** section value, then file-local `[DEFAULT]`, then the
    configured global `defaults.ini`. (`interpolation=None`; `%` is literal.)
    The configured `defaults.ini` is ModelStore's sole source of shared defaults;
-   there are no code-level fallback literals for its keys. Each default-owned
-   key must resolve to a non-empty value through the cascade or hydration raises
-   `ModelError` naming the key and configured defaults path.
+   there are no code-level fallback literals for its keys except the
+   construction-scoped `end_date` fallback described below. Every other
+   default-owned key must resolve to a non-empty value through the cascade or
+   hydration raises `ModelError` naming the key and configured defaults path.
 2. **Required fields:** `description` and `strategy` must be present;
-   `start_date` / `end_date` must parse as `YYYY-MM-DD`.
+   `start_date` must be present and parse as `YYYY-MM-DD`. A non-empty
+   `end_date` must also parse as `YYYY-MM-DD`, but a missing or empty effective
+   value defaults to the `ModelStore` instance's captured `date.today()`.
+   `ModelStore(today=...)` injects that store-scoped date for deterministic
+   callers and tests. A section-local or file-local `[DEFAULT] end_date =`
+   intentionally shadows an inherited global value and selects this fallback.
+   Existing market-data coverage, effective-window, and CPI warnings remain
+   unchanged for open-ended runs.
 3. **Core fields:** ticker lists, `trading_frequency`, `num_assets`,
    `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
    `inflation_ticker`, `source`, `status`, `notes`, and output/timestamp
@@ -367,10 +375,11 @@ so far live only in code/spec docs:
   `configs/private/` is still scanned recursively.
 - **One parser instance per file** — file-local `[DEFAULT]` must never leak
   across files; never batch multiple model files into one `ConfigParser`.
-- **Configured INI owns shared ModelStore defaults** - default-owned keys must
-  resolve through the section, file-local `[DEFAULT]`, or configured global
-  `defaults.ini`. Missing or empty values fail with `ModelError`; ModelStore
-  does not supply code-level literals for those keys.
+- **Configured INI owns shared ModelStore defaults** - default-owned keys resolve
+  through the section, file-local `[DEFAULT]`, or configured global
+  `defaults.ini`. Missing or empty values fail with `ModelError` except
+  `end_date`, whose missing or empty effective value uses the store-scoped
+  `today` fallback. `start_date` remains required.
 - **`RunSpec.model_name` is a lookup key only** — display and filesystem
   identifiers always come from the hydrated `Model.name` (2026-07 bugfix:
   the raw token produced invalid Windows paths).

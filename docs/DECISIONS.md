@@ -5,6 +5,31 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-04] Blank end dates use a store-scoped today fallback
+
+**Decision:** A missing or empty effective `end_date` resolves to the literal
+`date.today()` captured once when `ModelStore` is constructed. Tests and callers
+can inject that snapshot through the keyword-only `ModelStore(today=...)` seam.
+The snapshot stays fixed for the store lifetime so every model in one batch uses
+the same date; a caller retaining a store across calendar days must reconstruct
+it to advance the date.
+
+The optional fallback belongs to `_parse_date` and is supplied only by the
+`end_date` hydration call. `start_date` remains required, and a non-empty
+malformed date still raises the existing validation error. ConfigParser
+precedence is preserved: an omitted section value inherits a non-empty default,
+while an explicit empty section value or file-local `[DEFAULT]` value shadows
+the configured `defaults.ini` pin and selects the fallback.
+
+**Rationale:** Open-ended model files should run through today without monthly
+date maintenance. Existing ME current-month behavior already produces a partial
+month-end-labeled period and reports the requested date cleanly when current
+data exists, so no Model flag or Indicator, Simulation, or Presentation plumbing
+is needed. Existing DATA GAP, effective-window, and CPI coverage behavior remains
+unchanged; the adjacent current-period edges remain owned by #136 and #137.
+
+Spec: `docs/specs/2026-08-04-feat-124-blank-end-date-default.md`. Closes #124.
+
 ## [2026-08-04] TAA possession CLI override bridge
 
 **Decision:** The flat `possession_mode` and `possession_breadth_threshold`

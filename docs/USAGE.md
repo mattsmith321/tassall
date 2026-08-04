@@ -145,6 +145,24 @@ renders `n/a`/blank, and a warning names the shortfall.
 
 ## INI / LBP Configuration
 
+### Open-ended model dates
+
+Omit `end_date` throughout the configuration cascade, or set it explicitly to
+an empty value, to run a model through today's date:
+
+```ini
+[MODEL]
+end_date =
+```
+
+The committed `configs/defaults.ini` currently pins an explicit `end_date`, so
+a model must use the empty section value above to shadow that inherited pin, or
+the owner must separately blank the global value. `start_date` remains required.
+Open-ended runs retain the existing DATA GAP, effective-window, and CPI coverage
+warnings when current-period source data is not available.
+
+### LBP configuration
+
 In model INI files, `lbp_weights` accepts either a space-separated integer
 list or one of five case-insensitive shortcuts:
 
