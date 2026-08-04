@@ -1930,6 +1930,30 @@ def _write_monthly_section(
     return n_periods
 
 
+def _hub_chart_series_specs(
+    sheet_name: str,
+    col_key: str,
+    bm_ticker: str,
+    include_benchmark: bool,
+) -> list[tuple[str, str]]:
+    """Ordered (series_name, source_sheet) pairs for a hub tab's charts.
+
+    Canonical legend order on every tab: Model, Benchmark, universe/asset.
+    On the Model tab the sheet's own series IS the Model series, so it leads
+    and there is no separate trailing series (issue #130).
+
+    include_benchmark is the caller's already-resolved gate (benchmark metrics
+    AND benchmark worksheet exists AND this tab is not itself the benchmark) —
+    named for intent rather than "has a benchmark tab".
+    """
+    specs: list[tuple[str, str]] = [(_SHEET_MODEL, _SHEET_MODEL)]
+    if include_benchmark and col_key != bm_ticker:
+        specs.append((f"Benchmark ({bm_ticker})", bm_ticker))
+    if sheet_name != _SHEET_MODEL:
+        specs.append((sheet_name, sheet_name))
+    return specs
+
+
 def _write_hub_charts(
     wb: Any,
     ws: Any,
@@ -1973,13 +1997,21 @@ def _write_hub_charts(
         full_title = f"{sheet_name} — {raw_title}"
         chart = wb.add_chart({"type": "line"})
 
-        if sheet_name != _SHEET_MODEL:
+        for series_name, source_sheet in _hub_chart_series_specs(
+            sheet_name, col_key, bm_ticker, include_benchmark=has_bm_tab
+        ):
             chart.add_series(
                 {
-                    "name": _SHEET_MODEL,
-                    "values": [_SHEET_MODEL, first_data_row, dcol, last_data_row, dcol],
+                    "name": series_name,
+                    "values": [
+                        source_sheet,
+                        first_data_row,
+                        dcol,
+                        last_data_row,
+                        dcol,
+                    ],
                     "categories": [
-                        _SHEET_MODEL,
+                        source_sheet,
                         first_data_row,
                         date_col,
                         last_data_row,
@@ -1987,35 +2019,6 @@ def _write_hub_charts(
                     ],
                 }
             )
-
-        if has_bm_tab and col_key != bm_ticker:
-            chart.add_series(
-                {
-                    "name": f"Benchmark ({bm_ticker})",
-                    "values": [bm_ticker, first_data_row, dcol, last_data_row, dcol],
-                    "categories": [
-                        bm_ticker,
-                        first_data_row,
-                        date_col,
-                        last_data_row,
-                        date_col,
-                    ],
-                }
-            )
-
-        chart.add_series(
-            {
-                "name": sheet_name,
-                "values": [sheet_name, first_data_row, dcol, last_data_row, dcol],
-                "categories": [
-                    sheet_name,
-                    first_data_row,
-                    date_col,
-                    last_data_row,
-                    date_col,
-                ],
-            }
-        )
 
         _x_axis_opts = {
             "name": "Date",

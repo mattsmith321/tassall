@@ -112,7 +112,10 @@ PORTFOLIO models.
 - Monthly Returns table (long format; gains a Ticker column when backfill
   provenance reveals splice transitions),
 - four stacked line charts (Cumulative Return, Compound Return, Balance,
-  Drawdown) with Model/benchmark cross-series where those sheets exist.
+  Drawdown) with Model/benchmark cross-series where those sheets exist. Their
+  canonical series/legend order is Model, Benchmark, universe/asset; the Model
+  tab shows Model then Benchmark because its own series is the leading Model
+  series.
 
 The Metrics sheet places `Real End Balance` after End Balance and
 `Real CAGR (inflation-adjusted)` after nominal CAGR for both strategy and
