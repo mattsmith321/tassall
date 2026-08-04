@@ -2028,27 +2028,42 @@ class TestWriteBatchSummary:
             "Model",
             "Strategy",
             "Status",
-            "Data Source",
             "Variant",
             "Start Date",
             "End Date",
             "Initial Balance",
             "Final Balance",
             "CAGR",
+            "Max. Drawdown",
+            "Sortino Ratio",
+            "UPI",
+            "Data Source",
             "Stdev",
             "Best Year",
             "Worst Year",
-            "Max. Drawdown",
             "Sharpe Ratio",
-            "Sortino Ratio",
             "US Mkt Correlation",
             "Ulcer Index",
-            "UPI",
             "Real End Balance",
             "Real CAGR",
             "Notes",
         ]
         assert _BATCH_SUMMARY_COLS == expected
+        copy_paste_cols = [
+            "Variant",
+            "Start Date",
+            "End Date",
+            "Initial Balance",
+            "Final Balance",
+            "CAGR",
+            "Max. Drawdown",
+            "Sortino Ratio",
+            "UPI",
+        ]
+        variant_idx = _BATCH_SUMMARY_COLS.index("Variant")
+        upi_idx = _BATCH_SUMMARY_COLS.index("UPI")
+        assert upi_idx - variant_idx == 8
+        assert _BATCH_SUMMARY_COLS[variant_idx : upi_idx + 1] == copy_paste_cols
 
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(
@@ -2080,12 +2095,12 @@ class TestWriteBatchSummary:
             assert row[0] == "VFINX (assets.ini)"
             assert row[1] == "ASSET"
             assert row[2] == "benchmark"
-            assert row[3] == "TIINGO"
-            assert row[4] in ("", None)  # variant blank — not a sweep run
-            assert row[5] == "2003-01-01"
-            assert row[6] == "2022-12-31"
-            assert np.isclose(row[7], 10_000.0)
-            assert np.isclose(row[8], 45_000.0)
+            assert row[12] == "TIINGO"
+            assert row[3] in ("", None)  # variant blank — not a sweep run
+            assert row[4] == "2003-01-01"
+            assert row[5] == "2022-12-31"
+            assert np.isclose(row[6], 10_000.0)
+            assert np.isclose(row[7], 45_000.0)
             assert row[-1] == "Reference"
             wb.close()
 
@@ -2125,10 +2140,12 @@ class TestWriteBatchSummary:
                 (dim.min, dim.max): dim.width for dim in ws.column_dimensions.values()
             }
             assert dimensions[(1, 1)] > 24  # Model
-            assert dimensions[(2, 4)] > 12  # Strategy through Data Source
-            assert dimensions[(5, 5)] > 20  # Variant
-            assert dimensions[(6, 7)] > 12  # Start/End Date
-            assert dimensions[(8, 21)] > 14  # balances and metrics
+            assert dimensions[(2, 3)] > 12  # Strategy, Status
+            assert dimensions[(4, 4)] > 20  # Variant
+            assert dimensions[(5, 6)] > 12  # Start/End Date
+            assert dimensions[(7, 12)] > 14  # Initial Balance through UPI
+            assert dimensions[(13, 13)] > 12  # Data Source
+            assert dimensions[(14, 21)] > 14  # remaining metrics
             assert dimensions[(22, 22)] > 60  # Notes
             wb.close()
 
@@ -2253,14 +2270,10 @@ class TestWriteBatchSummary:
                 item for item in formula_rules if "excluded" in item[1].formula[0]
             )
 
-            assert benchmark_range == "A2:E3"
+            assert benchmark_range == "C2:C3"
             assert benchmark_rule.formula == ['$C2="benchmark"']
             assert benchmark_rule.dxf.fill.bgColor.rgb == "FFFFEB9C"
             assert benchmark_rule.dxf.font.color.rgb == "FF9C6500"
-            # Contiguous identity block only: Start/End Date (F:G) and
-            # Initial Balance (H) are excluded so the highlight has no gaps.
-            for col in ("F", "G", "H"):
-                assert col not in benchmark_range
 
             assert excluded_range == "C2:C3"
             assert excluded_rule.formula == ['$C2="excluded"']
@@ -2280,14 +2293,14 @@ class TestWriteBatchSummary:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
             ws = wb["Summary"]
-            assert ws["F2"].fill.fgColor.rgb == "FFFFC7CE"
+            assert ws["E2"].fill.fgColor.rgb == "FFFFC7CE"
             benchmark_range = next(
                 str(formatting.sqref)
                 for formatting in ws.conditional_formatting
                 for rule in formatting.rules
                 if rule.type == "expression" and "benchmark" in rule.formula[0]
             )
-            assert "F2" not in benchmark_range and "G2" not in benchmark_range
+            assert "E2" not in benchmark_range and "F2" not in benchmark_range
             wb.close()
 
     def test_formula_like_notes_are_literal_strings(self):
@@ -2311,14 +2324,35 @@ class TestWriteBatchSummary:
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
-        record = _make_summary_record(failed=True, strategy="", data_source="")
+        record = _make_summary_record(failed=True, strategy="")
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
             row = [c.value for c in wb["Summary"][2]]
             assert row[0] == "TDM-Test"
-            assert row[5] == "ERROR: boom"  # Start Date column
-            assert all(v is None for v in row[7:-1])  # metric cells blank
+            assert row[4] == "ERROR: boom"  # Start Date column
+            assert row[12] == "PV"
+            blank_cols = [
+                "End Date",
+                "Initial Balance",
+                "Final Balance",
+                "CAGR",
+                "Max. Drawdown",
+                "Sortino Ratio",
+                "UPI",
+                "Stdev",
+                "Best Year",
+                "Worst Year",
+                "Sharpe Ratio",
+                "US Mkt Correlation",
+                "Ulcer Index",
+                "Real End Balance",
+                "Real CAGR",
+            ]
+            assert all(
+                row[_BATCH_SUMMARY_COLS.index(col_name)] is None
+                for col_name in blank_cols
+            )
             wb.close()
 
 
@@ -2500,8 +2534,8 @@ class TestBatchSummaryShortfallHighlight:
     the exception_date style (#FFC7CE background, #9C0006 font)."""
 
     _BATCH_RUN_ID = "batch_Results_20260719T080000"
-    _COL_START = 6  # 1-based: Model, Strategy, Status, Data Source, Variant, Start Date
-    _COL_END = 7
+    _COL_START = 5  # 1-based: Model, Strategy, Status, Variant, Start Date
+    _COL_END = 6
 
     def _write_and_load(self, records):
         import openpyxl

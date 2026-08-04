@@ -5,6 +5,28 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-03] Run Summary order serves the INI copy-paste workflow
+
+**Decision:** The console Run Summary and batch Excel workbook use the same
+workflow-oriented column order, with the Excel-only Notes column omitted from
+the console. Variant, Start Date, End Date, Initial Balance, Final Balance,
+CAGR, Max. Drawdown, Sortino Ratio, and UPI form one contiguous copy-paste
+block. Data Source follows that block. A benchmark row's yellow Excel Neutral
+conditional format applies only to its Status cell, matching the scope of the
+red excluded-row rule.
+
+**Rationale:** The former PortfolioVisualizer-oriented order helped with early
+cross-tool verification but forced repeated column hiding when copying results
+into model INI files. The workflow order optimizes the established day-to-day
+task while preserving every column, value, and format. Restricting the
+benchmark highlight to Status keeps the role visible without shading unrelated
+identity cells or interacting with the red Start/End Date shortfall marker.
+
+There is no prior decision entry to supersede; the former PV-parity ordering
+was an implementation choice rather than a recorded architectural decision.
+
+Spec: `docs/specs/2026-08-03-mod-125-reorder-run-summary-fields.md`. Refs #125.
+
 ## [2026-08-02] CPI as a live FRED chain (SA over NSA), retiring the CUSTOM artifact
 
 **Decision:** CPI is now sourced live from FRED as a normal backfill chain,

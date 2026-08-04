@@ -246,22 +246,22 @@ _BATCH_SUMMARY_COLS = [
     "Model",
     "Strategy",
     "Status",
-    "Data Source",
     "Variant",
     "Start Date",
     "End Date",
     "Initial Balance",
     "Final Balance",
     "CAGR",
+    "Max. Drawdown",
+    "Sortino Ratio",
+    "UPI",
+    "Data Source",
     "Stdev",
     "Best Year",
     "Worst Year",
-    "Max. Drawdown",
     "Sharpe Ratio",
-    "Sortino Ratio",
     "US Mkt Correlation",
     "Ulcer Index",
-    "UPI",
     "Real End Balance",
     "Real CAGR",
     "Notes",
@@ -2815,15 +2815,9 @@ def _write_batch_cf(
             _apply_batch_3color_scale(ws, cell_range, high_is_good)
 
         status_letter = _xl_col(_BATCH_SUMMARY_COLS.index("Status"))
-        identity_start = _xl_col(_BATCH_SUMMARY_COLS.index("Model"))
-        identity_end = _xl_col(_BATCH_SUMMARY_COLS.index("Variant"))
-
-        # Benchmark rows highlight the contiguous identity block Model:Variant
-        # (A:E). Start/End Date and everything to their right are excluded so
-        # the block stays contiguous and the red shortfall-date marker survives.
-        identity_range = f"{identity_start}{first_data}:{identity_end}{last_data}"
+        status_range = f"{status_letter}{first_data}:{status_letter}{last_data}"
         ws.conditional_format(
-            identity_range,
+            status_range,
             {
                 "type": "formula",
                 "criteria": f'=${status_letter}{first_data}="benchmark"',
@@ -2831,7 +2825,6 @@ def _write_batch_cf(
             },
         )
 
-        status_range = f"{status_letter}{first_data}:{status_letter}{last_data}"
         ws.conditional_format(
             status_range,
             {
@@ -2949,13 +2942,13 @@ def write_batch_summary(
     _write_batch_cf(ws, ordered, hdr_row, styles)
 
     ws.set_column(0, 0, 24)  # Model
-    ws.set_column(1, 3, 12)  # Strategy, Status, Data Source
-    ws.set_column(4, 4, 20)  # Variant
-    ws.set_column(5, 6, 12)  # Start Date, End Date
-    ws.set_column(7, len(_BATCH_SUMMARY_COLS) - 2, 14)
-    ws.set_column(
-        len(_BATCH_SUMMARY_COLS) - 1, len(_BATCH_SUMMARY_COLS) - 1, 60
-    )  # Notes
+    ws.set_column(1, 2, 12)  # Strategy, Status
+    ws.set_column(3, 3, 20)  # Variant
+    ws.set_column(4, 5, 12)  # Start Date, End Date
+    ws.set_column(6, 11, 14)  # Initial Balance .. UPI
+    ws.set_column(12, 12, 12)  # Data Source
+    ws.set_column(13, 20, 14)  # Stdev .. Real CAGR
+    ws.set_column(21, 21, 60)  # Notes
 
     wb.close()
     logger.info("[batch] Summary Excel written -> %s", path)

@@ -1032,23 +1032,21 @@ class TestPrintSummaryBlock:
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
         assert (
-            "TDM,XDM,benchmark,YF,,1998-01-01,2026-02-28,10000,155759,"
-            "0.1024,0.1246,0.2987,-0.1827,-0.2107,0.6800,1.0200,"
-            "0.7400,0.0801,1.2776,75000,0.0712" in out
+            "TDM,XDM,benchmark,,1998-01-01,2026-02-28,10000,155759,"
+            "0.1024,-0.2107,1.0200,1.2776,YF,0.1246,0.2987,-0.1827,"
+            "0.6800,0.7400,0.0801,75000,0.0712" in out
         )
 
     def test_failed_row_shows_error_and_stops(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
-        assert "BROKEN,,excluded,,,ERROR: boom" in out
+        assert "BROKEN,,excluded,,ERROR: boom" in out
 
-    def test_status_is_between_strategy_and_data_source_and_notes_are_omitted(
-        self, capsys
-    ):
+    def test_status_is_between_strategy_and_variant_and_notes_are_omitted(self, capsys):
         _print_summary_block(_make_summary_records())
         out = capsys.readouterr().out
-        assert "Model,Strategy,Status,Data Source,Variant" in out
-        assert "UPI,Real End Balance,Real CAGR" in out
+        assert "Model,Strategy,Status,Variant" in out
+        assert "Ulcer Index,Real End Balance,Real CAGR" in out
         assert "Notes" not in out
         assert "Excel-only note" not in out
         assert "failure note" not in out
@@ -1232,7 +1230,7 @@ class TestSummaryRecordFields:
 
         out = capsys.readouterr().out
         assert "ERROR [NOPE]: boom" in out
-        assert "NOPE,,,,,ERROR: boom" in out
+        assert "NOPE,,,,ERROR: boom" in out
         assert not any(record.exc_info for record in caplog.records)
 
     def test_failure_traceback_is_debug_only(self, tmp_path, caplog):

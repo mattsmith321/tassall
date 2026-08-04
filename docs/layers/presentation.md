@@ -172,21 +172,22 @@ not re-sort Tables on open, so the workbook contains the intended physical row
 order without a manual sort. The CLI stdout run summary deliberately remains in
 run order.
 
-One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
-and 22 columns. `Status` is column C, between Strategy and Data Source;
-`Notes` is the final column and is written as literal, unwrapped text. The
-console block has 21 columns: it shares the same order through Real CAGR but omits
-Notes because freeform commas would break its CSV-style alignment. The two
-surfaces are therefore intentionally not exact mirrors. Number formats reuse
-the per-run workbook's conventions.
+One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`, and
+22 columns in workflow order: Model, Strategy, Status, Variant, Start Date, End
+Date, Initial Balance, Final Balance, CAGR, Max. Drawdown, Sortino Ratio, UPI,
+Data Source, Stdev, Best Year, Worst Year, Sharpe Ratio, US Mkt Correlation,
+Ulcer Index, Real End Balance, Real CAGR, Notes. `Status` is column C, between
+Strategy and Variant. The copy-paste block from Variant through UPI is
+contiguous (columns D:L), with Data Source immediately after it. `Notes` is the
+final column and is written as literal, unwrapped text. The console block has
+21 columns: it shares the same order through Real CAGR but omits Notes because
+freeform commas would break its CSV-style alignment. The two surfaces are
+therefore intentionally not exact mirrors. Number formats reuse the per-run
+workbook's conventions.
 
 **Status conditional formatting** uses live formula rules keyed on the
 Status column, with all letters and ranges derived from column names:
-- `benchmark` applies Excel Neutral styling across the contiguous identity
-  block Model through Variant (A:E in the current layout). Everything from
-  Start Date rightward is excluded: Start/End Date so an effective-window
-  shortfall keeps its static Bad style, and Initial Balance so the highlight
-  stays one contiguous block rather than A:E plus a lone shaded H.
+- `benchmark` applies Excel Neutral styling to the Status cell only.
 - `excluded` applies Excel Bad styling to the Status cell only.
 
 These rules are emitted only when at least one record exists. Status never
@@ -259,9 +260,11 @@ paths, DEBUG adds detailed plumbing/DataFrames/tracebacks, and WARNING or higher
 remains visible by default.
 
 The console summary block is printed by `_print_summary_block` in
-`orchestrator.py`. It includes Status between Strategy and Data Source but
+`orchestrator.py`. It includes Status between Strategy and Variant and places
+Data Source after the contiguous Variant-through-UPI workflow block. It
 intentionally omits the Excel-only Notes column (21 CLI columns versus 22 in
-the batch workbook).
+the batch workbook). A failed row stops after Model, Strategy, Status, Variant,
+and `ERROR: <msg>`; Data Source and metric fields are omitted.
 
 LBP `--set` aliases cover lengths, units, and weights for the default and all
 three per-universe targets. Commas or whitespace separate list items. Empty
