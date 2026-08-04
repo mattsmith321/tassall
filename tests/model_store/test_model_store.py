@@ -686,6 +686,7 @@ def _required_defaults_ini(
     omitted_key: str | None = None,
     *,
     source: str | None = None,
+    end_date: str | None = None,
 ) -> str:
     lines = ["[DEFAULT]"]
     for key, value in _REQUIRED_DEFAULT_VALUES:
@@ -693,15 +694,114 @@ def _required_defaults_ini(
             continue
         if key == "source" and source is not None:
             value = source
+        if key == "end_date" and end_date is not None:
+            value = end_date
         lines.append(f"{key}: {value}")
     return "\n".join(lines) + "\n"
 
 
-def _write_minimal_asset_model(path: Path) -> Path:
+def _write_minimal_asset_model(
+    path: Path,
+    *,
+    file_defaults: str = "",
+    fields: str = "",
+) -> Path:
+    defaults_section = f"[DEFAULT]\n{file_defaults}" if file_defaults else ""
     return _write_ini(
         path,
-        "[MODEL]\nstrategy: ASSET\ndescription: model\nticker: SPY\n",
+        f"{defaults_section}[MODEL]\n"
+        "strategy: ASSET\n"
+        "description: model\n"
+        "ticker: SPY\n"
+        f"{fields}",
     )
+
+
+class TestEndDateDefault:
+    _TODAY = date(2026, 8, 4)
+
+    def test_missing_end_date_across_chain_defaults_to_injected_today(
+        self, tmp_path: Path
+    ) -> None:
+        _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(omitted_key="end_date"),
+        )
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
+
+        assert model.end_date == self._TODAY
+
+    def test_file_default_blank_end_date_defaults_to_injected_today(
+        self, tmp_path: Path
+    ) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(
+            tmp_path / "model.ini",
+            file_defaults="end_date =\n",
+        )
+
+        model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
+
+        assert model.end_date == self._TODAY
+
+    def test_section_blank_end_date_shadows_inherited_default(
+        self, tmp_path: Path
+    ) -> None:
+        _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(end_date="2026-07-31"),
+        )
+        _write_minimal_asset_model(
+            tmp_path / "model.ini",
+            fields="end_date =\n",
+        )
+
+        model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
+
+        assert model.end_date == self._TODAY
+
+    def test_blank_start_date_still_raises(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(
+            tmp_path / "model.ini",
+            fields="start_date =\n",
+        )
+
+        with pytest.raises(ModelError) as exc_info:
+            ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
+
+        message = str(exc_info.value)
+        assert "start_date" in message
+        assert "missing or empty" in message
+
+    def test_malformed_end_date_still_raises(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(
+            tmp_path / "model.ini",
+            fields="end_date: 08/04/2026\n",
+        )
+
+        with pytest.raises(ModelError) as exc_info:
+            ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
+
+        message = str(exc_info.value)
+        assert "end_date" in message
+        assert "not a valid date" in message
+
+    def test_omitted_clock_uses_real_today(self, tmp_path: Path) -> None:
+        _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(omitted_key="end_date"),
+        )
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        before = date.today()
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+        after = date.today()
+
+        assert before <= model.end_date <= after
 
 
 class TestSourceOverride:

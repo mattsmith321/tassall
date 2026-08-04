@@ -126,9 +126,12 @@ class ModelStore:
         self,
         config_dir: Path = _DEFAULT_CONFIG_DIR,
         private_dir: Path = _DEFAULT_PRIVATE_DIR,
+        *,
+        today: date | None = None,
     ) -> None:
         self._config_dir = Path(config_dir)
         self._private_dir = Path(private_dir)
+        self._today = today if today is not None else date.today()
         self._defaults_path = self._config_dir / "defaults.ini"
         self._backfill_registry = BackfillRegistry(self._config_dir / "backfills.ini")
         try:
@@ -503,7 +506,7 @@ class ModelStore:
             ),
             num_assets=int(self._require_default(raw, "num_assets", model_name)),
             start_date=self._parse_date(raw, "start_date", model_name),
-            end_date=self._parse_date(raw, "end_date", model_name),
+            end_date=self._parse_date(raw, "end_date", model_name, default=self._today),
             start_balance=float(
                 self._require_default(raw, "start_balance", model_name)
             ),
@@ -932,9 +935,14 @@ class ModelStore:
         raw: configparser.SectionProxy,
         key: str,
         model_name: str,
+        *,
+        default: date | None = None,
     ) -> date:
+        """Parse an ISO date, using an optional default only for a blank value."""
         raw_value = raw.get(key, "").strip()
         if not raw_value:
+            if default is not None:
+                return default
             raise ModelError(
                 f"Model '{model_name}': required field '{key}' is missing or empty"
             )
