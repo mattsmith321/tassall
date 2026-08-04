@@ -31,7 +31,7 @@ behavior; `tests/fixtures.py` loads named test models from `configs/test/`.
 src/tassall/model_store/
     __init__.py
     model_store.py          ← ModelStore: resolution + hydration (entry point)
-    lbp_override_keys.py    <- flat LBP override grammar shared with CLI/Orchestrator
+    lbp_override_keys.py    <- flat LBP and scalar TAA override grammar
     lbp_weights.py          <- weight-symbol resolution and EV enumeration
     backfill_registry.py    ← BackfillRegistry: configured backfills.ini lookup
     riskfree_registry.py    ← RiskFreeRegistry: source-conditional RISKFREE lookup
@@ -221,6 +221,21 @@ paths. An unset CLI per-universe target seeds from the effective default,
 including a default changed in the same override batch. The rebuilt
 configuration also reuses `_derive_warmup` so `Model.warmup_periods` continues
 to equal the maximum stored LBP length.
+
+### Override-time scalar TAA validation
+
+`lbp_override_keys.py` also owns `TAA_OVERRIDE_TYPES`, the shared grammar for
+the flat `possession_mode` and `possession_breadth_threshold` projection aliases.
+The CLI uses it for `--set` coercion and the Orchestrator uses it to route the
+scalars onto `TaaConfig`.
+
+INI hydration and override application share
+`_normalize_and_validate_possession_fields`. It strips and uppercases the mode,
+requires `ABSOLUTE` or `BREADTH`, and requires a breadth threshold of at least
+one. `_validate_breadth_not_rank` remains the separate final cross-check after
+the effective LBP config is known. The Orchestrator reruns that cross-check only
+when a scalar TAA override is present; LBP aliases cannot change `weighting`, so
+an LBP-only rebuild preserves the already-hydrated possession invariant.
 
 ---
 

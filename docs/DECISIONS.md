@@ -5,6 +5,37 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-04] TAA possession CLI override bridge
+
+**Decision:** The flat `possession_mode` and `possession_breadth_threshold`
+aliases project onto the scalar fields of `Model.taa_config` for both `--set`
+and `--sweep`. `TAA_OVERRIDE_TYPES` is the shared key/type grammar. Numeric
+threshold sweeps normalize their one-item transport shape at the presentation
+edge, so `RunSpec.overrides` stores an integer rather than a list; multiple
+positional threshold globs are rejected. Mode sweep tokens and labels are
+canonical uppercase strings.
+
+INI hydration and CLI application share the Model Store-owned
+`_normalize_and_validate_possession_fields` helper. The BREADTH+RANK check stays
+separate and reruns against the final effective TAA config when a scalar TAA
+override is present. LBP rebuilds happen first, so a combined override is
+validated as one final config. LBP-only overrides do not rerun the rank check
+because none of the twelve aliases can change `LbpConfig.weighting`.
+
+Warmup is recomputed and passed to `Model` replacement only when an LBP override
+is present. Scalar possession changes do not affect warmup and can compose with
+an explicit flat `warmup_periods` override without duplicate keywords. A direct
+flat `taa_config` override cannot combine with either LBP or scalar TAA
+projection aliases; the conflict now raises a clear `ValueError`.
+
+**Rationale:** The INI parser already supported both possession fields, but CLI
+validation recognized only top-level `Model` fields and the existing LBP
+projection aliases. The bridge exposes the existing model behavior without
+duplicating semantic validation or leaking sweep-specific list shapes into the
+orchestration contract.
+
+Spec: `docs/specs/2026-08-04-fix-128-taa-possession-cli-overrides.md`. Closes #128.
+
 ## [2026-08-03] Run Summary order serves the INI copy-paste workflow
 
 **Decision:** The console Run Summary and batch Excel workbook use the same

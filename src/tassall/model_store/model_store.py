@@ -33,6 +33,8 @@ from typing import Any
 
 from tassall.contracts import (
     ALLOWED_MODEL_STATUSES,
+    POSSESSION_MODE_ABSOLUTE,
+    POSSESSION_MODE_BREADTH,
     LbpConfig,
     Model,
     PortfolioConfig,
@@ -772,21 +774,41 @@ class ModelStore:
                     f"model would never go defensive"
                 )
 
+    def _normalize_and_validate_possession_fields(
+        self,
+        model_name: str,
+        possession_mode: str,
+        possession_breadth_threshold: int | str,
+    ) -> tuple[str, int]:
+        """Normalize and validate the scalar possession configuration fields."""
+        normalized_mode = possession_mode.strip().upper()
+        if normalized_mode not in (
+            POSSESSION_MODE_ABSOLUTE,
+            POSSESSION_MODE_BREADTH,
+        ):
+            raise ModelError(
+                f"Model '{model_name}': 'possession_mode' must be ABSOLUTE or "
+                f"BREADTH, got {normalized_mode!r}"
+            )
+        # Convert after the mode check so a section with both an invalid mode and
+        # a non-integer threshold surfaces the mode error first (as it did before
+        # this helper was extracted).
+        threshold = int(possession_breadth_threshold)
+        if threshold < 1:
+            raise ModelError(
+                f"Model '{model_name}': 'possession_breadth_threshold' must be "
+                f">= 1, got {threshold}"
+            )
+        return normalized_mode, threshold
+
     def _parse_taa_config(
         self, model_name: str, raw: configparser.SectionProxy
     ) -> TaaConfig:
-        possession_mode = raw.get("possession_mode", "ABSOLUTE").strip().upper()
-        if possession_mode not in ("ABSOLUTE", "BREADTH"):
-            raise ModelError(
-                f"Model '{model_name}': 'possession_mode' must be ABSOLUTE or BREADTH, "
-                f"got {possession_mode!r}"
-            )
-        threshold = int(raw.get("possession_breadth_threshold", 1))
-        if threshold < 1:
-            raise ModelError(
-                f"Model '{model_name}': 'possession_breadth_threshold' must be >= 1, "
-                f"got {threshold}"
-            )
+        possession_mode, threshold = self._normalize_and_validate_possession_fields(
+            model_name,
+            raw.get("possession_mode", POSSESSION_MODE_ABSOLUTE),
+            raw.get("possession_breadth_threshold", 1),
+        )
 
         default_lbp = self._parse_lbp_config(raw, model_name, prefix="")
         possession_lbp = self._parse_universe_lbp(

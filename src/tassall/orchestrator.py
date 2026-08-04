@@ -32,7 +32,7 @@ from tassall.market_data import (
     build_fetcher,
     build_registry,
 )
-from tassall.model_store.lbp_override_keys import LBP_OVERRIDE_KEYS
+from tassall.model_store.lbp_override_keys import LBP_OVERRIDE_KEYS, TAA_OVERRIDE_TYPES
 from tassall.model_store.model_store import (
     LbpSymbolError,
     ModelError,
@@ -768,46 +768,110 @@ def _apply_lbp_overrides(
     return dataclasses.replace(taa_config, **replacements)
 
 
-def _partition_overrides(
-    model: Model,
+def _split_override_groups(
     overrides: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Partition flat/LBP overrides and run the pre-resolution guards."""
-    valid_fields = {f.name for f in dataclasses.fields(model)}
-    lbp_overrides = {
-        key: value for key, value in overrides.items() if key in LBP_OVERRIDE_KEYS
-    }
-    flat_overrides = {
-        key: value for key, value in overrides.items() if key not in LBP_OVERRIDE_KEYS
-    }
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Split overrides into Model, nested LBP, and scalar TAA groups."""
+    flat_overrides: dict[str, Any] = {}
+    lbp_overrides: dict[str, Any] = {}
+    taa_overrides: dict[str, Any] = {}
+    for key, value in overrides.items():
+        if key in LBP_OVERRIDE_KEYS:
+            lbp_overrides[key] = value
+        elif key in TAA_OVERRIDE_TYPES:
+            taa_overrides[key] = value
+        else:
+            flat_overrides[key] = value
+    return flat_overrides, lbp_overrides, taa_overrides
 
-    unknown = set(flat_overrides) - valid_fields
-    if unknown:
-        valid = valid_fields | set(LBP_OVERRIDE_KEYS)
-        raise ValueError(
-            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
-            f"Valid fields: {sorted(valid)}"
-        )
 
+def _validate_override_conflicts(
+    flat_overrides: dict[str, Any],
+    lbp_overrides: dict[str, Any],
+    taa_overrides: dict[str, Any],
+) -> None:
+    """Reject conflicting flat and nested override combinations."""
     if lbp_overrides and "warmup_periods" in flat_overrides:
         raise ValueError(
             "Cannot combine an LBP override with an explicit warmup_periods "
             "override; warmup_periods is derived from the effective LBP lengths."
         )
+    if (lbp_overrides or taa_overrides) and "taa_config" in flat_overrides:
+        raise ValueError(
+            "Cannot combine a direct taa_config override with LBP or TAA projection "
+            "overrides; override the nested fields instead of the whole config."
+        )
 
-    return flat_overrides, lbp_overrides
+
+def _partition_overrides(
+    model: Model,
+    overrides: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Partition flat/LBP/TAA overrides and run pre-resolution guards."""
+    valid_fields = {f.name for f in dataclasses.fields(model)}
+    flat_overrides, lbp_overrides, taa_overrides = _split_override_groups(overrides)
+
+    unknown = set(flat_overrides) - valid_fields
+    if unknown:
+        valid = valid_fields | set(LBP_OVERRIDE_KEYS) | set(TAA_OVERRIDE_TYPES)
+        raise ValueError(
+            f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
+            f"Valid fields: {sorted(valid)}"
+        )
+
+    _validate_override_conflicts(flat_overrides, lbp_overrides, taa_overrides)
+    return flat_overrides, lbp_overrides, taa_overrides
+
+
+def _apply_taa_scalar_overrides(
+    taa_config: TaaConfig,
+    taa_overrides: dict[str, Any],
+    model: Model,
+    model_store: ModelStore,
+) -> TaaConfig:
+    """Apply scalar TAA projections and validate the final possession config."""
+    for key, value in taa_overrides.items():
+        expected_type = TAA_OVERRIDE_TYPES[key]
+        if type(value) is not expected_type:
+            raise ValueError(
+                f"TAA override {key!r} must be a scalar {expected_type.__name__}; "
+                f"got {value!r}."
+            )
+
+    possession_mode = taa_overrides.get("possession_mode", taa_config.possession_mode)
+    threshold = taa_overrides.get(
+        "possession_breadth_threshold",
+        taa_config.possession_breadth_threshold,
+    )
+    possession_mode, threshold = model_store._normalize_and_validate_possession_fields(
+        model.name,
+        possession_mode,
+        threshold,
+    )
+    result = dataclasses.replace(
+        taa_config,
+        possession_mode=possession_mode,
+        possession_breadth_threshold=threshold,
+    )
+    model_store._validate_breadth_not_rank(
+        model.name,
+        result.possession_mode,
+        result.possession_lbp,
+        result.default_lbp,
+    )
+    return result
 
 
 def _apply_overrides(
     model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore"
 ) -> "Model":
     """
-    Return a new Model with flat and nested LBP overrides applied.
+    Return a new Model with flat, nested LBP, and scalar TAA overrides applied.
 
-    Keys are partitioned into Model fields and the supported flat LBP aliases.
-    Unknown keys fail before any value resolution. LBP aliases rebuild nested
-    LbpConfig values default-first, seed unset universe configs from the
-    effective default, run strict Model Store validation, and rederive warmup.
+    Keys are partitioned into Model fields, flat LBP aliases, and scalar TAA
+    projections. Unknown keys fail before any value resolution. LBP aliases
+    rebuild nested LbpConfig values default-first and rederive warmup. Scalar TAA
+    projections compose onto the effective config and reuse Model Store validation.
 
     Ticker fields (offensive_tickers, defensive_tickers, possession_tickers,
     risk_free_ticker, benchmark_ticker) may arrive as raw strings or list[str]
@@ -816,26 +880,48 @@ def _apply_overrides(
 
     Args:
         model:     The loaded Model to override.
-        overrides: Model field or supported flat LBP alias values.
+        overrides: Model field, flat LBP alias, or scalar TAA projection values.
 
     Returns:
         New Model instance with overrides applied.
 
     Raises:
-        ValueError: for unknown keys, invalid LBP targets, empty LBP lists, or
-            an explicit warmup_periods value mixed with an LBP override.
-        ModelError: if a rebuilt LBP config violates its invariants.
+        ValueError: for unknown keys, invalid nested targets or value shapes, or
+            conflicting direct and projected overrides.
+        ModelError: if a rebuilt nested config violates its invariants.
     """
-    flat_overrides, lbp_overrides = _partition_overrides(model, overrides)
+    flat_overrides, lbp_overrides, taa_overrides = _partition_overrides(
+        model, overrides
+    )
     resolved_flat_overrides = {
         key: _resolve_override_value(key, value, model, model_store)
         for key, value in flat_overrides.items()
     }
 
-    if not lbp_overrides:
+    if not lbp_overrides and not taa_overrides:
         return dataclasses.replace(model, **resolved_flat_overrides)
 
-    new_taa = _apply_lbp_overrides(model, lbp_overrides, model_store)
+    if model.taa_config is None:
+        raise ValueError(f"Model '{model.name}' has no TAA/LBP config to override.")
+
+    new_taa = model.taa_config
+    if lbp_overrides:
+        new_taa = _apply_lbp_overrides(model, lbp_overrides, model_store)
+    if taa_overrides:
+        new_taa = _apply_taa_scalar_overrides(
+            new_taa,
+            taa_overrides,
+            model,
+            model_store,
+        )
+
+    if not lbp_overrides:
+        return dataclasses.replace(
+            model,
+            taa_config=new_taa,
+            **resolved_flat_overrides,
+        )
+
     warmup = model_store._derive_warmup(new_taa)
     return dataclasses.replace(
         model,

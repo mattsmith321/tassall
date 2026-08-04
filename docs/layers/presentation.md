@@ -233,8 +233,8 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; source sets `source={A,B}`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
-| `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, while twelve flat LBP aliases use the shared nested-config grammar |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; scalar sets for `source` and `possession_mode`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
+| `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, twelve flat LBP aliases use the shared nested-config grammar, and two scalar TAA possession aliases project onto `TaaConfig` |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
 | `--force-refresh` | bypass market-data disk cache reads |
@@ -308,6 +308,15 @@ all remaining overrides apply afterward. Bare ticker overrides supplied by
 effective source.
 EV preflight hydration uses the fixed source override or the first source
 sweep value because LBP arity is source-independent.
+
+The two scalar TAA possession aliases are `possession_mode` and
+`possession_breadth_threshold`. `--set` accepts a single string or integer.
+Mode sweeps use a strict brace set such as
+`possession_mode={ABSOLUTE,BREADTH}`; tokens and labels are uppercased.
+Threshold sweeps use the numeric glob grammar, but each generated value is
+stored as a scalar integer in `RunSpec.overrides`. Multiple positional globs are
+rejected because a scalar threshold cannot consume a list. The Orchestrator
+projects both aliases onto `TaaConfig` and reuses Model Store validation.
 
 Ticker `--sweep` values are dispatched by field name before numeric and weight
 grammar. Ticker-list fields use brace sets in which commas separate variants

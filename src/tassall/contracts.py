@@ -157,10 +157,11 @@ class RunSpec:
     model_name : str
         INI model name to load from the ModelStore.
     overrides : dict[str, Any]
-        Model field or flat LBP projection overrides for this run. ``source``
-        is the one override consumed at ModelStore load time because it controls
-        ticker resolution; all remaining overrides are applied after loading
-        and validated by _apply_overrides. Empty dict = no overrides.
+        Model field, flat LBP projection, or scalar TAA possession projection
+        overrides for this run. ``source`` is the one override consumed at
+        ModelStore load time because it controls ticker resolution; all remaining
+        overrides are applied after loading and validated by _apply_overrides.
+        Empty dict = no overrides.
     variant : str
         Human-readable label for the sweep combination, e.g.
         "lbp_lengths=3" or "lbp_lengths=3;lbp_weights=100".

@@ -3,6 +3,7 @@
 from tassall.model_store.lbp_override_keys import (
     LBP_OVERRIDE_ITEM_TYPE,
     LBP_OVERRIDE_KEYS,
+    TAA_OVERRIDE_TYPES,
 )
 
 
@@ -28,4 +29,11 @@ def test_lbp_override_item_types_are_complete() -> None:
         "lengths": int,
         "units": str,
         "weights": int,
+    }
+
+
+def test_taa_override_types_are_complete() -> None:
+    assert TAA_OVERRIDE_TYPES == {
+        "possession_mode": str,
+        "possession_breadth_threshold": int,
     }
