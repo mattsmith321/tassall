@@ -163,6 +163,12 @@ When summary and per-model output are both requested, unique per-model paths
 open first in write order and the summary opens last. Programmatic Orchestrator
 callers default to no GUI launch.
 
+The Summary Table's initial row order is set at write time: rows are pre-sorted
+ascending by Final Balance, controlled by `_BATCH_SORT_ASCENDING`. Excel does
+not re-sort Tables on open, so the workbook contains the intended physical row
+order without a manual sort. The CLI stdout run summary deliberately remains in
+run order.
+
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`,
 and 22 columns. `Status` is column C, between Strategy and Data Source;
 `Notes` is the final column and is written as literal, unwrapped text. The
@@ -181,7 +187,8 @@ Status column, with all letters and ranges derived from column names:
 - `excluded` applies Excel Bad styling to the Status cell only.
 
 These rules are emitted only when at least one record exists. Status never
-filters or suppresses execution; sorting/filtering remains an Excel action.
+filters or suppresses execution. The initial row order is set when the workbook
+is written; users can still re-sort or filter the Table in Excel afterward.
 
 **Direction-aware 3-color scales** per metric column, using Excel's default
 colour-scale palette (`_CLR_SCALE_BAD` `#F8696B` / `_CLR_SCALE_GOOD`
@@ -250,7 +257,7 @@ remains visible by default.
 
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Data Source but
-intentionally omits the Excel-only Notes column (19 CLI columns versus 20 in
+intentionally omits the Excel-only Notes column (21 CLI columns versus 22 in
 the batch workbook).
 
 LBP `--set` aliases cover lengths, units, and weights for the default and all

@@ -266,6 +266,13 @@ _BATCH_SUMMARY_COLS = [
     "Real CAGR",
     "Notes",
 ]
+
+# Initial row order of the batch summary sheet (issue #129), sorted by Final
+# Balance (RunSummaryRecord.end_balance). Excel does not re-sort a Table on open
+# and xlsxwriter cannot emit a sortState indicator, so the rows are pre-sorted
+# here. Flip to False to reverse (highest Final Balance on top).
+_BATCH_SORT_ASCENDING = True
+
 _BATCH_PCT_COLS = frozenset(
     {
         "CAGR",
@@ -2778,6 +2785,13 @@ def _write_batch_cell(
         ws.write(row, col, str(val), styles["default"])
 
 
+def _sort_key(record: RunSummaryRecord) -> tuple[bool, float]:
+    """Sort finite Final Balances by direction, with non-finite values last."""
+    value = record.end_balance
+    finite = math.isfinite(value)
+    return (not finite, value if _BATCH_SORT_ASCENDING else -value)
+
+
 def _write_batch_cf(
     ws: Any,
     records: list[RunSummaryRecord],
@@ -2845,6 +2859,8 @@ def write_batch_summary(
     """
     import xlsxwriter
 
+    ordered = sorted(records, key=_sort_key)
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / f"{batch_run_id}_Summary.xlsx"
@@ -2860,7 +2876,7 @@ def write_batch_summary(
     for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
         ws.write(hdr_row, col_idx, col_name, styles["header"])
 
-    for row_offset, r in enumerate(records):
+    for row_offset, r in enumerate(ordered):
         excel_row = hdr_row + 1 + row_offset
 
         if r.failed:
@@ -2912,7 +2928,7 @@ def write_batch_summary(
             )
 
     # xlsxwriter tables need at least one data row — pad when records is empty.
-    last_row = hdr_row + max(len(records), 1)
+    last_row = hdr_row + max(len(ordered), 1)
     _add_table(
         ws,
         hdr_row,
@@ -2923,7 +2939,7 @@ def write_batch_summary(
         name="tbl_batch_summary",
     )
 
-    _write_batch_cf(ws, records, hdr_row, styles)
+    _write_batch_cf(ws, ordered, hdr_row, styles)
 
     ws.set_column(0, 0, 24)  # Model
     ws.set_column(1, 3, 12)  # Strategy, Status, Data Source
