@@ -1726,6 +1726,7 @@ def _make_summary_record(
     data_source: str = "PV",
     notes: str = "",
     failed: bool = False,
+    end_balance: float = 45_000.0,
 ) -> RunSummaryRecord:
     return RunSummaryRecord(
         model_name=model_name,
@@ -1733,7 +1734,7 @@ def _make_summary_record(
         start_date="2003-01-01",
         end_date="2022-12-31",
         start_balance=10_000.0,
-        end_balance=45_000.0,
+        end_balance=end_balance,
         cagr=0.10,
         stdev=0.12,
         best_year=0.30,
@@ -1757,6 +1758,124 @@ def _make_summary_record(
 
 class TestWriteBatchSummary:
     _BATCH_RUN_ID = "batch_Results_20260716T135943"
+
+    def _write_and_read_rows(self, records, output_dir):
+        openpyxl = pytest.importorskip("openpyxl")
+        path = write_batch_summary(records, self._BATCH_RUN_ID, output_dir)
+        wb = openpyxl.load_workbook(path, data_only=True)
+        ws = wb["Summary"]
+        headers = [cell.value for cell in ws[1]]
+        rows = [
+            dict(zip(headers, values))
+            for values in ws.iter_rows(
+                min_row=2,
+                max_row=1 + len(records),
+                values_only=True,
+            )
+        ]
+        wb.close()
+        return rows
+
+    def test_rows_sorted_ascending_by_final_balance(self, tmp_path):
+        records = [
+            _make_summary_record(model_name="High", end_balance=300.0),
+            _make_summary_record(model_name="Low", end_balance=100.0),
+            _make_summary_record(model_name="Mid", end_balance=200.0),
+        ]
+
+        rows = self._write_and_read_rows(records, tmp_path)
+
+        assert [row["Final Balance"] for row in rows] == [100.0, 200.0, 300.0]
+        assert [row["Model"] for row in rows] == ["Low", "Mid", "High"]
+        assert [row["Model"] for row in rows] != [r.model_name for r in records]
+
+    def test_sort_direction_is_constant_driven(self, tmp_path, monkeypatch):
+        import tassall.presentation.excel as excel_module
+
+        monkeypatch.setattr(excel_module, "_BATCH_SORT_ASCENDING", False)
+        records = [
+            _make_summary_record(model_name="Mid", end_balance=200.0),
+            _make_summary_record(model_name="Low", end_balance=100.0),
+            _make_summary_record(model_name="High", end_balance=300.0),
+        ]
+
+        rows = self._write_and_read_rows(records, tmp_path)
+
+        assert [row["Final Balance"] for row in rows] == [300.0, 200.0, 100.0]
+        assert [row["Model"] for row in rows] == ["High", "Mid", "Low"]
+
+    @pytest.mark.parametrize(
+        ("ascending", "expected_models"),
+        [
+            (True, ["Low", "Mid", "High", "NaN"]),
+            (False, ["High", "Mid", "Low", "NaN"]),
+        ],
+    )
+    def test_nan_sorts_last_in_both_directions(
+        self, tmp_path, monkeypatch, ascending, expected_models
+    ):
+        import tassall.presentation.excel as excel_module
+
+        monkeypatch.setattr(excel_module, "_BATCH_SORT_ASCENDING", ascending)
+        records = [
+            _make_summary_record(model_name="NaN", end_balance=float("nan")),
+            _make_summary_record(model_name="High", end_balance=300.0),
+            _make_summary_record(model_name="Low", end_balance=100.0),
+            _make_summary_record(model_name="Mid", end_balance=200.0),
+        ]
+
+        rows = self._write_and_read_rows(records, tmp_path)
+
+        assert [row["Model"] for row in rows] == expected_models
+        assert [row["Final Balance"] for row in rows[:-1]] == (
+            [100.0, 200.0, 300.0] if ascending else [300.0, 200.0, 100.0]
+        )
+        assert rows[-1]["Final Balance"] is None
+
+    def test_sort_does_not_mutate_input_list(self, tmp_path):
+        records = [
+            _make_summary_record(model_name="High", end_balance=300.0),
+            _make_summary_record(model_name="Low", end_balance=100.0),
+            _make_summary_record(model_name="Mid", end_balance=200.0),
+        ]
+        original_order = [record.model_name for record in records]
+
+        self._write_and_read_rows(records, tmp_path)
+
+        assert [record.model_name for record in records] == original_order
+
+    def test_failed_record_sorts_by_zero_and_writes_error(self, tmp_path):
+        records = [
+            _make_summary_record(model_name="Success", end_balance=100.0),
+            _make_summary_record(
+                model_name="Failed",
+                failed=True,
+                strategy="",
+                data_source="",
+                end_balance=0.0,
+            ),
+        ]
+
+        rows = self._write_and_read_rows(records, tmp_path)
+
+        assert [row["Model"] for row in rows] == ["Failed", "Success"]
+        assert rows[0]["Start Date"] == "ERROR: boom"
+        assert rows[0]["Final Balance"] is None
+
+    def test_equal_balances_preserve_run_order(self, tmp_path):
+        records = [
+            _make_summary_record(model_name="High", end_balance=200.0),
+            _make_summary_record(model_name="First Tie", end_balance=100.0),
+            _make_summary_record(model_name="Second Tie", end_balance=100.0),
+        ]
+
+        rows = self._write_and_read_rows(records, tmp_path)
+
+        assert [row["Model"] for row in rows] == [
+            "First Tie",
+            "Second Tie",
+            "High",
+        ]
 
     def test_filename_matches_batch_run_id_pattern(self):
         with tempfile.TemporaryDirectory() as tmpdir:
