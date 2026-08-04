@@ -33,6 +33,8 @@ test_excel.py — Presentation layer Excel test suite.
 from __future__ import annotations
 
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -65,6 +67,7 @@ from tassall.presentation.excel import (
     _BATCH_SUMMARY_COLS,
     ExcelPresenter,
     _apply_batch_3color_scale,
+    _hub_chart_series_specs,
     _output_path,
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
@@ -930,8 +933,75 @@ class TestOutputPath:
 
 
 # ===========================================================================
-# TestExcelFileOutput
+# TestHubChartSeriesSpecs / TestExcelFileOutput
 # ===========================================================================
+
+
+class TestHubChartSeriesSpecs:
+    @pytest.mark.parametrize(
+        ("sheet_name", "col_key", "include_benchmark", "expected"),
+        [
+            (
+                "Model",
+                COL_KEY_MODEL,
+                True,
+                [("Model", "Model"), ("Benchmark (SPY)", "SPY")],
+            ),
+            ("Model", COL_KEY_MODEL, False, [("Model", "Model")]),
+            (
+                "Offensive",
+                COL_KEY_OFFENSIVE,
+                True,
+                [
+                    ("Model", "Model"),
+                    ("Benchmark (SPY)", "SPY"),
+                    ("Offensive", "Offensive"),
+                ],
+            ),
+            (
+                "Defensive",
+                COL_KEY_DEFENSIVE,
+                True,
+                [
+                    ("Model", "Model"),
+                    ("Benchmark (SPY)", "SPY"),
+                    ("Defensive", "Defensive"),
+                ],
+            ),
+            (
+                "VFINX",
+                "VFINX",
+                True,
+                [
+                    ("Model", "Model"),
+                    ("Benchmark (SPY)", "SPY"),
+                    ("VFINX", "VFINX"),
+                ],
+            ),
+            (
+                "SPY",
+                "SPY",
+                True,
+                [("Model", "Model"), ("SPY", "SPY")],
+            ),
+            (
+                "Offensive",
+                COL_KEY_OFFENSIVE,
+                False,
+                [("Model", "Model"), ("Offensive", "Offensive")],
+            ),
+        ],
+    )
+    def test_series_order(self, sheet_name, col_key, include_benchmark, expected):
+        assert (
+            _hub_chart_series_specs(
+                sheet_name,
+                col_key,
+                "SPY",
+                include_benchmark=include_benchmark,
+            )
+            == expected
+        )
 
 
 class TestExcelFileOutput:
@@ -1007,6 +1077,49 @@ class TestExcelFileOutput:
             assert "Offensive" in wb.sheetnames
             assert "Defensive" in wb.sheetnames
             wb.close()
+
+    def test_model_tab_chart_series_order(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = _make_backtest_result(n=24)
+            metrics = _make_metrics(n=24)
+            model = _make_model()
+            bm_ticker = model.benchmark_ticker.ticker
+            metrics.asset_metrics = {
+                bm_ticker: _make_metrics(
+                    model_name=bm_ticker,
+                    n=24,
+                    with_benchmark=False,
+                )
+            }
+            path = ExcelPresenter().render(
+                result,
+                metrics,
+                model=model,
+                output_dir=Path(tmpdir),
+            )
+
+            namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+            with zipfile.ZipFile(path) as archive:
+                chart_parts = sorted(
+                    name
+                    for name in archive.namelist()
+                    if name.startswith("xl/charts/chart") and name.endswith(".xml")
+                )
+                series_orders = [
+                    [
+                        node.text
+                        for node in ET.fromstring(archive.read(part)).findall(
+                            ".//c:ser/c:tx//c:v", namespace
+                        )
+                    ]
+                    for part in chart_parts
+                ]
+
+        benchmark_name = f"Benchmark ({bm_ticker})"
+        for series_names in series_orders:
+            if "Model" in series_names and benchmark_name in series_names:
+                assert series_names.index("Model") < series_names.index(benchmark_name)
+        assert series_orders.count(["Model", benchmark_name]) == 4
 
     def test_real_nan_cells_are_blank_on_metrics_sheet(self):
         try:
