@@ -1943,7 +1943,7 @@ def _hub_chart_series_specs(
     and there is no separate trailing series (issue #130).
 
     include_benchmark is the caller's already-resolved gate (benchmark metrics
-    AND benchmark worksheet exists AND this tab is not itself the benchmark) —
+    AND benchmark worksheet exists AND this tab is not itself the benchmark),
     named for intent rather than "has a benchmark tab".
     """
     specs: list[tuple[str, str]] = [(_SHEET_MODEL, _SHEET_MODEL)]
@@ -1993,13 +1993,17 @@ def _write_hub_charts(
 
     chart_start_col = _CHART_START_COL + ticker_shift
 
+    # Series order is identical for all four charts on this tab (inputs are
+    # loop-invariant), so resolve it once.
+    series_specs = _hub_chart_series_specs(
+        sheet_name, col_key, bm_ticker, include_benchmark=has_bm_tab
+    )
+
     for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
         full_title = f"{sheet_name} — {raw_title}"
         chart = wb.add_chart({"type": "line"})
 
-        for series_name, source_sheet in _hub_chart_series_specs(
-            sheet_name, col_key, bm_ticker, include_benchmark=has_bm_tab
-        ):
+        for series_name, source_sheet in series_specs:
             chart.add_series(
                 {
                     "name": series_name,
