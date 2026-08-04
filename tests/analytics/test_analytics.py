@@ -1441,22 +1441,22 @@ class TestInflationCoverage:
         [
             ("2026-09-30", _InflationCoverage.FULL),
             ("2026-08-31", _InflationCoverage.TRAILING_LAG),
-            ("2026-07-31", _InflationCoverage.TRAILING_STALE),
+            ("2026-07-31", _InflationCoverage.TRAILING_LAG),
+            ("2026-06-30", _InflationCoverage.TRAILING_STALE),
         ],
     )
     def test_trailing_severity_uses_cpi_months(self, last_observation, expected):
+        baseline = pd.Period("2026-05", freq="M")
+        index = pd.date_range("2026-06-30", "2026-09-30", freq="ME")
         last_month = pd.Timestamp(last_observation).to_period("M")
         values = [
-            0.01 if month <= last_month else np.nan
-            for month in self.index.to_period("M")
+            0.01 if month <= last_month else np.nan for month in index.to_period("M")
         ]
-        inflation = pd.Series(values, index=self.index)
-        bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp(last_observation))
+        inflation = pd.Series(values, index=index)
+        bounds = (pd.Timestamp("2026-05-31"), pd.Timestamp(last_observation))
 
         assert (
-            _classify_inflation_coverage(
-                inflation, bounds, self.baseline, self.window_end
-            )
+            _classify_inflation_coverage(inflation, bounds, baseline, self.window_end)
             is expected
         )
 
@@ -1496,20 +1496,33 @@ class TestInflationCoverage:
             )
         assert len(caplog.records) == 1
         assert caplog.records[0].levelno == logging.INFO
-        assert "one CPI month behind" in caplog.text
+        assert "1 CPI month behind" in caplog.text
+
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="tassall.analytics"):
+            _log_inflation_coverage(
+                "CPIAUCSL",
+                _InflationCoverage.TRAILING_LAG,
+                (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-07-31")),
+                self.baseline,
+                self.window_end,
+            )
+        assert len(caplog.records) == 1
+        assert caplog.records[0].levelno == logging.INFO
+        assert "2 CPI months behind" in caplog.text
 
         caplog.clear()
         with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
             _log_inflation_coverage(
                 "CPIAUCSL",
                 _InflationCoverage.TRAILING_STALE,
-                (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-07-31")),
+                (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-06-30")),
                 self.baseline,
                 self.window_end,
             )
         assert len(caplog.records) == 1
         assert caplog.records[0].levelno == logging.WARNING
-        assert "2 CPI months behind" in caplog.text
+        assert "3 CPI months behind" in caplog.text
 
     def test_full_coverage_emits_no_log(self, caplog):
         with caplog.at_level(logging.INFO, logger="tassall.analytics"):
@@ -1671,15 +1684,30 @@ class TestInflationAwareness:
             ("D", pd.date_range("2026-07-01", "2026-09-15", freq="D"), 252.0),
         ],
     )
-    def test_one_month_lag_is_finite_at_every_trading_frequency(
-        self, frequency, labels, periods_per_year, caplog
+    @pytest.mark.parametrize(
+        ("last_observation", "inflation_values", "expected_cpi_growth", "message"),
+        [
+            ("2026-08-31", [0.01, 0.01, np.nan], 1.01**2, "1 CPI month behind"),
+            ("2026-07-31", [0.01, np.nan, np.nan], 1.01, "2 CPI months behind"),
+        ],
+    )
+    def test_tolerated_lag_is_finite_at_every_trading_frequency(
+        self,
+        frequency,
+        labels,
+        periods_per_year,
+        last_observation,
+        inflation_values,
+        expected_cpi_growth,
+        message,
+        caplog,
     ):
         baseline, window_end = _calendar_window(labels, frequency)
         monthly_inflation = pd.Series(
-            [0.01, 0.01, np.nan],
+            inflation_values,
             index=pd.date_range("2026-07-31", "2026-09-30", freq="ME"),
         )
-        bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp("2026-08-31"))
+        bounds = (pd.Timestamp("2026-06-30"), pd.Timestamp(last_observation))
         coverage = _classify_inflation_coverage(
             monthly_inflation, bounds, baseline, window_end
         )
@@ -1694,7 +1722,7 @@ class TestInflationAwareness:
             10_000.0,
         )
 
-        expected_growth = float((1.0 + nominal).prod()) / (1.01**2)
+        expected_growth = float((1.0 + nominal).prod()) / expected_cpi_growth
         assert coverage is _InflationCoverage.TRAILING_LAG
         assert np.isfinite(real_cagr)
         assert np.isclose(real_balance, 10_000.0 * expected_growth)
@@ -1702,6 +1730,7 @@ class TestInflationAwareness:
             _log_inflation_coverage("CPIAUCSL", coverage, bounds, baseline, window_end)
         assert len(caplog.records) == 1
         assert caplog.records[0].levelno == logging.INFO
+        assert message in caplog.text
 
     @pytest.mark.parametrize(
         ("monthly_inflation", "bounds"),
@@ -1735,8 +1764,8 @@ class TestInflationAwareness:
         index = pd.DatetimeIndex(
             ["2025-12-31", "2026-01-31", "2026-02-28", "2026-03-31"]
         )
-        inflation = pd.Series([0.01, 0.01, np.nan, np.nan], index=index)
-        bounds = (pd.Timestamp("2025-11-30"), pd.Timestamp("2026-01-31"))
+        inflation = pd.Series([0.01, np.nan, np.nan, np.nan], index=index)
+        bounds = (pd.Timestamp("2025-11-30"), pd.Timestamp("2025-12-31"))
         coverage = _classify_inflation_coverage(
             inflation,
             bounds,
@@ -1805,6 +1834,25 @@ class TestInflationAwareness:
         assert np.isclose(annual[2025], 0.01)
         assert 2026 not in annual
 
+    @pytest.mark.parametrize(
+        ("window_end", "last_observation", "covered_2025_months"),
+        [
+            ("2026-01-31", "2025-11-30", 11),
+            ("2026-02-28", "2025-12-31", 12),
+        ],
+    )
+    def test_two_month_trailing_tail_across_year_boundary(
+        self, window_end, last_observation, covered_2025_months
+    ):
+        index = pd.date_range("2025-01-31", window_end, freq="ME")
+        inflation = pd.Series(np.nan, index=index)
+        inflation.loc[:last_observation] = 0.01
+
+        annual = _compute_annual_inflation(inflation, _InflationCoverage.TRAILING_LAG)
+
+        assert np.isclose(annual[2025], 1.01**covered_2025_months - 1.0)
+        assert 2026 not in annual
+
     def test_quarterly_annual_inflation_compounds_monthly_values(self):
         inflation = pd.Series(
             0.01,
@@ -1870,7 +1918,7 @@ class TestInflationAwareness:
         coverage_records = [
             record
             for record in caplog.records
-            if "one CPI month behind" in record.message
+            if "1 CPI month behind" in record.message
         ]
         assert len(coverage_records) == 1
         assert coverage_records[0].levelno == logging.INFO
@@ -1878,7 +1926,7 @@ class TestInflationAwareness:
     def test_compute_stale_warns_and_nan_for_strategy_and_benchmark(self, caplog):
         with caplog.at_level(logging.WARNING, logger="tassall.analytics"):
             metrics = self._compute_with_cpi_last_observation(
-                pd.Timestamp("2026-07-31")
+                pd.Timestamp("2026-06-30")
             )
 
         assert np.isnan(metrics.real_cagr)
@@ -1888,7 +1936,7 @@ class TestInflationAwareness:
         assert np.isnan(metrics.benchmark_metrics.real_end_balance)
         assert metrics.annual_inflation is not None
         assert np.isnan(metrics.annual_inflation[2026])
-        assert "2 CPI months behind" in caplog.text
+        assert "3 CPI months behind" in caplog.text
 
 
 # ===========================================================================

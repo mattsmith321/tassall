@@ -68,9 +68,9 @@ and semantics live in their docstrings in
   (0.10 = 10%); `max_drawdown` is stored negative.
   `real_end_balance` and `real_cagr` are Fisher-equivalent reference metrics
   computed from nominal and CPI endpoint growth; `annual_inflation` is the
-  precomputed calendar-year series used by Presentation. A normal one-CPI-month
-  publication lag remains finite; broken or at-least-two-month-stale coverage
-  leaves the real pair as `NaN`.
+  precomputed calendar-year series used by Presentation. A normal
+  up-to-two-CPI-month publication lag remains finite; broken or
+  at-least-three-month-stale coverage leaves the real pair as `NaN`.
 - **`AllocationStats`** — held-period selection statistics.
 
 Producer behavior for `allocation_stats` (held-period masking):
@@ -96,8 +96,8 @@ Producer behavior for `allocation_stats` (held-period masking):
    period labels to CPI calendar months, preserving weekly anchors and treating Q
    and QS labels as the same represented quarter. Resample the concrete
    `Model.inflation_ticker` price series to a monthly CPI grid and classify native
-   observation coverage once. A one-CPI-month publication lag logs at INFO;
-   absent, leading/interior-gap, or at-least-two-month-stale coverage logs a
+   observation coverage once. An up-to-two-CPI-month publication lag logs at INFO;
+   absent, leading/interior-gap, or at-least-three-month-stale coverage logs a
    warning. Inflation failure remains nonfatal for nominal metrics.
 4. **Benchmark series** — read straight from the unified frames
    (`portfolio_values_df[bm]`, `period_returns_df[bm]`); not recompounded
@@ -154,10 +154,10 @@ choices verified against real PortfolioVisualizer output.
 - `abs(std) < 1e-14` for near-zero dispersion checks (not `== 0.0`).
 - NaN in aligned rf data → `ValueError` with the first NaN date named.
 - CPI coverage is classified in calendar-month space from native
-  `observation_bounds`: FULL and one-month LAG permit finite real metrics; absent,
-  leading/interior-gap, and at-least-two-month STALE coverage return `NaN` for the
-  real pair while nominal metrics remain valid.
-- The one-month LAG notice is INFO (silent at the default quiet/WARNING level);
+  `observation_bounds`: FULL and up-to-two-month LAG permit finite real metrics;
+  absent, leading/interior-gap, and at-least-three-month STALE coverage return `NaN`
+  for the real pair while nominal metrics remain valid.
+- The up-to-two-month LAG notice is INFO (silent at the default quiet/WARNING level);
   STALE and BROKEN coverage remain WARNING. CPI is never imputed.
 - Sub-2-period universe/asset columns are skipped, not zero-filled.
 
@@ -189,7 +189,7 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   formula requires a deliberate re-baseline of
   `tests/analytics/test_analytics.py`, never a quiet constant update.
 - **Inflation uses a trading-frequency-independent monthly grid** — real scalars
-  use the endpoint growth ratio and remain finite only through a bounded one-CPI-
+  use the endpoint growth ratio and remain finite only through a bounded two-CPI-
   month publication lag. Q/QS and weekly labels are normalized to their represented
   calendar months before coverage is classified.
 
