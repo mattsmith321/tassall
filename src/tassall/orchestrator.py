@@ -906,10 +906,11 @@ def _build_summary_record(
 
 
 _SUMMARY_HEADER = (
-    "Model,Strategy,Status,Data Source,Variant,Start Date,End Date,"
+    "Model,Strategy,Status,Variant,Start Date,End Date,"
     "Initial Balance,Final Balance,"
-    "CAGR,Stdev,Best Year,Worst Year,Max. Drawdown,Sharpe Ratio,Sortino Ratio,"
-    "US Mkt Correlation,Ulcer Index,UPI,Real End Balance,Real CAGR"
+    "CAGR,Max. Drawdown,Sortino Ratio,UPI,"
+    "Data Source,Stdev,Best Year,Worst Year,"
+    "Sharpe Ratio,US Mkt Correlation,Ulcer Index,Real End Balance,Real CAGR"
 )
 
 
@@ -923,7 +924,8 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
         <one CSV row per record>
 
     Successful records: all fields populated.
-    Failed records: model_name, variant, then ERROR: <message>, remaining fields blank.
+    Failed records: Model, Strategy, Status, Variant, then ERROR: <message>;
+    the short row stops there, omitting Data Source and all metric fields.
 
     The block is always printed even for a single-model run.
     """
@@ -937,20 +939,20 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     for r in records:
         if r.failed:
             print(
-                f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
+                f"{r.model_name},{r.strategy},{r.status},{r.variant},"
                 f"ERROR: {r.error_msg}"
             )
         else:
             print(
-                f"{r.model_name},{r.strategy},{r.status},{r.data_source},{r.variant},"
+                f"{r.model_name},{r.strategy},{r.status},{r.variant},"
                 f"{r.start_date},{r.end_date},"
                 f"{r.start_balance:.0f},{r.end_balance:.0f},"
-                f"{r.cagr:.4f},{r.stdev:.4f},"
+                f"{r.cagr:.4f},{r.max_drawdown:.4f},"
+                f"{r.sortino:.4f},{r.upi:.4f},"
+                f"{r.data_source},"
+                f"{r.stdev:.4f},"
                 f"{r.best_year:.4f},{r.worst_year:.4f},"
-                f"{r.max_drawdown:.4f},"
-                f"{r.sharpe:.4f},{r.sortino:.4f},"
-                f"{r.market_corr:.4f},"
-                f"{r.ulcer_index:.4f},{r.upi:.4f},"
+                f"{r.sharpe:.4f},{r.market_corr:.4f},{r.ulcer_index:.4f},"
                 f"{_finite(r.real_end_balance, '.0f')},"
                 f"{_finite(r.real_cagr, '.4f')}"
             )
