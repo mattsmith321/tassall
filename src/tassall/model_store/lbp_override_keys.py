@@ -20,3 +20,11 @@ LBP_OVERRIDE_ITEM_TYPE: dict[str, type] = {
     "units": str,
     "weights": int,
 }
+
+
+# Flat CLI/sweep override key -> Python type for coercion.
+# These target scalar fields of TaaConfig directly (not a nested LbpConfig).
+TAA_OVERRIDE_TYPES: dict[str, type] = {
+    "possession_mode": str,
+    "possession_breadth_threshold": int,
+}

@@ -206,7 +206,8 @@ for that run have been applied.
 
 Applies a fixed override to every run in the batch. Repeatable. Model fields
 are coerced to their declared type. Twelve flat LBP aliases project onto the
-nested default/possession/offensive/defensive LBP configs:
+nested default/possession/offensive/defensive LBP configs. Two scalar aliases
+project onto the nested TAA possession config:
 
 See "INI / LBP Configuration" above for the weight-symbol shortcuts accepted
 by all four weight aliases.
@@ -220,6 +221,8 @@ list[int]   lbp_lengths=3,6,12
 list[str]   lbp_units=M,M,M
 list[int]   lbp_weights=50,30,20
 symbol      lbp_weights=-EX
+str         possession_mode=BREADTH
+int         possession_breadth_threshold=2
 ```
 
 ```powershell
@@ -228,6 +231,8 @@ tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,
 tassall TDM --set lbp_weights=-KW
 tassall TDM --set possession_lbp_lengths=6
 tassall TDM --set possession_lbp_weights=EQ
+tassall ADM-MJS --set possession_mode=ABSOLUTE
+tassall ADM-MJS --set possession_breadth_threshold=2
 tassall TDM --set source=PV
 tassall configs/test/assets-test.ini:SPY-Test --set tickers=VFINX
 ```
@@ -257,6 +262,12 @@ rederive `warmup_periods`; do not combine them with an explicit
 as a comma-separated list: exactly one symbol must be supplied for each weight
 alias.
 
+`possession_mode` is stripped, uppercased, and restricted to `ABSOLUTE` or
+`BREADTH`. `possession_breadth_threshold` must be an integer of at least one.
+Both reuse the same validation as INI hydration, including rejection of
+BREADTH possession when the effective possession LBP weighting is `RANK`.
+Scalar possession overrides do not change or rederive `warmup_periods`.
+
 ---
 
 ## Parameter Sweeps — `--sweep`
@@ -273,6 +284,7 @@ Glob formats:
 [lo-hi:step]  inclusive integer range with step
 {a,b,c}       explicit integer value list
 source={A,B}  one run per source key; braces are required
+possession_mode={ABSOLUTE,BREADTH} one run per possession mode
 {EQ,-EX,...}  one run per LBP weight symbol
 FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe
 FIELD={A,B}   single-ticker-field variants; one ticker per element
@@ -292,6 +304,8 @@ tassall TDM --sweep lbp_lengths=[1-12]
 tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 tassall TDM --sweep "source={TIINGO,PV}"
+tassall ADM-MJS --sweep "possession_mode={ABSOLUTE,BREADTH}"
+tassall ADM-MJS --sweep "possession_breadth_threshold={1,2}"
 tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}
 tassall TDM --sweep possession_lbp_weights={EQ,-KW}
 tassall TDM --sweep lbp_weights=EV(25)
@@ -306,6 +320,12 @@ braces, comma-separated values without braces, and bare space-separated values
 are rejected. Use `--set source=PV` for a single source. Source values normalize
 to uppercase during Model Store hydration; sweep labels preserve the casing
 entered on the command line.
+
+Possession-mode sweeps use the same strict brace-only scalar grammar, but mode
+tokens and labels are canonicalized to uppercase. Breadth-threshold sweeps use
+the integer glob grammar; each variant stores one scalar integer. Multiple
+positional globs for the threshold are rejected because they would produce a
+list rather than a scalar.
 
 Ticker sweeps also use a strict brace grammar. For list fields (`tickers`,
 `offensive_tickers`, `defensive_tickers`, `possession_tickers`), commas separate

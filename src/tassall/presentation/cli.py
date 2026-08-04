@@ -17,6 +17,7 @@ from tassall.contracts import Model, RunSpec
 from tassall.model_store.lbp_override_keys import (
     LBP_OVERRIDE_ITEM_TYPE,
     LBP_OVERRIDE_KEYS,
+    TAA_OVERRIDE_TYPES,
 )
 from tassall.model_store.lbp_weights import (
     WEIGHT_SYMBOLS,
@@ -37,7 +38,7 @@ _MODEL_FIELD_TYPES: dict[str, Any] = {}
 _UNSET = object()
 _EV_MARKER = "__EV__"
 _LENGTHS_EV_MARKER = "__LENGTHS_EV__"
-_SCALAR_ENUM_FIELDS = frozenset({"source"})
+_SCALAR_ENUM_FIELDS = frozenset({"source", "possession_mode"})
 
 
 def _is_weight_alias(param: str) -> bool:
@@ -153,13 +154,30 @@ def _coerce_scalar(hint: Any, origin: Any, args: Any, param: str, raw: str) -> A
     return raw
 
 
+def _coerce_lbp_override(param: str, raw: str) -> Any:
+    """Coerce one flat LBP projection override."""
+    _, sub_field = LBP_OVERRIDE_KEYS[param]
+    item_type = LBP_OVERRIDE_ITEM_TYPE[sub_field]
+    tokens = [token for token in re.split(r"[,\s]+", raw.strip()) if token]
+    if not tokens:
+        raise ValueError(f"Cannot parse an empty list for LBP field {param!r}.")
+    if sub_field == "weights":
+        return _coerce_weight_tokens(tokens)
+    return [item_type(token) for token in tokens]
+
+
+def _coerce_taa_override(param: str, raw: str) -> Any:
+    """Coerce one flat scalar TaaConfig projection override."""
+    return TAA_OVERRIDE_TYPES[param](raw)
+
+
 def _coerce_value(param: str, raw: str) -> Any:
     """
     Coerce a raw string value to the correct override type for `param`.
 
     Model fields use their resolved type hints. The twelve flat LBP aliases use
-    the shared LBP override grammar and produce list values for the nested
-    LbpConfig rebuild performed by the Orchestrator.
+    the shared LBP override grammar, while scalar TaaConfig projection aliases
+    use their shared coercion types. Nested values are applied by the Orchestrator.
 
     Supported override types and their --set syntax:
       date             — "YYYY-MM-DD"           → date(YYYY, MM, DD)
@@ -186,19 +204,16 @@ def _coerce_value(param: str, raw: str) -> Any:
         ValueError: if the field is unknown or the value cannot be parsed.
     """
     if param in LBP_OVERRIDE_KEYS:
-        _, sub_field = LBP_OVERRIDE_KEYS[param]
-        item_type = LBP_OVERRIDE_ITEM_TYPE[sub_field]
-        tokens = [token for token in re.split(r"[,\s]+", raw.strip()) if token]
-        if not tokens:
-            raise ValueError(f"Cannot parse an empty list for LBP field {param!r}.")
-        if sub_field == "weights":
-            return _coerce_weight_tokens(tokens)
-        return [item_type(token) for token in tokens]
+        return _coerce_lbp_override(param, raw)
+    if param in TAA_OVERRIDE_TYPES:
+        return _coerce_taa_override(param, raw)
 
     hints = _model_field_types()
     if param not in hints:
         valid = sorted(
-            {f.name for f in dataclasses.fields(Model)} | set(LBP_OVERRIDE_KEYS)
+            {f.name for f in dataclasses.fields(Model)}
+            | set(LBP_OVERRIDE_KEYS)
+            | set(TAA_OVERRIDE_TYPES)
         )
         raise ValueError(f"Unknown Model field: {param!r}. Valid fields: {valid}")
 
@@ -555,12 +570,16 @@ def _parse_scalar_enum_sweep(param: str, raw: str, arg: str) -> list[str]:
     if match is None:
         raise ValueError(
             f"--sweep {param} requires a brace set, e.g. "
-            f"{param}={{TIINGO,PV}}; got {arg!r}. "
+            f"{param}={{VALUE1,VALUE2}}; got {arg!r}. "
             "Use --set for a single value."
         )
     tokens = [token.strip() for token in match.group(1).split(",")]
     if not tokens or any(not token for token in tokens):
-        raise ValueError(f"Empty or malformed source set in --sweep argument: {arg!r}.")
+        raise ValueError(
+            f"Empty or malformed {param} set in --sweep argument: {arg!r}."
+        )
+    if param == "possession_mode":
+        return [token.upper() for token in tokens]
     return tokens
 
 
@@ -708,8 +727,24 @@ def _normalize_sweep_combos(
     return per_param_combos
 
 
+def _scalar_projection_override(param: str, value: Any) -> tuple[Any, str] | None:
+    """Normalize one scalar projection sweep value, if `param` targets one."""
+    if TAA_OVERRIDE_TYPES.get(param) is not int:
+        return None
+    if not isinstance(value, list) or len(value) != 1:
+        raise ValueError(
+            f"Sweep field {param!r} is scalar and requires exactly one value per "
+            f"combination; got {value!r}."
+        )
+    scalar = value[0]
+    return scalar, f"{param}={scalar}"
+
+
 def _sweep_override_and_label(param: str, value: Any) -> tuple[Any, str]:
-    """Return the stored override and variant label for one sweep value."""
+    """Return a contract-shaped stored override and its variant label."""
+    scalar_projection = _scalar_projection_override(param, value)
+    if scalar_projection is not None:
+        return scalar_projection
     if _is_ticker_list_field(param):
         label_value = "+".join(value) if value else "none"
         return value, f"{param}={label_value}"

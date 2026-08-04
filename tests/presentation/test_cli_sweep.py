@@ -223,6 +223,34 @@ class TestParseSweepArg:
     def test_source_sweep_value_stays_scalar(self):
         assert _sweep_override_and_label("source", "PV") == ("PV", "source=PV")
 
+    def test_possession_mode_brace_set_is_canonical(self):
+        assert _parse_sweep_arg("possession_mode={absolute,Breadth}") == (
+            "possession_mode",
+            ["ABSOLUTE", "BREADTH"],
+        )
+
+    def test_possession_mode_requires_brace_set(self):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg("possession_mode=BREADTH")
+        message = str(exc_info.value)
+        assert "possession_mode" in message
+        assert "Use --set" in message
+
+    @pytest.mark.parametrize(
+        "arg",
+        [
+            "possession_mode={}",
+            "possession_mode={ABSOLUTE,}",
+            "possession_mode={ABSOLUTE,,BREADTH}",
+        ],
+    )
+    def test_malformed_possession_mode_set_names_field(self, arg):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(arg)
+        message = str(exc_info.value)
+        assert "possession_mode" in message
+        assert "source set" not in message
+
 
 # ---------------------------------------------------------------------------
 # _expand_sweeps
@@ -370,6 +398,43 @@ class TestExpandSweeps:
             "source=PV",
         ]
 
+    def test_possession_threshold_sweep_stores_scalars(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["possession_breadth_threshold={1,2}"],
+        )
+
+        assert [spec.overrides["possession_breadth_threshold"] for spec in specs] == [
+            1,
+            2,
+        ]
+        assert [spec.variant for spec in specs] == [
+            "possession_breadth_threshold=1",
+            "possession_breadth_threshold=2",
+        ]
+
+    def test_possession_threshold_multi_glob_is_rejected(self):
+        with pytest.raises(ValueError, match="possession_breadth_threshold"):
+            _expand_sweeps(
+                "TDM",
+                ["possession_breadth_threshold=[1-2] [1-2]"],
+            )
+
+    def test_possession_mode_sweep_stores_canonical_scalars_and_labels(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["possession_mode={absolute,breadth}"],
+        )
+
+        assert [spec.overrides["possession_mode"] for spec in specs] == [
+            "ABSOLUTE",
+            "BREADTH",
+        ]
+        assert [spec.variant for spec in specs] == [
+            "possession_mode=ABSOLUTE",
+            "possession_mode=BREADTH",
+        ]
+
     def test_source_crosses_with_numeric_sweep(self):
         specs = _expand_sweeps(
             "TDM",
@@ -501,6 +566,18 @@ class TestCoerceValue:
         val = _coerce_value("strategy", "XDM")
         assert val == "XDM"
 
+    def test_taa_threshold_override_is_int(self):
+        val = _coerce_value("possession_breadth_threshold", "2")
+        assert val == 2
+        assert isinstance(val, int)
+
+    def test_taa_mode_override_stays_raw_string(self):
+        assert _coerce_value("possession_mode", "breadth") == "breadth"
+
+    def test_invalid_taa_threshold_raises(self):
+        with pytest.raises(ValueError):
+            _coerce_value("possession_breadth_threshold", "x")
+
     def test_list_str_field_single(self):
         val = _coerce_value("indicators", "LBP")
         assert val == ["LBP"]
@@ -582,6 +659,13 @@ class TestCoerceValue:
         with pytest.raises(ValueError) as exc_info:
             _coerce_value("lpb_lengths", "6")
         assert "lbp_lengths" in str(exc_info.value)
+
+    def test_unknown_field_lists_taa_aliases(self):
+        with pytest.raises(ValueError) as exc_info:
+            _coerce_value("posession_mode", "BREADTH")
+        message = str(exc_info.value)
+        assert "possession_mode" in message
+        assert "possession_breadth_threshold" in message
 
 
 # ---------------------------------------------------------------------------

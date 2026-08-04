@@ -331,6 +331,11 @@ for spec in runs:                                   # run_batch(); one RunSpec p
   default before seeding unset per-universe configs, validates each replacement
   through Model Store, and rederives `warmup_periods`. An explicit
   `warmup_periods` override cannot be combined with an LBP override.
+- **Scalar TAA possession overrides:** the flat `possession_mode` and
+  `possession_breadth_threshold` projection aliases target `TaaConfig`. They
+  compose after any LBP rebuild and reuse the Model Store possession validators,
+  including the final BREADTH+RANK check. Scalar-only changes do not rederive
+  `warmup_periods`; only an LBP rebuild can change warmup.
 - `validate_frequency_compatibility` must stay immediately after
   `market_data.fetch()` — do not move or remove it.
 - Presentation receives `Model` (for the Parameters tab and tab gating) —

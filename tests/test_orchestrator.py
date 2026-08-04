@@ -931,6 +931,174 @@ class TestApplyOverrides:
         assert result.taa_config.default_lbp is not None
         assert result.taa_config.default_lbp.lengths == [6]
 
+    def test_taa_threshold_scalar_applies_without_other_changes(self):
+        model = make_model()
+        result = _apply_overrides(
+            model,
+            {"possession_breadth_threshold": 2},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert model.taa_config is not None
+        assert result.taa_config.possession_breadth_threshold == 2
+        assert result.taa_config.possession_mode == model.taa_config.possession_mode
+        assert result.taa_config.default_lbp == model.taa_config.default_lbp
+
+    def test_taa_threshold_stray_list_is_rejected(self):
+        with pytest.raises(ValueError, match="scalar int"):
+            _apply_overrides(
+                make_model(),
+                {"possession_breadth_threshold": [2]},
+                self._store(),
+            )
+
+    def test_taa_threshold_floor_is_reused(self):
+        with pytest.raises(ModelError, match="possession_breadth_threshold"):
+            _apply_overrides(
+                make_model(),
+                {"possession_breadth_threshold": 0},
+                self._store(),
+            )
+
+    @pytest.mark.parametrize("mode", ["breadth", " breadth "])
+    def test_taa_mode_is_normalized(self, mode):
+        result = _apply_overrides(
+            make_model(),
+            {"possession_mode": mode},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_mode == "BREADTH"
+
+    def test_invalid_taa_mode_is_rejected(self):
+        with pytest.raises(ModelError, match="possession_mode"):
+            _apply_overrides(
+                make_model(),
+                {"possession_mode": "GARBAGE"},
+                self._store(),
+            )
+
+    def test_breadth_rank_check_sees_materialized_possession_lbp(self):
+        rank_default = LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+            weighting="RANK",
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                possession_mode="ABSOLUTE",
+                default_lbp=rank_default,
+            ),
+        )
+
+        with pytest.raises(ModelError, match="BREADTH.*RANK"):
+            _apply_overrides(
+                model,
+                {
+                    "possession_mode": "BREADTH",
+                    "possession_lbp_weights": "EQ",
+                },
+                self._store(),
+            )
+
+    def test_explicit_perf_possession_lbp_wins_over_rank_default(self):
+        rank_default = LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+            weighting="RANK",
+        )
+        perf_possession = replace(rank_default, weighting="PERF")
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                possession_mode="ABSOLUTE",
+                default_lbp=rank_default,
+                possession_lbp=perf_possession,
+            ),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"possession_mode": "BREADTH"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_mode == "BREADTH"
+        assert result.taa_config.possession_lbp == perf_possession
+
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("possession_mode", "BREADTH"),
+            ("possession_breadth_threshold", 2),
+        ],
+    )
+    def test_non_taa_scalar_override_raises(self, key, value):
+        model = replace(make_model(), strategy="ASSET", taa_config=None)
+        with pytest.raises(ValueError, match="no TAA/LBP config"):
+            _apply_overrides(model, {key: value}, self._store())
+
+    def test_taa_scalar_and_lbp_override_compose(self):
+        short_default = LbpConfig(lengths=[3], units=["M"], weights=[100])
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=short_default),
+            warmup_periods=3,
+        )
+        result = _apply_overrides(
+            model,
+            {
+                "possession_breadth_threshold": 2,
+                "possession_lbp_lengths": [6],
+            },
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.lengths == [6]
+        assert result.taa_config.possession_breadth_threshold == 2
+        assert result.warmup_periods == 6
+
+    def test_taa_scalar_only_preserves_warmup(self):
+        model = replace(make_model(), warmup_periods=37)
+        result = _apply_overrides(
+            model,
+            {"possession_breadth_threshold": 2},
+            self._store(),
+        )
+
+        assert result.warmup_periods == 37
+
+    def test_taa_scalar_and_explicit_warmup_both_apply(self):
+        result = _apply_overrides(
+            make_model(),
+            {"possession_breadth_threshold": 2, "warmup_periods": 20},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_breadth_threshold == 2
+        assert result.warmup_periods == 20
+
+    @pytest.mark.parametrize(
+        "nested_override",
+        [
+            {"possession_mode": "BREADTH"},
+            {"lbp_lengths": [6]},
+        ],
+    )
+    def test_direct_taa_config_conflicts_with_projection(self, nested_override):
+        overrides = {"taa_config": make_model().taa_config, **nested_override}
+        with pytest.raises(ValueError, match="direct taa_config override"):
+            _apply_overrides(make_model(), overrides, self._store())
+
     def test_parse_set_to_apply_join(self):
         from tassall.presentation.cli import _parse_set_arg
 
@@ -944,6 +1112,18 @@ class TestApplyOverrides:
         assert result.taa_config.default_lbp is not None
         assert result.taa_config.default_lbp.lengths == [6]
 
+    def test_parse_taa_set_to_apply_join(self):
+        from tassall.presentation.cli import _parse_set_arg
+
+        key, value = _parse_set_arg("possession_breadth_threshold=2")
+        result = _apply_overrides(
+            make_model(),
+            {key: value},
+            self._store(),
+        )
+        assert result.taa_config is not None
+        assert result.taa_config.possession_breadth_threshold == 2
+
     def test_expand_sweep_to_apply_join(self):
         from tassall.presentation.cli import _expand_sweeps
 
@@ -956,6 +1136,42 @@ class TestApplyOverrides:
         assert result.taa_config is not None
         assert result.taa_config.default_lbp is not None
         assert result.taa_config.default_lbp.lengths == [6]
+
+    def test_expand_taa_threshold_sweep_to_apply_join(self):
+        from tassall.presentation.cli import _expand_sweeps
+
+        specs = _expand_sweeps(
+            "TDM",
+            ["possession_breadth_threshold={1,2}"],
+        )
+        results = [
+            _apply_overrides(make_model(), spec.overrides, self._store())
+            for spec in specs
+        ]
+
+        assert [
+            result.taa_config.possession_breadth_threshold
+            for result in results
+            if result.taa_config is not None
+        ] == [1, 2]
+
+    def test_expand_taa_mode_sweep_to_apply_join(self):
+        from tassall.presentation.cli import _expand_sweeps
+
+        specs = _expand_sweeps(
+            "TDM",
+            ["possession_mode={ABSOLUTE,BREADTH}"],
+        )
+        results = [
+            _apply_overrides(make_model(), spec.overrides, self._store())
+            for spec in specs
+        ]
+
+        assert [
+            result.taa_config.possession_mode
+            for result in results
+            if result.taa_config is not None
+        ] == ["ABSOLUTE", "BREADTH"]
 
 
 # ---------------------------------------------------------------------------
