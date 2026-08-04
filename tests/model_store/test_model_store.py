@@ -478,6 +478,27 @@ class TestErrorCases:
         with pytest.raises(ModelError, match="possession_breadth_threshold"):
             make_model_store().load("BAD", tmp_path)
 
+    def test_invalid_mode_wins_over_non_integer_threshold(self, tmp_path):
+        # Both fields invalid: the mode ModelError must surface first, not the
+        # bare int() ValueError from the threshold conversion.
+        ini = tmp_path / "bad.ini"
+        ini.write_text(
+            "[BAD]\n"
+            "description: Both possession fields invalid\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "offensive_tickers: SPY EFA\n"
+            "defensive_tickers: IEF\n"
+            "possession_tickers: VWO BND\n"
+            "possession_mode: CANARY\n"
+            "possession_breadth_threshold: abc\n"
+            "lbp_lengths: 12\n"
+            "lbp_units: M\n"
+            "lbp_weights: 100\n"
+        )
+        with pytest.raises(ModelError, match="possession_mode"):
+            make_model_store().load("BAD", tmp_path)
+
 
 # ---------------------------------------------------------------------------
 # Portfolio test fixture

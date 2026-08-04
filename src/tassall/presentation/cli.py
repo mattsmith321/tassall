@@ -39,6 +39,12 @@ _UNSET = object()
 _EV_MARKER = "__EV__"
 _LENGTHS_EV_MARKER = "__LENGTHS_EV__"
 _SCALAR_ENUM_FIELDS = frozenset({"source", "possession_mode"})
+# Concrete brace-set examples per scalar-enum field, for the "requires a brace
+# set" diagnostic. Falls back to a generic placeholder for any unlisted field.
+_SCALAR_ENUM_EXAMPLES: dict[str, str] = {
+    "source": "TIINGO,PV",
+    "possession_mode": "ABSOLUTE,BREADTH",
+}
 
 
 def _is_weight_alias(param: str) -> bool:
@@ -568,9 +574,10 @@ def _parse_scalar_enum_sweep(param: str, raw: str, arg: str) -> list[str]:
     """Parse one strict brace-only scalar string set."""
     match = re.fullmatch(r"\{([^{}]*)\}", raw)
     if match is None:
+        example = _SCALAR_ENUM_EXAMPLES.get(param, "VALUE1,VALUE2")
         raise ValueError(
             f"--sweep {param} requires a brace set, e.g. "
-            f"{param}={{VALUE1,VALUE2}}; got {arg!r}. "
+            f"{param}={{{example}}}; got {arg!r}. "
             "Use --set for a single value."
         )
     tokens = [token.strip() for token in match.group(1).split(",")]

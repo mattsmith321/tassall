@@ -229,6 +229,16 @@ class TestParseSweepArg:
             ["ABSOLUTE", "BREADTH"],
         )
 
+    def test_source_brace_set_error_shows_concrete_example(self):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg("source=PV")
+        assert "source={TIINGO,PV}" in str(exc_info.value)
+
+    def test_possession_mode_brace_set_error_shows_concrete_example(self):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg("possession_mode=BREADTH")
+        assert "possession_mode={ABSOLUTE,BREADTH}" in str(exc_info.value)
+
     def test_possession_mode_requires_brace_set(self):
         with pytest.raises(ValueError) as exc_info:
             _parse_sweep_arg("possession_mode=BREADTH")

@@ -778,7 +778,7 @@ class ModelStore:
         self,
         model_name: str,
         possession_mode: str,
-        possession_breadth_threshold: int,
+        possession_breadth_threshold: int | str,
     ) -> tuple[str, int]:
         """Normalize and validate the scalar possession configuration fields."""
         normalized_mode = possession_mode.strip().upper()
@@ -790,21 +790,24 @@ class ModelStore:
                 f"Model '{model_name}': 'possession_mode' must be ABSOLUTE or "
                 f"BREADTH, got {normalized_mode!r}"
             )
-        if possession_breadth_threshold < 1:
+        # Convert after the mode check so a section with both an invalid mode and
+        # a non-integer threshold surfaces the mode error first (as it did before
+        # this helper was extracted).
+        threshold = int(possession_breadth_threshold)
+        if threshold < 1:
             raise ModelError(
                 f"Model '{model_name}': 'possession_breadth_threshold' must be "
-                f">= 1, got {possession_breadth_threshold}"
+                f">= 1, got {threshold}"
             )
-        return normalized_mode, possession_breadth_threshold
+        return normalized_mode, threshold
 
     def _parse_taa_config(
         self, model_name: str, raw: configparser.SectionProxy
     ) -> TaaConfig:
-        threshold = int(raw.get("possession_breadth_threshold", 1))
         possession_mode, threshold = self._normalize_and_validate_possession_fields(
             model_name,
             raw.get("possession_mode", POSSESSION_MODE_ABSOLUTE),
-            threshold,
+            raw.get("possession_breadth_threshold", 1),
         )
 
         default_lbp = self._parse_lbp_config(raw, model_name, prefix="")
