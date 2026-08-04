@@ -484,7 +484,7 @@ def _classify_inflation_coverage(
         return _InflationCoverage.FULL
     return (
         _InflationCoverage.TRAILING_LAG
-        if months_behind == 1
+        if months_behind <= 2
         else _InflationCoverage.TRAILING_STALE
     )
 
@@ -501,10 +501,14 @@ def _log_inflation_coverage(
         return
     if coverage is _InflationCoverage.TRAILING_LAG:
         assert inflation_bounds is not None
+        months_behind = (window_end_month - inflation_bounds[1].to_period("M")).n
         logger.info(
-            "Inflation data for '%s' is one CPI month behind the window end "
-            "(publication lag); real metrics use CPI through %s (window ends %s).",
+            "Inflation data for '%s' is %d CPI %s behind the window end "
+            "(within the publication-lag tolerance); real metrics use CPI "
+            "through %s (window ends %s).",
             ticker,
+            months_behind,
+            "month" if months_behind == 1 else "months",
             inflation_bounds[1].date(),
             window_end_month,
         )
@@ -603,7 +607,7 @@ def _compute_real_metrics(
     periods_per_year: float,
     start_balance: float,
 ) -> tuple[float, float]:
-    """Return real CAGR and end balance when CPI is no more than one month stale."""
+    """Return real CAGR and end balance when CPI is no more than two months stale."""
     nan_pair = (float("nan"), float("nan"))
     if (
         monthly_inflation is None

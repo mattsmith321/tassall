@@ -5,6 +5,23 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-04] CPI trailing-lag tolerance widened from one to two CPI months
+
+Refines the [2026-08-02] "bounded to one CPI month" decision. For a run whose window
+ends in the current incomplete month, the latest published CPI is normally **two**
+months behind the window end (BLS releases month X's CPI mid month X+1, and the current
+month has no CPI yet), so the one-month grace nulled real metrics on routine
+early-in-the-month runs. Widen the tolerated `TRAILING_LAG` band to **two CPI months**;
+escalate to `TRAILING_STALE` (WARNING + `NaN`) at **three**. No new coverage state and
+no new code path — both downstream consumers already key on `TRAILING_LAG`, so a
+two-month lag computes real metrics through the last published month automatically; the
+deflator now trails the nominal end by ≤2 CPI months by design. The threshold stays a
+flat month-space comparison with no wall-clock dependency: a past-month window that is
+two CPI months stale is likewise tolerated (accepted — two months is within normal CPI
+publication reality regardless of window end). Bound preserved at the new edge: a
+genuinely stale (≥3-month) figure still renders `NaN` + WARNING, never as current.
+Contained to Analytics (+ a `contracts.py` docstring). Independent of #121.
+
 ## [2026-08-04] Blank end dates use a store-scoped today fallback
 
 **Decision:** A missing or empty effective `end_date` resolves to the literal
