@@ -177,7 +177,7 @@ per-universe LBP is present without a model-level default.
 ### INI LBP weight symbols
 
 During INI hydration, `lbp_weights` accepts either the existing
-space-separated integer list or one of five case-insensitive symbols:
+space-separated integer list or one of eight case-insensitive symbols:
 
 | Symbol | Distribution |
 |--------|--------------|
@@ -186,19 +186,26 @@ space-separated integer list or one of five case-insensitive symbols:
 | `LL` | Steep descending linear weights |
 | `LS` | Gentle descending linear weights |
 | `KW` | Keller weights proportional to inverse lookback length in months |
+| `BC` | Symmetric bell from normalized binomial coefficients |
+| `UC` | Symmetric U-curve from normalized reciprocal binomial coefficients |
+| `FL` | Front-skewed bell from a binomial pmf with `p = 0.4` |
 
 Symbols resolve to a concrete `list[int]` before normal LBP validation. `EQ`,
-`EX`, `LL`, and `LS` depend only on the number of lookback lengths. `KW`
-depends on each length and unit, converting daily lengths with 21 trading days
-per month. Resolution applies to the default LBP config and to all three
-per-universe prefixes.
+`EX`, `LL`, `LS`, `BC`, `UC`, and `FL` depend only on the number of lookback
+lengths. `KW` depends on each length and unit, converting daily lengths with 21
+trading days per month. The final rounded `BC` and `UC` vectors can be slightly
+asymmetric because the last slot absorbs the rounding remainder. Resolution
+applies to the default LBP config and to all three per-universe prefixes.
 
 Any symbol may take one leading `-` to reverse the final resolved integer list.
 For three slots, `-EX` is `[14, 29, 57]` and `-EQ` is `[34, 33, 33]`; the equal
 weight remainder moves because reversal happens after distribution. For
 lengths `[1, 3, 6]`, `-KW` is `[11, 22, 67]`, the reverse of KW's magnitudes,
-not a new proportional-to-length formula. Outer whitespace is tolerated, but
-the symbol must immediately follow the prefix. `-EV(...)` is not a symbol.
+not a new proportional-to-length formula. The prefix is a horizontal mirror:
+`-BC` remains a bell, while the vertically inverted, end-heavy shape is the
+separate `UC` symbol. `-FL` is the back-skewed mirror of `FL`. Outer whitespace
+is tolerated, but the symbol must immediately follow the prefix. `-EV(...)` is
+not a symbol.
 
 The flat CLI override bridge reuses the same resolver. Symbols supplied by
 `--set` or a symbol-set sweep resolve in the Orchestrator after other LBP
@@ -410,9 +417,9 @@ so far live only in code/spec docs:
   resolves them over the default. A partial per-universe INI definition seeds
   from the model-level default and strictly validates the finished config.
 - **INI weight symbols resolve during hydration** - `EQ`, `EX`, `LL`, `LS`,
-  and `KW` become concrete integer lists before validation. The hydrated
-  contract and downstream layers remain unchanged. A leading `-` reverses the
-  final resolved list.
+  `KW`, `BC`, `UC`, and `FL` become concrete integer lists before validation.
+  The hydrated contract and downstream layers remain unchanged. A leading `-`
+  reverses the final resolved list.
 - **CLI weight symbols resolve during override application** - the same
   resolver consumes symbols after effective lengths and units are known.
   `EV_STEPS` and pure composition enumeration also live beside the resolver.

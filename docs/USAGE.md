@@ -164,7 +164,7 @@ warnings when current-period source data is not available.
 ### LBP configuration
 
 In model INI files, `lbp_weights` accepts either a space-separated integer
-list or one of five case-insensitive shortcuts:
+list or one of eight case-insensitive shortcuts:
 
 | Symbol | Meaning |
 |--------|---------|
@@ -173,6 +173,9 @@ list or one of five case-insensitive shortcuts:
 | `LL` | Steep descending linear weights |
 | `LS` | Gentle descending linear weights |
 | `KW` | Keller weights proportional to inverse lookback length in months |
+| `BC` | Symmetric bell from normalized binomial coefficients |
+| `UC` | Symmetric U-curve from normalized reciprocal binomial coefficients |
+| `FL` | Front-skewed bell from a binomial pmf with `p = 0.4` |
 
 For example, the classic 1/3/6/12-month Keller distribution:
 
@@ -183,8 +186,10 @@ lbp_weights: KW
 ```
 
 hydrates to weights `[63, 21, 11, 5]`. `KW` uses the configured lengths and
-units; daily lengths convert at 21 trading days per month. The other symbols
-depend only on the number of lookback lengths. Explicit integer lists such as
+units; daily lengths convert at 21 trading days per month. The other symbols,
+including formula-based `BC`, `UC`, and `FL`, depend only on the number of
+lookback lengths. Those three use normalized binomial, reciprocal-binomial, and
+skewed-binomial formulas respectively. Explicit integer lists such as
 `lbp_weights: 60 25 10 5` remain supported.
 
 Per-universe LBP fields seed from the model-level default. Specify only the
@@ -212,7 +217,12 @@ example, `-EX` on three lookback slots resolves to `[14, 29, 57]`, the reverse
 of `EX` `[57, 29, 14]`. `-KW` on lengths `[1, 3, 6]` resolves to
 `[11, 22, 67]`, which reverses the normal KW magnitudes rather than making
 weights proportional to length. Reversal happens after rounding and remainder
-assignment, so `-EQ` on three slots is `[34, 33, 33]`.
+assignment, so `-EQ` on three slots is `[34, 33, 33]`. The prefix is a
+horizontal mirror: it turns down-sloping symbols such as `EX`, `LL`, `LS`, and
+`KW` into up-sloping shapes, but it cannot turn the symmetric `BC` bell into the
+end-heavy `UC` trough. `UC` is a separate symbol. `-FL` is the back-skewed
+mirror of `FL`; for three slots, `FL` `[36, 48, 16]` becomes
+`-FL` `[16, 48, 36]`.
 
 The same symbols are accepted by the `--set` and `--sweep` LBP override paths.
 CLI symbols resolve against the effective lengths and units after all overrides

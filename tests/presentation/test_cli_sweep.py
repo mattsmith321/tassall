@@ -127,9 +127,9 @@ class TestParseSweepArg:
         assert groups == [[1, 4, 7, 10]]
 
     def test_weight_symbol_set(self):
-        param, groups = _parse_sweep_arg("lbp_weights={EQ,EX,LL}")
+        param, groups = _parse_sweep_arg("lbp_weights={BC,UC,FL,-FL}")
         assert param == "lbp_weights"
-        assert groups == ["EQ", "EX", "LL"]
+        assert groups == ["BC", "UC", "FL", "-FL"]
 
     def test_weight_symbol_set_is_case_insensitive(self):
         _, groups = _parse_sweep_arg("lbp_weights={eq,Ex,kw}")
@@ -145,7 +145,7 @@ class TestParseSweepArg:
             ValueError,
             match="weight sweep set must be all symbols or all integers",
         ):
-            _parse_sweep_arg("lbp_weights={EQ,50}")
+            _parse_sweep_arg("lbp_weights={BC,50}")
 
     def test_unknown_weight_symbol_is_rejected(self):
         with pytest.raises(ValueError, match="unknown weight symbol"):
@@ -378,16 +378,18 @@ class TestExpandSweeps:
         assert len(specs) == 12
 
     def test_weight_symbol_set_builds_bare_string_overrides(self):
-        specs = _expand_sweeps("TDM", ["lbp_weights={EQ,EX,LL}"])
+        specs = _expand_sweeps("TDM", ["lbp_weights={BC,UC,FL,-FL}"])
         assert [spec.overrides["lbp_weights"] for spec in specs] == [
-            "EQ",
-            "EX",
-            "LL",
+            "BC",
+            "UC",
+            "FL",
+            "-FL",
         ]
         assert [spec.variant for spec in specs] == [
-            "lbp_weights=EQ",
-            "lbp_weights=EX",
-            "lbp_weights=LL",
+            "lbp_weights=BC",
+            "lbp_weights=UC",
+            "lbp_weights=FL",
+            "lbp_weights=-FL",
         ]
 
     def test_reversed_weight_symbol_set_builds_labels(self):
@@ -640,6 +642,9 @@ class TestCoerceValue:
         ("param", "raw", "expected"),
         [
             ("lbp_weights", "EQ", "EQ"),
+            ("lbp_weights", "BC", "BC"),
+            ("lbp_weights", "UC", "UC"),
+            ("lbp_weights", "-FL", "-FL"),
             ("lbp_weights", "-KW", "-KW"),
             ("lbp_weights", "-eq", "-eq"),
             ("possession_lbp_weights", "eq", "eq"),

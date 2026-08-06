@@ -1179,7 +1179,8 @@ def main() -> None:
             "  str           ME          (e.g. trading_frequency=ME)\n"
             "  list[int]     3,6,12      (LBP counts/weights must stay valid)\n"
             "  list[str]     M,M,M       (e.g. lbp_units=M,M,M)\n"
-            "  weight symbol EQ          (also EX, LL, LS, or KW; prefix - to reverse)\n"
+            "  weight symbol EQ          (also EX, LL, LS, KW, BC, UC, or FL; "
+            "prefix - to reverse)\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

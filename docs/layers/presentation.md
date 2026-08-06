@@ -269,11 +269,12 @@ and `ERROR: <msg>`; Data Source and metric fields are omitted.
 LBP `--set` aliases cover lengths, units, and weights for the default and all
 three per-universe targets. Commas or whitespace separate list items. Empty
 lists are rejected at the CLI edge. All four weight aliases accept one
-case-insensitive `EQ`, `EX`, `LL`, `LS`, or `KW` symbol through `--set`, and
-accept all-symbol brace sets through `--sweep`. Symbol values remain bare
-strings in `RunSpec.overrides` and resolve in the Orchestrator against that
-run's effective lengths and units. Numeric LBP sweeps keep their existing
-grammar, while string-valued unit sweeps remain unsupported. Prefixing a
+case-insensitive `EQ`, `EX`, `LL`, `LS`, `KW`, `BC`, `UC`, or `FL` symbol
+through `--set`. They accept all-symbol brace sets through `--sweep`. Symbol
+values remain bare strings in `RunSpec.overrides` and resolve in the
+Orchestrator against that run's effective lengths and units. Numeric LBP
+sweeps keep their existing grammar, while string-valued unit sweeps remain
+unsupported. Prefixing a
 symbol with `-` reverses its final resolved distribution, so both `-EX` and
 symbol-set members such as `{EX,-EX}` use the same resolver path.
 
