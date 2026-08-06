@@ -5,6 +5,22 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-05] Bell-curve LBP weight symbols
+
+**Decision:** The computed LBP weight-symbol family adds `BC`, `UC`, and `FL`,
+the first humped and troughed shapes. `BC` normalizes binomial coefficients,
+`UC` normalizes their reciprocals, and `FL` uses a skewed binomial pmf with a
+fixed `p = 0.4`. All three depend only on the number of lookback lengths and
+use the existing round-half-up and final-slot-remainder rule.
+
+`UC` is distinct from `-BC`: the reverse prefix is a horizontal mirror, so it
+leaves a symmetric bell shape intact apart from remainder wobble, while `UC`
+is the vertically inverted, end-heavy shape. No separate `BL` symbol is added
+because `-FL` already supplies the back-skewed mirror. The existing minimum-one
+resolved-weight guard is unchanged; any relaxation is deferred to #142.
+
+Spec: `docs/specs/2026-08-05-feat-141-bell-weight-symbols.md`. Closes #141.
+
 ## [2026-08-04] CPI trailing-lag tolerance widened from one to two CPI months
 
 Refines the [2026-08-02] "bounded to one CPI month" decision. For a run whose window

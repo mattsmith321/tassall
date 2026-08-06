@@ -39,6 +39,32 @@ EXPECTED_COUNT_WEIGHTS = {
         4: [28, 26, 24, 22],
         5: [24, 22, 20, 18, 16],
     },
+    "BC": {
+        1: [100],
+        2: [50, 50],
+        3: [25, 50, 25],
+        4: [13, 38, 38, 11],
+        5: [6, 25, 38, 25, 6],
+        6: [3, 16, 31, 31, 16, 3],
+        7: [2, 9, 23, 31, 23, 9, 3],
+        8: [1, 5, 16, 27, 27, 16, 5, 3],
+    },
+    "UC": {
+        1: [100],
+        2: [50, 50],
+        3: [40, 20, 40],
+        4: [38, 13, 13, 36],
+        5: [38, 9, 6, 9, 38],
+        6: [38, 8, 4, 4, 8, 38],
+        9: [42, 5, 2, 1, 1, 1, 2, 5, 41],
+    },
+    "FL": {
+        1: [100],
+        2: [60, 40],
+        3: [36, 48, 16],
+        4: [22, 43, 29, 6],
+        5: [13, 35, 35, 15, 2],
+    },
 }
 
 
@@ -107,6 +133,32 @@ def test_reversed_ex_expected_vector():
     assert resolve_weight_symbol("-EX", [1, 3, 6], ["M"] * 3) == [14, 29, 57]
 
 
+def test_reversed_new_symbol_expected_vectors():
+    lengths = [1, 3, 6]
+    units = ["M"] * 3
+
+    assert resolve_weight_symbol("-FL", lengths, units) == [16, 48, 36]
+    assert resolve_weight_symbol("-BC", lengths, units) == [25, 50, 25]
+    assert resolve_weight_symbol("-UC", lengths, units) == [40, 20, 40]
+
+
+def test_uc_is_distinct_from_reversed_bc():
+    lengths = [1, 3, 6, 12]
+    units = ["M"] * 4
+
+    assert resolve_weight_symbol("UC", lengths, units) == [38, 13, 13, 36]
+    assert resolve_weight_symbol("-BC", lengths, units) == [11, 38, 38, 13]
+
+
+def test_two_slot_bell_symbols_degenerate_to_equal():
+    lengths = [1, 3]
+    units = ["M"] * 2
+
+    expected = resolve_weight_symbol("EQ", lengths, units)
+    assert resolve_weight_symbol("BC", lengths, units) == expected
+    assert resolve_weight_symbol("UC", lengths, units) == expected
+
+
 def test_reversed_single_slot_is_no_op():
     assert resolve_weight_symbol("-EQ", [1], ["M"]) == [100]
 
@@ -127,6 +179,9 @@ def test_kw_non_positive_length_raises(length):
     [
         ("EX", 8),
         ("LS", 12),
+        ("BC", 9),
+        ("UC", 10),
+        ("FL", 6),
     ],
 )
 def test_distribution_below_one_raises(symbol, n):
@@ -149,7 +204,10 @@ def test_lengths_units_count_mismatch_raises():
         resolve_weight_symbol("EQ", [1, 3], ["M"])
 
 
-@pytest.mark.parametrize("value", ["eq", "Eq", " kw ", "-EQ", "-eq", " -KW "])
+@pytest.mark.parametrize(
+    "value",
+    ["eq", "Eq", " kw ", "-EQ", "-eq", " -KW ", "BC", "uc", "fl", " -FL ", "-bc"],
+)
 def test_is_weight_symbol_case_insensitive(value):
     assert is_weight_symbol(value)
 
@@ -161,9 +219,11 @@ def test_is_weight_symbol_case_insensitive(value):
         "ZZ",
         "",
         "--EQ",
+        "--FL",
         "-",
         "-ZZ",
         "- EX",
+        "- FL",
         "-\tKW",
         "EV(25)",
         "-EV(25)",
@@ -176,7 +236,19 @@ def test_is_weight_symbol_rejects_non_symbols(value):
 
 
 def test_weight_symbol_registry_is_exact():
-    assert WEIGHT_SYMBOLS == frozenset({"EQ", "EX", "LL", "LS", "KW"})
+    assert WEIGHT_SYMBOLS == frozenset({"EQ", "EX", "LL", "LS", "KW", "BC", "UC", "FL"})
+
+
+@pytest.mark.parametrize(
+    ("symbol", "max_n"),
+    [("BC", 8), ("UC", 9), ("FL", 5)],
+)
+def test_new_symbol_valid_range_invariants(symbol, max_n):
+    for n in range(1, max_n + 1):
+        weights = resolve_weight_symbol(symbol, list(range(1, n + 1)), ["M"] * n)
+        assert len(weights) == n
+        assert sum(weights) == 100
+        assert all(weight >= 1 for weight in weights)
 
 
 def test_ev_step_registry_is_exact():

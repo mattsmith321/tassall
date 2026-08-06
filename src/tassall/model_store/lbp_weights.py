@@ -1,11 +1,19 @@
 """Resolve named LBP weight symbols to concrete integer distributions."""
 
-WEIGHT_SYMBOLS: frozenset[str] = frozenset({"EQ", "EX", "LL", "LS", "KW"})
+from math import comb
+
+WEIGHT_SYMBOLS: frozenset[str] = frozenset(
+    {"EQ", "EX", "LL", "LS", "KW", "BC", "UC", "FL"}
+)
 EV_STEPS: frozenset[int] = frozenset({5, 10, 20, 25})
 
 # Mirrors _TRADING_DAYS_PER_MONTH in indicators/lbp.py. Duplicated (not
 # imported) to keep ModelStore from reaching down into the Indicator layer.
 _TRADING_DAYS_PER_MONTH: int = 21
+
+# Success probability for the FL (front-skewed bell) binomial pmf. p < 0.5
+# shifts the mode toward the front (short lookbacks).
+_FL_SKEW: float = 0.4
 
 
 def _parse_reverse_prefix(value: str) -> tuple[bool, str]:
@@ -70,6 +78,23 @@ def _raw_kw(lengths: list[int], units: list[str]) -> list[float]:
     ]
 
 
+def _raw_bc(lengths: list[int], units: list[str]) -> list[float]:
+    n = len(lengths)
+    return [float(comb(n - 1, i)) for i in range(n)]
+
+
+def _raw_uc(lengths: list[int], units: list[str]) -> list[float]:
+    n = len(lengths)
+    return [1.0 / comb(n - 1, i) for i in range(n)]
+
+
+def _raw_fl(lengths: list[int], units: list[str]) -> list[float]:
+    n = len(lengths)
+    return [
+        comb(n - 1, i) * _FL_SKEW**i * (1 - _FL_SKEW) ** (n - 1 - i) for i in range(n)
+    ]
+
+
 # Maps each symbol to the builder for its raw (pre-normalisation) weight vector.
 _RAW_BUILDERS = {
     "EQ": _raw_eq,
@@ -77,6 +102,9 @@ _RAW_BUILDERS = {
     "LL": _raw_ll,
     "LS": _raw_ls,
     "KW": _raw_kw,
+    "BC": _raw_bc,
+    "UC": _raw_uc,
+    "FL": _raw_fl,
 }
 
 

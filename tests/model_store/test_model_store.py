@@ -1517,6 +1517,28 @@ class TestLbpParsingDefaults:
         )
         assert model.taa_config.default_lbp.weights == [14, 29, 57]
 
+    @pytest.mark.parametrize(
+        ("symbol", "expected"),
+        [
+            ("BC", [25, 50, 25]),
+            ("UC", [40, 20, 40]),
+            ("FL", [36, 48, 16]),
+        ],
+    )
+    def test_bell_weight_symbol_hydrates(self, tmp_path, symbol, expected):
+        model = self._load(
+            tmp_path,
+            f"lbp_lengths: 1 3 6\nlbp_units: M M M\nlbp_weights: {symbol}\n",
+        )
+        assert model.taa_config.default_lbp.weights == expected
+
+    def test_bell_weight_symbol_guard_names_field(self, tmp_path):
+        with pytest.raises(ModelError, match="lbp_weights"):
+            self._load(
+                tmp_path,
+                ("lbp_lengths: 1 2 3 4 5 6\nlbp_units: M M M M M M\nlbp_weights: FL\n"),
+            )
+
     def test_kw_uses_default_monthly_units(self, tmp_path):
         model = self._load(
             tmp_path,
@@ -1540,7 +1562,7 @@ class TestLbpParsingDefaults:
             )
         message = str(exc_info.value)
         assert "lbp_weights" in message
-        for symbol in ("EQ", "EX", "KW", "LL", "LS"):
+        for symbol in ("EQ", "EX", "KW", "LL", "LS", "BC", "UC", "FL"):
             assert symbol in message
 
     def test_weighting_rank_uppercased(self, tmp_path):
@@ -1618,6 +1640,30 @@ class TestPerUniverseLbpOverrides:
 
         assert model.taa_config.possession_lbp is not None
         assert model.taa_config.possession_lbp.weights == [11, 22, 67]
+
+    def test_reversed_fl_hydrates_against_possession_lengths(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: reversed bell symbol override\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\n"
+                "lbp_units: M\n"
+                "lbp_weights: 100\n"
+                "possession_lbp_lengths: 1 3 6\n"
+                "possession_lbp_units: M M M\n"
+                "possession_lbp_weights: -FL\n"
+            ),
+        )
+
+        model = make_model_store().load("M", tmp_path)
+
+        assert model.taa_config.possession_lbp is not None
+        assert model.taa_config.possession_lbp.weights == [16, 48, 36]
 
     def test_orphan_prefixed_weight_symbol_seeds_from_default(self, tmp_path):
         _write_ini(

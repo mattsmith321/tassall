@@ -551,8 +551,37 @@ class TestApplyOverrides:
     @pytest.mark.parametrize(
         ("symbol", "expected"),
         [
+            ("FL", [36, 48, 16]),
+            ("UC", [40, 20, 40]),
+        ],
+    )
+    def test_bell_symbol_resolves_at_apply_time(self, symbol, expected):
+        baseline = LbpConfig(
+            lengths=[1, 3, 6],
+            units=["M", "M", "M"],
+            weights=[50, 30, 20],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(default_lbp=baseline),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"lbp_weights": symbol},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weights == expected
+
+    @pytest.mark.parametrize(
+        ("symbol", "expected"),
+        [
             ("-EX", [14, 29, 57]),
             ("-KW", [11, 22, 67]),
+            ("-FL", [16, 48, 36]),
         ],
     )
     def test_reversed_default_lbp_symbol_resolves_at_apply_time(self, symbol, expected):
@@ -618,6 +647,35 @@ class TestApplyOverrides:
         assert result.taa_config is not None
         assert result.taa_config.possession_lbp is not None
         assert result.taa_config.possession_lbp.weights == [63, 21, 11, 5]
+
+    def test_possession_bc_symbol_uses_possession_lengths(self):
+        baseline = LbpConfig(
+            lengths=[12],
+            units=["M"],
+            weights=[100],
+        )
+        possession = LbpConfig(
+            lengths=[1, 3, 6],
+            units=["M", "M", "M"],
+            weights=[50, 30, 20],
+        )
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                default_lbp=baseline,
+                possession_lbp=possession,
+            ),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"possession_lbp_weights": "BC"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.weights == [25, 50, 25]
 
     def test_reversed_per_universe_symbol_uses_possession_lengths(self):
         baseline = LbpConfig(
