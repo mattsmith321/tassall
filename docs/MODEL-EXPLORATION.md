@@ -117,8 +117,8 @@ Arity is not a `--sweep` axis (different counts need different lengths / units /
 weights), and `EV(5)` will not collapse it because EV weights exclude zero
 (#117), so `[0,0,50,50]` never appears. Do the full greedy search once at your
 chosen arity, then at the end compare `-Best` against the best 1/2/3-length
-subsets of the winning tuple. If a lower-arity version lands within your CAGR
-band, prefer it. Fewer knobs is less to overfit and less to maintain.
+subsets of the winning tuple. If a lower-arity version scores close to the best,
+prefer it. Fewer knobs is less to overfit and less to maintain.
 
 ### Keep the cache warm
 
@@ -130,50 +130,64 @@ times.
 
 ## 5. Selecting the winner
 
-Do not rank by Final Balance. Over a fixed window Final Balance is just CAGR
-amplified by compounding, so sub-band dollar gaps are endpoint noise. Ranking by
-a risk metric alone is the opposite error: when CAGRs are clustered, UPI
-collapses to lowest-drawdown and quietly steers you to the tamest variant.
+Do not rank by Final Balance (just CAGR amplified by compounding, so dollar gaps
+are endpoint noise), and do not rank by any single risk metric (UPI alone quietly
+picks the tamest low-drawdown config). Both share the same failure: the single
+top row of a big in-sample sweep is the most overfit point, and any metric that
+rewards it hands you a spike, not a robust model.
 
-The rule that balances both is **band-then-UPI**:
+Use a **composite rank Score**: rank every variant on a few complementary metrics
+and sum the ranks. Lowest total wins. Sort the sheet by Score **descending**, so
+the winner is the **bottom** row.
 
-1. **Return gate:** a variant is eligible if its CAGR is within a band of the
-   batch-max CAGR. Default band is 0.30 percentage points.
-2. **Risk screen:** among eligible variants, the winner has the highest UPI
-   (ulcer performance index; drawdown depth and duration, not a single Max DD
-   point).
+Default metrics are **CAGR + Sortino + UPI**, equal weight (return,
+downside-vol-adjusted, drawdown-adjusted). Excel:
 
-The band is your **aggression dial**: tighter chases return, wider favors the
-smoother ride.
+```
+=SUM(RANK([@CAGR],[CAGR]),RANK([@[Sortino Ratio]],[Sortino Ratio]),RANK([@UPI],[UPI]))
+```
 
-As of #146 the batch summary (`--excel-summary`) computes this for you. It emits
-a **`Best` column** (before `Variant`) that marks the winning row with `>>>>`
-and leaves the others blank. Copy the summary rows straight into the INI result
-block and the mark comes along. The pick is often **not** the top-Final-Balance
-row, so when you copy only the top few rows, make sure the `>>>>` row is among
-them.
+**Why it works:** to top a composite a variant must rank well on *every* axis, so
+an overfit spike (e.g. rank 2 on CAGR but rank 52 on UPI) self-demotes. A cluster
+of good-scoring neighbors is robust signal; a lone top row is overfit. Keep the
+raw Score visible: the number shows how a row stands and why a non-top-CAGR row
+won, without decoding each column.
 
-> **Footnote: what the `Best` column computes, and retuning the band.**
-> The column is an Excel formula equivalent to: eligible when
-> `CAGR >= MAX(CAGR) - band`, and marked when its `UPI` equals the max UPI among
-> eligible rows. The band is the constant `_BATCH_PICK_BAND` in
-> `src/tassall/presentation/excel.py` (default `0.003`, i.e. 0.30pp), also
-> editable directly in the workbook cell. `0.003` assumes CAGR is stored as a
-> real percentage (`0.1906`); a band of `0.3` against real-percentage CAGR is
-> ~30 points wide and silently degenerates to "highest UPI overall."
+**The tilt is deliberate.** Sortino's numerator is return, so it correlates with
+CAGR: roughly two return votes plus one drawdown vote. That leans the pick toward
+return, which suits a slightly-aggressive stance (it prefers ADM over TDM-Best
+despite nearly double the drawdown). For more risk discipline, weight UPI up or
+swap Sortino for Worst Year.
+
+**Robust to weird assets.** Cash-like holdings blow up UPI (near-zero ulcer), but
+in the composite that only earns rank 1 on one axis while poor CAGR and Sortino
+ranks drag the total back to mid-pack. So a mixed universe scores without
+special-casing.
+
+**Population matters.** Compute Score *within one sweep's rows* to select. Score
+across a mixed set of unrelated models (assets, portfolios, strategies) is only a
+leaderboard, not a way to select across strategy types.
+
+> **Footnote: tool state.** The batch summary currently ships the older `Best`
+> column (band-then-UPI, #146): it bands eligibility to `MAX(CAGR) - 0.003` and
+> marks the highest-UPI eligible row with `>>>>`. Because that anchors to the max
+> CAGR, which is often the overfit spike, it was superseded by the composite Score
+> above. Replacing the `Best` column with a configurable `Score` column (metric
+> set, weights, per-metric direction, winner marker) is tracked in #154.
 
 ---
 
 ## 6. Recording results
 
 Each step's `;` comment block is the lab notebook: the exact `tassall` command,
-the column header, and the pasted result rows (with the `Best` column). The
-step's live params equal the state **after** that step, so running the section
-directly reproduces its best-of-step config.
+the column header, and the pasted result rows (including the selection column,
+`Best` today and `Score` under #154). The step's live params equal the state
+**after** that step, so running the section directly reproduces its best-of-step
+config.
 
-In `notes:`, record the finding and what carries forward, and name the band if
-it is not the default. In `description:`, record what the step carries in and
-what it sweeps. See `configs/tdm.ini` for worked examples.
+In `notes:`, record the finding and what carries forward, and note the metric
+weights if they are not the default. In `description:`, record what the step
+carries in and what it sweeps. See `configs/tdm.ini` for worked examples.
 
 ---
 
@@ -183,8 +197,9 @@ Copy this and replace every UPPERCASE placeholder token. Each token is a single
 double-clickable word (underscores, no brackets), so double-click selects the
 whole token and you type over it. It is written for four lookback periods; add
 or remove `Ln` / `M` / EV groups to match your arity. Fill each `notes:` and
-paste each result block after you run the step. Carry each step's `>>>>` winner
-into the next step's live params, replacing the `CARRY_...` markers.
+paste each result block after you run the step. Carry each step's winner (the
+lowest-Score row) into the next step's live params, replacing the `CARRY_...`
+markers.
 
 ```ini
 [DEFAULT]
