@@ -64,6 +64,9 @@ from tassall.contracts import (
 )
 from tassall.presentation.excel import (
     _BATCH_CF_DIRECTIONS,
+    _BATCH_CURR_COLS,
+    _BATCH_PCT_COLS,
+    _BATCH_RATIO_COLS,
     _BATCH_SUMMARY_COLS,
     ExcelPresenter,
     _apply_batch_3color_scale,
@@ -2028,6 +2031,7 @@ class TestWriteBatchSummary:
             "Model",
             "Strategy",
             "Status",
+            "Best",
             "Variant",
             "Start Date",
             "End Date",
@@ -2095,14 +2099,60 @@ class TestWriteBatchSummary:
             assert row[0] == "VFINX (assets.ini)"
             assert row[1] == "ASSET"
             assert row[2] == "benchmark"
-            assert row[12] == "TIINGO"
-            assert row[3] in ("", None)  # variant blank — not a sweep run
-            assert row[4] == "2003-01-01"
-            assert row[5] == "2022-12-31"
-            assert np.isclose(row[6], 10_000.0)
-            assert np.isclose(row[7], 45_000.0)
+            assert row[13] == "TIINGO"
+            assert row[4] in ("", None)  # variant blank, not a sweep run
+            assert row[5] == "2003-01-01"
+            assert row[6] == "2022-12-31"
+            assert np.isclose(row[7], 10_000.0)
+            assert np.isclose(row[8], 45_000.0)
             assert row[-1] == "Reference"
             wb.close()
+
+    def test_best_cell_contains_live_formula_and_cached_blank(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        path = write_batch_summary(
+            [_make_summary_record()], self._BATCH_RUN_ID, tmp_path
+        )
+
+        wb = openpyxl.load_workbook(path)
+        ws = wb["Summary"]
+        best_col = _BATCH_SUMMARY_COLS.index("Best") + 1
+        cell = ws.cell(2, best_col)
+        formula = cell.value
+        assert isinstance(formula, str)
+        for fragment in (
+            "_xlfn.MAXIFS",
+            "MAX([CAGR])-0.003",
+            "[@CAGR]",
+            "[@UPI]",
+            '[CAGR],"<>"',
+            '[UPI],"<>"',
+            ">>>>",
+            "    ",
+        ):
+            assert fragment in formula
+        assert cell.alignment.horizontal == "center"
+        wb.close()
+
+        cached_wb = openpyxl.load_workbook(path, data_only=True)
+        assert cached_wb["Summary"].cell(2, best_col).value == "    "
+        cached_wb.close()
+
+    def test_failed_record_has_blank_best_cell(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        path = write_batch_summary(
+            [_make_summary_record(failed=True)], self._BATCH_RUN_ID, tmp_path
+        )
+        wb = openpyxl.load_workbook(path)
+        best_col = _BATCH_SUMMARY_COLS.index("Best") + 1
+        assert wb["Summary"].cell(2, best_col).value is None
+        wb.close()
+
+    def test_best_is_not_registered_as_numeric_or_directional(self):
+        assert "Best" not in _BATCH_CF_DIRECTIONS
+        assert "Best" not in _BATCH_PCT_COLS
+        assert "Best" not in _BATCH_CURR_COLS
+        assert "Best" not in _BATCH_RATIO_COLS
 
     def test_nonfinite_real_values_render_blank(self):
         try:
@@ -2141,12 +2191,13 @@ class TestWriteBatchSummary:
             }
             assert dimensions[(1, 1)] > 24  # Model
             assert dimensions[(2, 3)] > 12  # Strategy, Status
-            assert dimensions[(4, 4)] > 20  # Variant
-            assert dimensions[(5, 6)] > 12  # Start/End Date
-            assert dimensions[(7, 12)] > 14  # Initial Balance through UPI
-            assert dimensions[(13, 13)] > 12  # Data Source
-            assert dimensions[(14, 21)] > 14  # remaining metrics
-            assert dimensions[(22, 22)] > 60  # Notes
+            assert dimensions[(4, 4)] > 7  # Best
+            assert dimensions[(5, 5)] > 20  # Variant
+            assert dimensions[(6, 7)] > 12  # Start/End Date
+            assert dimensions[(8, 13)] > 14  # Initial Balance through UPI
+            assert dimensions[(14, 14)] > 12  # Data Source
+            assert dimensions[(15, 22)] > 14  # remaining metrics
+            assert dimensions[(23, 23)] > 60  # Notes
             wb.close()
 
     def test_color_scale_applied_once_per_directional_column(self, monkeypatch):
@@ -2239,7 +2290,10 @@ class TestWriteBatchSummary:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
-            assert list(wb["Summary"].conditional_formatting) == []
+            ws = wb["Summary"]
+            assert list(ws.conditional_formatting) == []
+            best_col = _BATCH_SUMMARY_COLS.index("Best") + 1
+            assert ws.cell(2, best_col).value is None
             wb.close()
 
     def test_status_conditional_formatting_ranges_and_palettes(self):
@@ -2293,14 +2347,14 @@ class TestWriteBatchSummary:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
             ws = wb["Summary"]
-            assert ws["E2"].fill.fgColor.rgb == "FFFFC7CE"
+            assert ws["F2"].fill.fgColor.rgb == "FFFFC7CE"
             benchmark_range = next(
                 str(formatting.sqref)
                 for formatting in ws.conditional_formatting
                 for rule in formatting.rules
                 if rule.type == "expression" and "benchmark" in rule.formula[0]
             )
-            assert "E2" not in benchmark_range and "F2" not in benchmark_range
+            assert "F2" not in benchmark_range and "G2" not in benchmark_range
             wb.close()
 
     def test_formula_like_notes_are_literal_strings(self):
@@ -2313,7 +2367,7 @@ class TestWriteBatchSummary:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path, data_only=False)
-            cell = wb["Summary"]["V2"]
+            cell = wb["Summary"]["W2"]
             assert cell.value == "=1+1"
             assert cell.data_type == "s"
             wb.close()
@@ -2330,8 +2384,8 @@ class TestWriteBatchSummary:
             wb = openpyxl.load_workbook(path)
             row = [c.value for c in wb["Summary"][2]]
             assert row[0] == "TDM-Test"
-            assert row[4] == "ERROR: boom"  # Start Date column
-            assert row[12] == "PV"
+            assert row[5] == "ERROR: boom"  # Start Date column
+            assert row[13] == "PV"
             blank_cols = [
                 "End Date",
                 "Initial Balance",
@@ -2534,8 +2588,8 @@ class TestBatchSummaryShortfallHighlight:
     the exception_date style (#FFC7CE background, #9C0006 font)."""
 
     _BATCH_RUN_ID = "batch_Results_20260719T080000"
-    _COL_START = 5  # 1-based: Model, Strategy, Status, Variant, Start Date
-    _COL_END = 6
+    _COL_START = 6  # 1-based: Model, Strategy, Status, Best, Variant, Start Date
+    _COL_END = 7
 
     def _write_and_load(self, records):
         import openpyxl

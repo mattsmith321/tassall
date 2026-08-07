@@ -173,17 +173,18 @@ order without a manual sort. The CLI stdout run summary deliberately remains in
 run order.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`, and
-22 columns in workflow order: Model, Strategy, Status, Variant, Start Date, End
-Date, Initial Balance, Final Balance, CAGR, Max. Drawdown, Sortino Ratio, UPI,
-Data Source, Stdev, Best Year, Worst Year, Sharpe Ratio, US Mkt Correlation,
-Ulcer Index, Real End Balance, Real CAGR, Notes. `Status` is column C, between
-Strategy and Variant. The copy-paste block from Variant through UPI is
-contiguous (columns D:L), with Data Source immediately after it. `Notes` is the
-final column and is written as literal, unwrapped text. The console block has
-21 columns: it shares the same order through Real CAGR but omits Notes because
-freeform commas would break its CSV-style alignment. The two surfaces are
-therefore intentionally not exact mirrors. Number formats reuse the per-run
-workbook's conventions.
+23 columns in workflow order: Model, Strategy, Status, Best, Variant, Start
+Date, End Date, Initial Balance, Final Balance, CAGR, Max. Drawdown, Sortino
+Ratio, UPI, Data Source, Stdev, Best Year, Worst Year, Sharpe Ratio, US Mkt
+Correlation, Ulcer Index, Real End Balance, Real CAGR, Notes. `Status` is column
+C and `Best` is column D. The copy-paste block from Variant through UPI is
+contiguous (columns E:M), with Data Source immediately after it. `Best` is an
+Excel-only live formula that flags the highest-UPI row among variants whose
+CAGR is within 0.30 percentage points of the batch maximum. It is centered and
+has no colour scale. `Notes` is the final column and is written as literal,
+unwrapped text. The console block has 21 columns: it omits the Excel-only Best
+and Notes columns. The two surfaces are therefore intentionally not exact
+mirrors. Number formats reuse the per-run workbook's conventions.
 
 **Status conditional formatting** uses live formula rules keyed on the
 Status column, with all letters and ranges derived from column names:
@@ -262,9 +263,9 @@ remains visible by default.
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Variant and places
 Data Source after the contiguous Variant-through-UPI workflow block. It
-intentionally omits the Excel-only Notes column (21 CLI columns versus 22 in
-the batch workbook). A failed row stops after Model, Strategy, Status, Variant,
-and `ERROR: <msg>`; Data Source and metric fields are omitted.
+intentionally omits the Excel-only Best and Notes columns (21 CLI columns
+versus 23 in the batch workbook). A failed row stops after Model, Strategy,
+Status, Variant, and `ERROR: <msg>`; Data Source and metric fields are omitted.
 
 LBP `--set` aliases cover lengths, units, weights, and weighting for the default
 and all three per-universe targets. Commas or whitespace separate list items.

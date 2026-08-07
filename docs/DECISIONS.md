@@ -32,6 +32,23 @@ cross-check validates only the effective composed configuration.
 
 Spec: `docs/specs/2026-08-07-feat-145-lbp-weighting-cli-overrides.md`. Closes #145.
 
+## [2026-08-07] Excel owns the batch recommended-pick calculation
+
+**Decision:** The batch summary workbook adds an Excel-only `Best` column whose
+live table formula applies a band-then-UPI rule: a row qualifies when its CAGR
+is within 0.30 percentage points of the batch maximum, then the highest UPI
+among qualifying rows is marked. Exact top-UPI ties are all marked. `MAXIFS`
+explicitly excludes blank CAGR and UPI cells so failed rows cannot become an
+effective zero-valued candidate in an otherwise negative batch.
+
+The cross-run selection remains outside Python so Presentation performs no
+cross-run arithmetic and no Analytics or batch-computation seam is added. The
+band is the module constant `_BATCH_PICK_BAND`; config or CLI tuning and a
+Max-DD screen alternative remain deferred. Evaluating the formula requires
+Excel 2019 or Microsoft 365.
+
+Closes #146.
+
 ## [2026-08-05] Bell-curve LBP weight symbols
 
 **Decision:** The computed LBP weight-symbol family adds `BC`, `UC`, and `FL`,
