@@ -666,12 +666,12 @@ def _group_lbp_overrides(
     return groups
 
 
-def _weight_alias_for_target(target_attr: str) -> str:
-    """Return the flat weights alias for one nested LBP target."""
+def _alias_for_target(target_attr: str, sub_field: str) -> str:
+    """Return the flat LBP alias for one nested target and sub-field."""
     return next(
         key
-        for key, (attr, sub_field) in LBP_OVERRIDE_KEYS.items()
-        if attr == target_attr and sub_field == "weights"
+        for key, (attr, sub) in LBP_OVERRIDE_KEYS.items()
+        if attr == target_attr and sub == sub_field
     )
 
 
@@ -704,11 +704,12 @@ def _rebuild_lbp_target(
             group,
             model.name,
             f"{target_name} LBP override",
+            weighting_field_label=_alias_for_target(target_attr, "weighting"),
         )
     except LbpSymbolError as exc:
         cause = exc.__cause__
         assert isinstance(cause, ValueError)
-        weights_alias = _weight_alias_for_target(target_attr)
+        weights_alias = _alias_for_target(target_attr, "weights")
         raise ModelError(
             f"Model '{model.name}': '{weights_alias}' symbol '{exc.symbol}': {cause}"
         ) from cause

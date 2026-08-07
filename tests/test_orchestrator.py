@@ -877,6 +877,20 @@ class TestApplyOverrides:
         assert "lbp_weighting" in message
         assert "Override flags for this target" in message
 
+    def test_invalid_per_universe_weighting_names_actual_alias(self):
+        # The inner "must be PERF or RANK" clause must name the specific
+        # per-universe alias, not the default 'lbp_weighting' (which would
+        # contradict the appended per-universe flag list).
+        with pytest.raises(ModelError) as exc_info:
+            _apply_overrides(
+                make_model(),
+                {"possession_lbp_weighting": "FOO"},
+                self._store(),
+            )
+
+        message = str(exc_info.value)
+        assert "'possession_lbp_weighting' must be PERF or RANK" in message
+
     def test_unset_possession_weighting_seeds_from_default(self):
         result = _apply_overrides(
             make_model(),
