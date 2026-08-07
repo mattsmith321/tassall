@@ -1,10 +1,13 @@
 # Analytics Layer
 
-**Pipeline position:** Consumes `BacktestResult` + `Model`, produces `MetricsResult`
+**Pipeline position:** Consumes per-run results and completed batch records;
+produces `MetricsResult` and batch Scores
 **Status:** Built ✓ — PV-verified for TDM
-**Entry point:** `src/tassall/analytics/analytics.py` — `AnalyticsLayer` class
-**Output contract:** `MetricsResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-02
+**Entry points:** `src/tassall/analytics/analytics.py` — `AnalyticsLayer` class;
+`src/tassall/analytics/batch.py` — `compute_batch_scores()`
+**Output contracts:** `MetricsResult`; batch-scoped `RunSummaryRecord.score`
+(defined in `src/tassall/contracts.py`)
+**Last synced with code:** 2026-08-07
 
 ---
 
@@ -17,10 +20,15 @@ effects, no mutation of upstream contracts. **All** computation the
 Presentation layer needs happens here — if something must be calculated to
 render it, it belongs in this layer.
 
-**Invocation:** called once per run by the Orchestrator
+**Per-run invocation:** called once per run by the Orchestrator
 (`compute(result, config, run_context)`), after `strategy.run()` returns.
 Works identically for every strategy family — it only reads the unified
 frames on `BacktestResult`.
+
+**Batch invocation:** after every success/failure record has been assembled,
+the Orchestrator calls `compute_batch_scores(records)` once and stores the
+aligned results on `RunSummaryRecord.score` before any summary workbook or API
+return. The helper is pure and never mutates its input records.
 
 ---
 
@@ -28,8 +36,9 @@ frames on `BacktestResult`.
 
 ```
 src/tassall/analytics/
-    __init__.py
+    __init__.py   ← exports AnalyticsLayer + compute_batch_scores
     analytics.py    ← AnalyticsLayer.compute() + all metric helpers
+    batch.py        ← pure batch-level composite rank helper
 ```
 
 ---
@@ -55,11 +64,13 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
 - **`RunContext`** — execution metadata built by the Orchestrator; threaded
   onto every `MetricsResult` so Presentation can name files and stamp
   output. `None` (tests) synthesises a minimal fallback.
+- **`list[RunSummaryRecord]`** (batch helper only) — the complete batch
+  population assembled by the Orchestrator, including failed rows.
 
 ### Output
 
-This layer produces two types — canonical definitions, full field lists,
-and semantics live in their docstrings in
+This layer produces per-run metric contracts plus batch Scores. Canonical
+definitions, full field lists, and semantics live in their docstrings in
 `src/tassall/contracts.py`:
 
 - **`MetricsResult`** — the complete metrics set, including the nested
@@ -72,6 +83,11 @@ and semantics live in their docstrings in
   up-to-two-CPI-month publication lag remains finite; broken or
   at-least-three-month-stale coverage leaves the real pair as `NaN`.
 - **`AllocationStats`** — held-period selection statistics.
+- **Batch Scores** — a list aligned with the input records. Each finite Score
+  is the sum of descending competition ranks for CAGR, Sortino, and UPI.
+  Failed/non-finite metric values are omitted per metric; a record needs all
+  three ranks to receive a Score. Scores are valid only for that exact batch
+  population and are stored by the Orchestrator on `RunSummaryRecord.score`.
 
 Producer behavior for `allocation_stats` (held-period masking):
 - assets mask on `chosen_assets` containing the ticker in any slot —

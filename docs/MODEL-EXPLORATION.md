@@ -168,12 +168,10 @@ special-casing.
 across a mixed set of unrelated models (assets, portfolios, strategies) is only a
 leaderboard, not a way to select across strategy types.
 
-> **Footnote: tool state.** The batch summary currently ships the older `Best`
-> column (band-then-UPI, #146): it bands eligibility to `MAX(CAGR) - 0.003` and
-> marks the highest-UPI eligible row with `>>>>`. Because that anchors to the max
-> CAGR, which is often the overfit spike, it was superseded by the composite Score
-> above. Replacing the `Best` column with a configurable `Score` column (metric
-> set, weights, per-metric direction, winner marker) is tracked in #154.
+> **Tool state.** The batch summary ships this composite `Score` as a live Excel
+> formula with the same value computed upstream for its initial row order. The v1
+> metric set and equal weights are fixed. Configurable metrics/weights, a CAGR
+> floor, and a winner marker remain deferred.
 
 ---
 
@@ -181,7 +179,7 @@ leaderboard, not a way to select across strategy types.
 
 Each step's `;` comment block is the lab notebook: the exact `tassall` command,
 the column header, and the pasted result rows (including the selection column,
-`Best` today and `Score` under #154). The step's live params equal the state
+`Score`). The step's live params equal the state
 **after** that step, so running the section directly reproduces its best-of-step
 config.
 
@@ -223,7 +221,7 @@ status: excluded
 notes:
 possession_tickers: CARRY_WINNER
 ; tassall MODELNAME-P1A-Possession --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "possession_tickers={,CANARY_A,CANARY_B}" --excel-summary
-; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; Score	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
 [MODELNAME-P1B-Defensive]
@@ -233,7 +231,7 @@ notes:
 possession_tickers: CARRY_P1A_WINNER
 defensive_tickers: CARRY_WINNER
 ; tassall MODELNAME-P1B-Defensive --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "defensive_tickers=EV(DEF_A DEF_B)" --excel-summary
-; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; Score	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
 [MODELNAME-P1C-LBP-Weighting]
@@ -244,7 +242,7 @@ possession_tickers: CARRY_P1A_WINNER
 defensive_tickers: CARRY_P1B_WINNER
 lbp_weighting: CARRY_WINNER
 ; tassall MODELNAME-P1C-LBP-Weighting --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_weighting={PERF,RANK}" --excel-summary
-; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; Score	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
 [MODELNAME-P1D-LBP-Lengths]
@@ -257,7 +255,7 @@ lbp_weighting: CARRY_P1C_WINNER
 lbp_lengths: CARRY_WINNER
 ; coarse: tassall MODELNAME-P1D-LBP-Lengths --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_lengths=EV([1-12:2] [1-12:2] [1-12:2] [1-12:2])" --excel-summary
 ; refine: re-run with full ranges around the winning values, e.g. EV([2-4] [4-6] [7-9] [10-12])
-; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; Score	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
 [MODELNAME-P1E-LBP-Weights]
@@ -271,7 +269,7 @@ lbp_lengths: CARRY_P1D_WINNER
 lbp_weights: CARRY_WINNER
 ; shape:  tassall MODELNAME-P1E-LBP-Weights --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_weights={EQ,BC,UC,EX,-EX,FL,-FL,KW,-KW,LL,-LL,LS,-LS}" --excel-summary
 ; refine: tassall MODELNAME-P1E-LBP-Weights --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_weights=EV(5)" --excel-summary
-; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; Score	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
 [MODELNAME-Best]
@@ -284,7 +282,7 @@ lbp_weighting: FINAL_WINNER
 lbp_lengths: FINAL_WINNER
 lbp_weights: FINAL_WINNER
 ; tassall MODELNAME-Best --set "start_date=START_DATE" --set "end_date=END_DATE" --excel-summary
-; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; Score	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste the single pinned result row here)
 ```
 

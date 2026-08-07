@@ -195,9 +195,12 @@ class RunSummaryRecord:
     model window. An undecorated date is the requested config date.
 
     status is the model's normalized disposition/role tag; notes is its
-    freeform explanation. For failed runs: failed=True, error_msg carries
-    the exception string, required numeric fields are 0.0, and defaulted real
-    fields remain NaN. status and notes
+    freeform explanation. score is the batch-scoped composite rank populated
+    by the Orchestrator from Analytics; None means failed or unrankable. It is
+    valid only for the specific batch population used to compute it, so changing
+    or filtering batch membership requires recomputation. For failed runs:
+    failed=True, error_msg carries the exception string, required numeric fields
+    are 0.0, and defaulted real fields remain NaN. status and notes
     are retained when Model hydration completed before the failure, and are
     empty only when loading failed before a Model was available.
     """
@@ -220,6 +223,7 @@ class RunSummaryRecord:
     market_corr: float
     ulcer_index: float
     upi: float
+    score: float | None = None
     real_end_balance: float = float("nan")
     real_cagr: float = float("nan")
     strategy: str = ""  # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"

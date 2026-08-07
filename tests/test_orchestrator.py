@@ -1796,6 +1796,35 @@ class TestSummaryRecordFields:
         self._run_failing_batch(tmp_path)
         assert list(tmp_path.glob("*.xlsx")) == []
 
+    @pytest.mark.parametrize("excel_summary", [False, True])
+    def test_batch_scores_populated_before_finalize_and_return(
+        self, tmp_path, excel_summary
+    ):
+        summary_path = tmp_path / "summary.xlsx"
+        with (
+            patch(
+                "tassall.orchestrator.compute_batch_scores",
+                return_value=[42.0],
+            ) as compute_scores,
+            patch(
+                "tassall.orchestrator.write_batch_summary",
+                return_value=summary_path,
+            ) as write_summary,
+        ):
+            records = self._run_failing_batch(
+                tmp_path,
+                excel_summary=excel_summary,
+            )
+
+        compute_scores.assert_called_once()
+        assert compute_scores.call_args.args[0] is records
+        assert records[0].score == 42.0
+        if excel_summary:
+            assert write_summary.call_args.args[0] is records
+            assert write_summary.call_args.args[0][0].score == 42.0
+        else:
+            write_summary.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # run_id / label construction — the resolved "file.ini:SECTION" lookup token

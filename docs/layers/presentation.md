@@ -166,25 +166,34 @@ When summary and per-model output are both requested, unique per-model paths
 open first in write order and the summary opens last. Programmatic Orchestrator
 callers default to no GUI launch.
 
-The Summary Table's initial row order is set at write time: rows are pre-sorted
-ascending by Final Balance, controlled by `_BATCH_SORT_ASCENDING`. Excel does
-not re-sort Tables on open, so the workbook contains the intended physical row
-order without a manual sort. The CLI stdout run summary deliberately remains in
-run order.
+The Summary Table's initial row order is set at write time from the upstream
+`RunSummaryRecord.score`: unrankable rows first, then finite Scores descending,
+so the minimum-Score tie group ends the result block. The sort is stable within
+ties and within the unrankable group. Excel does not re-sort Tables on open, so
+the workbook contains the intended physical row order without a manual sort.
+The CLI stdout run summary deliberately remains in run order.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`, and
-23 columns in workflow order: Model, Strategy, Status, Best, Variant, Start
+23 columns in workflow order: Model, Strategy, Status, Score, Variant, Start
 Date, End Date, Initial Balance, Final Balance, CAGR, Max. Drawdown, Sortino
 Ratio, UPI, Data Source, Stdev, Best Year, Worst Year, Sharpe Ratio, US Mkt
 Correlation, Ulcer Index, Real End Balance, Real CAGR, Notes. `Status` is column
-C and `Best` is column D. The copy-paste block from Variant through UPI is
-contiguous (columns E:M), with Data Source immediately after it. `Best` is an
-Excel-only live formula that flags the highest-UPI row among variants whose
-CAGR is within 0.30 percentage points of the batch maximum. It is centered and
-has no colour scale. `Notes` is the final column and is written as literal,
-unwrapped text. The console block has 21 columns: it omits the Excel-only Best
-and Notes columns. The two surfaces are therefore intentionally not exact
-mirrors. Number formats reuse the per-run workbook's conventions.
+C and `Score` is column D. The copy-paste block from Variant through UPI is
+contiguous (columns E:M), with Data Source immediately after it. `Score` is the
+equal-weight sum of descending competition ranks for CAGR, Sortino, and UPI;
+lower is better. Analytics computes it over the complete batch and the
+Orchestrator stores it on each record. Presentation performs no cross-run
+arithmetic: it renders a guarded live Excel formula with the upstream Score as
+its cached value, and sorts by that provided value. `Notes` is the final column
+and is written as literal, unwrapped text. The console block has 21 columns: it
+omits the Excel-only Score and Notes columns. The two surfaces are therefore
+intentionally not exact mirrors. Number formats reuse the per-run workbook's
+conventions.
+
+Score is batch-scoped. A direct `write_batch_summary()` caller must compute it
+over exactly the record population passed to the writer. Editing metrics or the
+formula in Excel recalculates Score but does not physically re-sort the Table;
+re-sort Score descending manually after such edits.
 
 **Status conditional formatting** uses live formula rules keyed on the
 Status column, with all letters and ranges derived from column names:
@@ -203,7 +212,7 @@ removed 2026-07-19):
   Real CAGR, Best Year, Worst
   Year, Max. Drawdown (stored negative — closer to zero is better),
   Sharpe, Sortino, UPI;
-- lower-is-better (green low): Ulcer Index;
+- lower-is-better (green low): Score, Ulcer Index;
 - **deliberately uncolored:** Stdev and US Mkt Correlation
   (interpretation depends on the viewer's situation), plus all identity/
   date columns and Initial Balance.
@@ -215,8 +224,8 @@ effective-window asterisk (`*2006-07-31` / `2026-04-30*` — see
 can't pass as clean at a glance.
 
 Failed runs write their identity columns plus `ERROR: <msg>` in the Start
-Date cell (never shortfall-highlighted); metric cells stay blank so color
-scales aren't polluted.
+Date cell (never shortfall-highlighted); Score and metric cells stay blank so
+color scales aren't polluted.
 
 ---
 
@@ -263,7 +272,7 @@ remains visible by default.
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Variant and places
 Data Source after the contiguous Variant-through-UPI workflow block. It
-intentionally omits the Excel-only Best and Notes columns (21 CLI columns
+intentionally omits the Excel-only Score and Notes columns (21 CLI columns
 versus 23 in the batch workbook). A failed row stops after Model, Strategy,
 Status, Variant, and `ERROR: <msg>`; Data Source and metric fields are omitted.
 
