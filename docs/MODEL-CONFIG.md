@@ -1,0 +1,158 @@
+# Model Configuration Reference
+
+Author's-eye reference for the `configs/*.ini` fields that define a **model**
+(a parameterized instance of a strategy). It answers "what do I set, what are
+the valid values, and what will surprise me" from the *config author's* side.
+
+**This is a curated guide, not a complete field catalog.** It covers the
+fields where authoring surprises actually live. The exhaustive, authoritative
+sources remain:
+
+- **Mechanism and validation** — `docs/layers/model-store.md` (parsing,
+  hydration, validation rules, ticker-token grammar) and the individual
+  `docs/layers/*.md` for runtime behavior. This doc links out rather than
+  restating them.
+- **Every field and its programmatic default** — the `Model`, `TaaConfig`,
+  `LbpConfig`, and `PortfolioConfig` dataclasses in `src/tassall/contracts.py`.
+- **How to *run* a model** (CLI flags, `--set`, `--sweep`, LBP weight symbols)
+  — `docs/USAGE.md`.
+
+## How defaults resolve
+
+The **Default** column below is the value an author inherits when the field is
+absent, which comes from `configs/defaults.ini` `[DEFAULT]`, not the dataclass
+fallback (the two differ for a few fields, e.g. `source`). Precedence, lowest
+to highest: `configs/defaults.ini` → the file's own `[DEFAULT]` section →
+the model's `[SECTION]` → CLI `--set` / `--sweep` overrides.
+
+A field left blank in the INI does not mean "empty" — it means "inherit."
+`configs/defaults.ini` is the single source of shared defaults; do not
+duplicate its values into individual models.
+
+---
+
+## Which fields apply to your strategy
+
+Fields are **strategy-scoped**. The single biggest authoring gotcha is setting
+a field the strategy ignores, or missing one it requires. `Model.strategy`
+(registry key) selects the family:
+
+| Strategy key | Family | Traded universe fields | Strategy sub-config |
+|---|---|---|---|
+| `ASSET` | Buy-and-hold single asset | `tickers` (exactly one) | none |
+| `PORTFOLIO` | Static-weight rebalanced basket | `tickers` (N) | `weights`, `rebalance_frequency` |
+| `XDM`, `BAA` | Dual-momentum TAA | `offensive_tickers`, `defensive_tickers`, `possession_tickers` | possession gate + LBP block |
+
+- **`tickers` vs the three universe lists is either/or.** ASSET/PORTFOLIO use
+  `tickers`; TAA strategies use the universe lists and leave `tickers` empty.
+  Setting the wrong group for the strategy is silently ineffective, not an error.
+- The `indicators` list (e.g. `LBP`) and the LBP block apply to TAA only; they
+  are empty/ignored for ASSET/PORTFOLIO.
+
+---
+
+## Identity and annotation — all strategies
+
+| Field | Values | Default | Impact / gotcha |
+|---|---|---|---|
+| `strategy` | `ASSET`, `PORTFOLIO`, `XDM`, `BAA` | — (required) | Registry key, not a class name. An unregistered key fails fast. Selects which fields above are live. |
+| `description` | free text | — | Shown in summary output. |
+| `link` | URL | none | Provenance only; no runtime effect. |
+| `status` | `excluded`, `benchmark`, or blank | blank | **Annotation only — does NOT filter execution.** `excluded` models still run when named or swept; the tag only color-codes summary/Excel output and documents that a variant wasn't carried forward. `benchmark` marks a comparison baseline. Any other value is a validation error. |
+| `notes` | free text | blank | Freeform context for the `status` decision. No validation, no runtime effect. Conventionally also holds the provenance command and sweep results (see existing `configs/adm.ini`). |
+
+---
+
+## Execution — all strategies
+
+| Field | Values | Default | Impact / gotcha |
+|---|---|---|---|
+| `source` | source registry key: `YF`, `FRED`, `PV`, `Tiingo`, … | `Tiingo` | Default source for ticker tokens lacking an explicit `SOURCE:` prefix. Per-ticker prefixes override it. Note the *dataclass* fallback is `YF`; the INI default is `Tiingo`. |
+| `trading_frequency` | pandas period alias; `ME` (month-end) | `ME` | The rebalance/decision cadence. `ME` is the standard, well-exercised value. Resampling to this frequency is owned by the Indicator layer (`docs/layers/indicators.md`); it must be compatible with the LBP lookback units (validated right after fetch). |
+| `num_assets` | int ≥ 1 | 1 | Top-N held **per universe** each period. With fewer than N eligible tickers, remaining slots stay empty (not an error). Most Dual-Momentum models are `1`. |
+| `start_date` | `YYYY-MM-DD` | `1998-01-01` | Simulation start. Rows before it are warmup (indicators still compute; see Simulation warmup truncation). Requesting earlier than the data supports flags an effective-window shortfall (asterisk in summary), it does not error. |
+| `end_date` | `YYYY-MM-DD` or blank | `2026-07-31` | Simulation end. Blank defaults to the latest available (see `docs/USAGE.md`). |
+| `start_balance` | number | `1000` | Starting portfolio value. Cosmetic for ratio metrics (CAGR/UPI); only affects Final Balance scale. |
+
+Reference tickers (used for math, never held):
+
+| Field | Values | Default | Impact / gotcha |
+|---|---|---|---|
+| `risk_free_ticker` | ticker token, or `RISKFREE` | `RISKFREE` | The hurdle in ABSOLUTE possession mode and the cash/defensive floor. `RISKFREE` is a **source-adaptive alias** resolved per the model source via the risk-free registry — not a literal ticker (see `docs/layers/model-store.md` → "Source-conditional RISKFREE alias"). Dataclass fallback is concrete `FRED|DTB3`. |
+| `benchmark_ticker` | ticker token | `SPY` | Comparison series in outputs. No effect on the strategy's own decisions. |
+| `inflation_ticker` | ticker token (may chain) | `FRED\|CPIAUCSL>FRED\|CPIAUCNS` | Real-return series, a reference series not a tradeable asset. Its chain is spelled inline in `defaults.ini` on purpose — do **not** move it to `backfills.ini`. |
+
+**Ticker token grammar** (source prefix `SOURCE|TICKER`, date bounds, `>`
+backfill chains) is documented once, authoritatively, in
+`docs/layers/model-store.md` → "Ticker Token Grammar." Not restated here.
+
+---
+
+## Ticker roles — TAA strategies (XDM / BAA)
+
+These three lists are distinct roles, not interchangeable universes:
+
+| Field | Role | Impact / gotcha |
+|---|---|---|
+| `offensive_tickers` | Risk-on universe | Top-`num_assets` are held when the possession gate says "offensive." Ranked among themselves by LBP score. |
+| `defensive_tickers` | Risk-off universe | Held when the gate says "defensive." Also top-`num_assets` ranked. A single ticker here (e.g. `TLT`) is the common "flight to safety" leg. |
+| `possession_tickers` | The canary set for the gate | **Substituted into the gate comparison — not ranked among themselves and not held.** If left empty, the gate derives from `offensive_tickers` (stay offensive as long as at least one offensive asset clears the bar). This "derived possession" default is why many models leave it blank. |
+
+---
+
+## Possession gate — TAA strategies (XDM / BAA)
+
+The gate decides offensive vs defensive each period. This is the field pair
+that motivated this doc; full mechanism is in `docs/layers/signals.md`
+(§"Possession — Gate 1") and its Layer Decisions.
+
+| Field | Values | Default | Impact / gotcha |
+|---|---|---|---|
+| `possession_mode` | `ABSOLUTE`, `BREADTH` | `ABSOLUTE` | Sets the risk-on hurdle. **ABSOLUTE** = a canary must beat the **risk-free** LBP score (a rate-sensitive bar that rises when cash yields rise). **BREADTH** = a canary just needs **score > 0** (a zero bar); the risk-free score is ignored entirely. BREADTH with a low threshold stays invested far more of the time, lifting return capture without necessarily improving drawdown. Equal-to-rf ties go defensive (strict inequality) in ABSOLUTE. |
+| `possession_breadth_threshold` | int ≥ 1 | 1 | **BREADTH only.** Minimum number of canaries with positive momentum required to stay offensive. `1` over 2 canaries means "either one positive"; higher is a stricter risk-on stance. Ignored in ABSOLUTE mode. |
+
+**Validation gotcha:** `BREADTH` combined with `RANK` weighting on the
+possession universe is rejected at load (`ModelError`) — a breadth count needs
+a performance-signed score, not a rank.
+
+---
+
+## LBP indicator block — TAA strategies (XDM / BAA)
+
+The lookback-period momentum block (`lbp_lengths`, `lbp_units`, `lbp_weights`,
+`lbp_weighting`, and the per-universe `possession_/offensive_/defensive_`
+prefixed variants) drives the ranking scores. The **weight-symbol grammar**
+(`EQ`, `LS`, bell-curve symbols, `EV()` sweep enumeration) is documented in
+`docs/USAGE.md` and is not duplicated here. Field-level essentials:
+
+| Field | Values | Default | Impact / gotcha |
+|---|---|---|---|
+| `lbp_lengths` | space-separated ints | — | One lookback per term (e.g. `1 3 6`). Must match `lbp_units`/`lbp_weights` in count. |
+| `lbp_units` | `M` or `D` per term | all `M` | Month or day for each length. Must be compatible with `trading_frequency`. |
+| `lbp_weights` | ints summing to 100, or a weight symbol | equal split (remainder to last) | Blend weights across the lookback terms. Absent → equal split summing to exactly 100. |
+| `lbp_weighting` | `PERF`, `RANK` | `PERF` | `PERF` ranks by performance (higher score wins); `RANK` ranks by rank position (lower wins). Interacts with the possession gate (see BREADTH+RANK rejection above). |
+
+Per-universe overrides: a non-empty `possession_`, `offensive_`, or
+`defensive_`-prefixed LBP field materializes that universe's own `LbpConfig`;
+otherwise the universe inherits the unprefixed default block. See
+`docs/layers/model-store.md` → "Per-universe INI LBP seeding."
+
+---
+
+## PORTFOLIO strategy
+
+| Field | Values | Default | Impact / gotcha |
+|---|---|---|---|
+| `weights` | ints summing to 100 | — (required) | Static target weights. `len(weights)` must equal `len(tickers)`; the two are positional (first weight → first ticker). |
+| `rebalance_frequency` | pandas period alias | `YE` (year-end) | How often the basket rebalances back to target weights. Independent of `trading_frequency` (which is a TAA concept). |
+
+---
+
+## See also
+
+- `docs/USAGE.md` — running models, CLI flags, LBP weight symbols, sweeps.
+- `docs/layers/model-store.md` — authoritative parsing, validation, and
+  ticker-token grammar.
+- `docs/layers/signals.md` — possession gate and top-N selection mechanism.
+- `src/tassall/contracts.py` — the `Model` / `TaaConfig` / `LbpConfig` /
+  `PortfolioConfig` dataclasses (exhaustive field list and defaults).
