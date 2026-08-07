@@ -40,12 +40,12 @@ The pass structure is pure INI convention (the loader reads only param lines; it
 ignores `;` comments and blank fields).
 
 - `[DEFAULT]` holds the base params, the starting guess for the model.
-- `[<MODEL>]` is the bare base, inheriting DEFAULT with no delta.
-- `[<MODEL>-P1A-...]`, `-P1B-...`, ... are Pass 1 steps. Each step sets its
+- `[MODELNAME]` is the bare base, inheriting DEFAULT with no delta.
+- `[MODELNAME-P1A-...]`, `-P1B-...`, ... are Pass 1 steps. Each step sets its
   **live params to the best carried forward so far**, records the `tassall`
   command that produced its result in a `;` comment, and pastes the result
   block below it. `-P2A` .. `-P2x` are Pass 2, and so on until settled.
-- `[<MODEL>-Best]` pins the final winner, its result row fixed to your set
+- `[MODELNAME-Best]` pins the final winner, its result row fixed to your set
   dates rather than re-swept.
 
 `status: excluded` flags the row in the batch summary without skipping the run.
@@ -179,94 +179,96 @@ what it sweeps. See `configs/tdm.ini` for worked examples.
 
 ## 7. Starter template
 
-Copy this, replace every `<PLACEHOLDER>`, and delete the periods you do not use.
-It is written for four lookback periods; add or remove `<Ln>` / `M` / EV groups
-to match your arity. Fill each `notes:` and paste each result block after you
-run the step. Carry each step's `>>>>` winner into the next step's live params.
+Copy this and replace every UPPERCASE placeholder token. Each token is a single
+double-clickable word (underscores, no brackets), so double-click selects the
+whole token and you type over it. It is written for four lookback periods; add
+or remove `Ln` / `M` / EV groups to match your arity. Fill each `notes:` and
+paste each result block after you run the step. Carry each step's `>>>>` winner
+into the next step's live params, replacing the `CARRY_...` markers.
 
 ```ini
 [DEFAULT]
 strategy: XDM
-link: <STRATEGY_SOURCE_URL>
-description: <MODEL_DESCRIPTION>
+link: STRATEGY_SOURCE_URL
+description: MODEL_DESCRIPTION
 notes:
 possession_tickers:
-offensive_tickers: <OFFENSIVE_TICKERS>
-defensive_tickers: <DEFENSIVE_PRIMARY>
+offensive_tickers: OFFENSIVE_TICKERS
+defensive_tickers: DEFENSIVE_PRIMARY
 indicators: LBP
-lbp_lengths: <L1> <L2> <L3> <L4>
+lbp_lengths: L1 L2 L3 L4
 lbp_units:   M M M M
 lbp_weights: EQ
 
-[<MODEL>]
+[MODELNAME]
 
-[<MODEL>-P1A-Possession]
+[MODELNAME-P1A-Possession]
 description: Pass 1, step A. Base settings. Sweeps the possession (absolute-momentum) asset.
 status: excluded
 notes:
-possession_tickers: <carry winner>
-; tassall <MODEL>-P1A-Possession --set "start_date=<START>" --set "end_date=<END>" --sweep "possession_tickers={,<CANARY_A>,<CANARY_B>}" --excel-summary
+possession_tickers: CARRY_WINNER
+; tassall MODELNAME-P1A-Possession --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "possession_tickers={,CANARY_A,CANARY_B}" --excel-summary
 ; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
-[<MODEL>-P1B-Defensive]
+[MODELNAME-P1B-Defensive]
 description: Pass 1, step B. Carries P1A best. Sweeps the defensive ticker combinations.
 status: excluded
 notes:
-possession_tickers: <carry P1A winner>
-defensive_tickers: <carry winner>
-; tassall <MODEL>-P1B-Defensive --set "start_date=<START>" --set "end_date=<END>" --sweep "defensive_tickers=EV(<DEF_A> <DEF_B>)" --excel-summary
+possession_tickers: CARRY_P1A_WINNER
+defensive_tickers: CARRY_WINNER
+; tassall MODELNAME-P1B-Defensive --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "defensive_tickers=EV(DEF_A DEF_B)" --excel-summary
 ; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
-[<MODEL>-P1C-LBP-Weighting]
+[MODELNAME-P1C-LBP-Weighting]
 description: Pass 1, step C. Carries P1A/P1B best. Sweeps LBP weighting PERF vs RANK.
 status: excluded
 notes:
-possession_tickers: <carry P1A winner>
-defensive_tickers: <carry P1B winner>
-lbp_weighting: <carry winner>
-; tassall <MODEL>-P1C-LBP-Weighting --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_weighting={PERF,RANK}" --excel-summary
+possession_tickers: CARRY_P1A_WINNER
+defensive_tickers: CARRY_P1B_WINNER
+lbp_weighting: CARRY_WINNER
+; tassall MODELNAME-P1C-LBP-Weighting --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_weighting={PERF,RANK}" --excel-summary
 ; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
-[<MODEL>-P1D-LBP-Lengths]
+[MODELNAME-P1D-LBP-Lengths]
 description: Pass 1, step D. Carries P1A-P1C best, weights fixed at EQ. Sweeps LBP lengths, coarse then refine.
 status: excluded
 notes:
-possession_tickers: <carry P1A winner>
-defensive_tickers: <carry P1B winner>
-lbp_weighting: <carry P1C winner>
-lbp_lengths: <carry winner>
-; coarse: tassall <MODEL>-P1D-LBP-Lengths --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_lengths=EV([1-12:2] [1-12:2] [1-12:2] [1-12:2])" --excel-summary
+possession_tickers: CARRY_P1A_WINNER
+defensive_tickers: CARRY_P1B_WINNER
+lbp_weighting: CARRY_P1C_WINNER
+lbp_lengths: CARRY_WINNER
+; coarse: tassall MODELNAME-P1D-LBP-Lengths --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_lengths=EV([1-12:2] [1-12:2] [1-12:2] [1-12:2])" --excel-summary
 ; refine: re-run with full ranges around the winning values, e.g. EV([2-4] [4-6] [7-9] [10-12])
 ; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
-[<MODEL>-P1E-LBP-Weights]
+[MODELNAME-P1E-LBP-Weights]
 description: Pass 1, step E. Carries lengths. Sweeps weight symbols, then EV(5) to refine magnitudes.
 status: excluded
 notes:
-possession_tickers: <carry P1A winner>
-defensive_tickers: <carry P1B winner>
-lbp_weighting: <carry P1C winner>
-lbp_lengths: <carry P1D winner>
-lbp_weights: <carry winner>
-; shape:  tassall <MODEL>-P1E-LBP-Weights --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_weights={EQ,BC,UC,EX,-EX,FL,-FL,KW,-KW,LL,-LL,LS,-LS}" --excel-summary
-; refine: tassall <MODEL>-P1E-LBP-Weights --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_weights=EV(5)" --excel-summary
+possession_tickers: CARRY_P1A_WINNER
+defensive_tickers: CARRY_P1B_WINNER
+lbp_weighting: CARRY_P1C_WINNER
+lbp_lengths: CARRY_P1D_WINNER
+lbp_weights: CARRY_WINNER
+; shape:  tassall MODELNAME-P1E-LBP-Weights --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_weights={EQ,BC,UC,EX,-EX,FL,-FL,KW,-KW,LL,-LL,LS,-LS}" --excel-summary
+; refine: tassall MODELNAME-P1E-LBP-Weights --set "start_date=START_DATE" --set "end_date=END_DATE" --sweep "lbp_weights=EV(5)" --excel-summary
 ; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste result rows here)
 
-[<MODEL>-Best]
+[MODELNAME-Best]
 description: Best params across all passes. Result pinned to the set date range.
 status: benchmark
 notes:
-possession_tickers: <final winner>
-defensive_tickers: <final winner>
-lbp_weighting: <final winner>
-lbp_lengths: <final winner>
-lbp_weights: <final winner>
-; tassall <MODEL>-Best --set "start_date=<START>" --set "end_date=<END>" --excel-summary
+possession_tickers: FINAL_WINNER
+defensive_tickers: FINAL_WINNER
+lbp_weighting: FINAL_WINNER
+lbp_lengths: FINAL_WINNER
+lbp_weights: FINAL_WINNER
+; tassall MODELNAME-Best --set "start_date=START_DATE" --set "end_date=END_DATE" --excel-summary
 ; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
 ; (paste the single pinned result row here)
 ```
