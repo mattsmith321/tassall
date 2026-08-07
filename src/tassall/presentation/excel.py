@@ -240,12 +240,24 @@ _METRIC_YEAR_METRICS = frozenset({"Best Year", "Worst Year"})
 # ---------------------------------------------------------------------------
 # Batch summary workbook (write_batch_summary) layout
 # ---------------------------------------------------------------------------
-# One row per RunSummaryRecord. Notes is intentionally Excel-only; all other
-# columns preserve _print_summary_block's order.
+# One row per RunSummaryRecord. Best and Notes are intentionally Excel-only;
+# all other columns preserve _print_summary_block's order.
+# Recommended-pick band (issue #146): a variant qualifies when its CAGR is
+# within this many decimal points of the batch-max CAGR. 0.003 = 0.30pp.
+# Emitted as a literal into the Best-column formula; retune a single cell in
+# Excel or change this default in one place.
+_BATCH_PICK_BAND: float = 0.003
+
+# Best-column marks. The non-pick value is 4 spaces so the column reads quiet
+# rather than empty.
+_BATCH_PICK_MARK = ">>>>"
+_BATCH_PICK_BLANK = "    "
+
 _BATCH_SUMMARY_COLS = [
     "Model",
     "Strategy",
     "Status",
+    "Best",
     "Variant",
     "Start Date",
     "End Date",
@@ -480,6 +492,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
 
     s["header"] = _fmt(bold=True)
     s["header_c"] = _fmt(bold=True, align="center")
+    s["center"] = _fmt(align="center")
 
     s["currency"] = _fmt(num_format="$#,##0", align="right")
     s["percent"] = _fmt(num_format="0.00%", align="right")
@@ -2792,6 +2805,22 @@ def _write_batch_cell(
         ws.write(row, col, str(val), styles["default"])
 
 
+def _write_best_cell(
+    ws: Any, row: int, col: int, failed: bool, styles: dict[str, Any]
+) -> None:
+    """Write a live Best-column formula, or a blank for a failed row."""
+    if failed:
+        ws.write_blank(row, col, None, styles["center"])
+        return
+    formula = (
+        f"=IF(AND([@CAGR]>=MAX([CAGR])-{_BATCH_PICK_BAND},"
+        f"[@UPI]=_xlfn.MAXIFS([UPI],[CAGR],"
+        f'">="&(MAX([CAGR])-{_BATCH_PICK_BAND}),[CAGR],"<>",[UPI],"<>")),'
+        f'"{_BATCH_PICK_MARK}","{_BATCH_PICK_BLANK}")'
+    )
+    ws.write_formula(row, col, formula, styles["center"], _BATCH_PICK_BLANK)
+
+
 def _sort_key(record: RunSummaryRecord) -> tuple[bool, float]:
     """Sort finite Final Balances by direction, with non-finite values last."""
     value = record.end_balance
@@ -2844,7 +2873,9 @@ def write_batch_summary(
     Write the consolidated batch summary workbook — one worksheet ("Summary"),
     one Excel Table, one row per RunSummaryRecord.
 
-    Zero computation — every cell comes directly from a RunSummaryRecord field.
+    Record-backed cells come directly from RunSummaryRecord fields. Best is a
+    formula string evaluated by Excel on open; Python performs no cross-run
+    arithmetic.
 
     Failed runs get their identity columns (Model / Strategy / Status /
     Data Source / Variant), retained Notes, and the error message in the Start
@@ -2916,6 +2947,9 @@ def write_batch_summary(
             }
 
         for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
+            if col_name == "Best":
+                _write_best_cell(ws, excel_row, col_idx, r.failed, styles)
+                continue
             val = values.get(col_name)
             _write_batch_cell(
                 ws,
@@ -2943,12 +2977,13 @@ def write_batch_summary(
 
     ws.set_column(0, 0, 24)  # Model
     ws.set_column(1, 2, 12)  # Strategy, Status
-    ws.set_column(3, 3, 20)  # Variant
-    ws.set_column(4, 5, 12)  # Start Date, End Date
-    ws.set_column(6, 11, 14)  # Initial Balance .. UPI
-    ws.set_column(12, 12, 12)  # Data Source
-    ws.set_column(13, 20, 14)  # Stdev .. Real CAGR
-    ws.set_column(21, 21, 60)  # Notes
+    ws.set_column(3, 3, 7)  # Best
+    ws.set_column(4, 4, 20)  # Variant
+    ws.set_column(5, 6, 12)  # Start Date, End Date
+    ws.set_column(7, 12, 14)  # Initial Balance .. UPI
+    ws.set_column(13, 13, 12)  # Data Source
+    ws.set_column(14, 21, 14)  # Stdev .. Real CAGR
+    ws.set_column(22, 22, 60)  # Notes
 
     wb.close()
     logger.info("[batch] Summary Excel written -> %s", path)
