@@ -33,6 +33,8 @@ from typing import Any
 
 from tassall.contracts import (
     ALLOWED_MODEL_STATUSES,
+    LBP_WEIGHTING_PERF,
+    LBP_WEIGHTING_RANK,
     POSSESSION_MODE_ABSOLUTE,
     POSSESSION_MODE_BREADTH,
     LbpConfig,
@@ -576,13 +578,18 @@ class ModelStore:
             weights = [equal] * len(lengths)
             weights[-1] += 100 - sum(weights)
 
-        weighting = fields.get("weighting") or "PERF"
+        weighting_key = weights_key.removesuffix("weights") + "weighting"
+        weighting = self._normalize_and_validate_weighting(
+            model_name,
+            fields.get("weighting"),
+            weighting_key,
+        )
         self._validate_lbp(lengths, units, weights, model_name, context)
         return LbpConfig(
             lengths=lengths,
             units=units,
             weights=weights,
-            weighting=weighting.strip().upper(),
+            weighting=weighting,
         )
 
     def _seed_and_validate_lbp(
@@ -591,6 +598,7 @@ class ModelStore:
         replacements: dict[str, Any],
         model_name: str,
         context: str,
+        weighting_field_label: str = "lbp_weighting",
     ) -> LbpConfig:
         """Replace selected LBP fields on a seed, resolve symbols, and validate."""
         effective_lengths = replacements.get("lengths", seed.lengths)
@@ -606,6 +614,16 @@ class ModelStore:
             except ValueError as exc:
                 raise LbpSymbolError(weights) from exc
             replacements = {**replacements, "weights": resolved_weights}
+
+        if "weighting" in replacements:
+            replacements = {
+                **replacements,
+                "weighting": self._normalize_and_validate_weighting(
+                    model_name,
+                    replacements["weighting"],
+                    weighting_field_label,
+                ),
+            }
 
         candidate = dataclasses.replace(seed, **replacements)
         self._validate_lbp(
@@ -667,7 +685,7 @@ class ModelStore:
             if value is not None:
                 replacements[field_name] = value
         if weighting:
-            replacements["weighting"] = weighting.upper()
+            replacements["weighting"] = weighting
         return replacements
 
     def _parse_universe_lbp(
@@ -681,6 +699,7 @@ class ModelStore:
         lengths_key = f"{prefix}lbp_lengths"
         units_key = f"{prefix}lbp_units"
         weights_key = f"{prefix}lbp_weights"
+        weighting_key = f"{prefix}lbp_weighting"
         replacements = self._collect_universe_lbp_replacements(
             raw,
             model_name,
@@ -711,6 +730,7 @@ class ModelStore:
                 replacements,
                 model_name,
                 f"{universe} LBP",
+                weighting_key,
             )
         except LbpSymbolError as exc:
             cause = exc.__cause__
@@ -721,7 +741,7 @@ class ModelStore:
         except ModelError as exc:
             raise ModelError(
                 f"{exc}. LBP fields for this target: {lengths_key}, {units_key}, "
-                f"{weights_key}."
+                f"{weights_key}, {weighting_key}."
             ) from exc
 
     def _validate_lbp_override_completeness(
@@ -776,6 +796,21 @@ class ModelStore:
                     f"breadth count (scores > 0) would always pass and the "
                     f"model would never go defensive"
                 )
+
+    def _normalize_and_validate_weighting(
+        self,
+        model_name: str,
+        weighting: str | None,
+        field_label: str = "lbp_weighting",
+    ) -> str:
+        """Normalize and validate one LBP weighting value."""
+        normalized = (weighting or LBP_WEIGHTING_PERF).strip().upper()
+        if normalized not in (LBP_WEIGHTING_PERF, LBP_WEIGHTING_RANK):
+            raise ModelError(
+                f"Model '{model_name}': '{field_label}' must be PERF or RANK, "
+                f"got {normalized!r}"
+            )
+        return normalized
 
     def _normalize_and_validate_possession_fields(
         self,

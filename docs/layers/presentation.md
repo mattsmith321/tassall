@@ -234,8 +234,8 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; scalar sets for `source` and `possession_mode`; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
-| `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, twelve flat LBP aliases use the shared nested-config grammar, and two scalar TAA possession aliases project onto `TaaConfig` |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
+| `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, sixteen flat LBP aliases use the shared nested-config grammar, and two scalar TAA possession aliases project onto `TaaConfig` |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
 | `--force-refresh` | bypass market-data disk cache reads |
@@ -267,9 +267,9 @@ intentionally omits the Excel-only Best and Notes columns (21 CLI columns
 versus 23 in the batch workbook). A failed row stops after Model, Strategy,
 Status, Variant, and `ERROR: <msg>`; Data Source and metric fields are omitted.
 
-LBP `--set` aliases cover lengths, units, and weights for the default and all
-three per-universe targets. Commas or whitespace separate list items. Empty
-lists are rejected at the CLI edge. All four weight aliases accept one
+LBP `--set` aliases cover lengths, units, weights, and weighting for the default
+and all three per-universe targets. Commas or whitespace separate list items.
+Empty values are rejected at the CLI edge. All four weight aliases accept one
 case-insensitive `EQ`, `EX`, `LL`, `LS`, `KW`, `BC`, `UC`, or `FL` symbol
 through `--set`. They accept all-symbol brace sets through `--sweep`. Symbol
 values remain bare strings in `RunSpec.overrides` and resolve in the
@@ -278,6 +278,14 @@ sweeps keep their existing grammar, while string-valued unit sweeps remain
 unsupported. Prefixing a
 symbol with `-` reverses its final resolved distribution, so both `-EX` and
 symbol-set members such as `{EX,-EX}` use the same resolver path.
+
+The four weighting aliases accept exactly one `PERF` or `RANK` token through
+`--set`. Sweeps use strict scalar brace sets such as
+`lbp_weighting={PERF,RANK}` or
+`offensive_lbp_weighting={PERF,RANK}`. Sweep tokens, stored values, and variant
+labels are canonical uppercase strings. Semantic membership validation belongs
+to Model Store override application, while presentation owns scalar shaping and
+empty-token rejection.
 
 Model-level `lbp_lengths=EV([glob] [glob] ...)` treats each whitespace-separated
 integer glob as one positional slot. Each pool is deduplicated and sorted

@@ -229,6 +229,16 @@ class TestParseSweepArg:
             ["ABSOLUTE", "BREADTH"],
         )
 
+    @pytest.mark.parametrize(
+        "param",
+        ["lbp_weighting", "possession_lbp_weighting"],
+    )
+    def test_lbp_weighting_brace_set_is_canonical(self, param):
+        assert _parse_sweep_arg(f"{param}={{perf,Rank}}") == (
+            param,
+            ["PERF", "RANK"],
+        )
+
     def test_source_brace_set_error_shows_concrete_example(self):
         with pytest.raises(ValueError) as exc_info:
             _parse_sweep_arg("source=PV")
@@ -245,6 +255,17 @@ class TestParseSweepArg:
         message = str(exc_info.value)
         assert "possession_mode" in message
         assert "Use --set" in message
+
+    def test_lbp_weighting_requires_brace_set_with_concrete_example(self):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg("lbp_weighting=PERF")
+        message = str(exc_info.value)
+        assert "lbp_weighting={PERF,RANK}" in message
+        assert "Use --set" in message
+
+    def test_empty_lbp_weighting_set_names_field(self):
+        with pytest.raises(ValueError, match="lbp_weighting"):
+            _parse_sweep_arg("lbp_weighting={}")
 
     @pytest.mark.parametrize(
         "arg",
@@ -447,6 +468,19 @@ class TestExpandSweeps:
             "possession_mode=BREADTH",
         ]
 
+    @pytest.mark.parametrize(
+        "param",
+        ["lbp_weighting", "possession_lbp_weighting"],
+    )
+    def test_lbp_weighting_sweep_stores_canonical_scalars_and_labels(self, param):
+        specs = _expand_sweeps("TDM", [f"{param}={{perf,rank}}"])
+
+        assert [spec.overrides[param] for spec in specs] == ["PERF", "RANK"]
+        assert [spec.variant for spec in specs] == [
+            f"{param}=PERF",
+            f"{param}=RANK",
+        ]
+
     def test_source_crosses_with_numeric_sweep(self):
         specs = _expand_sweeps(
             "TDM",
@@ -586,6 +620,17 @@ class TestCoerceValue:
     def test_taa_mode_override_stays_raw_string(self):
         assert _coerce_value("possession_mode", "breadth") == "breadth"
 
+    @pytest.mark.parametrize(
+        ("param", "raw"),
+        [
+            ("lbp_weighting", "RANK"),
+            ("lbp_weighting", "rank"),
+            ("possession_lbp_weighting", "RANK"),
+        ],
+    )
+    def test_lbp_weighting_override_stays_scalar_string(self, param, raw):
+        assert _coerce_value(param, raw) == raw
+
     def test_invalid_taa_threshold_raises(self):
         with pytest.raises(ValueError):
             _coerce_value("possession_breadth_threshold", "x")
@@ -669,6 +714,15 @@ class TestCoerceValue:
     def test_empty_lbp_override_raises(self, raw):
         with pytest.raises(ValueError, match="empty list"):
             _coerce_value("lbp_lengths", raw)
+
+    def test_empty_lbp_weighting_override_raises(self):
+        with pytest.raises(ValueError, match="empty list"):
+            _coerce_value("lbp_weighting", "")
+
+    @pytest.mark.parametrize("raw", ["PERF,RANK", "PERF RANK"])
+    def test_multiple_lbp_weighting_values_raise(self, raw):
+        with pytest.raises(ValueError, match="requires a single value"):
+            _coerce_value("lbp_weighting", raw)
 
     def test_unknown_field_lists_lbp_aliases(self):
         with pytest.raises(ValueError) as exc_info:
