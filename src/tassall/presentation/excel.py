@@ -2812,9 +2812,15 @@ def _write_best_cell(
     if failed:
         ws.write_blank(row, col, None, styles["center"])
         return
+    # This-row references MUST use the longhand [[#This Row],[COL]] form, not
+    # the [@COL] shorthand. xlsxwriter writes the formula string verbatim into
+    # the file's <f> node; [@COL] is Excel's formula-bar display shorthand, not
+    # its stored form, so Excel's file loader cannot bind it and renders #REF!.
+    # (Whole-column refs like [CAGR] are identical in both forms, so they are
+    # fine.) Do not "simplify" these back to [@CAGR]/[@UPI].
     formula = (
-        f"=IF(AND([@CAGR]>=MAX([CAGR])-{_BATCH_PICK_BAND},"
-        f"[@UPI]=_xlfn.MAXIFS([UPI],[CAGR],"
+        f"=IF(AND([[#This Row],[CAGR]]>=MAX([CAGR])-{_BATCH_PICK_BAND},"
+        f"[[#This Row],[UPI]]=_xlfn.MAXIFS([UPI],[CAGR],"
         f'">="&(MAX([CAGR])-{_BATCH_PICK_BAND}),[CAGR],"<>",[UPI],"<>")),'
         f'"{_BATCH_PICK_MARK}","{_BATCH_PICK_BLANK}")'
     )

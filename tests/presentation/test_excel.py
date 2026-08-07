@@ -2123,8 +2123,8 @@ class TestWriteBatchSummary:
         for fragment in (
             "_xlfn.MAXIFS",
             "MAX([CAGR])-0.003",
-            "[@CAGR]",
-            "[@UPI]",
+            "[[#This Row],[CAGR]]",
+            "[[#This Row],[UPI]]",
             '[CAGR],"<>"',
             '[UPI],"<>"',
             ">>>>",

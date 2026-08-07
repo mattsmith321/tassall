@@ -5,7 +5,22 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
-## [2026-08-07] LBP weighting CLI override bridge
+## [2026-08-07] Best-column formula uses longhand structured references
+
+**Decision:** The `Best` recommended-pick formula (see the earlier 2026-08-07
+"Excel owns the batch recommended-pick calculation" entry) writes its this-row
+references in longhand `[[#This Row],[CAGR]]` / `[[#This Row],[UPI]]` form, not
+the `[@CAGR]` / `[@UPI]` shorthand originally shipped.
+
+**Why:** The shorthand shipped as `#REF!` in Excel. xlsxwriter writes the
+formula string verbatim into the file's `<f>` node; `[@COL]` is Excel's
+formula-bar *display* shorthand, not the form it *persists*, so Excel's file
+loader cannot bind it. Whole-column refs (`[CAGR]`, `[UPI]`) are identical in
+display and stored form and were never affected. Plain cell references
+(`J3`/`M3`) were the considered fallback but rejected to preserve the
+structured, layout-independent formula. The string round-trip test gave false
+confidence because openpyxl reads formula text without evaluating it; only
+opening in Excel surfaced the defect.
 
 **Decision:** The flat `lbp_weighting`, `possession_lbp_weighting`,
 `offensive_lbp_weighting`, and `defensive_lbp_weighting` aliases project onto
