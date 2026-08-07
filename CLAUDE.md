@@ -43,6 +43,7 @@ which define models. The CLI loads app config once and injects values inward.
 | Decision log with rationale | `docs/DECISIONS.md` |
 | Running backtests (CLI) | `docs/USAGE.md` |
 | Authoring models (INI field reference) | `docs/MODEL-CONFIG.md` |
+| Model exploration workflow (greedy passes) | `docs/MODEL-EXPLORATION.md` |
 | Contract fields and semantics | docstrings in `src/tassall/contracts.py` |
 
 **Keep docs in sync:** a change to a layer's behavior updates that layer's

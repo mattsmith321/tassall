@@ -1,0 +1,285 @@
+# Model Exploration Guide
+
+How to search a model's parameter space by hand without the search exploding,
+and how to record the trail so it is reproducible. This is the workflow behind
+the `-P1A` / `-P1B` / ... / `-Best` sections you see in `configs/tdm.ini` and
+`configs/adm.ini`.
+
+This doc is about **method**. For what each field means and its valid values,
+see `docs/MODEL-CONFIG.md`. For the CLI mechanics (`--set`, `--sweep`, `EV`,
+brace sets), see `docs/USAGE.md`. The manual carry-forward described here is the
+process that issue #147 (greedy pass runner) will eventually automate.
+
+---
+
+## 1. Greedy coordinate descent, not grid search
+
+A full grid over every axis is combinatorially hopeless. For a model with four
+lookback periods:
+
+- `lbp_lengths=EV([1-12] [1-12] [1-12] [1-12])` = strictly-increasing 4-tuples
+  from 1-12 = C(12,4) = **495** runs.
+- `lbp_weights=EV(5)` on 4 slots = compositions of 100 in steps of 5 = **1,771**
+  runs.
+- Together: 495 x 1,771 = **~877,000** runs. Do not do this.
+
+Instead, optimize **one axis at a time**, carry the winner forward as the
+baseline for the next axis, and repeat the whole sequence in passes until a pass
+reproduces the prior best (convergence). Greedy cost is additive, not
+multiplicative: 3 + 3 + 2 + 495 + 1,771 = **~2,270 per pass**.
+
+This is exploration, not a statistical-significance exercise. Large in-sample
+sweeps on one path are the point. There is no overfit gate and there should not
+be one.
+
+---
+
+## 2. Structuring the exploration in the INI
+
+The pass structure is pure INI convention (the loader reads only param lines; it
+ignores `;` comments and blank fields).
+
+- `[DEFAULT]` holds the base params, the starting guess for the model.
+- `[<MODEL>]` is the bare base, inheriting DEFAULT with no delta.
+- `[<MODEL>-P1A-...]`, `-P1B-...`, ... are Pass 1 steps. Each step sets its
+  **live params to the best carried forward so far**, records the `tassall`
+  command that produced its result in a `;` comment, and pastes the result
+  block below it. `-P2A` .. `-P2x` are Pass 2, and so on until settled.
+- `[<MODEL>-Best]` pins the final winner, its result row fixed to your set
+  dates rather than re-swept.
+
+`status: excluded` flags the row in the batch summary without skipping the run.
+`status: benchmark` marks a comparison row. Both are the only tool-recognized
+statuses; a "winner" is expressed by carrying params forward, not by a status.
+
+Field-value rules for `description:` and `notes:`: **no semicolons** (`;` is the
+comment character), **no apostrophes** (they trip editor highlighting), and no
+em-dashes. Use periods and commas.
+
+---
+
+## 3. The step sequence: cheap to expensive
+
+Lock the cheap axes before spending anything on the expensive ones, and decide
+weighting early because PERF vs RANK changes how the periods combine into a
+score, so the best lengths and weights differ under each.
+
+| Order | Step | Sweep | Cost (4 lookbacks) |
+|-------|------|-------|--------------------|
+| A | Possession | `possession_tickers={,CANARY_A,CANARY_B}` | 3 |
+| B | Defensive | `defensive_tickers=EV(DEF_A DEF_B)` | 3 |
+| C | Weighting | `lbp_weighting={PERF,RANK}` | 2 |
+| D | Lengths | `lbp_lengths=EV([...] ...)` at fixed EQ weights | 495 (or ~15 coarse) |
+| E | Weights | `lbp_weights={symbols}` then `EV(5)` | 13 then 1,771 |
+
+Steps A-C are eight runs total and set the baseline for the expensive steps.
+
+Weighting (step C) is a real sweep axis as of #145. Sweep it; do not run PERF
+and RANK by hand.
+
+---
+
+## 4. Taming the two expensive axes
+
+### Decouple lengths from weights
+
+Never sweep lengths and weights together (that is the 877,000-run trap). Search
+lengths at a **fixed neutral weight** (EQ), pick the best length-tuple, then fix
+those lengths and search weights. Pass 2 cleans up the approximation that
+best-lengths-at-EQ is not exactly best-lengths-at-optimal-weights.
+
+### Coarse-to-fine on lengths
+
+The length glob supports a stride: `[lo-hi:step]`. Go coarse first:
+
+```
+--sweep "lbp_lengths=EV([1-12:2] [1-12:2] [1-12:2] [1-12:2])"
+```
+
+That is lengths from {1,3,5,7,9,11} = C(6,4) = 15 runs to find the winning
+neighborhood. Then re-sweep full ranges only around the winning values. Turns
+the length step from 495 into ~15 plus a small refine. Repeat the glob once per
+lookback period (four groups here for four periods).
+
+### Weights: symbols first, then EV(5)
+
+Sweep the weight symbols to find the **shape** cheaply, then `EV(5)` to refine
+the magnitudes:
+
+```
+--sweep "lbp_weights={EQ,BC,UC,EX,-EX,FL,-FL,KW,-KW,LL,-LL,LS,-LS}"
+--sweep "lbp_weights=EV(5)"
+```
+
+### Number of lookback periods (arity): a parsimony check, not a search axis
+
+Arity is not a `--sweep` axis (different counts need different lengths / units /
+weights), and `EV(5)` will not collapse it because EV weights exclude zero
+(#117), so `[0,0,50,50]` never appears. Do the full greedy search once at your
+chosen arity, then at the end compare `-Best` against the best 1/2/3-length
+subsets of the winning tuple. If a lower-arity version lands within your CAGR
+band, prefer it. Fewer knobs is less to overfit and less to maintain.
+
+### Keep the cache warm
+
+All variants share the same ticker universe, so prices fetch once and every run
+reuses the cache. Do **not** pass `--no-cache`, or you will refetch thousands of
+times.
+
+---
+
+## 5. Selecting the winner
+
+Do not rank by Final Balance. Over a fixed window Final Balance is just CAGR
+amplified by compounding, so sub-band dollar gaps are endpoint noise. Ranking by
+a risk metric alone is the opposite error: when CAGRs are clustered, UPI
+collapses to lowest-drawdown and quietly steers you to the tamest variant.
+
+The rule that balances both is **band-then-UPI**:
+
+1. **Return gate:** a variant is eligible if its CAGR is within a band of the
+   batch-max CAGR. Default band is 0.30 percentage points.
+2. **Risk screen:** among eligible variants, the winner has the highest UPI
+   (ulcer performance index; drawdown depth and duration, not a single Max DD
+   point).
+
+The band is your **aggression dial**: tighter chases return, wider favors the
+smoother ride.
+
+As of #146 the batch summary (`--excel-summary`) computes this for you. It emits
+a **`Best` column** (before `Variant`) that marks the winning row with `>>>>`
+and leaves the others blank. Copy the summary rows straight into the INI result
+block and the mark comes along. The pick is often **not** the top-Final-Balance
+row, so when you copy only the top few rows, make sure the `>>>>` row is among
+them.
+
+> **Footnote: what the `Best` column computes, and retuning the band.**
+> The column is an Excel formula equivalent to: eligible when
+> `CAGR >= MAX(CAGR) - band`, and marked when its `UPI` equals the max UPI among
+> eligible rows. The band is the constant `_BATCH_PICK_BAND` in
+> `src/tassall/presentation/excel.py` (default `0.003`, i.e. 0.30pp), also
+> editable directly in the workbook cell. `0.003` assumes CAGR is stored as a
+> real percentage (`0.1906`); a band of `0.3` against real-percentage CAGR is
+> ~30 points wide and silently degenerates to "highest UPI overall."
+
+---
+
+## 6. Recording results
+
+Each step's `;` comment block is the lab notebook: the exact `tassall` command,
+the column header, and the pasted result rows (with the `Best` column). The
+step's live params equal the state **after** that step, so running the section
+directly reproduces its best-of-step config.
+
+In `notes:`, record the finding and what carries forward, and name the band if
+it is not the default. In `description:`, record what the step carries in and
+what it sweeps. See `configs/tdm.ini` for worked examples.
+
+---
+
+## 7. Starter template
+
+Copy this, replace every `<PLACEHOLDER>`, and delete the periods you do not use.
+It is written for four lookback periods; add or remove `<Ln>` / `M` / EV groups
+to match your arity. Fill each `notes:` and paste each result block after you
+run the step. Carry each step's `>>>>` winner into the next step's live params.
+
+```ini
+[DEFAULT]
+strategy: XDM
+link: <STRATEGY_SOURCE_URL>
+description: <MODEL_DESCRIPTION>
+notes:
+possession_tickers:
+offensive_tickers: <OFFENSIVE_TICKERS>
+defensive_tickers: <DEFENSIVE_PRIMARY>
+indicators: LBP
+lbp_lengths: <L1> <L2> <L3> <L4>
+lbp_units:   M M M M
+lbp_weights: EQ
+
+[<MODEL>]
+
+[<MODEL>-P1A-Possession]
+description: Pass 1, step A. Base settings. Sweeps the possession (absolute-momentum) asset.
+status: excluded
+notes:
+possession_tickers: <carry winner>
+; tassall <MODEL>-P1A-Possession --set "start_date=<START>" --set "end_date=<END>" --sweep "possession_tickers={,<CANARY_A>,<CANARY_B>}" --excel-summary
+; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; (paste result rows here)
+
+[<MODEL>-P1B-Defensive]
+description: Pass 1, step B. Carries P1A best. Sweeps the defensive ticker combinations.
+status: excluded
+notes:
+possession_tickers: <carry P1A winner>
+defensive_tickers: <carry winner>
+; tassall <MODEL>-P1B-Defensive --set "start_date=<START>" --set "end_date=<END>" --sweep "defensive_tickers=EV(<DEF_A> <DEF_B>)" --excel-summary
+; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; (paste result rows here)
+
+[<MODEL>-P1C-LBP-Weighting]
+description: Pass 1, step C. Carries P1A/P1B best. Sweeps LBP weighting PERF vs RANK.
+status: excluded
+notes:
+possession_tickers: <carry P1A winner>
+defensive_tickers: <carry P1B winner>
+lbp_weighting: <carry winner>
+; tassall <MODEL>-P1C-LBP-Weighting --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_weighting={PERF,RANK}" --excel-summary
+; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; (paste result rows here)
+
+[<MODEL>-P1D-LBP-Lengths]
+description: Pass 1, step D. Carries P1A-P1C best, weights fixed at EQ. Sweeps LBP lengths, coarse then refine.
+status: excluded
+notes:
+possession_tickers: <carry P1A winner>
+defensive_tickers: <carry P1B winner>
+lbp_weighting: <carry P1C winner>
+lbp_lengths: <carry winner>
+; coarse: tassall <MODEL>-P1D-LBP-Lengths --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_lengths=EV([1-12:2] [1-12:2] [1-12:2] [1-12:2])" --excel-summary
+; refine: re-run with full ranges around the winning values, e.g. EV([2-4] [4-6] [7-9] [10-12])
+; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; (paste result rows here)
+
+[<MODEL>-P1E-LBP-Weights]
+description: Pass 1, step E. Carries lengths. Sweeps weight symbols, then EV(5) to refine magnitudes.
+status: excluded
+notes:
+possession_tickers: <carry P1A winner>
+defensive_tickers: <carry P1B winner>
+lbp_weighting: <carry P1C winner>
+lbp_lengths: <carry P1D winner>
+lbp_weights: <carry winner>
+; shape:  tassall <MODEL>-P1E-LBP-Weights --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_weights={EQ,BC,UC,EX,-EX,FL,-FL,KW,-KW,LL,-LL,LS,-LS}" --excel-summary
+; refine: tassall <MODEL>-P1E-LBP-Weights --set "start_date=<START>" --set "end_date=<END>" --sweep "lbp_weights=EV(5)" --excel-summary
+; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; (paste result rows here)
+
+[<MODEL>-Best]
+description: Best params across all passes. Result pinned to the set date range.
+status: benchmark
+notes:
+possession_tickers: <final winner>
+defensive_tickers: <final winner>
+lbp_weighting: <final winner>
+lbp_lengths: <final winner>
+lbp_weights: <final winner>
+; tassall <MODEL>-Best --set "start_date=<START>" --set "end_date=<END>" --excel-summary
+; Best	Variant	Start Date	End Date	Initial Balance	Final Balance	CAGR	Max. Drawdown	Sortino Ratio	UPI
+; (paste the single pinned result row here)
+```
+
+**Pass 2 and beyond:** duplicate the `P1A`-`P1E` block as `P2A`-`P2E`, change
+each `description:` to "Pass 2 ... Re-sweeps ...", and start each step's live
+params from the Pass 1 `-Best` baseline. Stop when a full pass reproduces the
+prior best on every step. That settled state is what goes in `-Best`.
+
+---
+
+## See also
+
+- `docs/MODEL-CONFIG.md` — what each field means and its valid values.
+- `docs/USAGE.md` — `--set` / `--sweep` / `EV` grammar and CLI flags.
+- Issue #147 — the greedy pass runner that will automate this carry-forward.
