@@ -5,6 +5,33 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-07] LBP weighting CLI override bridge
+
+**Decision:** The flat `lbp_weighting`, `possession_lbp_weighting`,
+`offensive_lbp_weighting`, and `defensive_lbp_weighting` aliases project onto
+the corresponding nested `LbpConfig.weighting` field for both `--set` and
+`--sweep`. Target routing uses the existing LBP alias grammar, while values use
+the scalar-enum brace-set grammar and canonical `PERF`/`RANK` labels.
+
+INI hydration and CLI weighting application share the Model Store-owned
+`_normalize_and_validate_weighting` helper. Invalid INI weighting values now
+raise instead of falling through the Indicator consumer as RANK. Standalone
+configs retain the `PERF` default, while a blank seeded per-universe field
+continues to inherit its seed.
+
+The BREADTH+RANK invariant now runs once in `_apply_overrides` after LBP and
+scalar TAA overrides are fully composed. This supersedes the 2026-08-04 claim
+that LBP-only overrides cannot change weighting: the new default and possession
+weighting aliases can create that invalid combination, while a simultaneous
+mode change can make the final config valid.
+
+**Rationale:** Weighting is nested and per-universe by target but scalar-enum by
+value. Reusing both established grammars exposes the existing model capability
+without changing contracts or duplicating semantic validation. One final
+cross-check validates only the effective composed configuration.
+
+Spec: `docs/specs/2026-08-07-feat-145-lbp-weighting-cli-overrides.md`. Closes #145.
+
 ## [2026-08-05] Bell-curve LBP weight symbols
 
 **Decision:** The computed LBP weight-symbol family adds `BC`, `UC`, and `FL`,

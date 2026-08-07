@@ -821,6 +821,170 @@ class TestApplyOverrides:
     @pytest.mark.parametrize(
         ("key", "target_attr"),
         [
+            ("lbp_weighting", "default_lbp"),
+            ("possession_lbp_weighting", "possession_lbp"),
+            ("offensive_lbp_weighting", "offensive_lbp"),
+            ("defensive_lbp_weighting", "defensive_lbp"),
+        ],
+    )
+    def test_all_weighting_aliases_land_on_only_the_target(self, key, target_attr):
+        perf = LbpConfig(lengths=[12], units=["M"], weights=[100])
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                default_lbp=perf,
+                possession_lbp=perf,
+                offensive_lbp=perf,
+                defensive_lbp=perf,
+            ),
+        )
+
+        result = _apply_overrides(model, {key: "RANK"}, self._store())
+
+        assert result.taa_config is not None
+        for attr in (
+            "default_lbp",
+            "possession_lbp",
+            "offensive_lbp",
+            "defensive_lbp",
+        ):
+            target = getattr(result.taa_config, attr)
+            assert target is not None
+            assert target.weighting == ("RANK" if attr == target_attr else "PERF")
+
+    @pytest.mark.parametrize("weighting", ["rank", " rank "])
+    def test_lbp_weighting_override_is_normalized(self, weighting):
+        result = _apply_overrides(
+            make_model(),
+            {"lbp_weighting": weighting},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weighting == "RANK"
+
+    def test_invalid_lbp_weighting_lists_target_aliases(self):
+        with pytest.raises(ModelError) as exc_info:
+            _apply_overrides(
+                make_model(),
+                {"lbp_weighting": "FOO"},
+                self._store(),
+            )
+
+        message = str(exc_info.value)
+        assert "must be PERF or RANK" in message
+        assert "lbp_weighting" in message
+        assert "Override flags for this target" in message
+
+    def test_unset_possession_weighting_seeds_from_default(self):
+        result = _apply_overrides(
+            make_model(),
+            {"possession_lbp_weighting": "RANK"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.weighting == "RANK"
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            {"lbp_weighting": "RANK"},
+            {"possession_lbp_weighting": "RANK"},
+        ],
+    )
+    def test_breadth_rejects_rank_possession_weighting_aliases(self, override):
+        model = replace(
+            make_model(),
+            taa_config=replace(make_model().taa_config, possession_mode="BREADTH"),
+        )
+
+        with pytest.raises(ModelError, match="BREADTH.*RANK"):
+            _apply_overrides(model, override, self._store())
+
+    def test_breadth_accepts_rank_offensive_weighting(self):
+        model = replace(
+            make_model(),
+            taa_config=replace(make_model().taa_config, possession_mode="BREADTH"),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"offensive_lbp_weighting": "RANK"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.offensive_lbp is not None
+        assert result.taa_config.offensive_lbp.weighting == "RANK"
+
+    def test_composed_breadth_and_rank_is_rejected(self):
+        with pytest.raises(ModelError, match="BREADTH.*RANK"):
+            _apply_overrides(
+                make_model(),
+                {"lbp_weighting": "RANK", "possession_mode": "BREADTH"},
+                self._store(),
+            )
+
+    def test_composed_absolute_and_rank_is_accepted(self):
+        model = replace(
+            make_model(),
+            taa_config=replace(make_model().taa_config, possession_mode="BREADTH"),
+        )
+
+        result = _apply_overrides(
+            model,
+            {
+                "possession_lbp_weighting": "RANK",
+                "possession_mode": "ABSOLUTE",
+            },
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.possession_mode == "ABSOLUTE"
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.weighting == "RANK"
+
+    def test_breadth_explicit_perf_possession_ignores_rank_default(self):
+        perf = LbpConfig(lengths=[12], units=["M"], weights=[100])
+        model = replace(
+            make_model(),
+            taa_config=TaaConfig(
+                possession_mode="BREADTH",
+                default_lbp=perf,
+                possession_lbp=perf,
+            ),
+        )
+
+        result = _apply_overrides(
+            model,
+            {"lbp_weighting": "RANK"},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.weighting == "RANK"
+        assert result.taa_config.possession_lbp is not None
+        assert result.taa_config.possession_lbp.weighting == "PERF"
+
+    def test_weighting_only_override_preserves_warmup(self):
+        model = replace(make_model(), warmup_periods=12)
+
+        result = _apply_overrides(
+            model,
+            {"lbp_weighting": "RANK"},
+            self._store(),
+        )
+
+        assert result.warmup_periods == model.warmup_periods
+
+    @pytest.mark.parametrize(
+        ("key", "target_attr"),
+        [
             ("possession_lbp_lengths", "possession_lbp"),
             ("offensive_lbp_lengths", "offensive_lbp"),
             ("defensive_lbp_lengths", "defensive_lbp"),
@@ -1230,6 +1394,56 @@ class TestApplyOverrides:
             for result in results
             if result.taa_config is not None
         ] == ["ABSOLUTE", "BREADTH"]
+
+    def test_weighting_sweep_rank_failure_isolated_by_run_batch(self, tmp_path):
+        from tassall.presentation.cli import _expand_sweeps
+
+        ini = tmp_path / "breadth.ini"
+        ini.write_text(
+            "[BREADTH]\n"
+            "description: breadth weighting sweep\n"
+            "strategy: XDM\n"
+            "indicators: LBP\n"
+            "possession_mode: BREADTH\n"
+            "offensive_tickers: SPY\n"
+            "defensive_tickers: AGG\n"
+            "lbp_lengths: 12\n"
+            "lbp_units: M\n"
+            "lbp_weights: 100\n",
+            encoding="utf-8",
+        )
+        specs = _expand_sweeps(
+            "BREADTH",
+            ["lbp_weighting={PERF,RANK}"],
+        )
+
+        with (
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
+            orch = Orchestrator()
+            successful = _make_summary_records()[0]
+            orch._execute_loaded_run = MagicMock(
+                side_effect=lambda spec, config, _label, variant, *_args: replace(
+                    successful,
+                    model_name=config.name,
+                    variant=variant,
+                )
+            )
+            records = orch.run_batch(
+                specs,
+                config_dir=tmp_path,
+                output_dir=tmp_path,
+            )
+
+        assert len(records) == 2
+        assert records[0].failed is False
+        assert records[0].variant == "lbp_weighting=PERF"
+        assert records[1].failed is True
+        assert records[1].variant == "lbp_weighting=RANK"
+        assert "BREADTH" in records[1].error_msg
+        assert "RANK" in records[1].error_msg
+        assert orch._execute_loaded_run.call_count == 1
 
 
 # ---------------------------------------------------------------------------

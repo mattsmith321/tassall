@@ -38,12 +38,25 @@ _MODEL_FIELD_TYPES: dict[str, Any] = {}
 _UNSET = object()
 _EV_MARKER = "__EV__"
 _LENGTHS_EV_MARKER = "__LENGTHS_EV__"
-_SCALAR_ENUM_FIELDS = frozenset({"source", "possession_mode"})
+_LBP_WEIGHTING_FIELDS = frozenset(
+    {
+        "lbp_weighting",
+        "possession_lbp_weighting",
+        "offensive_lbp_weighting",
+        "defensive_lbp_weighting",
+    }
+)
+_SCALAR_ENUM_FIELDS = frozenset({"source", "possession_mode", *_LBP_WEIGHTING_FIELDS})
+_CASE_NORMALIZED_ENUM_FIELDS = frozenset({"possession_mode", *_LBP_WEIGHTING_FIELDS})
 # Concrete brace-set examples per scalar-enum field, for the "requires a brace
 # set" diagnostic. Falls back to a generic placeholder for any unlisted field.
 _SCALAR_ENUM_EXAMPLES: dict[str, str] = {
     "source": "TIINGO,PV",
     "possession_mode": "ABSOLUTE,BREADTH",
+    "lbp_weighting": "PERF,RANK",
+    "possession_lbp_weighting": "PERF,RANK",
+    "offensive_lbp_weighting": "PERF,RANK",
+    "defensive_lbp_weighting": "PERF,RANK",
 }
 
 
@@ -167,6 +180,13 @@ def _coerce_lbp_override(param: str, raw: str) -> Any:
     tokens = [token for token in re.split(r"[,\s]+", raw.strip()) if token]
     if not tokens:
         raise ValueError(f"Cannot parse an empty list for LBP field {param!r}.")
+    if sub_field == "weighting":
+        if len(tokens) != 1:
+            raise ValueError(
+                f"LBP weighting override {param!r} requires a single value; "
+                "use --sweep for multiple values."
+            )
+        return tokens[0]
     if sub_field == "weights":
         return _coerce_weight_tokens(tokens)
     return [item_type(token) for token in tokens]
@@ -181,9 +201,10 @@ def _coerce_value(param: str, raw: str) -> Any:
     """
     Coerce a raw string value to the correct override type for `param`.
 
-    Model fields use their resolved type hints. The twelve flat LBP aliases use
-    the shared LBP override grammar, while scalar TaaConfig projection aliases
-    use their shared coercion types. Nested values are applied by the Orchestrator.
+    Model fields use their resolved type hints. The sixteen flat LBP aliases use
+    the shared LBP override grammar; weighting aliases remain scalar strings.
+    Scalar TaaConfig projection aliases use their shared coercion types. Nested
+    values are applied by the Orchestrator.
 
     Supported override types and their --set syntax:
       date             — "YYYY-MM-DD"           → date(YYYY, MM, DD)
@@ -585,7 +606,7 @@ def _parse_scalar_enum_sweep(param: str, raw: str, arg: str) -> list[str]:
         raise ValueError(
             f"Empty or malformed {param} set in --sweep argument: {arg!r}."
         )
-    if param == "possession_mode":
+    if param in _CASE_NORMALIZED_ENUM_FIELDS:
         return [token.upper() for token in tokens]
     return tokens
 
@@ -1135,9 +1156,11 @@ def main() -> None:
             "  tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M\n"
             "              --set lbp_weights=50,30,20\n"
             "  tassall TDM --set lbp_weights=EQ\n"
+            "  tassall TDM --set lbp_weighting=RANK\n"
             "  tassall TDM --set possession_lbp_lengths=6\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
             "  tassall TDM --sweep source={TIINGO,PV}\n"
+            '  tassall TDM --sweep "lbp_weighting={PERF,RANK}"\n'
             "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"
             "  tassall TDM --sweep lbp_weights=EV(25)\n"
             '  tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"\n'
@@ -1160,6 +1183,7 @@ def main() -> None:
             "  [lo-hi:step]  inclusive integer range with step\n"
             "  {a,b,c}       explicit integer value list\n"
             "  source={A,B}  source-key set; use --set for one source\n"
+            "  lbp_weighting={PERF,RANK} scalar weighting enum set\n"
             "  {EQ,EX,...}   LBP weight-symbol set\n"
             "                Prefix a symbol with - to reverse it (e.g. -EX).\n"
             "  FIELD={A B,C} ticker-list variants; spaces join one universe\n"
@@ -1268,7 +1292,8 @@ def main() -> None:
             "Format: param_name=value. Repeatable. "
             "Value is coerced to the field's declared type. "
             "Examples: --set start_date=1872-01-01  --set start_balance=50000  "
-            "--set possession_lbp_lengths=6  --set lbp_weights=-EX"
+            "--set possession_lbp_lengths=6  --set lbp_weights=-EX  "
+            "--set lbp_weighting=RANK"
         ),
     )
     args = parser.parse_args()

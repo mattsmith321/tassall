@@ -1572,6 +1572,16 @@ class TestLbpParsingDefaults:
         )
         assert model.taa_config.default_lbp.weighting == "RANK"
 
+    def test_invalid_weighting_names_field_and_raises(self, tmp_path):
+        with pytest.raises(ModelError) as exc_info:
+            self._load(
+                tmp_path,
+                "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\nlbp_weighting: FOO\n",
+            )
+        message = str(exc_info.value)
+        assert "lbp_weighting" in message
+        assert "must be PERF or RANK" in message
+
     def test_weighting_defaults_to_perf(self, tmp_path):
         model = self._load(
             tmp_path, "lbp_lengths: 12\nlbp_units: M\nlbp_weights: 100\n"
@@ -1882,6 +1892,27 @@ class TestSeededPerUniverseLbp:
         assert config.weights == [50, 30, 20]
         assert config.weighting == "RANK"
 
+    def test_invalid_seeded_weighting_names_prefixed_field(self, tmp_path):
+        with pytest.raises(ModelError) as exc_info:
+            self._load(tmp_path, "possession_lbp_weighting: FOO\n")
+
+        message = str(exc_info.value)
+        assert "possession_lbp_weighting" in message
+        assert "must be PERF or RANK" in message
+
+    def test_blank_seeded_weighting_inherits_rank_default(self, tmp_path):
+        model = self._load(
+            tmp_path,
+            (
+                "lbp_weighting: RANK\n"
+                "possession_lbp_lengths: 3 6 12\n"
+                "possession_lbp_weighting:\n"
+            ),
+        )
+
+        assert model.taa_config.possession_lbp is not None
+        assert model.taa_config.possession_lbp.weighting == "RANK"
+
     def test_numeric_weights_without_lengths_are_applied(self, tmp_path):
         model = self._load(tmp_path, "offensive_lbp_weights: 60 30 10\n")
 
@@ -1971,6 +2002,28 @@ class TestSeededPerUniverseLbp:
             assert config.units == ["M", "M", "M"]
             assert config.weights == [33, 33, 34]
             assert config.weighting == "PERF"
+
+    def test_invalid_no_default_weighting_names_prefixed_field(self, tmp_path):
+        _write_ini(
+            tmp_path / "m.ini",
+            (
+                "[M]\n"
+                "description: invalid no-default weighting\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "possession_lbp_lengths: 1 3 6\n"
+                "possession_lbp_weighting: FOO\n"
+            ),
+        )
+
+        with pytest.raises(ModelError) as exc_info:
+            make_model_store().load("M", tmp_path)
+        message = str(exc_info.value)
+        assert "possession_lbp_weighting" in message
+        assert "must be PERF or RANK" in message
 
     def test_no_default_weights_only_raise(self, tmp_path):
         _write_ini(

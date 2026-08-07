@@ -829,7 +829,7 @@ def _apply_taa_scalar_overrides(
     model: Model,
     model_store: ModelStore,
 ) -> TaaConfig:
-    """Apply scalar TAA projections and validate the final possession config."""
+    """Apply and normalize scalar TAA projections."""
     for key, value in taa_overrides.items():
         expected_type = TAA_OVERRIDE_TYPES[key]
         if type(value) is not expected_type:
@@ -848,18 +848,11 @@ def _apply_taa_scalar_overrides(
         possession_mode,
         threshold,
     )
-    result = dataclasses.replace(
+    return dataclasses.replace(
         taa_config,
         possession_mode=possession_mode,
         possession_breadth_threshold=threshold,
     )
-    model_store._validate_breadth_not_rank(
-        model.name,
-        result.possession_mode,
-        result.possession_lbp,
-        result.default_lbp,
-    )
-    return result
 
 
 def _apply_overrides(
@@ -914,6 +907,13 @@ def _apply_overrides(
             model,
             model_store,
         )
+
+    model_store._validate_breadth_not_rank(
+        model.name,
+        new_taa.possession_mode,
+        new_taa.possession_lbp,
+        new_taa.default_lbp,
+    )
 
     if not lbp_overrides:
         return dataclasses.replace(

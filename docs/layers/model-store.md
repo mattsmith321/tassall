@@ -220,12 +220,12 @@ positive. It has no dependency on CLI parsing or another application layer.
 
 ### Override-time LBP validation
 
-The CLI and Orchestrator share the twelve flat LBP projection aliases from
-`lbp_override_keys.py`. They cover lengths, units, and weights for the default,
-possession, offensive, and defensive LBP targets. The CLI coerces `--set`
-values; the Orchestrator projects them onto the nested `TaaConfig`. Weight
-symbols resolve against the effective target immediately before replacement
-and normal validation.
+The CLI and Orchestrator share the sixteen flat LBP projection aliases from
+`lbp_override_keys.py`. They cover lengths, units, weights, and weighting for
+the default, possession, offensive, and defensive LBP targets. The CLI coerces
+`--set` values; the Orchestrator projects them onto the nested `TaaConfig`.
+Weight symbols resolve against the effective target immediately before
+replacement and normal validation.
 
 INI seeding and override-time rebuilding share the Model Store-owned
 `_seed_and_validate_lbp` core. It resolves a symbol against effective lengths
@@ -236,6 +236,14 @@ paths. An unset CLI per-universe target seeds from the effective default,
 including a default changed in the same override batch. The rebuilt
 configuration also reuses `_derive_warmup` so `Model.warmup_periods` continues
 to equal the maximum stored LBP length.
+
+INI hydration and weighting-alias application share
+`_normalize_and_validate_weighting`. Present values are stripped, uppercased,
+and restricted to `PERF` or `RANK`; invalid values raise `ModelError` naming the
+actual default or per-universe field. Standalone configs default an absent or
+blank value to `PERF`. A blank seeded per-universe value remains absent and
+inherits the seed weighting. Presentation rejects an empty CLI token before
+override application.
 
 ### Override-time scalar TAA validation
 
@@ -248,9 +256,9 @@ INI hydration and override application share
 `_normalize_and_validate_possession_fields`. It strips and uppercases the mode,
 requires `ABSOLUTE` or `BREADTH`, and requires a breadth threshold of at least
 one. `_validate_breadth_not_rank` remains the separate final cross-check after
-the effective LBP config is known. The Orchestrator reruns that cross-check only
-when a scalar TAA override is present; LBP aliases cannot change `weighting`, so
-an LBP-only rebuild preserves the already-hydrated possession invariant.
+the effective LBP config is known. The Orchestrator runs it once after the LBP
+and scalar TAA override groups are fully composed. This covers mode-only,
+weighting-only, and combined changes without validating an intermediate state.
 
 ---
 
@@ -338,6 +346,7 @@ Configuration and ticker failures raise `ModelError` with actionable context:
 - TAA (`XDM`/`BAA`): missing `indicators: LBP` (the Signal-layer crash
   guardrail, enforced at parse time)
 - LBP: lengths/units/weights count mismatch; weights not summing to 100;
+  weighting not `PERF` or `RANK`;
   per-universe overrides present with neither a default LBP nor complete
   per-universe coverage; a no-default universe field set without lengths
 - PORTFOLIO: missing weights; weight/ticker count mismatch; sum ≠ 100

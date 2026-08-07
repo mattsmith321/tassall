@@ -233,7 +233,7 @@ for that run have been applied.
 ## Parameter Overrides — `--set`
 
 Applies a fixed override to every run in the batch. Repeatable. Model fields
-are coerced to their declared type. Twelve flat LBP aliases project onto the
+are coerced to their declared type. Sixteen flat LBP aliases project onto the
 nested default/possession/offensive/defensive LBP configs. Two scalar aliases
 project onto the nested TAA possession config:
 
@@ -249,6 +249,7 @@ list[int]   lbp_lengths=3,6,12
 list[str]   lbp_units=M,M,M
 list[int]   lbp_weights=50,30,20
 symbol      lbp_weights=-EX
+str         lbp_weighting=RANK
 str         possession_mode=BREADTH
 int         possession_breadth_threshold=2
 ```
@@ -257,8 +258,10 @@ int         possession_breadth_threshold=2
 tassall TDM --set start_date=1872-01-01 --set start_balance=50000
 tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,30,20
 tassall TDM --set lbp_weights=-KW
+tassall TDM --set lbp_weighting=RANK
 tassall TDM --set possession_lbp_lengths=6
 tassall TDM --set possession_lbp_weights=EQ
+tassall TDM --set offensive_lbp_weighting=RANK
 tassall ADM-MJS --set possession_mode=ABSOLUTE
 tassall ADM-MJS --set possession_breadth_threshold=2
 tassall TDM --set source=PV
@@ -290,6 +293,12 @@ rederive `warmup_periods`; do not combine them with an explicit
 as a comma-separated list: exactly one symbol must be supplied for each weight
 alias.
 
+The four weighting aliases are `lbp_weighting`,
+`possession_lbp_weighting`, `offensive_lbp_weighting`, and
+`defensive_lbp_weighting`. Each accepts one case-insensitive `PERF` or `RANK`
+value. Values are stored in canonical uppercase form, and anything else raises
+a clear error during override application. `PERF` is the standalone default.
+
 `possession_mode` is stripped, uppercased, and restricted to `ABSOLUTE` or
 `BREADTH`. `possession_breadth_threshold` must be an integer of at least one.
 Both reuse the same validation as INI hydration, including rejection of
@@ -313,6 +322,7 @@ Glob formats:
 {a,b,c}       explicit integer value list
 source={A,B}  one run per source key; braces are required
 possession_mode={ABSOLUTE,BREADTH} one run per possession mode
+lbp_weighting={PERF,RANK} one run per LBP weighting mode
 {EQ,-EX,...}  one run per LBP weight symbol
 FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe
 FIELD={A,B}   single-ticker-field variants; one ticker per element
@@ -332,6 +342,8 @@ tassall TDM --sweep lbp_lengths=[1-12]
 tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 tassall TDM --sweep "source={TIINGO,PV}"
+tassall TDM --sweep "lbp_weighting={PERF,RANK}"
+tassall TDM --sweep "possession_lbp_weighting={PERF,RANK}"
 tassall ADM-MJS --sweep "possession_mode={ABSOLUTE,BREADTH}"
 tassall ADM-MJS --sweep "possession_breadth_threshold={1,2}"
 tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}
@@ -354,6 +366,13 @@ tokens and labels are canonicalized to uppercase. Breadth-threshold sweeps use
 the integer glob grammar; each variant stores one scalar integer. Multiple
 positional globs for the threshold are rejected because they would produce a
 list rather than a scalar.
+
+LBP weighting sweeps also use the strict brace-only scalar grammar. Tokens and
+labels are canonicalized to uppercase, and each generated `RunSpec` stores a
+scalar string rather than a list. On a single-length LBP config, `PERF` and
+`RANK` are behaviorally identical because rank is only a monotonic relabeling of
+the one return. Weighting sweeps are useful when multiple lookback lengths are
+combined.
 
 Ticker sweeps also use a strict brace grammar. For list fields (`tickers`,
 `offensive_tickers`, `defensive_tickers`, `possession_tickers`), commas separate
