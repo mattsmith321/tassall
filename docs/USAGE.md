@@ -328,6 +328,7 @@ Glob formats:
 [lo-hi]       inclusive integer range, step 1
 [lo-hi:step]  inclusive integer range with step
 {a,b,c}       explicit integer value list
+{t1, t2, ...} explicit lbp_lengths tuple-set; spaces within, commas between
 source={A,B}  one run per source key; braces are required
 possession_mode={ABSOLUTE,BREADTH} one run per possession mode
 lbp_weighting={PERF,RANK} one run per LBP weighting mode
@@ -348,6 +349,7 @@ they remain consistent.
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
 tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"
+tassall TDM --sweep "lbp_lengths={1 3 6,3 6 9}" --sweep lbp_weights=EV(25)
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01
 tassall TDM --sweep "source={TIINGO,PV}"
 tassall TDM --sweep "lbp_weighting={PERF,RANK}"
@@ -414,15 +416,29 @@ that produces no combinations are rejected instead of falling through to the
 ordinary numeric sweep grammar. Length EV expands immediately, has no
 variant-count cap, and does not trigger weight-EV model preflight.
 
+An explicit model-level length tuple-set uses one no-nested-brace value such as
+`lbp_lengths={1 3 6, 1 2 4}`. Commas separate complete tuple variants and
+whitespace separates slots within each tuple. Every tuple must have the same
+arity; mixed arities are rejected at parse time. Duplicate tuples remain duplicate
+runs. Comma-only braces retain the legacy pool meaning, so `{1,3,6}` is three
+single-length variants, while `{1 3 6}` is one three-length tuple. Multi-group
+numeric syntax such as `{1,3} {4,6}` also retains its Cartesian-product meaning.
+The tuple-set form is supported only for model-level `lbp_lengths`; per-universe
+length aliases reject it explicitly.
+
 Weight `EV(x)` is available only for model-level `lbp_weights`. Its step must
 be one of `5`, `10`, `20`, or `25`. It enumerates every ordered distribution
 of 100 over the loaded model's default LBP length count in which every slot is
 at least one step, so no lookback period drops out. A step too coarse to keep
 every slot positive (`LBP length count * step > 100`) is rejected with an
-error. EV cannot be combined with a model-level `lbp_lengths` override from
-either `--set` or `--sweep`. There is intentionally no variant-count cap;
-counts grow combinatorially with the number of lookback slots. EV cannot be
-reversed; `-EV(x)` is rejected.
+error. EV normally cannot be combined with a model-level `lbp_lengths` override.
+The sole exception is one explicit, uniform-arity tuple-set with no competing
+`--set` or second length sweep; its arity supplies the weight-EV slot count without
+preflight-loading the model. This produces the bounded cross-product of the
+user-enumerated length tuples and all weight distributions for that arity.
+Glob-products, length EV, comma-pools, `--set`, and repeated length sweeps remain
+blocked. There is intentionally no variant-count cap; counts grow combinatorially
+with the number of lookback slots. EV cannot be reversed; `-EV(x)` is rejected.
 
 Each weight alias may appear in at most one `--sweep` argument. A symbol-set
 sweep may be combined with an `lbp_lengths` override because its symbol is

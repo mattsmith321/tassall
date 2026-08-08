@@ -243,7 +243,7 @@ Model column.
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
-| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
+| `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; explicit model-level `lbp_lengths` tuple-sets `{t1, t2, ...}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, sixteen flat LBP aliases use the shared nested-config grammar, and two scalar TAA possession aliases project onto `TaaConfig` |
 | `--all` | every section in every scanned file (mutually exclusive with positional targets) |
 | `--config-dir` | scope resolution to one directory |
@@ -307,13 +307,26 @@ edge, has no count cap, and does not use weight-EV model preflight. Existing
 Orchestrator validation still rejects any generated length arity that conflicts
 with the configured units or weights.
 
+Model-level `lbp_lengths` also accepts an explicit tuple-set such as
+`{1 3 6, 1 2 4}`. A no-nested-brace fullmatch and internal whitespace distinguish
+this form from the legacy comma-pool `{1,3,6}` and multi-group product
+`{1,3} {4,6}`, whose parsing is unchanged. Commas separate complete variants;
+whitespace separates slots within each variant. Tuple arity must be uniform and is
+validated at parse time. Duplicate tuples remain duplicate runs. Per-universe
+length aliases reject tuple-set syntax with model-level guidance. Both length EV
+and tuple-sets carry explicit parser markers so their already-enumerated variants
+pass through normalization without another Cartesian product.
+
 Model-level `lbp_weights=EV(x)` enumerates every ordered distribution of 100
 over the loaded model's default LBP length count. Steps are restricted to
 `5`, `10`, `20`, or `25`; every slot is at least one step, so zero-weight
 corners are excluded. A step too coarse to keep every slot positive raises a
-clean CLI error. There is no variant-count cap. EV cannot combine with
-model-level `lbp_lengths` in either `--set` or `--sweep`, and per-universe EV is
-rejected. A weight alias may appear in only one sweep argument. Nested
+clean CLI error. There is no variant-count cap. EV can cross with one sole,
+uniform-arity explicit `lbp_lengths` tuple-set; the set supplies arity without a
+model preflight load. Every other model-level length override remains blocked,
+including `--set`, comma-pools, glob-products, length EV, and repeated length
+sweeps. Per-universe EV is rejected. A weight alias may appear in only one sweep
+argument. Nested
 consistency is enforced after model load by the Orchestrator; changing a list
 count requires matching units and weights, and weights must sum to 100. EV
 cannot be reversed; bare `-EV(x)` receives the dedicated "EV cannot be

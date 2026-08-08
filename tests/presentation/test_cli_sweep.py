@@ -1232,6 +1232,250 @@ class TestLbpLengthsEv:
         store.load_section.assert_not_called()
 
 
+class TestLbpLengthsSet:
+    def test_expands_explicit_tuples_in_order_with_labels(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths={1 3 6, 1 2 4}"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == [
+            [1, 3, 6],
+            [1, 2, 4],
+        ]
+        assert [spec.variant for spec in specs] == [
+            "lbp_lengths=[1, 3, 6]",
+            "lbp_lengths=[1, 2, 4]",
+        ]
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("{1 3 6}", [[1, 3, 6]]),
+            ("{1 3, 4 6}", [[1, 3], [4, 6]]),
+            ("{ 1 3 6 ,  1 2 4 }", [[1, 3, 6], [1, 2, 4]]),
+        ],
+    )
+    def test_single_uniform_and_padded_sets(self, raw, expected):
+        specs = _expand_sweeps("TDM", [f"lbp_lengths={raw}"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == expected
+
+    def test_duplicate_tuples_are_preserved_as_duplicate_runs(self):
+        specs = _expand_sweeps("TDM", ["lbp_lengths={1 3 6, 1 3 6}"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == [
+            [1, 3, 6],
+            [1, 3, 6],
+        ]
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("{1,3,6}", [[1], [3], [6]]),
+            ("{6}", [[6]]),
+            ("{1, 3, 6}", [[1], [3], [6]]),
+            ("{1,3} {4,6}", [[1, 4], [1, 6], [3, 4], [3, 6]]),
+        ],
+    )
+    def test_legacy_brace_inputs_keep_existing_expansion(self, raw, expected):
+        specs = _expand_sweeps("TDM", [f"lbp_lengths={raw}"])
+
+        assert [spec.overrides["lbp_lengths"] for spec in specs] == expected
+
+    def test_weight_ev_uses_tuple_set_arity_without_loading_model(self):
+        args = [
+            "lbp_lengths={1 3 6, 3 6 9}",
+            "lbp_weights=EV(25)",
+        ]
+        parsed = [_parse_sweep_arg(arg) for arg in args]
+        store = MagicMock()
+
+        count = cli_module._lbp_length_count_for_ev(
+            parsed, {}, store, Path("unused.ini"), "TDM"
+        )
+        specs = _expand_sweeps("TDM", args, lbp_length_count=count)
+
+        assert count == 3
+        store.load_section.assert_not_called()
+        assert len(specs) == 6
+        assert all(len(spec.overrides["lbp_weights"]) == 3 for spec in specs)
+        assert {
+            (
+                tuple(spec.overrides["lbp_lengths"]),
+                tuple(spec.overrides["lbp_weights"]),
+            )
+            for spec in specs
+        } == {
+            (lengths, weights)
+            for lengths in ((1, 3, 6), (3, 6, 9))
+            for weights in ((25, 25, 50), (25, 50, 25), (50, 25, 25))
+        }
+
+    def test_cross_product_with_non_ev_parameter(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["lbp_lengths={1 3, 4 6}", "source={TIINGO,PV}"],
+        )
+
+        assert len(specs) == 4
+        assert {
+            (tuple(spec.overrides["lbp_lengths"]), spec.overrides["source"])
+            for spec in specs
+        } == {
+            ((1, 3), "TIINGO"),
+            ((1, 3), "PV"),
+            ((4, 6), "TIINGO"),
+            ((4, 6), "PV"),
+        }
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "{1 3 6, 1 3 6 12}",
+            "{6, 1 3}",
+        ],
+    )
+    def test_mixed_arity_is_rejected_at_parse_without_weight_ev(self, raw):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(f"lbp_lengths={raw}")
+
+        message = str(exc_info.value)
+        assert "must share one arity" in message
+        assert "1-slot" in message or "3-slot" in message
+        assert "2-slot" in message or "4-slot" in message
+        assert raw in message
+
+    def test_mixed_arity_is_rejected_before_weight_ev_expansion(self):
+        with pytest.raises(ValueError, match="mixes 3-slot and 4-slot"):
+            _expand_sweeps(
+                "TDM",
+                [
+                    "lbp_lengths={1 3 6, 1 3 6 12}",
+                    "lbp_weights=EV(25)",
+                ],
+            )
+
+    def test_non_integer_token_names_token_and_argument(self):
+        arg = "lbp_lengths={1 x, 2 3}"
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(arg)
+
+        message = str(exc_info.value)
+        assert "'x'" in message
+        assert arg in message
+
+    def test_blank_member_is_rejected_after_tuple_set_trigger(self):
+        with pytest.raises(ValueError, match="blank tuple"):
+            _parse_sweep_arg("lbp_lengths={1 3,}")
+
+    @pytest.mark.parametrize("raw", ["{}", "{ }", "{,}"])
+    def test_empty_braces_keep_legacy_glob_errors(self, raw):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(f"lbp_lengths={raw}")
+
+        assert "tuple-set" not in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "param",
+        [
+            "possession_lbp_lengths",
+            "offensive_lbp_lengths",
+            "defensive_lbp_lengths",
+        ],
+    )
+    def test_per_universe_tuple_set_has_clean_rejection(self, param):
+        with pytest.raises(ValueError, match="supported only for lbp_lengths"):
+            _parse_sweep_arg(f"{param}={{1 3, 4 6}}")
+
+    def test_tuple_set_without_weight_ev_skips_arity_preflight(self):
+        parsed = [_parse_sweep_arg("lbp_lengths={1 3, 4 6}")]
+        store = MagicMock()
+
+        assert (
+            cli_module._lbp_length_count_for_ev(
+                parsed, {}, store, Path("unused.ini"), "TDM"
+            )
+            is None
+        )
+        store.load_section.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("args", "base_overrides"),
+        [
+            (["lbp_lengths={1 3, 4 6}"], {"lbp_lengths": [3, 6]}),
+            (
+                ["lbp_lengths={1 3, 4 6}", "lbp_lengths=[1-3] [1-3]"],
+                {},
+            ),
+            (
+                [
+                    "lbp_lengths={1 3, 4 6}",
+                    "lbp_lengths=EV([1-3] [1-3])",
+                ],
+                {},
+            ),
+            (
+                ["lbp_lengths={1 3, 4 6}", "lbp_lengths={1 2, 3 4}"],
+                {},
+            ),
+        ],
+    )
+    def test_tuple_set_eligibility_rejects_other_length_overrides(
+        self, args, base_overrides
+    ):
+        parsed = [_parse_sweep_arg(arg) for arg in args]
+
+        assert (
+            cli_module._length_set_arity_for_weight_ev(parsed, base_overrides) is None
+        )
+
+    def test_derived_arity_flows_to_existing_infeasible_step_error(self):
+        args = [
+            "lbp_lengths={1 3 6 9 12, 2 4 6 8 10}",
+            "lbp_weights=EV(25)",
+        ]
+        parsed = [_parse_sweep_arg(arg) for arg in args]
+        count = cli_module._length_set_arity_for_weight_ev(parsed, {})
+
+        assert count == 5
+        with pytest.raises(ValueError, match="cannot fill 5 slots"):
+            _expand_sweeps("TDM", args, lbp_length_count=count)
+
+    def test_generated_overrides_validate_with_matching_model_arity(self):
+        taa_config = TDM_TEST.taa_config
+        assert taa_config is not None
+        default_lbp = taa_config.default_lbp
+        assert default_lbp is not None
+        model = replace(
+            TDM_TEST,
+            taa_config=replace(
+                taa_config,
+                default_lbp=replace(
+                    default_lbp,
+                    lengths=[3, 6],
+                    units=["M", "M"],
+                    weights=[50, 50],
+                ),
+            ),
+        )
+        args = ["lbp_lengths={1 3, 4 6}", "lbp_weights=EV(25)"]
+        parsed = [_parse_sweep_arg(arg) for arg in args]
+        count = cli_module._length_set_arity_for_weight_ev(parsed, {})
+        specs = _expand_sweeps("TDM", args, lbp_length_count=count)
+        store = cli_module.ModelStore()
+
+        models = [_apply_overrides(model, spec.overrides, store) for spec in specs]
+
+        assert len(models) == 6
+        assert all(
+            candidate.taa_config is not None
+            and candidate.taa_config.default_lbp is not None
+            and len(candidate.taa_config.default_lbp.lengths)
+            == len(candidate.taa_config.default_lbp.units)
+            == len(candidate.taa_config.default_lbp.weights)
+            == 2
+            for candidate in models
+        )
+
+
 class TestTickerSweepErrors:
     @pytest.mark.parametrize(
         "arg", ["offensive_tickers=SPY", "offensive_tickers=SPY EFA"]
@@ -1674,6 +1918,104 @@ class TestMainArgValidation:
             "EV cannot be combined with an lbp_lengths override"
             in capsys.readouterr().err
         )
+
+    @pytest.mark.parametrize(
+        "combined_args",
+        [
+            [
+                "--set",
+                "lbp_lengths=3,6",
+                "--sweep",
+                "lbp_lengths={1 3 6}",
+            ],
+            [
+                "--sweep",
+                "lbp_lengths={1 3 6}",
+                "--sweep",
+                "lbp_lengths=[1-3] [1-3]",
+            ],
+            [
+                "--sweep",
+                "lbp_lengths={1 3 6}",
+                "--sweep",
+                "lbp_lengths=EV([1-3] [1-3])",
+            ],
+            [
+                "--sweep",
+                "lbp_lengths={1 3 6}",
+                "--sweep",
+                "lbp_lengths={2 4 6}",
+            ],
+            [
+                "--sweep",
+                "lbp_lengths={1 3 6}",
+                "--sweep",
+                "lbp_lengths={1 3 6 9}",
+            ],
+        ],
+    )
+    @pytest.mark.parametrize("weight_first", [False, True])
+    def test_tuple_set_carveout_rejects_any_second_length_override(
+        self,
+        monkeypatch,
+        ev_config_dir,
+        capsys,
+        combined_args,
+        weight_first,
+    ):
+        weight_args = ["--sweep", "lbp_weights=EV(25)"]
+        sweep_args = (
+            [*weight_args, *combined_args]
+            if weight_first
+            else [*combined_args, *weight_args]
+        )
+
+        with pytest.raises(SystemExit):
+            _run_cli(
+                monkeypatch,
+                [
+                    "EV_MODEL",
+                    "--config-dir",
+                    str(ev_config_dir),
+                    *sweep_args,
+                    "--dry-run",
+                ],
+            )
+
+        assert (
+            "EV cannot be combined with an lbp_lengths override"
+            in capsys.readouterr().err
+        )
+
+    @pytest.mark.parametrize("weight_first", [False, True])
+    def test_sole_tuple_set_crosses_with_weight_ev_in_either_order(
+        self,
+        monkeypatch,
+        ev_config_dir,
+        capsys,
+        weight_first,
+    ):
+        tuple_args = ["--sweep", "lbp_lengths={1 3 6, 3 6 9}"]
+        weight_args = ["--sweep", "lbp_weights=EV(25)"]
+        sweep_args = (
+            [*weight_args, *tuple_args] if weight_first else [*tuple_args, *weight_args]
+        )
+
+        _run_cli(
+            monkeypatch,
+            [
+                "EV_MODEL",
+                "--config-dir",
+                str(ev_config_dir),
+                *sweep_args,
+                "--dry-run",
+            ],
+        )
+
+        out = capsys.readouterr().out
+        assert "6 run(s) would be executed." in out
+        assert "lbp_lengths=[1, 3, 6]" in out
+        assert "lbp_weights=[50, 25, 25]" in out
 
     def test_ev_model_without_default_lbp_is_clean_error(
         self,
