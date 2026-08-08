@@ -137,7 +137,8 @@ tassall/                          ← repo root
 │   ├── decisions/                │  and each file's role live in that layer's
 │   ├── allocation/               │  doc (docs/layers/<layer>.md, Files section)
 │   ├── simulation/               │
-│   ├── analytics/                │
+│   ├── analytics/                │  analytics.py (per-run metrics) +
+│   │                             │  batch.py (cross-run Score)
 │   └── presentation/             ┘
 │
 ├── tests/                        ← mirrors src/tassall/ structure; shared fixtures
@@ -206,7 +207,7 @@ rather than a contract-transforming stage.
 ├─────────────────────────────────────────────────────────────┤
 │  ANALYTICS            All performance metrics; zero I/O.    │
 │  "Scoreboard"         All computation Presentation needs    │
-│                       → MetricsResult                       │
+│                       → MetricsResult + batch Score          │
 ├─────────────────────────────────────────────────────────────┤
 │  PRESENTATION         Render for humans: Excel + CLI        │
 │                       (Web UI deferred). Zero computation   │
@@ -246,7 +247,9 @@ Supporting types (same file): `TickerConfig`, `LbpConfig`, `TaaConfig`,
 `PortfolioConfig` (components of `Model`); `Universe`, `DecisionReason`,
 `PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data →
 Orchestrator warnings); `AllocationStats` (nested in `MetricsResult`);
-`RunSpec`, `RunContext`, `RunSummaryRecord` (orchestration/run metadata);
+`RunSpec`, `RunContext`, `RunSummaryRecord` (orchestration/run metadata;
+its batch-scoped `score` is computed by Analytics and populated by the
+Orchestrator);
 and the `COL_KEY_*` unified-frame column constants.
 
 ---
@@ -320,6 +323,8 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
     metrics = analytics_layer.compute(result, config, run_context)
     excel_presenter.render(result, metrics, model=config, output_dir=...)  # --excel-results
+scores = compute_batch_scores(summary_records)             # complete batch only
+# Orchestrator stores aligned scores on RunSummaryRecord.score
 # optional consolidated batch summary workbook (--excel-summary)
 ```
 

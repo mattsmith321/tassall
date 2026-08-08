@@ -29,6 +29,38 @@ user.
 
 Spec: `docs/specs/2026-08-08-feat-153-explicit-lbp-length-set.md`. Closes #153.
 
+## [2026-08-07] Batch selection uses an upstream composite-rank Score
+
+**Decision:** The batch summary replaces the band-then-UPI `Best` marker with a
+numeric `Score`: the equal-weight sum of descending competition ranks for CAGR,
+Sortino, and UPI. Lower is better. The initial worksheet order places
+failed/unrankable rows first and finite Scores descending, so the minimum-Score
+tie group ends the result block. The v1 metric set, weights, and directions are
+fixed; configuration, a CAGR floor, and a winner marker remain deferred.
+
+Score is a batch-scoped analytic, not an intrinsic per-run metric. The pure
+Analytics helper `compute_batch_scores()` computes it over the complete record
+population; the Orchestrator stores the aligned value on
+`RunSummaryRecord.score` before Excel output or API return. Presentation only
+sorts and renders the provided value. Its guarded live Excel formula uses the
+upstream value as the cached result and permits recalculation, but formula or
+metric edits require a manual re-sort.
+
+**Rationale:** Band-then-UPI anchored selection to the maximum CAGR, so a lone
+overfit spike could control eligibility even while ranking poorly on UPI and
+drawdown. Requiring a candidate to rank well across return,
+downside-volatility-adjusted return, and drawdown-adjusted return demotes such
+spikes. CAGR and Sortino intentionally give the default a return tilt.
+
+This supersedes the earlier 2026-08-07 "Excel owns the batch recommended-pick
+calculation" decision and its claim that no Analytics batch-computation seam is
+needed. It preserves the separate hard rule that Presentation performs zero
+computation: Analytics owns the Score and Presentation only emits its live
+workbook representation. The later longhand-structured-reference correction
+still applies and now also covers `Sortino Ratio`.
+
+Spec: `docs/specs/2026-08-07-feat-154-batch-score-column.md`. Closes #154.
+
 ## [2026-08-07] Best-column formula uses longhand structured references
 
 **Decision:** The `Best` recommended-pick formula (see the earlier 2026-08-07

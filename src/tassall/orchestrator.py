@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from tassall.allocation.allocation import AllocationLayer
-from tassall.analytics.analytics import AnalyticsLayer
+from tassall.analytics import AnalyticsLayer, compute_batch_scores
 from tassall.contracts import (
     AllocationSeries,
     DecisionData,
@@ -268,6 +268,10 @@ class Orchestrator:
                     )
                 )
                 continue
+
+        scores = compute_batch_scores(summary_records)
+        for record, score in zip(summary_records, scores, strict=True):
+            record.score = score
 
         self._finalize_excel_outputs(
             summary_records,

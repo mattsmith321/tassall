@@ -1843,6 +1843,10 @@ def _make_summary_record(
     notes: str = "",
     failed: bool = False,
     end_balance: float = 45_000.0,
+    cagr: float = 0.10,
+    sortino: float = 1.02,
+    upi: float = 2.0,
+    score: float | None = 3.0,
 ) -> RunSummaryRecord:
     return RunSummaryRecord(
         model_name=model_name,
@@ -1851,16 +1855,17 @@ def _make_summary_record(
         end_date="2022-12-31",
         start_balance=10_000.0,
         end_balance=end_balance,
-        cagr=0.10,
+        cagr=cagr,
         stdev=0.12,
         best_year=0.30,
         worst_year=-0.18,
         max_drawdown=-0.21,
         sharpe=0.68,
-        sortino=1.02,
+        sortino=sortino,
         market_corr=0.74,
         ulcer_index=0.05,
-        upi=2.0,
+        upi=upi,
+        score=None if failed else score,
         real_end_balance=31_000.0,
         real_cagr=0.075,
         strategy=strategy,
@@ -1892,67 +1897,40 @@ class TestWriteBatchSummary:
         wb.close()
         return rows
 
-    def test_rows_sorted_ascending_by_final_balance(self, tmp_path):
+    def test_rows_sorted_by_score_descending_with_winner_at_bottom(self, tmp_path):
         records = [
-            _make_summary_record(model_name="High", end_balance=300.0),
-            _make_summary_record(model_name="Low", end_balance=100.0),
-            _make_summary_record(model_name="Mid", end_balance=200.0),
+            _make_summary_record(model_name="Winner", score=3.0),
+            _make_summary_record(model_name="Worst", score=12.0),
+            _make_summary_record(model_name="Middle", score=7.0),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
 
-        assert [row["Final Balance"] for row in rows] == [100.0, 200.0, 300.0]
-        assert [row["Model"] for row in rows] == ["Low", "Mid", "High"]
+        assert [row["Score"] for row in rows] == [12.0, 7.0, 3.0]
+        assert [row["Model"] for row in rows] == ["Worst", "Middle", "Winner"]
         assert [row["Model"] for row in rows] != [r.model_name for r in records]
 
-    def test_sort_direction_is_constant_driven(self, tmp_path, monkeypatch):
-        import tassall.presentation.excel as excel_module
-
-        monkeypatch.setattr(excel_module, "_BATCH_SORT_ASCENDING", False)
+    def test_unrankable_rows_sort_to_top(self, tmp_path):
         records = [
-            _make_summary_record(model_name="Mid", end_balance=200.0),
-            _make_summary_record(model_name="Low", end_balance=100.0),
-            _make_summary_record(model_name="High", end_balance=300.0),
+            _make_summary_record(model_name="Winner", score=3.0),
+            _make_summary_record(model_name="Unrankable", score=None),
+            _make_summary_record(model_name="Worst", score=9.0),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
 
-        assert [row["Final Balance"] for row in rows] == [300.0, 200.0, 100.0]
-        assert [row["Model"] for row in rows] == ["High", "Mid", "Low"]
-
-    @pytest.mark.parametrize(
-        ("ascending", "expected_models"),
-        [
-            (True, ["Low", "Mid", "High", "NaN"]),
-            (False, ["High", "Mid", "Low", "NaN"]),
-        ],
-    )
-    def test_nan_sorts_last_in_both_directions(
-        self, tmp_path, monkeypatch, ascending, expected_models
-    ):
-        import tassall.presentation.excel as excel_module
-
-        monkeypatch.setattr(excel_module, "_BATCH_SORT_ASCENDING", ascending)
-        records = [
-            _make_summary_record(model_name="NaN", end_balance=float("nan")),
-            _make_summary_record(model_name="High", end_balance=300.0),
-            _make_summary_record(model_name="Low", end_balance=100.0),
-            _make_summary_record(model_name="Mid", end_balance=200.0),
+        assert [row["Model"] for row in rows] == [
+            "Unrankable",
+            "Worst",
+            "Winner",
         ]
-
-        rows = self._write_and_read_rows(records, tmp_path)
-
-        assert [row["Model"] for row in rows] == expected_models
-        assert [row["Final Balance"] for row in rows[:-1]] == (
-            [100.0, 200.0, 300.0] if ascending else [300.0, 200.0, 100.0]
-        )
-        assert rows[-1]["Final Balance"] is None
+        assert rows[0]["Score"] is None
 
     def test_sort_does_not_mutate_input_list(self, tmp_path):
         records = [
-            _make_summary_record(model_name="High", end_balance=300.0),
-            _make_summary_record(model_name="Low", end_balance=100.0),
-            _make_summary_record(model_name="Mid", end_balance=200.0),
+            _make_summary_record(model_name="Winner", score=3.0),
+            _make_summary_record(model_name="Worst", score=9.0),
+            _make_summary_record(model_name="Middle", score=6.0),
         ]
         original_order = [record.model_name for record in records]
 
@@ -1960,7 +1938,7 @@ class TestWriteBatchSummary:
 
         assert [record.model_name for record in records] == original_order
 
-    def test_failed_record_sorts_by_zero_and_writes_error(self, tmp_path):
+    def test_failed_record_sorts_first_and_writes_error(self, tmp_path):
         records = [
             _make_summary_record(model_name="Success", end_balance=100.0),
             _make_summary_record(
@@ -1978,20 +1956,32 @@ class TestWriteBatchSummary:
         assert rows[0]["Start Date"] == "ERROR: boom"
         assert rows[0]["Final Balance"] is None
 
-    def test_equal_balances_preserve_run_order(self, tmp_path):
+    def test_equal_scores_preserve_run_order(self, tmp_path):
         records = [
-            _make_summary_record(model_name="High", end_balance=200.0),
-            _make_summary_record(model_name="First Tie", end_balance=100.0),
-            _make_summary_record(model_name="Second Tie", end_balance=100.0),
+            _make_summary_record(model_name="Worst", score=9.0),
+            _make_summary_record(model_name="First Tie", score=3.0),
+            _make_summary_record(model_name="Second Tie", score=3.0),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
 
         assert [row["Model"] for row in rows] == [
+            "Worst",
             "First Tie",
             "Second Tie",
-            "High",
         ]
+
+    def test_all_unrankable_preserves_run_order(self, tmp_path):
+        records = [
+            _make_summary_record(model_name="First", score=None),
+            _make_summary_record(model_name="Second", score=None),
+            _make_summary_record(model_name="Third", score=None),
+        ]
+
+        rows = self._write_and_read_rows(records, tmp_path)
+
+        assert [row["Model"] for row in rows] == ["First", "Second", "Third"]
+        assert all(row["Score"] is None for row in rows)
 
     def test_filename_matches_batch_run_id_pattern(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2031,7 +2021,7 @@ class TestWriteBatchSummary:
             "Model",
             "Strategy",
             "Status",
-            "Best",
+            "Score",
             "Variant",
             "Start Date",
             "End Date",
@@ -2108,51 +2098,80 @@ class TestWriteBatchSummary:
             assert row[-1] == "Reference"
             wb.close()
 
-    def test_best_cell_contains_live_formula_and_cached_blank(self, tmp_path):
+    def test_score_cell_contains_exact_guarded_formula_and_cached_score(self, tmp_path):
         openpyxl = pytest.importorskip("openpyxl")
         path = write_batch_summary(
-            [_make_summary_record()], self._BATCH_RUN_ID, tmp_path
+            [_make_summary_record(score=3.0)], self._BATCH_RUN_ID, tmp_path
         )
 
         wb = openpyxl.load_workbook(path)
         ws = wb["Summary"]
-        best_col = _BATCH_SUMMARY_COLS.index("Best") + 1
-        cell = ws.cell(2, best_col)
-        formula = cell.value
-        assert isinstance(formula, str)
-        for fragment in (
-            "_xlfn.MAXIFS",
-            "MAX([CAGR])-0.003",
-            "[[#This Row],[CAGR]]",
-            "[[#This Row],[UPI]]",
-            '[CAGR],"<>"',
-            '[UPI],"<>"',
-            ">>>>",
-            "    ",
-        ):
-            assert fragment in formula
+        score_col = _BATCH_SUMMARY_COLS.index("Score") + 1
+        cell = ws.cell(2, score_col)
+        assert cell.value == (
+            "=IF(COUNT([[#This Row],[CAGR]],"
+            "[[#This Row],[Sortino Ratio]],"
+            "[[#This Row],[UPI]])=3,"
+            "SUM(RANK([[#This Row],[CAGR]],[CAGR]),"
+            "RANK([[#This Row],[Sortino Ratio]],[Sortino Ratio]),"
+            'RANK([[#This Row],[UPI]],[UPI])),"")'
+        )
+        assert "_xlfn." not in cell.value
         assert cell.alignment.horizontal == "center"
         wb.close()
 
         cached_wb = openpyxl.load_workbook(path, data_only=True)
-        assert cached_wb["Summary"].cell(2, best_col).value == "    "
+        assert cached_wb["Summary"].cell(2, score_col).value == 3.0
         cached_wb.close()
 
-    def test_failed_record_has_blank_best_cell(self, tmp_path):
+    def test_partial_record_formula_has_cached_blank(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        path = write_batch_summary(
+            [
+                _make_summary_record(
+                    sortino=float("nan"),
+                    score=None,
+                )
+            ],
+            self._BATCH_RUN_ID,
+            tmp_path,
+        )
+
+        wb = openpyxl.load_workbook(path)
+        score_col = _BATCH_SUMMARY_COLS.index("Score") + 1
+        assert wb["Summary"].cell(2, score_col).data_type == "f"
+        wb.close()
+
+        cached_wb = openpyxl.load_workbook(path, data_only=True)
+        assert cached_wb["Summary"].cell(2, score_col).value in (None, "")
+        cached_wb.close()
+
+    def test_failed_record_has_blank_score_cell(self, tmp_path):
         openpyxl = pytest.importorskip("openpyxl")
         path = write_batch_summary(
             [_make_summary_record(failed=True)], self._BATCH_RUN_ID, tmp_path
         )
         wb = openpyxl.load_workbook(path)
-        best_col = _BATCH_SUMMARY_COLS.index("Best") + 1
-        assert wb["Summary"].cell(2, best_col).value is None
+        score_col = _BATCH_SUMMARY_COLS.index("Score") + 1
+        assert wb["Summary"].cell(2, score_col).value is None
         wb.close()
 
-    def test_best_is_not_registered_as_numeric_or_directional(self):
-        assert "Best" not in _BATCH_CF_DIRECTIONS
-        assert "Best" not in _BATCH_PCT_COLS
-        assert "Best" not in _BATCH_CURR_COLS
-        assert "Best" not in _BATCH_RATIO_COLS
+    def test_score_replaces_best_symbols_and_is_low_is_good(self):
+        import tassall.presentation.excel as excel_module
+
+        assert _BATCH_CF_DIRECTIONS["Score"] is False
+        assert "Score" not in _BATCH_PCT_COLS
+        assert "Score" not in _BATCH_CURR_COLS
+        assert "Score" not in _BATCH_RATIO_COLS
+        for symbol in (
+            "_BATCH_PICK_BAND",
+            "_BATCH_PICK_MARK",
+            "_BATCH_PICK_BLANK",
+            "_BATCH_SORT_ASCENDING",
+            "_write_best_cell",
+            "_sort_key",
+        ):
+            assert not hasattr(excel_module, symbol)
 
     def test_nonfinite_real_values_render_blank(self):
         try:
@@ -2191,7 +2210,7 @@ class TestWriteBatchSummary:
             }
             assert dimensions[(1, 1)] > 24  # Model
             assert dimensions[(2, 3)] > 12  # Strategy, Status
-            assert dimensions[(4, 4)] > 7  # Best
+            assert dimensions[(4, 4)] > 8  # Score
             assert dimensions[(5, 5)] > 20  # Variant
             assert dimensions[(6, 7)] > 12  # Start/End Date
             assert dimensions[(8, 13)] > 14  # Initial Balance through UPI
@@ -2221,6 +2240,7 @@ class TestWriteBatchSummary:
         # Stdev and US Mkt Correlation are deliberately absent — no colour
         # scale on either (interpretation depends on the viewer's situation).
         expected_directions = {
+            "Score": False,
             "Final Balance": True,
             "CAGR": True,
             "Best Year": True,
@@ -2292,8 +2312,8 @@ class TestWriteBatchSummary:
             wb = openpyxl.load_workbook(path)
             ws = wb["Summary"]
             assert list(ws.conditional_formatting) == []
-            best_col = _BATCH_SUMMARY_COLS.index("Best") + 1
-            assert ws.cell(2, best_col).value is None
+            score_col = _BATCH_SUMMARY_COLS.index("Score") + 1
+            assert ws.cell(2, score_col).value is None
             wb.close()
 
     def test_status_conditional_formatting_ranges_and_palettes(self):
@@ -2588,7 +2608,7 @@ class TestBatchSummaryShortfallHighlight:
     the exception_date style (#FFC7CE background, #9C0006 font)."""
 
     _BATCH_RUN_ID = "batch_Results_20260719T080000"
-    _COL_START = 6  # 1-based: Model, Strategy, Status, Best, Variant, Start Date
+    _COL_START = 6  # 1-based: Model, Strategy, Status, Score, Variant, Start Date
     _COL_END = 7
 
     def _write_and_load(self, records):

@@ -52,8 +52,10 @@ CF design:
     - Model tab: no winner highlight (aggregate, not a single-winner concept).
     - offset = monthly_hdr_row - _POSSESSION_DATA_ROW (computed per-tab in write_hub_sheet).
 
-Zero computation — all values come directly from BacktestResult or MetricsResult.
-Exception: resampling period_returns to annual for the Annual table is pure
+Zero computation — all values come directly from BacktestResult, MetricsResult,
+or upstream-populated RunSummaryRecord fields. Batch Score formulas render and
+recalculate the Analytics-provided value; Presentation only sorts by that provided
+value. Exception: resampling period_returns to annual for the Annual table is pure
 presentational grouping (acceptable in Presentation layer); no business logic.
 """
 
@@ -240,24 +242,14 @@ _METRIC_YEAR_METRICS = frozenset({"Best Year", "Worst Year"})
 # ---------------------------------------------------------------------------
 # Batch summary workbook (write_batch_summary) layout
 # ---------------------------------------------------------------------------
-# One row per RunSummaryRecord. Best and Notes are intentionally Excel-only;
+# One row per RunSummaryRecord. Score and Notes are intentionally Excel-only;
 # all other columns preserve _print_summary_block's order.
-# Recommended-pick band (issue #146): a variant qualifies when its CAGR is
-# within this many decimal points of the batch-max CAGR. 0.003 = 0.30pp.
-# Emitted as a literal into the Best-column formula; retune a single cell in
-# Excel or change this default in one place.
-_BATCH_PICK_BAND: float = 0.003
-
-# Best-column marks. The non-pick value is 4 spaces so the column reads quiet
-# rather than empty.
-_BATCH_PICK_MARK = ">>>>"
-_BATCH_PICK_BLANK = "    "
 
 _BATCH_SUMMARY_COLS = [
     "Model",
     "Strategy",
     "Status",
-    "Best",
+    "Score",
     "Variant",
     "Start Date",
     "End Date",
@@ -278,12 +270,6 @@ _BATCH_SUMMARY_COLS = [
     "Real CAGR",
     "Notes",
 ]
-
-# Initial row order of the batch summary sheet (issue #129), sorted by Final
-# Balance (RunSummaryRecord.end_balance). Excel does not re-sort a Table on open
-# and xlsxwriter cannot emit a sortState indicator, so the rows are pre-sorted
-# here. Flip to False to reverse (highest Final Balance on top).
-_BATCH_SORT_ASCENDING = True
 
 _BATCH_PCT_COLS = frozenset(
     {
@@ -307,6 +293,7 @@ _BATCH_RATIO_COLS = frozenset({"Sharpe Ratio", "Sortino Ratio", "Ulcer Index", "
 # Max. Drawdown is stored as a negative number — higher (closer to zero) is
 # better, so high_is_good=True is numerically correct despite the name.
 _BATCH_CF_DIRECTIONS: dict[str, bool] = {
+    "Score": False,
     "Final Balance": True,
     "CAGR": True,
     "Best Year": True,
@@ -2805,33 +2792,40 @@ def _write_batch_cell(
         ws.write(row, col, str(val), styles["default"])
 
 
-def _write_best_cell(
-    ws: Any, row: int, col: int, failed: bool, styles: dict[str, Any]
+def _write_score_cell(
+    ws: Any, row: int, col: int, record: RunSummaryRecord, styles: dict[str, Any]
 ) -> None:
-    """Write a live Best-column formula, or a blank for a failed row."""
-    if failed:
+    """Write a guarded live Score formula, or a blank for a failed row."""
+    if record.failed:
         ws.write_blank(row, col, None, styles["center"])
         return
     # This-row references MUST use the longhand [[#This Row],[COL]] form, not
     # the [@COL] shorthand. xlsxwriter writes the formula string verbatim into
     # the file's <f> node; [@COL] is Excel's formula-bar display shorthand, not
     # its stored form, so Excel's file loader cannot bind it and renders #REF!.
-    # (Whole-column refs like [CAGR] are identical in both forms, so they are
-    # fine.) Do not "simplify" these back to [@CAGR]/[@UPI].
+    # Whole-column refs are identical in both forms. Do not "simplify" these
+    # back to [@CAGR]/[@[Sortino Ratio]]/[@UPI].
     formula = (
-        f"=IF(AND([[#This Row],[CAGR]]>=MAX([CAGR])-{_BATCH_PICK_BAND},"
-        f"[[#This Row],[UPI]]=_xlfn.MAXIFS([UPI],[CAGR],"
-        f'">="&(MAX([CAGR])-{_BATCH_PICK_BAND}),[CAGR],"<>",[UPI],"<>")),'
-        f'"{_BATCH_PICK_MARK}","{_BATCH_PICK_BLANK}")'
+        "=IF(COUNT([[#This Row],[CAGR]],"
+        "[[#This Row],[Sortino Ratio]],"
+        "[[#This Row],[UPI]])=3,"
+        "SUM(RANK([[#This Row],[CAGR]],[CAGR]),"
+        "RANK([[#This Row],[Sortino Ratio]],[Sortino Ratio]),"
+        'RANK([[#This Row],[UPI]],[UPI])),"")'
     )
-    ws.write_formula(row, col, formula, styles["center"], _BATCH_PICK_BLANK)
+    cached_score: float | str = record.score if record.score is not None else ""
+    ws.write_formula(row, col, formula, styles["center"], cached_score)
 
 
-def _sort_key(record: RunSummaryRecord) -> tuple[bool, float]:
-    """Sort finite Final Balances by direction, with non-finite values last."""
-    value = record.end_balance
-    finite = math.isfinite(value)
-    return (not finite, value if _BATCH_SORT_ASCENDING else -value)
+def _order_batch_records(records: list[RunSummaryRecord]) -> list[RunSummaryRecord]:
+    """Return a stable order with unrankable rows first and low Scores last."""
+    return sorted(
+        records,
+        key=lambda record: (
+            record.score is not None,
+            -record.score if record.score is not None else 0.0,
+        ),
+    )
 
 
 def _write_batch_cf(
@@ -2879,9 +2873,10 @@ def write_batch_summary(
     Write the consolidated batch summary workbook — one worksheet ("Summary"),
     one Excel Table, one row per RunSummaryRecord.
 
-    Record-backed cells come directly from RunSummaryRecord fields. Best is a
-    formula string evaluated by Excel on open; Python performs no cross-run
-    arithmetic.
+    Record-backed cells come directly from RunSummaryRecord fields. Score is an
+    upstream Analytics value rendered as a live formula evaluated by Excel on
+    open; Presentation performs no cross-run arithmetic. Scores must have been
+    computed over exactly this record population.
 
     Failed runs get their identity columns (Model / Strategy / Status /
     Data Source / Variant), retained Notes, and the error message in the Start
@@ -2896,7 +2891,7 @@ def write_batch_summary(
     """
     import xlsxwriter
 
-    ordered = sorted(records, key=_sort_key)
+    ordered = _order_batch_records(records)
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -2953,8 +2948,8 @@ def write_batch_summary(
             }
 
         for col_idx, col_name in enumerate(_BATCH_SUMMARY_COLS):
-            if col_name == "Best":
-                _write_best_cell(ws, excel_row, col_idx, r.failed, styles)
+            if col_name == "Score":
+                _write_score_cell(ws, excel_row, col_idx, r, styles)
                 continue
             val = values.get(col_name)
             _write_batch_cell(
@@ -2983,7 +2978,7 @@ def write_batch_summary(
 
     ws.set_column(0, 0, 24)  # Model
     ws.set_column(1, 2, 12)  # Strategy, Status
-    ws.set_column(3, 3, 7)  # Best
+    ws.set_column(3, 3, 8)  # Score
     ws.set_column(4, 4, 20)  # Variant
     ws.set_column(5, 6, 12)  # Start Date, End Date
     ws.set_column(7, 12, 14)  # Initial Balance .. UPI

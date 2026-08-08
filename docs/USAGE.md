@@ -112,13 +112,13 @@ tassall TDM --excel-dump
 # Opens automatically under the same target rule as --excel-results.
 ```
 
-The batch summary includes an Excel-only `Best` column. Its live formula flags
-the highest-UPI variant whose CAGR is within 0.30 percentage points of the
-batch-max CAGR. The band is currently fixed; no config value or CLI flag is
-wired for it. Editing CAGR or UPI values recalculates the pick. Filtering the
-table only hides rows and does not change the pick population because
-`MAX`/`MAXIFS` still include filtered-out rows. Formula evaluation requires
-Excel 2019 or Microsoft 365.
+The batch summary includes an Excel-only `Score` column: the equal-weight sum
+of descending competition ranks for CAGR, Sortino, and UPI. Lower is better,
+and rows are initially sorted by Score descending so the minimum-Score tie
+group is at the bottom. Failed or incomplete rows have no Score and stay at the
+top. The metric set and weights are fixed in this version; there is no config
+value or CLI flag. Editing metrics or the formula recalculates Score but does
+not physically re-sort the Table; re-sort Score descending manually afterward.
 
 ---
 
@@ -458,7 +458,7 @@ resolved later against that run's effective lengths and units.
 | `--debug` | DEBUG-level logging |
 | `--excel-dump` | Raw layer DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
 | `--excel-results` | Presentation workbook -> `output/{model}_Results_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
-| `--excel-summary` | Batch summary workbook with a live `Best` pick formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI |
+| `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 
