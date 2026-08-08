@@ -38,6 +38,7 @@ _MODEL_FIELD_TYPES: dict[str, Any] = {}
 _UNSET = object()
 _EV_MARKER = "__EV__"
 _LENGTHS_EV_MARKER = "__LENGTHS_EV__"
+_LENGTHS_SET_MARKER = "__LENGTHS_SET__"
 _LBP_WEIGHTING_FIELDS = frozenset(
     {
         "lbp_weighting",
@@ -415,19 +416,85 @@ def _parse_length_ev_if_present(
     return _parse_lengths_ev_sweep(ev_match.group(2), arg)
 
 
-def _lengths_ev_combos(groups: list[Any]) -> list[list[int]] | None:
-    """Return combinations carried by a length-EV marker, if present."""
+def _parse_lengths_set_sweep(body: str, arg: str) -> list[Any]:
+    """Parse one explicit, uniform-arity model-level LBP-length tuple-set."""
+    elements = [element.strip() for element in body.split(",")]
+    if not any(elements):
+        raise ValueError(
+            f"lbp_lengths set must contain at least one non-blank tuple: {arg!r}"
+        )
+
+    variants: list[list[int]] = []
+    for element in elements:
+        if not element:
+            raise ValueError(f"blank tuple in lbp_lengths set: {arg!r}")
+        variant: list[int] = []
+        for token in element.split():
+            try:
+                variant.append(int(token))
+            except ValueError as exc:
+                raise ValueError(
+                    f"non-integer token {token!r} in lbp_lengths set: {arg!r}"
+                ) from exc
+        variants.append(variant)
+
+    arities = sorted({len(variant) for variant in variants})
+    if len(arities) > 1:
+        left, right = arities[:2]
+        raise ValueError(
+            "lbp_lengths tuple-set must share one arity, but mixes "
+            f"{left}-slot and {right}-slot tuples: {arg!r}"
+        )
+    return [(_LENGTHS_SET_MARKER, variants)]
+
+
+def _parse_special_length_syntax(
+    param: str,
+    raw: str,
+    arg: str,
+) -> list[Any] | None:
+    """Parse length EV or an explicit tuple-set, else return None."""
+    length_ev_groups = _parse_length_ev_if_present(param, raw, arg)
+    if length_ev_groups is not None:
+        return length_ev_groups
+
+    match = re.fullmatch(r"\{([^{}]*)\}", raw)
+    if match is None:
+        return None
+    elements = [element.strip() for element in match.group(1).split(",")]
+    if all(len(element.split()) <= 1 for element in elements):
+        return None
+    if param != "lbp_lengths":
+        raise ValueError(
+            f"explicit length tuple-set is supported only for lbp_lengths; got {param}"
+        )
+    return _parse_lengths_set_sweep(match.group(1), arg)
+
+
+def _preexpanded_length_variants(groups: list[Any]) -> list[list[int]] | None:
+    """Return final variants carried by either model-level length marker."""
     if len(groups) != 1:
         return None
     marker = groups[0]
     if (
         isinstance(marker, tuple)
         and len(marker) == 2
-        and marker[0] == _LENGTHS_EV_MARKER
+        and marker[0] in {_LENGTHS_EV_MARKER, _LENGTHS_SET_MARKER}
         and isinstance(marker[1], list)
     ):
         return marker[1]
     return None
+
+
+def _is_length_set_groups(groups: list[Any]) -> bool:
+    """Return whether groups carry explicit model-level length-set variants."""
+    return (
+        len(groups) == 1
+        and isinstance(groups[0], tuple)
+        and len(groups[0]) == 2
+        and groups[0][0] == _LENGTHS_SET_MARKER
+        and isinstance(groups[0][1], list)
+    )
 
 
 _TICKER_LIST_FIELD_NAMES = frozenset(
@@ -620,9 +687,12 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
       groups whose Cartesian product generates list values.
         lbp_lengths=[1-3]         → [[1,2,3]]           (one group)
         lbp_lengths=[1-3] [1-3]  → [[1,2,3],[1,2,3]]   (9 combinations)
-      Model-level lbp_lengths also accepts EV around the groups; it enumerates
-      only strictly-increasing combinations.
+      Model-level lbp_lengths also accepts EV around the groups to enumerate
+      strictly-increasing combinations, or an explicit uniform-arity tuple-set.
         lbp_lengths=EV([1-3] [1-3]) → [[1,2], [1,3], [2,3]] after normalization
+        lbp_lengths={1 3 6,1 2 4} → [[1,3,6], [1,2,4]] after normalization
+      A comma-only brace remains a legacy pool: {1,3,6} produces three arity-1
+      variants, while {1 3 6} produces one arity-3 tuple.
 
     For ticker fields (tickers, the three universe fields, and single ticker
     references):
@@ -658,6 +728,8 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
         ('lbp_lengths', [[1, 2, 3]])
         >>> _parse_sweep_arg("lbp_lengths=EV([1-3] [1-3])")
         ('lbp_lengths', [('__LENGTHS_EV__', [[1, 2], [1, 3], [2, 3]])])
+        >>> _parse_sweep_arg("lbp_lengths={1 3 6,1 2 4}")
+        ('lbp_lengths', [('__LENGTHS_SET__', [[1, 3, 6], [1, 2, 4]])])
         >>> _parse_sweep_arg("offensive_tickers={SPY VEU,SPY VXUS}")
         ('offensive_tickers', [['SPY', 'VEU'], ['SPY', 'VXUS']])
     """
@@ -676,9 +748,9 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     if param in _SCALAR_ENUM_FIELDS:
         return param, _parse_scalar_enum_sweep(param, raw, arg)
 
-    length_ev_groups = _parse_length_ev_if_present(param, raw, arg)
-    if length_ev_groups is not None:
-        return param, length_ev_groups
+    length_groups = _parse_special_length_syntax(param, raw, arg)
+    if length_groups is not None:
+        return param, length_groups
 
     globs_str = raw
     glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
@@ -730,9 +802,9 @@ def _normalize_sweep_groups(
     """Normalize one parameter's groups and expand EV before any product."""
     if _is_ticker_list_field(param) or _is_ticker_single_field(param):
         return groups
-    length_combos = _lengths_ev_combos(groups)
-    if length_combos is not None:
-        return length_combos
+    length_variants = _preexpanded_length_variants(groups)
+    if length_variants is not None:
+        return length_variants
     step = _ev_step(groups)
     if step is not None:
         if lbp_length_count is None:
@@ -1052,6 +1124,21 @@ def _preflight_source(
     return None
 
 
+def _length_set_arity_for_weight_ev(
+    parsed: list[tuple[str, list[Any]]],
+    base_overrides: dict[str, Any],
+) -> int | None:
+    """Return tuple-set arity only when it is the sole LBP-length override."""
+    if "lbp_lengths" in base_overrides:
+        return None
+    length_sweeps = [groups for param, groups in parsed if param == "lbp_lengths"]
+    if len(length_sweeps) != 1 or not _is_length_set_groups(length_sweeps[0]):
+        return None
+    variants = _preexpanded_length_variants(length_sweeps[0])
+    assert variants
+    return len(variants[0])
+
+
 def _lbp_length_count_for_ev(
     parsed: list[tuple[str, list[Any]]],
     base_overrides: dict[str, Any],
@@ -1059,9 +1146,12 @@ def _lbp_length_count_for_ev(
     file_path: Path,
     section_name: str,
 ) -> int | None:
-    """Load the model and return default LBP arity only for weight EV."""
+    """Return the effective LBP arity needed only for weight EV."""
     if not _has_ev_sweep(parsed):
         return None
+    set_arity = _length_set_arity_for_weight_ev(parsed, base_overrides)
+    if set_arity is not None:
+        return set_arity
     if "lbp_lengths" in base_overrides or any(
         param == "lbp_lengths" for param, _ in parsed
     ):
@@ -1164,6 +1254,8 @@ def main() -> None:
             "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"
             "  tassall TDM --sweep lbp_weights=EV(25)\n"
             '  tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"\n'
+            '  tassall TDM --sweep "lbp_lengths={1 3 6,3 6 9}" '
+            "--sweep lbp_weights=EV(25)\n"
             '  tassall TDM --sweep "offensive_tickers={SPY VEU,SPY VXUS}"\n'
             '  tassall TDM --sweep "possession_tickers={SPY,}"\n'
             '  tassall TDM --sweep "offensive_tickers=EV(SPY VEU VTI)"\n'
@@ -1182,6 +1274,8 @@ def main() -> None:
             "  [lo-hi]       inclusive integer range, step 1\n"
             "  [lo-hi:step]  inclusive integer range with step\n"
             "  {a,b,c}       explicit integer value list\n"
+            "  {t1, t2, ...} explicit lbp_lengths tuple set; spaces within, "
+            "commas between\n"
             "  source={A,B}  source-key set; use --set for one source\n"
             "  lbp_weighting={PERF,RANK} scalar weighting enum set\n"
             "  {EQ,EX,...}   LBP weight-symbol set\n"
@@ -1194,7 +1288,8 @@ def main() -> None:
             "  EV(x)         all model-level LBP weight distributions; every slot\n"
             "                stays non-zero; x is 5, 10, 20, or 25\n"
             "                EV cannot be reversed.\n"
-            "                Cannot combine with an lbp_lengths override.\n"
+            "                Cannot combine with an lbp_lengths override except\n"
+            "                a sole uniform-arity explicit tuple-set.\n"
             "\n"
             "--set value formats:\n"
             "  date          YYYY-MM-DD  (e.g. start_date=1872-01-01)\n"
@@ -1269,14 +1364,16 @@ def main() -> None:
             "Weight aliases also accept {EQ,EX,...}; prefix a symbol with - "
             "to reverse it. lbp_weights accepts EV(x), which cannot be reversed. "
             "lbp_lengths accepts EV([glob] [glob] ...) for strictly-increasing "
-            "combinations; length EV is model-level only. "
+            "combinations and explicit brace tuple-sets such as {1 3 6,3 6 9}; "
+            "both forms are model-level only. A sole uniform-arity tuple-set may "
+            "combine with lbp_weights=EV(x). "
             "Source accepts a brace set such as source={TIINGO,PV}. "
             "Ticker fields require brace sets; list fields group whitespace-"
             "separated tickers within each comma-separated variant. Only "
             "possession_tickers accepts a blank variant. Ticker list fields "
             "also accept EV(A B C) for all non-empty subsets. Bare ticker "
             "sweeps are rejected; use --set for one value. "
-            "Weight EV cannot combine with an lbp_lengths override. "
+            "Other lbp_lengths overrides cannot combine with weight EV. "
             "Requires the resolved target set to contain exactly one model. "
             "Example: --sweep lbp_lengths=[1-12]"
         ),

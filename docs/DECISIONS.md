@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-08] Explicit LBP-length tuple-sets may refine weight EV
+
+**Decision:** Model-level `lbp_lengths` sweeps accept an explicit tuple-set such
+as `{1 3 6, 1 2 4}`: commas separate complete tuple variants and whitespace
+separates slots within a tuple. Dispatch requires a single no-nested-brace value
+with internal whitespace, preserving the existing comma-pool meaning of
+`{1,3,6}` and the multi-group product meaning of `{1,3} {4,6}`. This extends the
+2026-07-31 decision that brace and EV grammar is intentionally field-dependent.
+
+Uniform arity is a parse-time invariant of the form. One model carries one fixed
+units/weights arity, so a mixed-arity set cannot yield an entirely valid batch and
+is rejected before run expansion. Tuple variants retain order and duplicates.
+
+Weight `lbp_weights=EV(step)` may cross with the tuple-set only when it is the sole
+`lbp_lengths` override: there is no fixed `--set` length and exactly one length
+sweep carrying the tuple-set marker. Its arity supplies the weight-EV slot count,
+so the model is not preflight-loaded and expansion is the bounded product of the
+explicit K tuples and EV(N) weight vectors. Glob-products, length EV, comma-pools,
+fixed lengths, and repeated length sweeps remain behind the existing coupling
+guard. There is no variant-count cap because K is explicitly enumerated by the
+user.
+
+Spec: `docs/specs/2026-08-08-feat-153-explicit-lbp-length-set.md`. Closes #153.
+
 ## [2026-08-07] Best-column formula uses longhand structured references
 
 **Decision:** The `Best` recommended-pick formula (see the earlier 2026-08-07
