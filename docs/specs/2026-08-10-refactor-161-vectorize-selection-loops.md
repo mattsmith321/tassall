@@ -6,7 +6,7 @@ pandas operations, preserving output.
 `tests/signals/test_signals.py`, `tests/decisions/test_decisions.py`,
 `docs/layers/signals.md`, `docs/layers/decisions.md`
 **Branch:** refactor/vectorize-selection-loops  (this PR closes #161)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -45,13 +45,14 @@ Out of scope:
 ## Design
 
 ### Correctness contract (applies to both functions)
-Output must be **bit-for-bit identical** to the current implementation on all
-inputs with **distinct scores at the selection boundary**. Tie behavior is
-refined because the current `_select_top_n` uses `pandas.Series.sort_values`,
-whose default quicksort is not stable:
+Guarantee tiers, from strongest to weakest, because the current `_select_top_n`
+uses `pandas.Series.sort_values`, whose default quicksort is not stable:
 
-- **Tie entirely inside the selected top-n** (all tied members are selected):
-  the selected *set* must match; slot order need not.
+- **No ties among the selected scores:** output is **bit-for-bit identical** to
+  the current implementation, slot order included.
+- **Tie entirely inside the selected top-n** (all tied members are selected, and
+  the boundary itself is distinct): the selected *set* (membership) must match;
+  slot order among the tied members need not. Bit-for-bit is NOT promised here.
 - **Tie straddling the n cutoff** (a tied group spans the boundary): even
   set-equality is not achievable, because unstable quicksort and stable NumPy
   sort can admit different members of the boundary group. The contract is: every
@@ -114,9 +115,13 @@ Vectorized formulation (preserves source cells; defaults only absent/NaN rows):
   `off_mask = possession_series.eq(_POSSESSION_OFFENSIVE).fillna(False).to_numpy(dtype=bool)`
   and the `_POSSESSION_DEFENSIVE` equivalent. `fillna(False)` maps NaN / None /
   pd.NA to `False`.
-- `result = pd.DataFrame(None, index=index, columns=output_cols, dtype=object)` -
-  the default (`None`) already covers NaN-possession rows, unexpected-value rows,
-  and dates absent from the source frame.
+- Initialize the result from an object array pre-filled with **actual `None`** -
+  `result = pd.DataFrame(np.full((len(index), len(output_cols)), None,
+  dtype=object), index=index, columns=output_cols)`. **Do NOT** use
+  `pd.DataFrame(None, ..., dtype=object)`: scalar-`None` construction fills object
+  cells with float `NaN`, not `None`, which would fail the `is None` acceptance
+  for default rows. The `None` default covers NaN-possession rows, unexpected-value
+  rows, and dates absent from the source frame, matching the current `[None] * n`.
 - Assign **only present-date, matching-possession rows**, copying source verbatim
   (no coercion):
   - `off_present = off_mask & index.isin(off_df.index)`;
@@ -177,8 +182,11 @@ reference expectations and asserting the vectorized output matches.
 - A possession date absent from `off_df` / `def_df` -> all-`None` row (assert
   cells are `None`).
 - **Source-NaN preservation**: a present offensive/defensive date whose source
-  slot is `NaN` (or `None`) is copied verbatim, NOT coerced (assert the cell
-  equals the source cell, i.e. `NaN` stays `NaN`).
+  slot is `NaN` is copied verbatim, NOT coerced to `None`. Because `NaN != NaN`,
+  assert the output cell is *missing* AND explicitly not `None`
+  (`pd.isna(cell) and cell is not None`) - this distinguishes a preserved source
+  `NaN` from an incorrectly coerced `None`. (Contrast with an absent-date row,
+  whose cell must be `None`.)
 - Possession missing expressed as float `NaN`, `None`, and `pd.NA` are all treated
   as missing -> all-`None` row, no raise.
 - Unexpected possession value -> `None` row and a logged warning that includes the
