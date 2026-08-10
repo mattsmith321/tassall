@@ -6,7 +6,7 @@ pandas operations, preserving output.
 `tests/signals/test_signals.py`, `tests/decisions/test_decisions.py`,
 `docs/layers/signals.md`, `docs/layers/decisions.md`
 **Branch:** refactor/vectorize-selection-loops  (this PR closes #161)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** draft v5 (review #4 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -45,33 +45,33 @@ Out of scope:
 ## Design
 
 ### Correctness contract (applies to both functions)
-Guarantee tiers, from strongest to weakest, because the current `_select_top_n`
-uses `pandas.Series.sort_values`, whose default quicksort is not stable. The
-tiers are mutually exclusive; the classifier is whether the boundary (n-th
-selected) score is tied with any *unselected* ticker, then whether any in-range
-ties exist:
+The current `_select_top_n` uses `pandas.Series.sort_values`, whose default
+quicksort is not stable, so tie order is not a contract. For each row let `V` be
+the count of non-NaN (valid) tickers; the row's selected slots are the best
+`min(n, V)` valid tickers, any remaining slots `None`. A **cutoff tie** exists
+only when `V > n` and the n-th selected score equals one or more *unselected*
+valid tickers' scores (so an absent boundary - `V <= n`, all valid tickers
+selected - is never a cutoff tie). Every row falls into exactly one tier:
 
-- **Fully unambiguous selection** - no two selected tickers share a score AND the
-  boundary (n-th) selected score is not tied with any unselected ticker (so the
-  top-n set and its order are uniquely determined by the scores): output is
-  **bit-for-bit identical**, slot order included.
-- **In-range tie only** - the boundary selected score is strictly better than
-  every unselected ticker (so membership is determined), but two or more selected
-  tickers share a score: the selected *set* (membership) must match; slot order
-  among the tied members need not. Bit-for-bit is NOT promised. (This is why the
-  `n = 1` best-score tie is NOT here - a single selected slot cannot have an
-  in-range tie; if the best score is shared it is a cutoff tie, below.)
-- **Cutoff tie** - the boundary selected score equals one or more *unselected*
-  tickers' scores (a tied group spans the boundary): even set-equality is not
-  achievable, because unstable quicksort and stable NumPy sort can admit different
-  members of the boundary group. The contract is: every ticker strictly better
-  than the boundary score is selected, and the remaining slots are filled to `n`
-  with the correct *count* of members drawn from the boundary tie group - *which*
-  specific tied members are admitted is unspecified (it is arbitrary in the
-  current code too).
+- **Fully unambiguous selection** - no two selected tickers share a score, and no
+  cutoff tie (so the selected set, its slot order, and the `None` padding are
+  uniquely determined): output is **bit-for-bit identical**.
+- **In-range tie only** - no cutoff tie, but two or more selected tickers share a
+  score: the selected *set* (membership) and the `None`-pad count must match; slot
+  order among the tied members need not. Bit-for-bit is NOT promised. Underfilled
+  rows (`V <= n`) with a tie among their valid tickers land here.
+- **Cutoff tie** (`V > n` only): even set-equality is not achievable, because
+  unstable quicksort and stable NumPy sort can admit different members of the
+  boundary group. The contract is: every ticker strictly better than the boundary
+  score is selected, and the remaining slots are filled with the correct *count*
+  of members drawn from the boundary tie group - *which* specific tied members are
+  admitted is unspecified (arbitrary in the current code too). The `n = 1`
+  shared-best case is a cutoff tie.
 
-The new code uses a deterministic stable sort, which is an acceptable and
-stronger tie behavior within these bounds.
+These three tiers are mutually exclusive and exhaustive over all rows (including
+all-NaN rows, `V = 0`, which are trivially fully unambiguous - all slots `None`).
+The new code uses a deterministic stable sort, an acceptable and stronger tie
+behavior within these bounds.
 
 ### `signals._select_top_n`
 Current (signals.py ~331-395): for each row of `scores` (date x ticker, may
@@ -179,11 +179,16 @@ reference expectations and asserting the vectorized output matches.
   (`test_num_assets_larger_than_universe_size` must still pass).
 - **`K == 0`**: all-`None` rows of width `n` AND the warmup/live gap logging still
   fires.
-- **In-range tie**: a tie fully inside the top-n -> selected *set* matches (do not
-  assert slot order).
-- **Cutoff tie**: a tied group straddling the boundary -> assert all strictly-
-  better tickers are selected and the count of boundary-group members admitted is
-  correct; do NOT assert equality with one arbitrary legacy set.
+- **In-range tie**: a tie fully inside the top-n, with the boundary (n-th) score
+  strictly better than every unselected ticker -> selected *set* and `None`-pad
+  count match (do not assert slot order).
+- **Underfilled with a tie** (`V <= n`, a tie among the available tickers) ->
+  membership is all available tickers plus `None` padding; classified in-range,
+  not cutoff.
+- **Cutoff tie** (`V > n`, incl. the `n = 1` shared-best case): a tied group
+  straddling the boundary -> assert all strictly-better tickers are selected and
+  the count of boundary-group members admitted is correct; do NOT assert equality
+  with one arbitrary legacy set.
 
 `tests/decisions/test_decisions.py` - `_build_final_assets`:
 - Offensive / defensive / NaN possession rows map to the right slot values /
