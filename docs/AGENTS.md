@@ -6,6 +6,7 @@ testing conventions. Everything else is delegated:
 
 | Topic | Document |
 |-------|----------|
+| End-to-end issue-lifecycle workflow (skill pipeline, Codex hand-offs, per-stage definition of done) | `docs/WORKFLOW.md` |
 | What TASSALL is, layer stack, contracts, cross-layer invariants, orchestration | `docs/ARCHITECTURE.md` |
 | Per-layer behavior, pipelines, layer decisions, layer-level deferred items | `docs/layers/<layer>.md` |
 | Strategy families (TAA, buy-and-hold) and the registry | `docs/layers/strategies.md` |
@@ -26,73 +27,34 @@ session — those docs are the primary documentation, not an afterthought.
 
 ## Development Workflow
 
-Features, modifications, and bugfixes are designed and executed inside
-Claude Code sessions in this repo. Design used to happen in Claude chat,
-which could not see the code — the spec docs it produced carried staleness
-hedges and occasionally wrong hypotheses. Designing in-repo removes that
-entire class of drift. The loop:
+Features, modifications, and bugfixes are designed in Claude Code sessions in
+this repo, then delegated to Codex for non-trivial spec review and
+implementation. The authoritative end-to-end pipeline - the discrete skills per
+stage, the Codex hand-off templates, the GitHub-issue-as-state-machine model, and
+the definition of done per stage - lives in **`docs/WORKFLOW.md`**. Git and CI
+commands are in `docs/CHEATSHEET.md`. The loop in brief:
 
-1. **Design** — start a session in plan mode (Shift+Tab in the CLI, or
-   `claude --permission-mode plan`) and talk the change through. Plan mode
-   is read-only: the agent explores the docs and current code while
-   designing, but cannot modify anything. Specs no longer need "verify
-   against current code — may have moved" hedging; verify while designing
-   instead.
-2. **Approve** — the design lands as a plan; Matt approves it to exit plan
-   mode and begin execution in the same session, with the full design
-   discussion still in context.
-3. **Record** — before implementing, draft the dated spec doc into
-   `docs/specs/` from the approved plan:
-   - Name: `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` — lowercase
-     kebab-case, token from the vocabulary below (see "Type Vocabulary &
-     Naming"); `<issue#>` is the tracking GH issue number so specs map
-     one-to-one to issues (omit the segment only for a spec with no issue).
-   - Structure: Context; Scope (in scope / out of scope); Decision
-     supersession notes when a DECISIONS.md entry is amended; Test
-     Coverage / acceptance criteria; Explicitly Deferred items.
-   - The doc records what was *decided*, standalone — a follow-up session
-     or fresh agent must be able to execute or audit it without this
-     session's context.
-   - This spec is the **source of truth** handed to Codex for review and
-     implementation (steps 4–5).
-4. **Spec review (Codex)** — Claude **proactively** hands Matt a paste-ready,
-   read-only review prompt for the spec; Matt runs it in his interactive Codex
-   terminal (`gpt-5.6-sol`) and pastes the findings back; Claude folds them
-   into a v2 (bumping the spec header note). A **2nd review is conditional** —
-   run it only when review #1 produced material changes, to verify the fold
-   landed; skip it when #1 came back clean. Matt never has to ask for these
-   prompts.
-5. **Implement (Codex handoff)** — once the spec is GO, Claude **proactively**
-   hands Matt a paste-ready implementation prompt (repo access assumed; the
-   spec is the source of truth; obey these guardrails; commit/tier sequencing;
-   testing conventions; verification bar; report-back; "do not push/PR unless
-   asked"). Matt runs Codex, which writes the code, and pastes the result back.
-6. **Verify + review** — back in Claude Code, independently confirm the change:
-   the full test suite must pass, changes with a runtime surface get end-to-end
-   verification with a real CLI run (not just unit tests), and `/code-review`
-   runs on the branch diff. Apply/flag findings; do any tidy-ups.
-7. **Close out** — update the touched `docs/layers/*.md`, append a
-   DECISIONS.md addendum for architectural changes (never silently edit
-   old entries), refresh any guardrail here the change touched, then commit →
-   PR (`Closes #N`) → CI → squash-merge → sync. Push/PR is the outward step —
-   wait for Matt's go. Flag open design questions explicitly rather than
-   guessing.
+1. **Design** in plan mode (read-only): talk the change through against the
+   current docs and code, so specs need no "may have moved" hedging.
+2. **Refine + route** the tracking issue (`/review-issue`): agree the plan and
+   whether it needs a full spec + Codex review or can be fast-tracked.
+3. **Spec** (`/write-spec` -> `/revise-spec`) on the full path: a dated spec doc
+   in `docs/specs/` is the source of truth handed to Codex.
+4. **Implement** against the spec (Codex for non-trivial work, direct in-session
+   for small changes).
+5. **Verify + review** (`/review-implementation`): full suite green, a real CLI
+   run for any runtime surface, `/code-review` on the branch diff.
+6. **Close out** (`/close-issue`): update touched `docs/layers/*.md`, append a
+   `docs/DECISIONS.md` entry for architectural changes (never silently edit old
+   ones), then commit -> PR (`Closes #N`) -> CI -> squash-merge -> sync. Push,
+   PR, and merge are outward steps that wait for Matt's go.
 
-**Codex delegation (why steps 4–5 leave the repo).** Spec review and
-implementation are handed to OpenAI Codex — running interactively in a separate
-terminal on `gpt-5.6-sol` (pinned in `~/.codex/config.toml`) — to spread usage
-across quotas (Codex bills Matt's ChatGPT account, not Anthropic). The handoff
-is **manual copy-paste**: Claude produces the prompt, Matt pastes it into Codex,
-and pastes the result back. **Claude produces every handoff prompt proactively
-— Matt should never have to request one.** Reviews are read-only; the
-implementation handoff is the only one that writes code. For small or
-low-stakes changes Claude may implement directly in-session and skip the Codex
-round (steps 4–5) — the delegation is for non-trivial work worth the review.
-
-Session mechanics worth knowing: `claude --continue` / `claude --resume`
-pick up a prior session with its context; `/code-review` reviews the
-working diff before committing; typing `! <command>` runs a shell command
-in-session with output landing in the conversation.
+Codex runs interactively in a separate terminal (`gpt-5.6-sol`, pinned in
+`~/.codex/config.toml`) to spread usage across quotas; the hand-off is manual
+copy-paste and Claude produces every hand-off prompt proactively. Session
+mechanics: `claude --continue` / `claude --resume` resume a prior session;
+`/code-review` reviews the working diff before committing; typing `! <command>`
+runs a shell command in-session.
 
 ---
 
