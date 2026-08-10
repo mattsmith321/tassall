@@ -6,11 +6,11 @@ certifi==2026.7.22
     # via
     #   curl-cffi
     #   requests
-cffi==2.1.0
+cffi==2.1.1
     # via curl-cffi
 charset-normalizer==3.4.9
     # via requests
-curl-cffi==0.15.0
+curl-cffi==0.16.0
     # via yfinance
 et-xmlfile==2.0.0
     # via openpyxl
@@ -36,7 +36,7 @@ pandas==3.0.5
     #   tassall (pyproject.toml)
     #   fredapi
     #   yfinance
-peewee==4.2.6
+peewee==4.3.0
     # via yfinance
 platformdirs==4.11.0
     # via yfinance
@@ -58,7 +58,7 @@ rich==15.0.0
     # via curl-cffi
 six==1.17.0
     # via python-dateutil
-soupsieve==2.9.1
+soupsieve==2.9.2
     # via beautifulsoup4
 tiingo==0.16.1
     # via tassall (pyproject.toml)
