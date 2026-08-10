@@ -17,30 +17,33 @@ It complements, and does not duplicate, its neighbours:
 
 ## The pipeline
 
-Six deliberately-invoked skills, one per stage. Each is its own document under
+Seven deliberately-invoked skills. Each is its own document under
 `.claude/skills/<name>/SKILL.md`.
 
 ```
-/open-issue        idea            -> new issue
-/review-issue      issue #         -> refined issue + Plan (routing decision)
-                                        |
-                        full-spec path  |  fast-track path
-                                        v
-/write-spec        issue #         -> spec + Codex spec-review hand-off
-/revise-spec       Codex feedback  -> re-review hand-off OR implement hand-off
-                                        |
-                                        v
-         (implementation, by Codex or direct)
-                                        |
-                                        v
-/review-implementation branch      -> all-clear OR small fixes applied
-/close-issue           issue #     -> PR merged, main synced, issue closed
+/open-issue      -> new issue
+/review-issue    -> refined issue + Plan (routing decision)
+                      |
+      +---------------+----------------+
+      | full-spec path                 | fast-track path
+      v                                v
+/write-spec                       /fast-track
+/revise-spec                        (cut branch, implement,
+[Codex implements]                   self-verify)
+/review-implementation                  |
+      |                                 |
+      +---------------+----------------+
+                      v
+/close-issue     -> PR merged, main synced, issue closed
 ```
 
-The **fast-track path** skips `/write-spec` and `/revise-spec`: a small, clear
-change goes from `/review-issue` straight to implementation, then
-`/review-implementation` and `/close-issue`. The routing decision that picks the
-path is made and recorded by `/review-issue` (see "The routing decision" below).
+The routing decision that picks the path is made and recorded by `/review-issue`
+(see "The routing decision" below). The **fast-track path** skips the spec and
+Codex stages entirely: `/fast-track` cuts the branch and makes the change
+directly with a self-check (generally 1-2 files), then `/close-issue` lands it.
+`/review-implementation` is full-spec only. If a fast-track change outgrows 1-2
+files or turns out to need design, `/fast-track` escalates it back to
+`/write-spec`.
 
 Stages are separate and deliberately invoked. A skill never auto-starts the next
 one; it reports its outcome and names the next step.
@@ -118,10 +121,13 @@ is concise workflow state, not noise.
 
 ### Fast-track path
 
-1. Implementation is done directly against the refined issue (the issue body
-   carries enough to build from; there is no spec).
-2. **`/review-implementation`** verifies and reviews.
-3. **`/close-issue`** lands it.
+1. **`/fast-track`** cuts the branch and implements the change directly against
+   the refined issue (the issue body carries enough to build from; there is no
+   spec), generally 1-2 files. It meets the verification bar itself, since no
+   `/review-implementation` follows, and records the `Branch:` pointer on the
+   issue. If the change outgrows fast-track or turns out to need design, it
+   escalates to `/write-spec`.
+2. **`/close-issue`** lands it.
 
 ---
 
@@ -193,9 +199,10 @@ Git / GH boundary - Claude owns all of this, not you:
 | `/review-issue` | Body refined, label confirmed, `## Plan` recorded | Issue body updated in place; no branch |
 | `/write-spec` | Spec doc written, spec-review hand-off produced | Claude cuts the branch off pushed `main`; spec is its first commit |
 | `/revise-spec` | Review folded, spec GO, implement hand-off produced | Spec updated on the branch |
-| implementation | Change built, verification bar met | Codex commits on the branch (no push / PR / merge) |
-| `/review-implementation` | Suite green, e2e run done, `/code-review` clean or fixes applied | Branch ready to merge |
-| `/close-issue` | PR merged, main synced, issue closed | Squash-merged, branch deleted, local `main` == `origin/main`, issue closed |
+| implementation (full-spec) | Change built, verification bar met | Codex commits on the branch (no push / PR / merge) |
+| `/review-implementation` (full-spec) | Suite green, e2e run done, `/code-review` clean or fixes applied | Branch ready to merge |
+| `/fast-track` (fast-track) | Change built + verification bar met by Claude | Claude cuts the branch off pushed `main`; change committed; no push |
+| `/close-issue` (both paths) | PR merged, main synced, issue closed | Squash-merged, branch deleted, local `main` == `origin/main`, issue closed |
 
 Cross-cutting rules (commands in `docs/CHEATSHEET.md`):
 
@@ -229,3 +236,15 @@ Claude owns branch creation and teardown; Codex only writes code.
   directly, so no push or PR is needed for review.
 - **Claude takes it from there:** CI precheck, `/review-implementation`, then push
   -> PR (`Closes #N`) -> squash-merge -> delete branch -> sync `main`.
+
+### One active git session per working tree
+
+The shared working tree cuts both ways. Because a single working tree has one
+`HEAD`, two sessions doing git in the same repo at once (for example, a Claude
+session running a workflow skill while a Codex session, or a second Claude
+session, commits or switches branches) collide: a `checkout` or `commit` from
+either moves `HEAD` for both, so a commit can land on the wrong branch. Branching
+does not protect against this; only sequencing does. Run one git-touching session
+at a time per working tree; finish or pause one stream before starting another. A
+change committed on the wrong branch is recoverable (cherry-pick it onto the
+intended branch, `git branch -f` the other back), but avoid it by not overlapping.
