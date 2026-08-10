@@ -6,7 +6,7 @@
 `tests/market_data/test_market_data.py`, `tests/test_orchestrator.py`,
 `docs/layers/market-data.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
 **Branch:** mod/pricedata-batch-memo  (this PR closes #160)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
