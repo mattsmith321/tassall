@@ -3,10 +3,10 @@
 **Type:** mod - add an in-memory memo so `MarketData.fetch` reuses an assembled
 `PriceData` across runs within a single batch instead of rebuilding it every time.
 **Files:** `src/tassall/market_data/market_data.py`, `src/tassall/orchestrator.py`,
-`tests/market_data/test_market_data.py`, `docs/layers/market-data.md`,
-`docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
+`tests/market_data/test_market_data.py`, `tests/test_orchestrator.py`,
+`docs/layers/market-data.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
 **Branch:** mod/pricedata-batch-memo  (this PR closes #160)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -72,11 +72,16 @@ def reset_batch_cache(self) -> None:
 `run_batch` calls on one orchestrator never share entries. (`Orchestrator.run` is
 a thin wrapper over `run_batch`, so it is covered too.)
 
-Relationship to `--force-refresh`: that flag governs source freshness at the
-Fetcher (bypassing the disk cache on live fetch); it is orthogonal to this memo.
-Within one batch the first assembly already reflects whatever the Fetcher
-returned, and the per-batch reset prevents any cross-batch staleness, so no
-special `--force-refresh` handling is needed.
+What the reset does and does not do: it guarantees **no assembled `PriceData`
+crosses a batch boundary** - each batch re-assembles from scratch. It does **not**
+reach into the Fetcher. The Fetcher's raw `_session_cache` is orchestrator-lifetime
+and is deliberately left unchanged, as are `--force-refresh` semantics (that flag
+governs source freshness at the Fetcher on live fetch and is set once at Fetcher
+construction). A second `run_batch` on the same orchestrator therefore re-assembles
+`PriceData` but may still reuse raw ticker frames from the Fetcher session cache -
+which is the existing behavior and out of scope here. In the CLI, one `Orchestrator`
+is built per process for a single batch, so this only matters for tests / API
+callers that reuse an orchestrator.
 
 ### The cache key - role-separated, recursively immutable
 The key must (a) be hashable and (b) capture every model input that affects
@@ -92,10 +97,20 @@ hashable and cannot be placed in a tuple key directly. Build a recursively
 immutable **structural** key inside Market Data instead - no change to
 `contracts.py`:
 
-```python
-PriceDataKey = tuple[object, ...]  # precise alias defined in the module
+Use `def` helpers (no assigned lambdas - Ruff E731) and precise recursive type
+aliases (not `tuple[object, ...]`):
 
-def _config_key(c: TickerConfig) -> tuple[object, ...]:
+```python
+# module-level, mypy-strict clean (recursive alias)
+ConfigKey = tuple[str, str, "date | None", "date | None", "ConfigKey | None"]
+RoleKey = tuple[ConfigKey, ...]
+PriceDataKey = tuple[
+    RoleKey, RoleKey, RoleKey, RoleKey,  # tickers, possession, offensive, defensive
+    ConfigKey, ConfigKey, ConfigKey,     # risk_free, benchmark, inflation
+    date, date, int, str,                # start, end, warmup, trading_frequency
+]
+
+def _config_key(c: TickerConfig) -> ConfigKey:
     return (
         c.ticker,
         c.source,
@@ -104,13 +119,15 @@ def _config_key(c: TickerConfig) -> tuple[object, ...]:
         _config_key(c.backfill) if c.backfill is not None else None,
     )
 
+def _role_key(configs: list[TickerConfig]) -> RoleKey:
+    return tuple(_config_key(c) for c in configs)
+
 def _pricedata_key(model: Model) -> PriceDataKey:
-    role = lambda configs: tuple(_config_key(c) for c in configs)
     return (
-        role(model.tickers),
-        role(model.possession_tickers),
-        role(model.offensive_tickers),
-        role(model.defensive_tickers),
+        _role_key(model.tickers),
+        _role_key(model.possession_tickers),
+        _role_key(model.offensive_tickers),
+        _role_key(model.defensive_tickers),
         _config_key(model.risk_free_ticker),
         _config_key(model.benchmark_ticker),
         _config_key(model.inflation_ticker),
@@ -120,6 +137,11 @@ def _pricedata_key(model: Model) -> PriceDataKey:
         model.trading_frequency,
     )
 ```
+
+`_config_key` is hashable for every finite hydrated backfill chain (it bottoms out
+in `str` / `date` / `None`); `TickerConfig` being mutable is irrelevant to the key.
+Cyclic programmatically-constructed backfill chains are unsupported, consistent
+with `Fetcher.fetch` itself.
 
 - Each element bottoms out in `str` / `date` / `None`, so the whole key is
   hashable; the recursion captures the full backfill chain.
@@ -155,11 +177,18 @@ unchanged; **store into the cache only after the assembly completes successfully
 partial entry. The existing fetch log line stays on the miss path; a hit may log a
 debug-level line.
 
+`validate_frequency_compatibility` runs in the Orchestrator *after* `fetch`
+returns, so a successfully assembled `PriceData` may be cached and then rejected by
+frequency validation for that model. This is safe: validation runs per model on
+every run regardless of a cache hit, so a cached entry never lets an incompatible
+model through.
+
 ## Implementation
 Single tier - localized:
 1. `MarketData.__init__`: add `self._pricedata_cache`.
 2. `MarketData`: add `reset_batch_cache()`; add module-level `_config_key`,
-   `_pricedata_key`, and the `PriceDataKey` alias.
+   `_role_key`, `_pricedata_key`, and the `ConfigKey` / `RoleKey` / `PriceDataKey`
+   aliases.
 3. `MarketData.fetch`: after `all_configs = self._collect_configs(model)`, build
    the key, return on hit, else assemble and store on success.
 4. `Orchestrator.run_batch`: call `self.market_data.reset_batch_cache()` at the
@@ -167,40 +196,59 @@ Single tier - localized:
 5. No changes to the Fetcher, CacheUtil, sources, or any contract.
 
 ## Tests
-Add to `tests/market_data/test_market_data.py` (shared fixtures in
-`tests/conftest.py`; named model constants from `tests/fixtures.py`; inject NaN by
-label; `np.allclose(..., equal_nan=True)` for float frames).
+
+### Market Data - `tests/market_data/test_market_data.py`
+Shared fixtures in `tests/conftest.py`; named model constants from
+`tests/fixtures.py`; inject NaN by label.
 
 - **Hit reuses the object, assembles once:** two `fetch` calls with the same model
   return the same `PriceData` (identity `is`), and an assembly step (spy/patch on
   `_build_price_matrix` or the Fetcher's `fetch`) runs only on the first call.
 - **Key sensitivity - miss on each determinant:** one focused test per determinant
   changes `start_date`, `end_date`, `warmup_periods`, `trading_frequency`, a
-  universe-ticker membership, a `valid_from`, a `backfill`, and each of
-  `risk_free` / `benchmark` / `inflation` - each yields a distinct object and
-  re-assembles.
+  universe-ticker membership, a `TickerConfig.source`, a `valid_from`, a
+  `valid_to`, an explicit **multi-hop** backfill chain, and each of `risk_free` /
+  `benchmark` / `inflation` - each yields a distinct object and re-assembles.
 - **Role-collision regression (#2):** two models whose flattened `all_configs`
   are identical but whose role assignments differ (e.g. universe `[A,B]` + refs
   `(C,D,C)` vs universe `[A]` + refs `(B,C,D)`) key distinctly and produce their
   own (different) `coverage_gaps`; a hit from one never serves the other.
 - **Full-contract output equivalence (#5):** a memoized second `fetch` yields a
   `PriceData` equal to one freshly assembled from an uncached `MarketData` across
-  **all** fields - `prices`, `returns`, `availability`, `source_tickers` (float
-  frames via `allclose(equal_nan=True)`), and `tickers`, `date_range`,
-  `source_frequencies`, `observation_bounds`, `coverage_gaps` (exact equality).
-- **Read-only invariant guard (#4):** run a full **TAA** pipeline **plus
+  **all** fields, using the right comparator per field:
+    - `prices`, `returns` (float): `np.allclose(..., equal_nan=True)`.
+    - `availability` (bool) and `source_tickers` (string) frames: exact frame
+      equality (`.equals()`) - **not** `np.allclose`.
+    - `tickers`, `date_range`, `source_frequencies`, `observation_bounds`,
+      `coverage_gaps`: exact equality.
+- **Read-only invariant guard (#4):** run a full **TAA** pipeline **through
   analytics** (not just `strategy.run`, which stops at simulation; a TAA model
   also exercises indicators/signals/allocation that a buy-and-hold path skips).
-  Snapshot every `PriceData` frame and every mutable metadata container
-  (`prices`, `returns`, `availability`, `source_tickers`, `coverage_gaps`,
-  `source_frequencies`, `observation_bounds`, `tickers`) before and after; assert
-  all unchanged. Presentation is included when enabled.
+  Use a fixture whose `source_tickers` is non-None and whose metadata containers
+  (`coverage_gaps`, `source_frequencies`, `observation_bounds`) are actually
+  populated, so the assertions are meaningful. Take a `copy.deepcopy` snapshot of
+  every `PriceData` frame and metadata container (`prices`, `returns`,
+  `availability`, `source_tickers`, `coverage_gaps`, `source_frequencies`,
+  `observation_bounds`, `tickers`) before the run and assert deep equality after
+  (shallow snapshots would miss mutation of nested `CoverageGap` objects or frame
+  data). The tested invariant covers the pipeline **through analytics**;
+  presentation is out of scope (it renders from `result` / `metrics`, not
+  `PriceData`).
 - **Error / fallback cache criteria (#6):** an assembly that raises
   `DataCoverageError` inserts no entry (a subsequent `fetch` re-assembles); a
   required-ticker `FileNotFoundError` inserts no entry; an optional missing
   inflation ticker (nonfatal) caches and hits on repeat; toggling whether the
   inflation ticker is independently required (present in another role vs not)
   produces a miss.
+
+### Orchestrator - `tests/test_orchestrator.py` (#2)
+- **Per-batch reset:** two successive `run_batch` calls on **one** `Orchestrator`
+  each trigger a fresh assembly for the same model (assert the assembly-step call
+  count increments across both batches; the memo does not carry over).
+- **Reset precedes any run:** `reset_batch_cache()` is invoked at the top of
+  `run_batch` before the run loop - verified for a normal batch, an **empty**
+  batch (no specs), and a batch whose only run **fails** (reset must still have
+  happened).
 
 Acceptance criteria:
 - Full suite green (`python -m pytest tests/ -v`), ruff format + ruff check clean,
@@ -239,14 +287,18 @@ Acceptance criteria:
   `PriceData` as read-only; a layer that must mutate a fetched frame copies it
   first."
 - `docs/DECISIONS.md`: add a dated addendum recording the memo and the read-only
-  invariant it relies on (append; never edit prior entries).
+  invariant it relies on. **Insert the new `## [YYYY-MM-DD] ...` entry at the top**
+  (newest-first, per `docs/AGENTS.md`); never edit prior entries.
 
 ## Files
 - `src/tassall/market_data/market_data.py` - cache field, `reset_batch_cache`,
-  `_config_key` / `_pricedata_key` / `PriceDataKey`, `fetch` memo.
+  `_config_key` / `_role_key` / `_pricedata_key` + `ConfigKey` / `RoleKey` /
+  `PriceDataKey` aliases, `fetch` memo.
 - `src/tassall/orchestrator.py` - `run_batch` batch-boundary reset.
-- `tests/market_data/test_market_data.py` - hit/miss, role-collision, full
-  equivalence, read-only guard, error/fallback.
+- `tests/market_data/test_market_data.py` - hit/miss, key sensitivity,
+  role-collision, full equivalence, read-only guard, error/fallback.
+- `tests/test_orchestrator.py` - per-batch reset across successive `run_batch`
+  calls; reset precedes any run (normal / empty / failing batch).
 - `docs/layers/market-data.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
 
 ## Deferred
