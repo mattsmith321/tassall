@@ -156,10 +156,16 @@ gh issue edit <n> --body-file "<scratchpad>/issue-body.md"
 
 ## Step 7: Produce the Codex spec-review hand-off
 
-Proactively output the paste-ready spec-review prompt (the read-only template in
-`docs/WORKFLOW.md` -> "The Codex hand-off template"), with the spec path and the
-branch filled in. The user pastes it into Codex (`gpt-5.6-sol`) and pastes the
-findings back.
+Proactively output the paste-ready spec-review prompt using the read-only
+template in `docs/WORKFLOW.md` -> "The Codex hand-off template". Reproduce its
+header and footer verbatim; fill only the `<...>` middle with the spec path,
+branch, and the pointed change-specific risks Codex should scrutinize. The
+template asks Codex for an explicit **GO / NO-GO** verdict alongside the findings.
 
-Then state the next step: `/revise-spec <n>` once Codex's review is back. Do not
-start it automatically.
+Follow the presentation rule: put only the prompt inside the `---` delimited
+block so it can be copied whole; the label goes above the opening delimiter and
+any notes to the user below the closing delimiter, never inside.
+
+The user pastes it into Codex (`gpt-5.6-sol`) and pastes the findings and verdict
+back. Then state the next step: `/revise-spec <n>` once Codex's review is back. Do
+not start it automatically.

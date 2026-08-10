@@ -88,9 +88,11 @@ change warrants it.
   ```
 
 - **Substantial miss** - the change broadly diverges from the spec/direction:
-  produce a fix hand-off for Codex (spec as source of truth; what is wrong; the
-  verification bar; the git/GH boundary), and re-review when it is back. Do not
-  hand-patch large gaps.
+  produce a fix hand-off for Codex using the implement frame in `docs/WORKFLOW.md`
+  -> "The Codex hand-off template" (header/footer verbatim; the `<...>` middle
+  names the specific gaps to fix), and re-review when it is back. Follow the
+  presentation rule: only the prompt inside the `---` block, label above, notes
+  below. Do not hand-patch large gaps.
 
 ## Step 5: Hand off
 

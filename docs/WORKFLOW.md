@@ -137,36 +137,55 @@ Spec review and implementation are delegated to OpenAI Codex running
 interactively in a separate terminal (`gpt-5.6-sol`), to spread usage across
 quotas. The hand-off is **manual copy-paste**: the skill produces the prompt
 proactively, Matt pastes it into Codex, and pastes the result back. Reviews are
-read-only; only the implement hand-off writes code.
+read-only; only the implement and fix hand-offs write code.
 
-> These templates are a living baseline, not a fixed script. The exact wording
-> has evolved over time, and Codex's behavior has shifted with it; adapt the prose
-> per change. What must stay constant is the **verification bar** and the explicit
-> **git/GH boundary** (below), not the wording.
+Each hand-off has a **fixed frame** (a static header and footer, reproduced
+verbatim every time) around a **dynamic middle** (the change-specific `<...>`
+content). The fixed frame is the anti-drift mechanism: do not reword it per
+change, only fill the middle. Keep the verification bar, the git/GH boundary, and
+(for reviews) the GO / NO-GO verdict constant.
 
-### Spec-review hand-off (read-only)
+**Presenting a hand-off.** Put *only* the paste-ready prompt inside the delimited
+block (the `---` markers), so Matt can copy it whole. Label it (e.g. "Codex
+spec-review prompt") *above* the opening delimiter, and put any notes to Matt
+*below* the closing delimiter. Never mix labels or notes inside the block.
+
+### Spec-review hand-off (read-only; ends in GO / NO-GO)
+
+Header and footer verbatim; fill only the `<...>` middle.
 
 ```
 Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
 modify any file, including the spec.
 
-Spec under review: docs/specs/<file>.md
+Spec under review: <spec path> (on branch <branch>, its first commit).
+Scrutinize especially:
+<the pointed, change-specific risks to check for this spec>
 
-Review it against the current code and the repo guardrails (CLAUDE.md,
-docs/AGENTS.md, the relevant docs/layers/*.md). Report, as a findings list:
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
 - correctness gaps or wrong assumptions vs the current code
-- missing or weak acceptance criteria
+- missing or weak acceptance criteria / test gaps
 - scope creep or under-scoping
 - guardrail / layer-boundary conflicts
 - anything ambiguous enough to block a clean implementation
 
-Output findings only. No code, no edits.
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Output the findings and the verdict only.
+No code, no edits.
 ```
 
-### Implement hand-off
+**Re-review** reuses this same template; the dynamic middle states that this is a
+re-review to confirm review #k folded cleanly and names the items that changed. It
+still ends in GO / NO-GO.
+
+### Implement hand-off (writes code; no verdict)
+
+Header and footer verbatim; fill only the `<...>` middle.
 
 ```
-Repo access assumed. The spec at docs/specs/<file>.md is the source of truth.
+Repo access assumed. The spec at <spec path> is the source of truth.
+<any change-specific sequencing or emphasis for this implementation, or omit>
 
 Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
 docs/layers/*.md. Follow the commit / tier sequencing in the spec.
@@ -188,6 +207,10 @@ Git / GH boundary - Claude owns all of this, not you:
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
 ```
+
+**Fix hand-off** (from `/review-implementation`, when a substantial miss goes back
+to Codex) reuses the implement frame; the dynamic middle names the specific gaps
+to fix instead of an implementation emphasis.
 
 ---
 

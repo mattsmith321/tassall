@@ -52,7 +52,8 @@ Open the spec and read it alongside Codex's pasted findings.
 
 ## Step 2: Adjudicate the findings
 
-Go through Codex's findings one at a time:
+Codex's review ends in a **GO / NO-GO** verdict alongside the findings; note it,
+it drives the fork in Step 5. Go through the findings one at a time:
 
 - **Accept** - the finding is right; fold it in (Step 3).
 - **Reject** - the finding is wrong or out of scope; note why, briefly.
@@ -89,22 +90,28 @@ beyond the Status bump; commit that so the GO state is recorded.
 
 ## Step 5: Decide the fork
 
-- **Re-review** when this round made **material changes** to the spec, to verify
-  the fold landed. This is the only reason to re-review; a clean round does not
-  get one.
-- **Implement** when the spec is GO: either the review came back clean, or the
-  re-review confirmed the fold.
+Codex's verdict drives this:
+
+- **Re-review** on a **NO-GO**, or whenever this round made **material changes** to
+  the spec, to verify the fold landed and get a clean verdict. A clean round with
+  a GO does not get one.
+- **Implement** when the spec is **GO** with no material changes outstanding:
+  either the review came back GO and clean, or a re-review confirmed the fold.
 
 ## Step 6: Produce the hand-off
 
-Proactively output the paste-ready prompt for the chosen fork:
+Proactively output the paste-ready prompt for the chosen fork, using the
+templates in `docs/WORKFLOW.md` -> "The Codex hand-off template". Reproduce each
+template's header and footer verbatim; fill only the `<...>` middle. Follow the
+presentation rule: only the prompt inside the `---` block, label above, notes
+below.
 
-- **Re-review:** the read-only spec-review template (`docs/WORKFLOW.md` -> "The
-  Codex hand-off template"), with the spec path and branch filled in, noted as a
-  re-review to confirm review #k folded cleanly.
-- **Implement:** the implement template from `docs/WORKFLOW.md`, with the spec
-  path and `<branch>` filled in. It carries the verification bar and the git/GH
-  boundary (Codex commits on the branch; no push / PR / merge).
+- **Re-review:** the read-only spec-review template, dynamic middle noting this is
+  a re-review to confirm review #k folded cleanly and naming what changed. It
+  still asks for a **GO / NO-GO** verdict.
+- **Implement:** the implement template, with the spec path and `<branch>` filled
+  in. It carries the verification bar and the git/GH boundary (Codex commits on
+  the branch; no push / PR / merge) and asks for no verdict.
 
 ## Step 7: Hand off
 
