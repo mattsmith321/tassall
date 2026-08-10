@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Hashable
 from datetime import date
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -352,27 +353,26 @@ def _select_top_n(
         raise ValueError(f"Unknown lbp_weighting: {weighting!r}")
 
     ascending = weighting == _LBP_WEIGHT_RANK  # RANK: lower = better → sort ascending
-    rows: list[list[str | None]] = []
-    warmup_gaps: list[date] = []
-    live_gaps: list[date] = []
+    cols = scores.columns.to_numpy()
+    arr = scores.to_numpy(dtype=float)
+    row_count, column_count = arr.shape
 
-    for ts, row in scores.iterrows():
-        available = row.dropna()
+    signed = arr if ascending else -arr
+    order = np.argsort(signed, axis=1, kind="stable")
+    valid_counts = (~np.isnan(arr)).sum(axis=1)
 
-        if available.empty:
-            bucket = warmup_gaps if ts.date() < start_date else live_gaps
-            bucket.append(ts.date())
-            empty_row: list[str | None] = [None] * n
-            rows.append(empty_row)
-            continue
+    selected = np.full((row_count, n), None, dtype=object)
+    take = min(n, column_count)
+    if take > 0:
+        top_idx = order[:, :take]
+        names = cols[top_idx]
+        valid_slot = np.arange(take)[None, :] < valid_counts[:, None]
+        selected[:, :take] = np.where(valid_slot, names, None)
 
-        # Sort available tickers by score in the correct direction
-        sorted_tickers = available.sort_values(ascending=ascending).index.tolist()
-
-        # Fill top-N slots; leave remainder as None
-        filled: list[str | None] = list(sorted_tickers[:n])
-        filled += [None] * (n - len(filled))
-        rows.append(filled)
+    all_nan = valid_counts == 0
+    gap_dates = scores.index[all_nan]
+    warmup_gaps = [ts.date() for ts in gap_dates if ts.date() < start_date]
+    live_gaps = [ts.date() for ts in gap_dates if ts.date() >= start_date]
 
     if warmup_gaps:
         logger.debug(
@@ -392,4 +392,4 @@ def _select_top_n(
             live_gaps[-1],
         )
 
-    return rows
+    return cast(list[list[str | None]], selected.tolist())

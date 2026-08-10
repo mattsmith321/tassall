@@ -4,7 +4,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/signals/signals.py` — `SignalLayer` class
 **Output contract:** `SignalData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-08-10
 
 ---
 
@@ -110,11 +110,17 @@ Per date, per universe (`_select_top_n`):
 1. Drop NaN tickers (unavailable → ineligible).
 2. Sort by `lbp_score` in the direction the universe's
    `LbpConfig.weighting` dictates — PERF descending (highest wins), RANK
-   ascending (lowest wins).
+   ascending (lowest wins). Selection is vectorized across dates with a stable
+   NumPy argsort; NaN scores sort behind all valid scores in either direction.
 3. Fill `next_asset_1..N` (N = `model.num_assets`); fewer than N available
-   tickers leaves the remaining slots NaN — not an error.
+   tickers leaves the remaining slots missing — not an error. The selection
+   helper always returns full-width, object-dtype rows padded with `None`, even
+   when the universe has fewer columns than N.
 
-All-NaN row → all slots NaN (warmup DEBUG / live WARNING, as above).
+All-NaN row → all slots missing (`None` before DataFrame inference; warmup
+DEBUG / live WARNING, as above).
+Stable sorting makes tie order deterministic, but slot order among tied scores
+is not a contract; at a cutoff tie, the admitted member set is not a contract.
 
 ---
 
