@@ -6,7 +6,7 @@ pandas operations, preserving output.
 `tests/signals/test_signals.py`, `tests/decisions/test_decisions.py`,
 `docs/layers/signals.md`, `docs/layers/decisions.md`
 **Branch:** refactor/vectorize-selection-loops  (this PR closes #161)
-**Status:** draft v5 (review #4 folded); awaiting re-review
+**Status:** GO v5 (approved for implementation; tie contract finalized after review #4, per owner direction to proceed)
 
 Read `docs/AGENTS.md` before touching any code.
 
