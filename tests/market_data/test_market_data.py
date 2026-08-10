@@ -10,15 +10,20 @@ PriceData assembly. Tests use a stub Fetcher that returns synthetic data
 
 from __future__ import annotations
 
+import copy
 import logging
 from dataclasses import replace
 from datetime import date, datetime
-from unittest.mock import MagicMock
+from itertools import combinations
+from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from tassall.allocation.allocation import AllocationLayer
 from tassall.analytics.analytics import (
+    AnalyticsLayer,
     _calendar_window,
     _classify_inflation_coverage,
     _compute_metrics,
@@ -33,10 +38,16 @@ from tassall.contracts import (
     TaaConfig,
     TickerConfig,
 )
+from tassall.decisions.decisions import DecisionLayer
+from tassall.indicators.indicators import IndicatorLayer
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.custom_source import CustomSource
+from tassall.presentation.excel import ExcelPresenter
+from tassall.signals.signals import SignalLayer
+from tassall.simulation.simulation import SimulationLayer
+from tassall.strategies.dual_momentum import ExtendedDualMomentum
 from tests.conftest import make_daily_prices
 
 # ---------------------------------------------------------------------------
@@ -1245,3 +1256,332 @@ class TestCoverageErrorThroughFetch:
 
         with pytest.raises(DataCoverageError, match="IEF"):
             make_market_data(prices).fetch(basic_model)
+
+
+def _assert_price_data_equal(actual: PriceData, expected: PriceData) -> None:
+    """Compare every PriceData field with its contract-appropriate semantics."""
+    assert np.allclose(actual.prices, expected.prices, equal_nan=True)
+    assert np.allclose(actual.returns, expected.returns, equal_nan=True)
+    assert actual.availability.equals(expected.availability)
+    assert actual.date_range == expected.date_range
+    assert actual.tickers == expected.tickers
+    assert actual.source_frequencies == expected.source_frequencies
+    assert actual.observation_bounds == expected.observation_bounds
+    assert actual.coverage_gaps == expected.coverage_gaps
+    if actual.source_tickers is None or expected.source_tickers is None:
+        assert actual.source_tickers is None and expected.source_tickers is None
+    else:
+        assert actual.source_tickers.equals(expected.source_tickers)
+
+
+class TestPriceDataBatchMemo:
+    def test_same_key_reuses_identity_and_assembles_once(self, basic_model):
+        market_data = make_market_data(default_price_map())
+        with patch.object(
+            market_data,
+            "_build_price_matrix",
+            wraps=market_data._build_price_matrix,
+        ) as assemble:
+            first = market_data.fetch(basic_model)
+            second = market_data.fetch(basic_model)
+
+        assert second is first
+        assert assemble.call_count == 1
+
+    @pytest.mark.parametrize(
+        "determinant",
+        [
+            "start_date",
+            "end_date",
+            "warmup_periods",
+            "trading_frequency",
+            "universe_membership",
+            "source",
+            "valid_from",
+            "valid_to",
+            "multi_hop_backfill",
+            "risk_free",
+            "benchmark",
+            "inflation",
+        ],
+    )
+    def test_each_fetch_determinant_causes_a_miss(self, basic_model, determinant):
+        first_offensive = basic_model.offensive_tickers[0]
+        changed_offensive = first_offensive
+        changes: dict[str, object] = {}
+
+        if determinant == "start_date":
+            changes["start_date"] = date(2016, 1, 1)
+        elif determinant == "end_date":
+            changes["end_date"] = date(2022, 12, 31)
+        elif determinant == "warmup_periods":
+            changes["warmup_periods"] = 6
+        elif determinant == "trading_frequency":
+            changes["trading_frequency"] = "W-FRI"
+        elif determinant == "universe_membership":
+            changes["tickers"] = [TickerConfig(ticker="IEF", source="YF")]
+        elif determinant == "source":
+            changed_offensive = replace(first_offensive, source="TIINGO")
+        elif determinant == "valid_from":
+            changed_offensive = replace(first_offensive, valid_from=date(2015, 2, 1))
+        elif determinant == "valid_to":
+            changed_offensive = replace(first_offensive, valid_to=date(2023, 11, 30))
+        elif determinant == "multi_hop_backfill":
+            changed_offensive = replace(
+                first_offensive,
+                backfill=TickerConfig(
+                    ticker="VFINX",
+                    source="YF",
+                    backfill=TickerConfig(ticker="OLD_SPY", source="CUSTOM"),
+                ),
+            )
+        elif determinant == "risk_free":
+            changes["risk_free_ticker"] = TickerConfig(ticker="BIL", source="YF")
+        elif determinant == "benchmark":
+            changes["benchmark_ticker"] = TickerConfig(ticker="IEF", source="YF")
+        elif determinant == "inflation":
+            changes["inflation_ticker"] = TickerConfig(ticker="BIL", source="YF")
+
+        if changed_offensive is not first_offensive:
+            changes["offensive_tickers"] = [
+                changed_offensive,
+                *basic_model.offensive_tickers[1:],
+            ]
+        changed_model = replace(basic_model, **changes)
+        market_data = make_market_data(default_price_map())
+
+        with patch.object(
+            market_data,
+            "_build_price_matrix",
+            wraps=market_data._build_price_matrix,
+        ) as assemble:
+            first = market_data.fetch(basic_model)
+            second = market_data.fetch(changed_model)
+
+        assert second is not first
+        assert assemble.call_count == 2
+
+    def test_role_collision_does_not_reuse_coverage_result(self):
+        refs = {
+            ticker: TickerConfig(ticker=ticker, source="YF")
+            for ticker in ("A", "B", "C", "D")
+        }
+        common = {
+            "name": "role_collision",
+            "description": "",
+            "strategy": "ASSET",
+            "start_date": date(2020, 1, 1),
+            "end_date": date(2020, 12, 31),
+            "trading_frequency": "ME",
+        }
+        universe_b = Model(
+            **common,
+            tickers=[refs["A"], refs["B"]],
+            risk_free_ticker=refs["C"],
+            benchmark_ticker=refs["D"],
+            inflation_ticker=refs["C"],
+        )
+        reference_b = Model(
+            **common,
+            tickers=[refs["A"]],
+            risk_free_ticker=refs["B"],
+            benchmark_ticker=refs["C"],
+            inflation_ticker=refs["D"],
+        )
+        price_map = {
+            ticker: make_daily_prices(
+                ticker,
+                "2019-01-02",
+                "2020-06-30" if ticker == "B" else "2020-12-31",
+            )
+            for ticker in refs
+        }
+        market_data = make_market_data(price_map)
+
+        first = market_data.fetch(universe_b)
+        second = market_data.fetch(reference_b)
+
+        assert second is not first
+        assert [gap.ticker for gap in first.coverage_gaps] == ["B"]
+        assert second.coverage_gaps == []
+
+    def test_cached_output_matches_fresh_assembly_across_full_contract(self):
+        model = _make_provenance_model()
+        market_data = make_market_data(_make_backfill_price_map())
+
+        first = market_data.fetch(model)
+        cached = market_data.fetch(model)
+        fresh = make_market_data(_make_backfill_price_map()).fetch(model)
+
+        assert cached is first
+        _assert_price_data_equal(cached, fresh)
+
+    def test_data_coverage_error_is_not_cached(self, basic_model):
+        from tassall.market_data import DataCoverageError
+
+        prices = default_price_map()
+        prices["IEF"].loc["2016-06-01":"2016-09-30", "adj_close"] = float("nan")
+        market_data = make_market_data(prices)
+        with patch.object(
+            market_data,
+            "_build_price_matrix",
+            wraps=market_data._build_price_matrix,
+        ) as assemble:
+            for _ in range(2):
+                with pytest.raises(DataCoverageError, match="IEF"):
+                    market_data.fetch(basic_model)
+
+        assert assemble.call_count == 2
+
+    def test_required_ticker_file_error_is_not_cached(self, basic_model):
+        fetcher = TestInflationFetchDegradation._missing_fetcher("IEF")
+        market_data = MarketData(fetcher=fetcher)
+
+        for _ in range(2):
+            with pytest.raises(FileNotFoundError, match="IEF"):
+                market_data.fetch(basic_model)
+
+        ief_calls = [
+            item
+            for item in fetcher.fetch.call_args_list
+            if item.args[0].ticker == "IEF"
+        ]
+        assert len(ief_calls) == 2
+
+    def test_optional_missing_inflation_result_is_cached(self, basic_model):
+        model = replace(
+            basic_model,
+            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM"),
+        )
+        market_data = MarketData(
+            fetcher=TestInflationFetchDegradation._missing_fetcher("MISSING_INFLATION")
+        )
+
+        first = market_data.fetch(model)
+        second = market_data.fetch(model)
+
+        assert second is first
+
+    def test_inflation_required_state_is_part_of_role_key(self, basic_model):
+        inflation = TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM")
+        optional_model = replace(basic_model, inflation_ticker=inflation)
+        required_model = replace(
+            optional_model,
+            offensive_tickers=[inflation, *optional_model.offensive_tickers],
+        )
+        market_data = MarketData(
+            fetcher=TestInflationFetchDegradation._missing_fetcher("MISSING_INFLATION")
+        )
+
+        optional = market_data.fetch(optional_model)
+        with pytest.raises(FileNotFoundError, match="MISSING_INFLATION"):
+            market_data.fetch(required_model)
+
+        assert "MISSING_INFLATION" not in optional.prices
+
+
+def test_full_pipeline_and_presentation_treat_price_data_as_read_only(tmp_path):
+    model = _make_provenance_model()
+    price_map = _make_backfill_price_map()
+    price_map["IEF"] = price_map["IEF"].loc[:"2020-11-30"]
+    price_data = make_market_data(price_map).fetch(model)
+    assert price_data.source_tickers is not None
+    assert price_data.source_frequencies
+    assert price_data.observation_bounds
+    assert price_data.coverage_gaps
+    snapshot = copy.deepcopy(price_data)
+
+    strategy = ExtendedDualMomentum(
+        indicator_layer=IndicatorLayer(),
+        signal_layer=SignalLayer(),
+        decision_layer=DecisionLayer(),
+        allocation_layer=AllocationLayer(),
+        simulation_layer=SimulationLayer(),
+    )
+    result = strategy.run(prices=price_data, model=model)
+    context = RunContext(
+        run_id="readonly_guard",
+        timestamp=datetime(2026, 8, 10),
+    )
+    metrics = AnalyticsLayer().compute(result, model, context)
+    workbook = ExcelPresenter().render(result, metrics, model, output_dir=tmp_path)
+
+    assert workbook.exists()
+    _assert_price_data_equal(price_data, snapshot)
+
+
+def test_adm_220_run_length_sweep_assembles_exactly_ten_times(basic_model):
+    model = replace(
+        basic_model,
+        possession_tickers=[TickerConfig(ticker="SPY", source="YF")],
+    )
+    market_data = make_market_data(default_price_map())
+    runs = []
+    for lengths in combinations(range(1, 13), 3):
+        assert model.taa_config is not None
+        taa_config = replace(
+            model.taa_config,
+            default_lbp=LbpConfig(
+                lengths=list(lengths),
+                units=["M", "M", "M"],
+                weights=[34, 33, 33],
+            ),
+        )
+        runs.append(replace(model, taa_config=taa_config, warmup_periods=max(lengths)))
+    assert len(runs) == 220
+
+    with patch.object(
+        market_data,
+        "_build_price_matrix",
+        wraps=market_data._build_price_matrix,
+    ) as assemble:
+        for run in runs:
+            market_data.fetch(run)
+
+    assert assemble.call_count == 10
+
+
+def test_tdm_72_run_role_and_length_sweep_assembles_every_time(basic_model):
+    possession_variants = [
+        [],
+        [TickerConfig(ticker="SPY", source="YF")],
+    ]
+    defensive_variants = [
+        [TickerConfig(ticker="BIL", source="YF")],
+        [basic_model.risk_free_ticker],
+        [TickerConfig(ticker="BIL", source="YF"), basic_model.risk_free_ticker],
+    ]
+    runs = []
+    for possession in possession_variants:
+        for defensive in defensive_variants:
+            for length in range(1, 13):
+                assert basic_model.taa_config is not None
+                taa_config = replace(
+                    basic_model.taa_config,
+                    default_lbp=LbpConfig(
+                        lengths=[length],
+                        units=["M"],
+                        weights=[100],
+                    ),
+                )
+                runs.append(
+                    replace(
+                        basic_model,
+                        possession_tickers=possession,
+                        defensive_tickers=defensive,
+                        taa_config=taa_config,
+                        warmup_periods=length,
+                    )
+                )
+    assert len(runs) == 72
+    market_data = make_market_data(default_price_map())
+
+    with patch.object(
+        market_data,
+        "_build_price_matrix",
+        wraps=market_data._build_price_matrix,
+    ) as assemble:
+        for run in runs:
+            market_data.fetch(run)
+
+    assert assemble.call_count == 72

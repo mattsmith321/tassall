@@ -193,6 +193,8 @@ class Orchestrator:
         Returns:
             list[RunSummaryRecord] — one record per run (success or failure).
         """
+        self.market_data.reset_batch_cache()
+
         # Generate a single batch-level run_id for the log header.
         batch_timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
         batch_run_id = f"batch_Results_{batch_timestamp}"
