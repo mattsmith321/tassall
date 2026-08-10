@@ -30,6 +30,55 @@ from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
+ConfigKey = tuple[str, str, "date | None", "date | None", "ConfigKey | None"]
+RoleKey = tuple[ConfigKey, ...]
+PriceDataKey = tuple[
+    RoleKey,
+    RoleKey,
+    RoleKey,
+    RoleKey,
+    ConfigKey,
+    ConfigKey,
+    ConfigKey,
+    date,
+    date,
+    int,
+    str,
+]
+
+
+def _config_key(c: TickerConfig) -> ConfigKey:
+    """Return the immutable recursive key for one ticker configuration."""
+    return (
+        c.ticker,
+        c.source,
+        c.valid_from,
+        c.valid_to,
+        _config_key(c.backfill) if c.backfill is not None else None,
+    )
+
+
+def _role_key(configs: list[TickerConfig]) -> RoleKey:
+    """Return an order-preserving key for one model ticker role."""
+    return tuple(_config_key(c) for c in configs)
+
+
+def _pricedata_key(model: Model) -> PriceDataKey:
+    """Return every model input that determines assembled PriceData."""
+    return (
+        _role_key(model.tickers),
+        _role_key(model.possession_tickers),
+        _role_key(model.offensive_tickers),
+        _role_key(model.defensive_tickers),
+        _config_key(model.risk_free_ticker),
+        _config_key(model.benchmark_ticker),
+        _config_key(model.inflation_ticker),
+        model.start_date,
+        model.end_date,
+        model.warmup_periods,
+        model.trading_frequency,
+    )
+
 
 class DataCoverageError(ValueError):
     """
@@ -63,6 +112,11 @@ class MarketData:
     ) -> None:
         self._fetcher = fetcher
         self._registry = registry or {}
+        self._pricedata_cache: dict[PriceDataKey, PriceData] = {}
+
+    def reset_batch_cache(self) -> None:
+        """Discard assembled PriceData memoized for the preceding batch."""
+        self._pricedata_cache.clear()
 
     def fetch(self, model: Model) -> PriceData:
         """
@@ -87,6 +141,14 @@ class MarketData:
             covering the warmup window through model.end_date.
         """
         all_configs = self._collect_configs(model)
+        cache_key = _pricedata_key(model)
+        cached = self._pricedata_cache.get(cache_key)
+        if cached is not None:
+            logger.debug(
+                "MarketData: reusing assembled PriceData for model '%s'", model.name
+            )
+            return cached
+
         logger.info(
             "MarketData: fetching %d unique tickers for model '%s'",
             len(all_configs),
@@ -167,7 +229,7 @@ class MarketData:
 
         source_frequencies = self._build_source_frequencies(all_configs, tickers)
 
-        return PriceData(
+        price_data = PriceData(
             prices=prices,
             returns=returns,
             availability=availability,
@@ -178,6 +240,8 @@ class MarketData:
             coverage_gaps=coverage_gaps,
             source_tickers=source_tickers,
         )
+        self._pricedata_cache[cache_key] = price_data
+        return price_data
 
     # ------------------------------------------------------------------
     # Internal helpers

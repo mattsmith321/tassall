@@ -5,6 +5,29 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-10] Assembled PriceData is memoized per batch and shared read-only
+
+**Decision:** `MarketData.fetch()` memoizes fully assembled `PriceData` objects
+within a single `Orchestrator.run_batch()` call. Its immutable structural key
+keeps ticker roles separate and ordered, includes every recursive
+`TickerConfig`, and includes all date-window and frequency determinants.
+`run_batch()` clears the memo before processing any specs, and failed assemblies
+are never stored. The Fetcher's raw session/disk caches and `--force-refresh`
+semantics are unchanged.
+
+The memo returns shared object identity without defensive copies. Consequently,
+every downstream consumer, including Analytics and Excel Presentation through
+`BacktestResult.price_data`, must treat all `PriceData` frames and metadata as
+read-only and copy before mutation. This is a cross-layer invariant guarded by
+a full TAA-through-presentation regression test.
+
+**Rationale:** Batch sweeps frequently alter strategy parameters without
+altering market-data assembly inputs. Reusing the completed object removes
+repeated splice, matrix, coverage, fill, and returns work while role-separated
+keys preserve differences in coverage and required-ticker error behavior.
+
+Spec: `docs/specs/2026-08-10-mod-160-pricedata-batch-memo.md`. Closes #160.
+
 ## [2026-08-08] Explicit LBP-length tuple-sets may refine weight EV
 
 **Decision:** Model-level `lbp_lengths` sweeps accept an explicit tuple-set such

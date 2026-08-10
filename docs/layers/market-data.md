@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-27
+**Last synced with code:** 2026-08-10
 
 ---
 
@@ -236,11 +236,25 @@ joins each pair:
 
 ## Caching
 
-Two levels, both in `Fetcher` / `CacheUtil`:
+Three levels:
+
+- **Per-batch PriceData memo** - `MarketData` reuses the same assembled
+  `PriceData` object when all assembly inputs match within one `run_batch`
+  call. The structural key preserves the ordered `tickers`, possession,
+  offensive, and defensive roles separately; recursively includes every
+  `TickerConfig` field and backfill link; and includes risk-free, benchmark,
+  inflation, start/end dates, warmup periods, and trading frequency.
+  `Orchestrator.run_batch()` clears this memo before any run, including empty
+  and failing batches, so no assembled object crosses a batch boundary.
+  Entries are stored only after successful assembly; coverage and required-file
+  failures never leave partial values. Consumers must treat the shared
+  `PriceData` and all its frames and metadata containers as read-only, copying
+  before any mutation.
 
 - **Session cache** — in-memory per `Fetcher` instance, keyed
   `(source_key, ticker)`. A ticker shared by several models in one batch run
-  is fetched once.
+  is fetched once. It remains orchestrator-lifetime and is not cleared by the
+  PriceData batch reset.
 - **Disk cache** — one CSV per ticker per source:
   `.tassall_cache/{SOURCE_KEY}/{ticker}.csv` (e.g.
   `.tassall_cache/TIINGO/VFINX.csv`).
@@ -248,7 +262,8 @@ Two levels, both in `Fetcher` / `CacheUtil`:
   `MarketData`). Staleness by file mtime, default 12 hours
   (`max_cache_age_hours`).
 - `--force-refresh` bypasses disk cache **reads** only — fresh fetches are
-  still written back. Never touches `data/custom/`.
+  still written back. Never touches `data/custom/`; the PriceData memo does not
+  alter these Fetcher semantics.
 - Indicator values are never cached — recomputation is cheap; cache
   invalidation would not be.
 

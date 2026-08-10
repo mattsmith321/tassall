@@ -32,6 +32,8 @@ from tassall.contracts import (
     TaaConfig,
     TickerConfig,
 )
+from tassall.market_data.fetcher import Fetcher
+from tassall.market_data.market_data import MarketData
 from tassall.model_store.model_store import ModelError
 from tassall.orchestrator import (
     FrequencyCompatibilityError,
@@ -42,6 +44,7 @@ from tassall.orchestrator import (
     _open_file,
     _print_summary_block,
 )
+from tests.conftest import make_daily_prices
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -2487,3 +2490,86 @@ class TestOpenFile:
             _open_file(path)
 
         assert "Could not auto-open" in caplog.text
+
+
+def _make_batch_cache_test_orchestrator() -> Orchestrator:
+    with (
+        patch("tassall.orchestrator.build_registry", return_value={}),
+        patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+    ):
+        return Orchestrator()
+
+
+def _configure_fake_downstream(orch: Orchestrator) -> None:
+    fake_strategy = MagicMock()
+    fake_strategy.run.side_effect = lambda **kwargs: _make_fake_result()
+    orch._build_strategy = MagicMock(return_value=fake_strategy)
+    orch.analytics_layer = MagicMock()
+    orch.analytics_layer.compute.return_value = _make_mock_metrics()
+
+
+class TestPriceDataBatchCacheLifetime:
+    def test_successive_batches_each_reassemble_same_model(self, tmp_path):
+        model = replace(
+            make_model(),
+            start_date=date(2020, 1, 1),
+            end_date=date(2020, 12, 31),
+            warmup_periods=1,
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+            ),
+        )
+        frames = {
+            ticker: make_daily_prices(ticker, "2019-01-02", "2020-12-31")
+            for ticker in ("SPY", "CASH", "CPIAUCSL")
+        }
+        fetcher = MagicMock(spec=Fetcher)
+        fetcher.fetch.side_effect = lambda config: frames[config.ticker]
+        orch = _make_batch_cache_test_orchestrator()
+        orch.market_data = MarketData(fetcher=fetcher)
+        orch.model_store = MagicMock()
+        orch.model_store.load.return_value = model
+        _configure_fake_downstream(orch)
+
+        with (
+            patch.object(Orchestrator, "validate_frequency_compatibility"),
+            patch.object(
+                orch.market_data,
+                "_build_price_matrix",
+                wraps=orch.market_data._build_price_matrix,
+            ) as assemble,
+        ):
+            orch.run_batch([RunSpec(model_name=model.name)], output_dir=tmp_path)
+            assert assemble.call_count == 1
+            orch.run_batch([RunSpec(model_name=model.name)], output_dir=tmp_path)
+
+        assert assemble.call_count == 2
+
+    @pytest.mark.parametrize("batch_kind", ["normal", "empty", "failing"])
+    def test_reset_precedes_any_run(self, tmp_path, batch_kind):
+        model = make_model()
+        orch = _make_batch_cache_test_orchestrator()
+        orch.market_data = MagicMock()
+        events: list[str] = []
+        orch.market_data.reset_batch_cache.side_effect = lambda: events.append("reset")
+        orch.market_data.fetch.return_value = _make_fake_prices()
+        orch.model_store = MagicMock()
+
+        def load(*args, **kwargs):
+            events.append("load")
+            assert events[0] == "reset"
+            if batch_kind == "failing":
+                raise ValueError("synthetic load failure")
+            return model
+
+        orch.model_store.load.side_effect = load
+        _configure_fake_downstream(orch)
+        runs = [] if batch_kind == "empty" else [RunSpec(model_name=model.name)]
+
+        with patch.object(Orchestrator, "validate_frequency_compatibility"):
+            orch.run_batch(runs, output_dir=tmp_path)
+
+        assert events[0] == "reset"
+        orch.market_data.reset_batch_cache.assert_called_once_with()
+        if batch_kind == "empty":
+            assert events == ["reset"]

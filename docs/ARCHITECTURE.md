@@ -284,6 +284,13 @@ the owning layer's doc.
   scores as ineligible for ranking. Detail: `docs/layers/market-data.md`,
   `docs/layers/indicators.md`.
 
+### PriceData Is Read-Only (producer: Market Data; all consumers)
+- `MarketData` may return one memoized `PriceData` object to multiple runs in
+  the same batch. Indicators, Simulation, Analytics, Presentation, and any
+  future consumer must treat every field as read-only.
+- A layer that needs to mutate a fetched frame or metadata container must copy
+  it first. Detail: `docs/layers/market-data.md`.
+
 ### Resampling (owner: Indicator)
 - The Indicator layer owns all resampling to `trading_frequency`.
   Downstream layers (Signal, Decision, Allocation) never resample;
