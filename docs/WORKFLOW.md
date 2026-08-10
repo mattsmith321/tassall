@@ -102,9 +102,11 @@ is concise workflow state, not noise.
    `docs/specs/` (filename per `docs/AGENTS.md` -> "Type Vocabulary & Naming"),
    then produces a **spec-review hand-off** for Codex. The spec records what was
    *decided*, standalone enough for a fresh agent to execute or audit without the
-   originating session, with these sections: Context; Scope (in / out); decision
-   supersession notes when a `docs/DECISIONS.md` entry is amended; Test coverage /
-   acceptance criteria; Explicitly deferred items.
+   originating session. At minimum it covers Goal / Context, Scope (in / out),
+   Design (with any `docs/DECISIONS.md` supersession noted), Tests / acceptance
+   criteria, and Deferred items; fuller specs also carry Implementation,
+   Constraints (incl. the xenon gate), Docs, and Files. The full house template
+   lives in the `/write-spec` skill.
 2. **`/revise-spec`** folds Codex's review back into the spec (bumping the spec
    header note) and produces either a **re-review hand-off** (only when review #1
    produced material changes, to verify the fold landed) or an **implement
