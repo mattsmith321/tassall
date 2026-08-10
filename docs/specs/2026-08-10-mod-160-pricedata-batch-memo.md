@@ -6,7 +6,7 @@
 `tests/market_data/test_market_data.py`, `tests/test_orchestrator.py`,
 `docs/layers/market-data.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
 **Branch:** mod/pricedata-batch-memo  (this PR closes #160)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -159,9 +159,13 @@ with `Fetcher.fetch` itself.
 ### Read-only sharing is safe (and is a cross-layer invariant)
 Verified during review: downstream layers (indicators, simulation) derive new
 frames; signals/allocation do not receive `PriceData`; analytics selects derived
-objects rather than writing into the source. There are no in-place writes to the
-`PriceData` frames or metadata containers. A single memoized `PriceData` can
-therefore be shared across runs **without defensive copying**.
+objects rather than writing into the source. **Presentation also consumes the same
+object** - `BacktestResult.price_data` is the fetched `PriceData`, and the Excel
+presenter reads `result.price_data.coverage_gaps` and `.source_tickers` - so the
+invariant spans presentation too, not just the compute pipeline. There are no
+in-place writes to the `PriceData` frames or metadata containers anywhere. A single
+memoized `PriceData` can therefore be shared across runs **without defensive
+copying**.
 
 Because this obligation binds every consumer, it is recorded as an explicit
 **cross-layer invariant** (see Docs), not left implicit: *consumers treat
@@ -217,23 +221,27 @@ Shared fixtures in `tests/conftest.py`; named model constants from
   `PriceData` equal to one freshly assembled from an uncached `MarketData` across
   **all** fields, using the right comparator per field:
     - `prices`, `returns` (float): `np.allclose(..., equal_nan=True)`.
-    - `availability` (bool) and `source_tickers` (string) frames: exact frame
-      equality (`.equals()`) - **not** `np.allclose`.
+    - `availability` (bool) frame: exact frame equality (`.equals()`) - **not**
+      `np.allclose`.
+    - `source_tickers` (`DataFrame | None`): assert **both are None**, or **both
+      are frames** compared with `.equals()`; never call `.equals()` on `None`.
     - `tickers`, `date_range`, `source_frequencies`, `observation_bounds`,
       `coverage_gaps`: exact equality.
-- **Read-only invariant guard (#4):** run a full **TAA** pipeline **through
-  analytics** (not just `strategy.run`, which stops at simulation; a TAA model
-  also exercises indicators/signals/allocation that a buy-and-hold path skips).
-  Use a fixture whose `source_tickers` is non-None and whose metadata containers
-  (`coverage_gaps`, `source_frequencies`, `observation_bounds`) are actually
-  populated, so the assertions are meaningful. Take a `copy.deepcopy` snapshot of
-  every `PriceData` frame and metadata container (`prices`, `returns`,
-  `availability`, `source_tickers`, `coverage_gaps`, `source_frequencies`,
-  `observation_bounds`, `tickers`) before the run and assert deep equality after
-  (shallow snapshots would miss mutation of nested `CoverageGap` objects or frame
-  data). The tested invariant covers the pipeline **through analytics**;
-  presentation is out of scope (it renders from `result` / `metrics`, not
-  `PriceData`).
+- **Read-only invariant guard (#4, #1, #3):** run a full **TAA** pipeline
+  **through analytics and presentation** (not just `strategy.run`, which stops at
+  simulation; a TAA model also exercises indicators/signals/allocation that a
+  buy-and-hold path skips). Presentation must be included because
+  `BacktestResult.price_data` is the shared cached object and the Excel presenter
+  reads its `coverage_gaps` / `source_tickers`; render via `ExcelPresenter.render`
+  to a `tmp_path`. Use a fixture whose `source_tickers` is non-None and whose
+  metadata containers (`coverage_gaps`, `source_frequencies`,
+  `observation_bounds`) are actually populated, so the assertions are meaningful.
+  Take a `copy.deepcopy` snapshot of **every** `PriceData` contract field -
+  `prices`, `returns`, `availability`, `date_range`, `tickers`,
+  `source_frequencies`, `observation_bounds`, `coverage_gaps`, `source_tickers` -
+  before the run and assert deep equality after (shallow snapshots would miss
+  mutation of nested `CoverageGap` objects or frame data; `date_range` is included
+  because `PriceData` is mutable and a consumer could reassign the field).
 - **Error / fallback cache criteria (#6):** an assembly that raises
   `DataCoverageError` inserts no entry (a subsequent `fetch` re-assembles); a
   required-ticker `FileNotFoundError` inserts no entry; an optional missing
