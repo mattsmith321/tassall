@@ -6,7 +6,7 @@ pandas operations, preserving output.
 `tests/signals/test_signals.py`, `tests/decisions/test_decisions.py`,
 `docs/layers/signals.md`, `docs/layers/decisions.md`
 **Branch:** refactor/vectorize-selection-loops  (this PR closes #161)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -35,9 +35,10 @@ In scope:
 
 Out of scope:
 - `signals._possession_breadth_comparison` - a structurally similar per-row loop
-  (`asset_scores.iterrows()`), but NOT a profiled hotspot (the profile shows
-  `_compute_possession_signal` at ~0.4% for the TDM model). Left as a possible
-  future item (see Deferred).
+  (`asset_scores.iterrows()`). It is **unprofiled**: the 100-run profile used a
+  TDM model in ABSOLUTE possession mode, which does not exercise the BREADTH
+  helper, so its cost is unknown, not demonstrated-small. Deferred pending a
+  BREADTH-model profile (see Deferred).
 - Other pipeline layers (simulation, analytics, indicators); batch
   parallelization (#162). No cross-layer or contract changes.
 
@@ -45,12 +46,22 @@ Out of scope:
 
 ### Correctness contract (applies to both functions)
 Output must be **bit-for-bit identical** to the current implementation on all
-realistic (distinct-score) inputs. Exact-tie *ordering* is explicitly **not** a
-guaranteed contract: the current `_select_top_n` uses `pandas.Series.sort_values`,
-whose default quicksort is not stable, so at a genuine exact tie the slot order is
-already arbitrary today. At an exact tie the selected *set* must match; the slot
-order need not. The new code uses a deterministic stable sort, which is an
-acceptable (and stronger) tie behavior.
+inputs with **distinct scores at the selection boundary**. Tie behavior is
+refined because the current `_select_top_n` uses `pandas.Series.sort_values`,
+whose default quicksort is not stable:
+
+- **Tie entirely inside the selected top-n** (all tied members are selected):
+  the selected *set* must match; slot order need not.
+- **Tie straddling the n cutoff** (a tied group spans the boundary): even
+  set-equality is not achievable, because unstable quicksort and stable NumPy
+  sort can admit different members of the boundary group. The contract is: every
+  ticker strictly better than the cutoff is selected, and the remaining slots are
+  filled to `n` with the correct *count* of members drawn from the boundary tie
+  group - *which* specific tied members are admitted is unspecified (it is
+  arbitrary in the current code too).
+
+The new code uses a deterministic stable sort, which is an acceptable and
+stronger tie behavior within these bounds.
 
 ### `signals._select_top_n`
 Current (signals.py ~331-395): for each row of `scores` (date x ticker, may
@@ -62,55 +73,66 @@ debug/warning logging. Returns `list[list[str | None]]`.
 Direction: `ascending = (weighting == RANK)` - RANK ranks lowest-score-best
 (ascending), PERF ranks highest-score-best (descending). Unchanged.
 
-Vectorized formulation:
+Vectorized formulation (shape-safe for `n > K`):
 - `cols = scores.columns.to_numpy()`; `arr = scores.to_numpy(dtype=float)` shape
-  `(T, K)`.
-- `signed = arr if ascending else -arr`. `order = np.argsort(signed, axis=1,
-  kind="stable")` - a stable sort that places NaN at the end regardless of
-  direction (NumPy sorts NaN as greater than every value), so non-NaN tickers
-  come first in best-to-worst order, NaN-trailing columns last.
+  `(T, K)`; `T, K = arr.shape`.
+- `signed = arr if ascending else -arr`; `order = np.argsort(signed, axis=1,
+  kind="stable")` - stable, and places NaN at the end regardless of direction
+  (NumPy orders NaN greater than every value), so non-NaN tickers come first
+  best-to-worst, NaN-trailing columns last.
 - `valid_counts = (~np.isnan(arr)).sum(axis=1)` shape `(T,)`.
-- `top_idx = order[:, :n]` shape `(T, n)`; `valid_slot = np.arange(n)[None, :] <
-  valid_counts[:, None]` shape `(T, n)`.
-- `names = cols[top_idx]` (object) shape `(T, n)`; `selected = np.where(valid_slot,
-  names, None)`. The garbage indices in NaN-trailing slots are overwritten by
-  `None` via `valid_slot`, so they never surface.
+- **Allocate the output at full width independent of `K`:** `selected =
+  np.full((T, n), None, dtype=object)`. `take = min(n, K)`. If `take > 0`:
+  `top_idx = order[:, :take]`; `names = cols[top_idx]` shape `(T, take)`;
+  `valid_slot = np.arange(take)[None, :] < valid_counts[:, None]`;
+  `selected[:, :take] = np.where(valid_slot, names, None)`. Slots beyond `take`
+  (when `n > K`) stay `None`; this reproduces
+  `test_num_assets_larger_than_universe_size`.
 - Return `selected.tolist()` to preserve the caller contract
   (`_compute_asset_signal` wraps it in `pd.DataFrame(selected, columns=slot_cols,
   index=scores.index)`).
+- `K == 0` needs no special guard: `take = 0`, `selected` stays all-`None`, and
+  the gap logging below still runs.
 - Logging: `all_nan = valid_counts == 0`; `gap_dates = scores.index[all_nan]`;
-  split into warmup (`< start_date`) and live (`>= start_date`) by the same date
-  comparison, and emit the same debug (warmup) / warning (live) lines with the
-  first..last range, reconstructed from the masked index rather than loop
-  accumulation.
-
-Guard: if `K == 0` (no ticker columns), return `n`-wide all-`None` rows for every
-date (matches the current all-NaN behavior); do not index into an empty `cols`.
+  split into warmup (`< start_date`) and live (`>= start_date`) and emit the same
+  debug (warmup) / warning (live) lines with the first..last range, reconstructed
+  from the masked index rather than loop accumulation.
 
 ### `decisions._build_final_assets`
 Current (decisions.py ~185-249): for each date in `possession_series`, branch on
 possession - NaN -> all-`None` row; `offensive` -> `off_df.loc[date, slot_cols]`
 if the date is in `off_df.index` else all-`None`; `defensive` -> the `def_df`
-equivalent; any other value -> a per-date warning and an all-`None` row. Returns a
-`date x final_asset_1..N` DataFrame, `dtype=object`.
+equivalent; any other value -> a per-date warning and an all-`None` row. Source
+slot values (which may be `None` or `NaN`) are copied **verbatim** via `.tolist()`.
+Returns a `date x final_asset_1..N` DataFrame, `dtype=object`.
 
-Vectorized formulation:
-- `index = possession_series.index`; `poss = possession_series.to_numpy()`.
-- `off_mask = poss == _POSSESSION_OFFENSIVE`; `def_mask = poss ==
-  _POSSESSION_DEFENSIVE` (booleans over `index`).
-- `result = pd.DataFrame(None, index=index, columns=output_cols, dtype=object)`.
-- `result.loc[off_mask] = off_df.reindex(index).loc[off_mask, slot_cols].to_numpy()`
-- `result.loc[def_mask] = def_df.reindex(index).loc[def_mask, slot_cols].to_numpy()`
-- `result = result.where(result.notna(), None)` - **load-bearing:** `reindex` on a
-  date absent from `off_df` / `def_df` yields `NaN`, but the current loop emits
-  `None` there; this coercion makes the object frame match exactly (`None`, not
-  `NaN`). Genuine `None` slots from `_select_top_n` are already `None` and are
-  preserved.
-- Unexpected possession values (non-NaN, not offensive/defensive) fall through to
-  the `None` default; log them once from `unexpected = ~off_mask & ~def_mask &
-  possession_series.notna().to_numpy()`, emitting one warning listing the offending
-  dates (an acceptable aggregation of the current per-date warning - logs are not
-  golden-tested).
+Vectorized formulation (preserves source cells; defaults only absent/NaN rows):
+- `index = possession_series.index`.
+- **pd.NA-safe masks** (the raw `poss == "offensive"` on object data can raise
+  `TypeError: boolean value of NA is ambiguous`): use pandas equality with a
+  `False` fill:
+  `off_mask = possession_series.eq(_POSSESSION_OFFENSIVE).fillna(False).to_numpy(dtype=bool)`
+  and the `_POSSESSION_DEFENSIVE` equivalent. `fillna(False)` maps NaN / None /
+  pd.NA to `False`.
+- `result = pd.DataFrame(None, index=index, columns=output_cols, dtype=object)` -
+  the default (`None`) already covers NaN-possession rows, unexpected-value rows,
+  and dates absent from the source frame.
+- Assign **only present-date, matching-possession rows**, copying source verbatim
+  (no coercion):
+  - `off_present = off_mask & index.isin(off_df.index)`;
+    `result.loc[off_present] = off_df.loc[index[off_present], slot_cols].to_numpy()`
+  - `def_present = def_mask & index.isin(def_df.index)`;
+    `result.loc[def_present] = def_df.loc[index[def_present], slot_cols].to_numpy()`
+  Because absent-date rows are never assigned, they keep the `None` default -
+  matching the current `[None] * n`; and present-date rows copy whatever the
+  source holds (`None` or `NaN`), matching `.tolist()`. **No global
+  `.where(notna(), None)`** (that would wrongly rewrite source `NaN`/`pd.NA` to
+  `None`, contradicting the SignalData "ticker string | NaN" contract).
+- Unexpected possession values (non-NaN, not offensive/defensive):
+  `unexpected = possession_series.notna().to_numpy() & ~off_mask & ~def_mask`.
+  They keep the `None` default and are logged once, **preserving `(date, value)`
+  pairs** (the existing test asserts the offending value `"sideways"` appears in
+  the log). Use a plain hyphen in the message, not an em-dash.
 
 `_POSSESSION_OFFENSIVE` / `_POSSESSION_DEFENSIVE` are the existing module
 constants; `slot_cols` = `next_asset_1..N`, `output_cols` = `final_asset_1..N`,
@@ -122,34 +144,45 @@ return-type changes:
 1. `_select_top_n` in `signals.py` - keep the `(scores, weighting, n,
    universe_label, start_date)` signature and `list[list[str | None]]` return.
 2. `_build_final_assets` in `decisions.py` - keep its signature and DataFrame
-   return.
-3. Remove the stale "iterrows overhead is negligible" comment in
-   `_build_final_assets`.
+   return; drop the stale "iterrows overhead is negligible" comment and replace
+   the em-dash in the unexpected-possession warning with a hyphen.
 
 ## Tests
 
 ### Differential equivalence tests (the primary guard)
 The PV golden-value tests are end-to-end and do not specifically exercise
-selection edges, so add targeted old-vs-new differential tests. Capture the
-current behavior as reference expectations (hardcode expected outputs computed
-from the pre-change implementation) and assert the vectorized output matches.
+selection edges, so add targeted tests capturing the current behavior as
+reference expectations and asserting the vectorized output matches.
 
 `tests/signals/test_signals.py` - `_select_top_n`:
 - PERF (descending) and RANK (ascending) ordering on a distinct-score matrix.
 - Rows with some NaN tickers -> NaN excluded, correct top-n, `None` padding.
 - All-NaN warmup row (`< start_date`) and all-NaN live row (`>= start_date`) ->
-  all-`None`, and the correct debug vs warning log (assert via `caplog`).
-- Fewer-than-n available tickers -> trailing slots `None`.
-- Exact-tie case: assert the selected *set* matches; do not assert slot order.
-- Empty-columns guard (`K == 0`).
+  all-`None`, with the correct debug vs warning log (`caplog`).
+- **Insufficient non-NaN with `K >= n`**: enough columns but fewer non-NaN values
+  than `n` -> trailing slots `None`.
+- **`n > K` (fewer columns than slots)**: trailing slots `None`
+  (`test_num_assets_larger_than_universe_size` must still pass).
+- **`K == 0`**: all-`None` rows of width `n` AND the warmup/live gap logging still
+  fires.
+- **In-range tie**: a tie fully inside the top-n -> selected *set* matches (do not
+  assert slot order).
+- **Cutoff tie**: a tied group straddling the boundary -> assert all strictly-
+  better tickers are selected and the count of boundary-group members admitted is
+  correct; do NOT assert equality with one arbitrary legacy set.
 
 `tests/decisions/test_decisions.py` - `_build_final_assets`:
 - Offensive / defensive / NaN possession rows map to the right slot values /
   all-`None`.
-- A possession date absent from `off_df` / `def_df` -> all-`None` row (verifies
-  the NaN->None coercion; assert cells are `None`, not `NaN`).
-- Genuine `None` slots (fewer-than-n from signals) survive as `None`.
-- Unexpected possession value -> `None` row and a logged warning (`caplog`).
+- A possession date absent from `off_df` / `def_df` -> all-`None` row (assert
+  cells are `None`).
+- **Source-NaN preservation**: a present offensive/defensive date whose source
+  slot is `NaN` (or `None`) is copied verbatim, NOT coerced (assert the cell
+  equals the source cell, i.e. `NaN` stays `NaN`).
+- Possession missing expressed as float `NaN`, `None`, and `pd.NA` are all treated
+  as missing -> all-`None` row, no raise.
+- Unexpected possession value -> `None` row and a logged warning that includes the
+  offending value (`caplog` contains `"sideways"`).
 - Output `dtype` is `object`.
 
 ### Acceptance criteria
@@ -157,11 +190,15 @@ from the pre-change implementation) and assert the vectorized output matches.
   tests in `tests/analytics/test_analytics.py::TestPVVerification` unchanged (no
   re-baseline - output is preserved).
 - ruff format + ruff check clean; mypy strict clean; xenon within gate.
-- Informal performance check via the benchmark commands below: both should be
-  measurably faster (these functions run on every run, so wall-clock before/after
-  is meaningful here, unlike #160).
+- **Focused micro-benchmark** (objective; whole-sweep wall time is too noisy and
+  does not isolate either helper): time each helper on a representative input
+  (e.g. a `~700 x 20` score matrix for `_select_top_n`; a matching possession
+  series + signal frames for `_build_final_assets`) over `R` repetitions
+  (e.g. `R = 50`) and assert the vectorized **median** is faster than the legacy
+  loop median. Whole-sweep wall-clock via the benchmark commands below is retained
+  only as an informal cross-check.
 
-Benchmark commands:
+Benchmark commands (informal):
 ```
 tassall tdm --set "start_date=1970-01-01" --set "end_date=2026-07-31" --sweep "possession_tickers={,SPY}" --sweep "defensive_tickers=EV(BND RISKFREE)" --sweep "lbp_lengths=EV([1-12])"
 tassall adm --set "start_date=1975-01-01" --set "end_date=2026-07-31" --sweep "lbp_lengths=EV([1-12] [1-12] [1-12])"
@@ -177,14 +214,15 @@ tassall adm --set "start_date=1975-01-01" --set "end_date=2026-07-31" --sweep "l
   vectorized forms should be flatter than the loops; keep each helper under the
   gate.
 - ruff format + ruff check clean; mypy strict clean (annotate the numpy
-  intermediates so strict mypy passes - `np.argsort` / `np.where` results and the
-  object array).
+  intermediates - `np.argsort` / `np.where` results and the object array).
 
 ## Docs
 - `docs/layers/signals.md`: note `_select_top_n` is vectorized (stable argsort;
-  NaN-trailing; deterministic tie order that is not a slot-order contract).
-- `docs/layers/decisions.md`: note `_build_final_assets` is vectorized (mask
-  assignment + NaN->None coercion); drop any "row-by-row" phrasing.
+  NaN-trailing; full-width `None`-padded output; deterministic tie order that is
+  not a slot-order contract, with the cutoff-tie caveat).
+- `docs/layers/decisions.md`: note `_build_final_assets` is vectorized
+  (present-date mask assignment preserving source cells; pd.NA-safe masks); drop
+  any "row-by-row" phrasing.
 - No `docs/DECISIONS.md` entry - behavior-preserving refactor, not an
   architectural decision. (If Codex judges the tie-order clarification worth
   recording, add a dated entry rather than editing an existing one.)
@@ -192,12 +230,13 @@ tassall adm --set "start_date=1975-01-01" --set "end_date=2026-07-31" --sweep "l
 ## Files
 - `src/tassall/signals/signals.py` - vectorize `_select_top_n`.
 - `src/tassall/decisions/decisions.py` - vectorize `_build_final_assets`, drop the
-  stale comment.
+  stale comment, de-em-dash the warning.
 - `tests/signals/test_signals.py`, `tests/decisions/test_decisions.py` -
   differential equivalence tests.
 - `docs/layers/signals.md`, `docs/layers/decisions.md`.
 
 ## Deferred
 - `signals._possession_breadth_comparison` vectorization - the same iterrows
-  pattern, but not a profiled hotspot. Revisit only if a BREADTH-heavy model
-  shows it in a profile.
+  pattern, but unprofiled (the cited profile used ABSOLUTE possession and never
+  ran the BREADTH helper). Revisit after profiling a BREADTH-heavy model; only
+  vectorize if it shows up as a hotspot there.
