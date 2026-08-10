@@ -6,7 +6,7 @@ pandas operations, preserving output.
 `tests/signals/test_signals.py`, `tests/decisions/test_decisions.py`,
 `docs/layers/signals.md`, `docs/layers/decisions.md`
 **Branch:** refactor/vectorize-selection-loops  (this PR closes #161)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -46,20 +46,29 @@ Out of scope:
 
 ### Correctness contract (applies to both functions)
 Guarantee tiers, from strongest to weakest, because the current `_select_top_n`
-uses `pandas.Series.sort_values`, whose default quicksort is not stable:
+uses `pandas.Series.sort_values`, whose default quicksort is not stable. The
+tiers are mutually exclusive; the classifier is whether the boundary (n-th
+selected) score is tied with any *unselected* ticker, then whether any in-range
+ties exist:
 
-- **No ties among the selected scores:** output is **bit-for-bit identical** to
-  the current implementation, slot order included.
-- **Tie entirely inside the selected top-n** (all tied members are selected, and
-  the boundary itself is distinct): the selected *set* (membership) must match;
-  slot order among the tied members need not. Bit-for-bit is NOT promised here.
-- **Tie straddling the n cutoff** (a tied group spans the boundary): even
-  set-equality is not achievable, because unstable quicksort and stable NumPy
-  sort can admit different members of the boundary group. The contract is: every
-  ticker strictly better than the cutoff is selected, and the remaining slots are
-  filled to `n` with the correct *count* of members drawn from the boundary tie
-  group - *which* specific tied members are admitted is unspecified (it is
-  arbitrary in the current code too).
+- **Fully unambiguous selection** - no two selected tickers share a score AND the
+  boundary (n-th) selected score is not tied with any unselected ticker (so the
+  top-n set and its order are uniquely determined by the scores): output is
+  **bit-for-bit identical**, slot order included.
+- **In-range tie only** - the boundary selected score is strictly better than
+  every unselected ticker (so membership is determined), but two or more selected
+  tickers share a score: the selected *set* (membership) must match; slot order
+  among the tied members need not. Bit-for-bit is NOT promised. (This is why the
+  `n = 1` best-score tie is NOT here - a single selected slot cannot have an
+  in-range tie; if the best score is shared it is a cutoff tie, below.)
+- **Cutoff tie** - the boundary selected score equals one or more *unselected*
+  tickers' scores (a tied group spans the boundary): even set-equality is not
+  achievable, because unstable quicksort and stable NumPy sort can admit different
+  members of the boundary group. The contract is: every ticker strictly better
+  than the boundary score is selected, and the remaining slots are filled to `n`
+  with the correct *count* of members drawn from the boundary tie group - *which*
+  specific tied members are admitted is unspecified (it is arbitrary in the
+  current code too).
 
 The new code uses a deterministic stable sort, which is an acceptable and
 stronger tie behavior within these bounds.
