@@ -19,6 +19,10 @@ Model dataclass, minimal fields).
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from statistics import median
+from time import perf_counter
+
 import numpy as np
 import pandas as pd
 
@@ -117,6 +121,53 @@ def _make_model(num_assets: int = 1) -> Model:
         ),
         num_assets=num_assets,
     )
+
+
+def _legacy_build_final_assets(
+    signals: SignalData,
+    possession_series: pd.Series,
+    model: Model,
+) -> pd.DataFrame:
+    """Pre-vectorization decision loop retained only as a benchmark oracle."""
+    n = model.num_assets
+    slot_cols = [f"next_asset_{i + 1}" for i in range(n)]
+    output_cols = [f"final_asset_{i + 1}" for i in range(n)]
+    off_df = signals.by_universe["offensive"]
+    def_df = signals.by_universe["defensive"]
+
+    rows: list[list[object]] = []
+    for row_date, possession in possession_series.items():
+        if pd.isna(possession):
+            rows.append([None] * n)
+        elif possession == "offensive":
+            rows.append(
+                off_df.loc[row_date, slot_cols].tolist()
+                if row_date in off_df.index
+                else [None] * n
+            )
+        elif possession == "defensive":
+            rows.append(
+                def_df.loc[row_date, slot_cols].tolist()
+                if row_date in def_df.index
+                else [None] * n
+            )
+        else:
+            rows.append([None] * n)
+
+    return pd.DataFrame(
+        rows, columns=output_cols, index=possession_series.index, dtype=object
+    )
+
+
+def _median_call_seconds(
+    callback: Callable[[], object], repetitions: int = 50
+) -> float:
+    timings: list[float] = []
+    for _ in range(repetitions):
+        started = perf_counter()
+        callback()
+        timings.append(perf_counter() - started)
+    return median(timings)
 
 
 # ===========================================================================
@@ -343,7 +394,50 @@ class TestFinalAssets:
         result = DecisionLayer().compute(signals, model)
 
         val = result.final_assets["final_asset_1"].iloc[0]
-        assert val is None or pd.isna(val)
+        assert val is None
+
+    def test_missing_possession_sentinels_produce_none_without_raising(self):
+        signals = _make_signal_data(
+            possession=["offensive", "offensive", "offensive"],
+            offensive_assets=["SPY", "SPY", "SPY"],
+            defensive_assets=["AGG", "AGG", "AGG"],
+        )
+        index = signals.by_universe["possession"].index
+        possession_series = pd.Series([np.nan, None, pd.NA], index=index, dtype=object)
+
+        result = _build_final_assets(signals, possession_series, _make_model())
+
+        assert all(cell is None for cell in result.to_numpy().ravel())
+
+    def test_present_source_nan_is_not_coerced_to_none(self):
+        signals = _make_signal_data(
+            possession=["offensive"],
+            offensive_assets=[["SPY", "EFA"]],
+            defensive_assets=[["AGG", "TLT"]],
+            num_assets=2,
+        )
+        index = signals.by_universe["possession"].index
+        signals.by_universe["offensive"].loc[index[0], "next_asset_2"] = np.nan
+
+        result = _build_final_assets(
+            signals,
+            signals.by_universe["possession"]["next_possession"],
+            _make_model(num_assets=2),
+        )
+
+        cell = result.loc[index[0], "final_asset_2"]
+        assert pd.isna(cell) and cell is not None
+
+    def test_final_assets_columns_are_object_dtype(self):
+        signals = _make_signal_data(
+            possession=["offensive"],
+            offensive_assets=["SPY"],
+            defensive_assets=["AGG"],
+        )
+
+        result = DecisionLayer().compute(signals, _make_model())
+
+        assert all(dtype == np.dtype("object") for dtype in result.final_assets.dtypes)
 
     def test_final_assets_index_matches_possession_index(self):
         signals = _make_signal_data(
@@ -483,7 +577,7 @@ class TestEdgeCases:
 
         assert result.final_assets["final_asset_1"].iloc[0] == "SPY"
         slot2 = result.final_assets["final_asset_2"].iloc[0]
-        assert slot2 is None or pd.isna(slot2)
+        assert slot2 is None
 
     def test_single_row(self):
         signals = _make_signal_data(
@@ -550,7 +644,7 @@ class TestDefensiveBranches:
             result = DecisionLayer().compute(signals, model)
 
         bad = result.final_assets["final_asset_1"].iloc[0]
-        assert bad is None or pd.isna(bad)
+        assert bad is None
         assert result.final_assets["final_asset_1"].iloc[1] == "SPY"
         assert "Unexpected possession value" in caplog.text
         assert "sideways" in caplog.text
@@ -573,7 +667,7 @@ class TestDefensiveBranches:
 
         assert result["final_asset_1"].iloc[0] == "SPY"
         missing = result["final_asset_1"].iloc[1]
-        assert missing is None or pd.isna(missing)
+        assert missing is None
 
     def test_final_possession_is_independent_copy(self):
         """Mutating DecisionData.final_possession must not write back into
@@ -589,6 +683,39 @@ class TestDefensiveBranches:
         result.final_possession.iloc[0] = "mutated"
         original = signals.by_universe["possession"]["next_possession"].iloc[0]
         assert original == "offensive"
+
+
+# ===========================================================================
+# Focused performance acceptance
+# ===========================================================================
+
+
+class TestBuildFinalAssetsPerformance:
+    def test_vectorized_median_is_faster_than_legacy_loop(self):
+        row_count = 700
+        possession = [
+            "offensive" if row % 2 == 0 else "defensive" for row in range(row_count)
+        ]
+        signals = _make_signal_data(
+            possession=possession,
+            offensive_assets=[["SPY", "EFA"]] * row_count,
+            defensive_assets=[["AGG", "TLT"]] * row_count,
+            num_assets=2,
+        )
+        possession_series = signals.by_universe["possession"]["next_possession"]
+        model = _make_model(num_assets=2)
+
+        _legacy_build_final_assets(signals, possession_series, model)
+        _build_final_assets(signals, possession_series, model)
+
+        legacy_median = _median_call_seconds(
+            lambda: _legacy_build_final_assets(signals, possession_series, model)
+        )
+        vectorized_median = _median_call_seconds(
+            lambda: _build_final_assets(signals, possession_series, model)
+        )
+
+        assert vectorized_median < legacy_median
 
 
 # ===========================================================================

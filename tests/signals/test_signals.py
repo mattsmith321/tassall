@@ -14,7 +14,11 @@ Conventions:
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from datetime import date
+from statistics import median
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -48,6 +52,34 @@ def _make_scores_df(data: dict, dates=None) -> pd.DataFrame:
     if dates is None:
         dates = _ME_DATES
     return pd.DataFrame(data, index=dates)
+
+
+def _legacy_select_top_n(
+    scores: pd.DataFrame,
+    weighting: str,
+    n: int,
+) -> list[list[str | None]]:
+    """Pre-vectorization selection loop retained only as a benchmark oracle."""
+    ascending = weighting == "RANK"
+    rows: list[list[str | None]] = []
+    for _, row in scores.iterrows():
+        available = row.dropna()
+        sorted_tickers = available.sort_values(ascending=ascending).index.tolist()
+        filled: list[str | None] = list(sorted_tickers[:n])
+        filled += [None] * (n - len(filled))
+        rows.append(filled)
+    return rows
+
+
+def _median_call_seconds(
+    callback: Callable[[], object], repetitions: int = 50
+) -> float:
+    timings: list[float] = []
+    for _ in range(repetitions):
+        started = perf_counter()
+        callback()
+        timings.append(perf_counter() - started)
+    return median(timings)
 
 
 def _make_indicator_df(scores: pd.DataFrame) -> pd.DataFrame:
@@ -613,7 +645,7 @@ class TestSelectTopN:
         assert result[0][0] == "B"
         assert result[0][1] == "C"
 
-    def test_fewer_available_than_n(self):
+    def test_insufficient_non_nan_with_k_at_least_n(self):
         """Only 1 non-NaN ticker, num_assets=3 → 1 filled, 2 None."""
         dates = _ME_DATES[:1]
         scores = _make_scores_df(
@@ -623,6 +655,68 @@ class TestSelectTopN:
         assert result[0][0] == "A"
         assert result[0][1] is None
         assert result[0][2] is None
+
+    def test_n_greater_than_column_count_pads_to_full_width(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [0.2], "B": [0.1]}, dates=dates)
+
+        result = _select_top_n(scores, "PERF", 5, "offensive")
+
+        assert result == [["A", "B", None, None, None]]
+
+    def test_empty_columns_preserve_width_and_gap_logging(self, caplog):
+        dates = _ME_DATES[:2]
+        scores = pd.DataFrame(index=dates)
+        start_date = date(2020, 2, 1)
+
+        with caplog.at_level(logging.DEBUG, logger="tassall.signals"):
+            result = _select_top_n(
+                scores, "PERF", 2, "offensive", start_date=start_date
+            )
+
+        assert result == [[None, None], [None, None]]
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("1 warmup row(s)" in message for message in messages)
+        assert any("1 live-period row(s)" in message for message in messages)
+
+    def test_in_range_tie_preserves_membership(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df(
+            {"A": [0.4], "B": [0.3], "C": [0.3], "D": [0.1]}, dates=dates
+        )
+
+        result = _select_top_n(scores, "PERF", 3, "offensive")
+
+        assert set(result[0]) == {"A", "B", "C"}
+
+    def test_underfilled_tie_preserves_membership_and_padding(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [0.3], "B": [0.3], "C": [np.nan]}, dates=dates)
+
+        result = _select_top_n(scores, "PERF", 3, "offensive")
+
+        assert set(result[0][:-1]) == {"A", "B"}
+        assert result[0][-1] is None
+
+    def test_cutoff_tie_selects_correct_boundary_group_count(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df(
+            {"A": [0.4], "B": [0.3], "C": [0.3], "D": [0.1]}, dates=dates
+        )
+
+        result = _select_top_n(scores, "PERF", 2, "offensive")[0]
+
+        assert "A" in result
+        assert len(set(result) & {"B", "C"}) == 1
+
+    def test_single_slot_shared_best_is_cutoff_tie(self):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"A": [0.4], "B": [0.4], "C": [0.1]}, dates=dates)
+
+        result = _select_top_n(scores, "PERF", 1, "offensive")[0]
+
+        assert len(result) == 1
+        assert result[0] in {"A", "B"}
 
     def test_all_nan_returns_all_none(self, caplog):
         import logging
@@ -645,6 +739,29 @@ class TestSelectTopN:
         scores = _make_scores_df({"A": [0.1, 0.2, 0.3, 0.4, 0.5]}, dates=dates)
         result = _select_top_n(scores, "PERF", 1, "offensive")
         assert len(result) == 5
+
+
+class TestSelectTopNPerformance:
+    def test_vectorized_median_is_faster_than_legacy_loop(self):
+        rng = np.random.default_rng(161)
+        dates = pd.date_range("1960-01-31", periods=700, freq="ME")
+        scores = pd.DataFrame(
+            rng.normal(size=(700, 20)),
+            index=dates,
+            columns=[f"TICKER_{i}" for i in range(20)],
+        )
+
+        _legacy_select_top_n(scores, "PERF", 5)
+        _select_top_n(scores, "PERF", 5, "offensive")
+
+        legacy_median = _median_call_seconds(
+            lambda: _legacy_select_top_n(scores, "PERF", 5)
+        )
+        vectorized_median = _median_call_seconds(
+            lambda: _select_top_n(scores, "PERF", 5, "offensive")
+        )
+
+        assert vectorized_median < legacy_median
 
 
 # ===========================================================================

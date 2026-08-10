@@ -44,8 +44,8 @@ DecisionData.trading_frequency — carried forward from SignalData.
 from __future__ import annotations
 
 import logging
-from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from tassall.contracts import DecisionData, DecisionReason, Model, SignalData
@@ -216,34 +216,33 @@ def _build_final_assets(
 
     index = possession_series.index
 
-    # Build output row by row — branching on possession value.
-    # Row count is small (monthly rebalance over decades = hundreds of rows),
-    # so iterrows overhead is negligible and the logic is clear.
-    rows: list[list[Any]] = []
-    for date, possession in possession_series.items():
-        if pd.isna(possession):
-            rows.append([None] * n)
-        elif possession == _POSSESSION_OFFENSIVE:
-            row_data = (
-                off_df.loc[date, slot_cols].tolist()
-                if date in off_df.index
-                else [None] * n
-            )
-            rows.append(row_data)
-        elif possession == _POSSESSION_DEFENSIVE:
-            row_data = (
-                def_df.loc[date, slot_cols].tolist()
-                if date in def_df.index
-                else [None] * n
-            )
-            rows.append(row_data)
-        else:
-            # Unknown possession value — treat as NaN, log warning
-            logger.warning(
-                "Unexpected possession value %r on %s — treating as NaN.",
-                possession,
-                date,
-            )
-            rows.append([None] * n)
+    off_mask = (
+        possession_series.eq(_POSSESSION_OFFENSIVE).fillna(False).to_numpy(dtype=bool)
+    )
+    def_mask = (
+        possession_series.eq(_POSSESSION_DEFENSIVE).fillna(False).to_numpy(dtype=bool)
+    )
 
-    return pd.DataFrame(rows, columns=output_cols, index=index, dtype=object)
+    result = pd.DataFrame(
+        np.full((len(index), len(output_cols)), None, dtype=object),
+        index=index,
+        columns=output_cols,
+    )
+
+    off_present = off_mask & index.isin(off_df.index)
+    result.loc[off_present] = off_df.loc[index[off_present], slot_cols].to_numpy()
+
+    def_present = def_mask & index.isin(def_df.index)
+    result.loc[def_present] = def_df.loc[index[def_present], slot_cols].to_numpy()
+
+    unexpected = possession_series.notna().to_numpy() & ~off_mask & ~def_mask
+    if unexpected.any():
+        unexpected_pairs = list(
+            zip(index[unexpected], possession_series.iloc[unexpected], strict=True)
+        )
+        logger.warning(
+            "Unexpected possession value(s) by date - treating as NaN: %s.",
+            unexpected_pairs,
+        )
+
+    return result

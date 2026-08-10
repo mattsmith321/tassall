@@ -4,7 +4,7 @@
 **Status:** Built ✓ — as a deliberate confirmed pass-through; all override logic deferred
 **Entry point:** `src/tassall/decisions/decisions.py` — `DecisionLayer` class
 **Output contract:** `DecisionData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-08-10
 
 ---
 
@@ -74,11 +74,14 @@ docstrings in `src/tassall/contracts.py`:
    / data gap) → NaN across all columns; otherwise
    `signal_reason = final_reason = "best_asset"`, `overridden = False`,
    `override_cause = None`.
-3. **Build `final_assets`** by mirroring Signal selections: offensive stance
-   copies the offensive universe's `next_asset_1..N`, defensive copies
-   defensive; NaN stance → all slots NaN. An unrecognized possession value
-   is treated as NaN with a WARNING (defensive-in-depth; Signal shouldn't
-   produce one).
+3. **Build `final_assets`** by mirroring Signal selections with vectorized,
+   pd.NA-safe possession masks: offensive stance copies the offensive universe's
+   `next_asset_1..N`, defensive copies defensive. Only dates present in the
+   matching source frame are assigned, preserving source `None` / NaN cells
+   verbatim; NaN stance or an absent source date leaves actual `None` slots. An
+   unrecognized possession value is treated as NaN with an aggregated WARNING
+   that retains each offending date and value (defensive-in-depth; Signal
+   shouldn't produce one).
 4. Carry `next_possession` through unchanged as `final_possession`.
 
 No shifting here — outputs remain end-of-period recommendations for the
@@ -127,6 +130,10 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 - **Object-dtype construction (NumPy 2.x)** — same `DTypePromotionError`
   avoidance as the Signal layer: build columns as Python lists, construct
   `pd.Series(..., dtype=object)`.
+- **Object-array construction for `final_assets`** — initialize from a
+  full-width NumPy object array containing actual `None` values, then assign only
+  present-date stance rows. Scalar-`None` DataFrame construction is not
+  equivalent because pandas fills those cells with NaN.
 
 ---
 
