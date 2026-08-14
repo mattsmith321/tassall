@@ -86,7 +86,7 @@ grammar knowledge.
 
 The four resolution kinds and their disposition. The last column is
 **CLI-batch behavior with the flag absent** (i.e. the CLI passing
-`with_excluded=False`) — it is *not* the resolution-method default. A
+`with_excluded=False`) - it is *not* the resolution-method default. A
 no-argument library call to `resolve()` / `resolve_all()` never filters
 (library default `with_excluded=True`); filtering only happens when a caller
 passes `with_excluded=False`, which the CLI does for an implicit batch when
@@ -102,7 +102,7 @@ passes `with_excluded=False`, which the CLI does for an implicit batch when
 Both `resolve()` and `resolve_all()` gain the `with_excluded` parameter, but
 only the two *implicit* branches (`resolve_all()` aggregation and the `.ini`
 filename branch of `resolve()`) consult it and apply the filter. The bare-name
-and file:section branches ignore the parameter entirely — naming a specific
+and file:section branches ignore the parameter entirely - naming a specific
 model always runs it, whatever `with_excluded` is. The index built for
 bare-name lookups stays the complete, unfiltered map (see "Reading status"
 below); filtering is never baked into the index.
@@ -111,17 +111,17 @@ below); filtering is never baked into the index.
 
 `_sections_in_file()` already builds a `ConfigParser` (with the `defaults.ini`
 baseline) per file and returns its section names. Reading each section's
-`status` is available from that same parse — no Model hydration, no market-data
+`status` is available from that same parse - no Model hydration, no market-data
 fetch. Because the parse is defaults-baselined, a `status` set in a file's
 `[DEFAULT]` (or in the global `defaults.ini`) is inherited by its sections,
 exactly as hydration reads it (`_parse_core` uses the same `raw.get(...)`
 through the same baseline). Resolution-time status reading must therefore
-produce the same effective status hydration would — an inherited
+produce the same effective status hydration would - an inherited
 `status: excluded` skips the inheriting sections. This parity is a required
 test (see Tests).
 
 Normalize with the existing rule (`raw.get("status", "").strip().lower()`);
-do NOT call `validate_model_status()` here — resolution must not raise on a bad
+do NOT call `validate_model_status()` here - resolution must not raise on a bad
 status value that hydration will report with a better message. Treat any value
 whose normalized form is exactly `"excluded"` as excluded; everything else
 (including `benchmark`, blank, or an unrecognized value) is kept.
@@ -135,12 +135,12 @@ resolution call, and must not alter the index used for bare-name lookups.
 Precisely: *each scanned model INI is read into a `ConfigParser` at most once
 per resolution call.* The `defaults.ini` baseline read that every file-specific
 parse performs (per the existing `config.read([self._defaults_path,
-file_path])` pattern) is inherent to that pattern and is not counted — it is not
+file_path])` pattern) is inherent to that pattern and is not counted - it is not
 a per-model-file parse. Concretely:
 
 - The bare-name **index stays the complete, unfiltered** section map. Filtering
   is applied by `resolve_all()` and the filename branch *after* the fact, using
-  status data — never by dropping entries from the index.
+  status data - never by dropping entries from the index.
 - Capture status during the **existing** per-file parse rather than adding a
   second parse. The recommended shape: have `_sections_in_file()` (or a sibling)
   yield `(path, section, status)` triples so `_build_index()` can populate both
@@ -190,7 +190,7 @@ print or log a "skipped N" message.
 ### Edge cases
 
 - `--with-excluded` without an implicit batch (e.g. `tassall VFINX
-  --with-excluded`): harmless no-op — bare-name resolution never filters. No
+  --with-excluded`): harmless no-op - bare-name resolution never filters. No
   error, no warning.
 - `--sweep` interaction. `--sweep` is *not* a target form; it is a mode applied
   to whatever the positional target resolves to, and its filtering follows the
@@ -208,7 +208,7 @@ print or log a "skipped N" message.
 - A file whose sections are *all* excluded, targeted by filename without
   `--with-excluded`: resolves to an empty list. The existing
   `if not resolved: parser.error("No models resolved ...")` guard in the CLI
-  fires. Acceptable — the user can add `--with-excluded` or name a section.
+  fires. Acceptable - the user can add `--with-excluded` or name a section.
   Confirm this path in tests.
 - `--all` with everything excluded: same empty-resolution path; acceptable.
 
@@ -260,18 +260,18 @@ filtering assertion: filtering happens only when a caller passes
 - Deterministic sort of `resolve_all(with_excluded=False)` is preserved after
   filtering.
 - **Single-parse invariant:** a cold `resolve_all(with_excluded=False)` reads
-  each scanned model INI into a `ConfigParser` exactly once — assert via a
+  each scanned model INI into a `ConfigParser` exactly once - assert via a
   parse-count probe (e.g. patch/spy `configparser.ConfigParser.read` or the
   `_sections_in_file` parse site and assert one call per scanned model file;
   the `defaults.ini` baseline read is not counted as a per-model-file parse).
 - **`[DEFAULT]` inheritance parity:** a `status: excluded` set in a file's
   `[DEFAULT]` (or in the global `defaults.ini`) causes the inheriting sections
   to be filtered by `resolve_all(with_excluded=False)` / `resolve("file.ini",
-  with_excluded=False)`, and to be kept with `with_excluded=True` — i.e.
+  with_excluded=False)`, and to be kept with `with_excluded=True` - i.e.
   resolution's effective status matches what hydration reads. Also cover a
   section-level status that overrides an inherited default.
 - **`load()` is unaffected:** `load("file.ini")` on a file whose sole section is
-  `excluded` still returns that Model (no filtering, no `IndexError`) —
+  `excluded` still returns that Model (no filtering, no `IndexError`) -
   `load()`'s `ModelError`/`Model` contract is unchanged by this change.
 - **Index stays unfiltered:** after a `resolve_all(with_excluded=False)` that
   drops excluded sections, a subsequent bare-name `resolve("EXCLUDED_NAME")` on
@@ -295,7 +295,7 @@ CLI (use the existing CLI test harness / dry-run path):
   and sweeps that one model without `--with-excluded`; with `--with-excluded`
   the pre-filter multi-section set restores the multi-target sweep error.
 - **Real-run parity:** the RunSpec set built for a non-dry `--all` (or filename)
-  run matches the dry-run filtered set — verify the execution path filters, not
+  run matches the dry-run filtered set - verify the execution path filters, not
   only the dry-run print. (Assert on the built RunSpec list / stub the run so no
   market data is fetched.)
 
