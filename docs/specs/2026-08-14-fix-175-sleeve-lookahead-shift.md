@@ -3,7 +3,7 @@
 **Type:** fix - the Offensive/Defensive reference tabs report unrealizable, mislabeled results; make them realizable and label them from the same shifted source.
 **Files:** `src/tassall/contracts.py`, `src/tassall/decisions/decisions.py`, `src/tassall/allocation/allocation.py`, `src/tassall/simulation/simulation.py`, `src/tassall/presentation/excel.py`, plus tests and layer docs (see Files).
 **Branch:** fix/sleeve-lookahead-shift  (this PR closes #175)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -253,6 +253,9 @@ On close:
   `chosen_universe_assets`.
 - `docs/layers/strategies.md:122` — note the buy-and-hold stubs now also carry empty
   `universe_assets` / `chosen_universe_assets` dicts.
+- `docs/ARCHITECTURE.md:240` — the `SignalData` consumer row: Simulation no longer
+  functionally reads it, only carries it forward. Mirror the `IndicatorData` row's
+  phrasing: `Decision, Simulation (carried on BacktestResult for Presentation)`.
 - `docs/DECISIONS.md` — addendum recording the boundary-clean thread choice and the
   rejected Simulation-side shift (with the "one sanctioned exception erodes every
   contract" rationale). Never edit old entries; append newest-first.
