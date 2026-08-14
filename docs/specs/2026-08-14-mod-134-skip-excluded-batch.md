@@ -3,7 +3,7 @@
 **Type:** mod - implicit batches (`--all`, filename expansion) skip `status: excluded` models by default; `--with-excluded` opts them back in.
 **Files:** `src/tassall/model_store/model_store.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, tests.
 **Branch:** mod/skip-excluded-batch  (this PR closes #134)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
