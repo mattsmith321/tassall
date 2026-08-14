@@ -105,9 +105,10 @@ PORTFOLIO models.
   (`format_effective_window`: `*2006-07-31` / `2026-04-30*`, from
   `BacktestResult.effective_start/end` + shortfall flags — Presentation
   never recomputes) with the red `exception_date` style (`#FFC7CE` bg,
-  `#9C0006` font); a per-ticker coverage gap without a model-level
-  shortfall keeps the plain requested date with the yellow `warn_bg`
-  background,
+  `#9C0006` font); a per-asset leading shortfall or trailing coverage gap
+  without a model-level shortfall keeps the plain requested date with the
+  yellow `warn_bg` background. Start Date reads
+  `BacktestResult.leading_asset_shortfalls`; End Date reads coverage gaps,
 - Annual Returns table with `Inflation` immediately after `Year`,
 - Monthly Returns table (long format; gains a Ticker column when backfill
   provenance reveals splice transitions),

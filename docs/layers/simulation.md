@@ -5,7 +5,7 @@ contracts) + `Model`, produces `BacktestResult`
 **Status:** Built ✓ — PV-verified
 **Entry point:** `src/tassall/simulation/simulation.py` — `SimulationLayer` class
 **Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-19
+**Last synced with code:** 2026-08-14
 
 ---
 
@@ -54,7 +54,8 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   ffilled adj_close) is computed on; the object is carried into
   `BacktestResult` unchanged.
 - **`IndicatorData` / `SignalData` / `DecisionData`** — carried into
-  `BacktestResult` unchanged for Analytics/Presentation. `SignalData`'s
+  `BacktestResult` unchanged for Analytics/Presentation. Indicator scores are
+  also read for per-role leading selectability. `SignalData`'s
   offensive/defensive `next_asset_1` picks are also read to build the
   universe hypothetical columns.
 - **`Model`** (hydration behavior: `model-store.md`). Fields read:
@@ -81,7 +82,8 @@ missing-GSG-tab bug).
 
 1. **Truncate warmup** — drop weights rows where `date < model.start_date`.
    The only truncation in the pipeline; everything downstream aligns to the
-   surviving "live" index.
+   surviving "live" index. This pre-clip index, without a separate end-date
+   filter, is the authoritative grid for leading asset shortfalls.
 2. **Period prices** — `prices.resample(trading_frequency).last()`.
    Prices are resampled, never returns (daily-return resampling loses
    compounding).

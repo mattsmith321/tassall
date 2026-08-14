@@ -120,7 +120,9 @@ class CoverageGap:
     simulation window [window_start, window_end].
 
     gap_type values:
-      "leading"  — ticker's first non-NaN row is after window_start
+      "leading"  - retained for compatibility; Market Data no longer produces
+                   leading gaps. Leading-edge selectability is reported through
+                   BacktestResult.leading_asset_shortfalls.
       "trailing" — ticker's last non-NaN row is before window_end
       "internal" — a contiguous NaN run exists between the first and last
                    non-NaN rows; gap_start / gap_end / gap_days are populated.
@@ -272,8 +274,8 @@ class PriceData:
     # first/last genuine non-NaN native observation per ticker; absent means
     # no observations survived windowing and valid_from/valid_to filtering
     coverage_gaps: list["CoverageGap"] = field(default_factory=list)
-    # leading/trailing gaps for model-universe tickers
-    # empty = all tickers have full simulation window coverage
+    # trailing price-coverage gaps for model-universe tickers; leading-edge
+    # selectability lives on BacktestResult.leading_asset_shortfalls
     source_tickers: pd.DataFrame | None = None
     # date × canonical_ticker DataFrame; values = actual source
     # ticker per row. Same index and columns as prices.
@@ -441,8 +443,8 @@ class IndicatorData:
 
     Produced by: IndicatorLayer.compute() (TAA strategies); buy-and-hold
                  strategies construct the empty stub by_universe={}.
-    Consumed by: Signal layer; Presentation (Possession tab LBP scores, via
-                 BacktestResult.indicator_data).
+    Consumed by: Signal and Simulation layers; Presentation (Possession tab LBP
+                 scores, via BacktestResult.indicator_data).
 
     by_universe keys are Universe.value strings ("possession", "offensive",
     "defensive"). Each DataFrame:
@@ -575,6 +577,25 @@ COL_KEY_OFFENSIVE = "offensive"
 COL_KEY_DEFENSIVE = "defensive"
 
 
+@dataclass(frozen=True)
+class AssetLeadingShortfall:
+    """
+    One (asset, role) leading-edge unavailability within the live simulation
+    window. Produced by SimulationLayer; consumed by the orchestrator leading
+    warning and the Excel Start-Date highlight (neither recomputes it).
+
+    role is the Universe value ("possession"/"offensive"/"defensive") for TAA
+    strategies, or None for a buy-and-hold traded ticker (no role).
+    periods is the count of leading trading-frequency periods, from start_date,
+    that the asset has no valid indicator score (TAA) or no price availability
+    (buy-and-hold) in that role.
+    """
+
+    ticker: str
+    role: str | None
+    periods: int
+
+
 @dataclass
 class BacktestResult:
     """
@@ -636,6 +657,10 @@ class BacktestResult:
     effective_end: date | None = None
     start_shortfall: bool = False
     end_shortfall: bool = False
+
+    # Per-asset, per-role leading-edge unavailability, populated by SimulationLayer.
+    # Empty = every configured asset selectable in every role from start_date.
+    leading_asset_shortfalls: list[AssetLeadingShortfall] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

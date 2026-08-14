@@ -276,17 +276,14 @@ only** (`Model.tickers` — the ASSET/PORTFOLIO traded list — plus possession 
 offensive + defensive; the benchmark and risk-free are exempt), clipped to
 `[start_date, end_date]`:
 
-- **Leading / trailing gaps** (data starts late / ends early) do not fail the
-  run. They're recorded as `CoverageGap` entries on `PriceData.coverage_gaps`;
-  the Orchestrator logs warnings and the per-run workbook highlights the date
-  cells. Comparisons are frequency-aware (month-granularity for `ME`, ISO-week
-  for `W-*`) to avoid false positives from index-convention mismatches.
+- **Trailing gaps** (data ends early) are recorded on
+  `PriceData.coverage_gaps`; the Orchestrator warns and Excel highlights End
+  Date. Leading selectability is computed from indicator scores by Simulation.
   (Summary-date `*` decoration is driven by the model-level effective window
   on `BacktestResult`, not by these per-ticker gaps — see
   `docs/layers/simulation.md`.)
-- **No valid rows in the window** — the ticker is short at both edges: one
-  leading AND one trailing gap are emitted, carrying the ticker's real data
-  range when it has rows in the warmup region.
+- **No valid rows in the window** — one trailing gap is emitted, carrying the
+  ticker's real data range when it has rows in the warmup region.
 - **Internal gaps** — a contiguous NaN run longer than 1.5× one trading period
   in calendar days raises `DataCoverageError`, aborting that model's run.
   Caught per-model in `Orchestrator.run_batch()` — batch continues.

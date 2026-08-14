@@ -23,6 +23,7 @@ import pandas as pd
 import pytest
 
 from tassall.contracts import (
+    AssetLeadingShortfall,
     CoverageGap,
     LbpConfig,
     Model,
@@ -1837,7 +1838,9 @@ class TestSummaryRecordFields:
 _RUN_ID_RE = r"_Results_\d{8}T\d{6}$"
 
 
-def _make_fake_result():
+def _make_fake_result(
+    leading_asset_shortfalls: list[AssetLeadingShortfall] | None = None,
+):
     """Minimal BacktestResult stand-in with real pandas objects, shaped for
     the B&H (no-signal) logging path in run_batch."""
     from types import SimpleNamespace
@@ -1861,6 +1864,7 @@ def _make_fake_result():
         effective_end=idx[-1].date(),
         start_shortfall=False,
         end_shortfall=False,
+        leading_asset_shortfalls=leading_asset_shortfalls or [],
     )
 
 
@@ -1996,7 +2000,7 @@ class TestRunIdFromHydratedModelName:
 
     _INI_BODY = "[VFINX]\nstrategy: ASSET\ndescription: test asset\ntickers: VFINX\n"
 
-    def _run_specs(self, tmp_path, specs, prices=None):
+    def _run_specs(self, tmp_path, specs, prices=None, result=None):
         """Run specs through run_batch with a real ModelStore and a fully
         faked downstream pipeline. Returns (records, run_contexts)."""
         with (
@@ -2010,7 +2014,7 @@ class TestRunIdFromHydratedModelName:
             orch.market_data.fetch.return_value = prices or _make_fake_prices()
 
             fake_strategy = MagicMock()
-            fake_strategy.run.side_effect = lambda **kw: _make_fake_result()
+            fake_strategy.run.side_effect = lambda **kw: result or _make_fake_result()
             orch._build_strategy = MagicMock(return_value=fake_strategy)
 
             orch.analytics_layer = MagicMock()
@@ -2137,6 +2141,50 @@ class TestRunIdFromHydratedModelName:
             if "DATA GAP (trailing)" in record.getMessage()
         )
         assert warning.levelno == logging.WARNING
+
+    def test_leading_warnings_are_logged_from_result_with_role_aware_messages(
+        self, tmp_path, caplog
+    ):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        result = _make_fake_result(
+            [
+                AssetLeadingShortfall("VEU", "offensive", 12),
+                AssetLeadingShortfall("VFINX", None, 2),
+            ]
+        )
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            self._run_specs(
+                tmp_path,
+                [RunSpec(model_name=f"{ini.as_posix()}:VFINX")],
+                result=result,
+            )
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert (
+            "[VFINX] DATA GAP (leading): VEU (offensive) missing 12 periods" in messages
+        )
+        assert "[VFINX] DATA GAP (leading): VFINX missing 2 periods" in messages
+
+    def test_price_coverage_logger_ignores_legacy_leading_gap(self, caplog):
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [
+            CoverageGap(
+                ticker="VFINX",
+                gap_type="leading",
+                data_start=date(2020, 2, 1),
+                data_end=date(2020, 3, 31),
+                window_start=date(2020, 1, 1),
+                window_end=date(2020, 3, 31),
+            )
+        ]
+        orch = object.__new__(Orchestrator)
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            orch._log_coverage_gaps(prices, "VFINX")
+
+        assert not any("DATA GAP (leading)" in r.getMessage() for r in caplog.records)
 
     def test_encoded_file_section_token_produces_clean_run_id(self, tmp_path):
         """The cli-encoded unambiguous form — the exact reproduction case."""
