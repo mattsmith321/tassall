@@ -3,7 +3,7 @@
 **Type:** fix - the Offensive/Defensive reference tabs report unrealizable, mislabeled results; make them realizable and label them from the same shifted source.
 **Files:** `src/tassall/contracts.py`, `src/tassall/decisions/decisions.py`, `src/tassall/allocation/allocation.py`, `src/tassall/simulation/simulation.py`, `src/tassall/presentation/excel.py`, plus tests and layer docs (see Files).
 **Branch:** fix/sleeve-lookahead-shift  (this PR closes #175)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -144,10 +144,22 @@ only in Simulation.
   `result.allocations.chosen_assets["final_asset_1"]` (correct — the model's held
   asset). `COL_KEY_OFFENSIVE` / `COL_KEY_DEFENSIVE` read
   `result.allocations.chosen_universe_assets[<universe>]["next_asset_1"]`. Preserve
-  the existing None-guard shape (return None when the required source is unavailable,
-  e.g. no `chosen_universe_assets` for buy-and-hold) and the trailing month-end
+  the existing None-guard shape (keep the `source_tickers is None` gate, then return
+  None when the universe key is absent from `chosen_universe_assets` (empty dict for
+  buy-and-hold) or the frame lacks `next_asset_1`) and the trailing month-end
   resample. The Ticker column now uses the configured ticker name from the shifted
   pick, so the BIL/TLT mislabel is gone.
+
+**Buy-and-hold stubs** (`strategies/buy_and_hold.py`):
+- The buy-and-hold strategies construct `DecisionData` and `AllocationSeries`
+  directly (`buy_and_hold.py:175`, `:268` for DecisionData; `:147`, `:250` for
+  AllocationSeries), so the new required fields must be supplied there or
+  construction fails before Simulation's guards run. Add `universe_assets={}` to both
+  `DecisionData` stubs and `chosen_universe_assets={}` to both `AllocationSeries`
+  builders. Use explicit empty dicts (not a `default_factory`) to match the existing
+  required-field contract style — these strategies have no per-universe asset picks,
+  and the empty dict is exactly what the Simulation/Presentation absent-key guards
+  expect.
 
 ## Implementation
 
@@ -159,31 +171,52 @@ Single tier, contract-first ordering so each layer compiles against the one abov
 3. Allocation — shift into `chosen_universe_assets`.
 4. Simulation — consume from `AllocationSeries`; drop the `signals` sleeve reads.
 5. Presentation — relabel the two universe tabs.
-6. Tests + docs.
+6. Buy-and-hold stubs — add the two empty-dict fields to the four `buy_and_hold.py`
+   constructors so ASSET/PORTFOLIO strategies still build.
+7. Tests + docs.
 
 ## Tests
 
 Follow `docs/AGENTS.md` -> Testing Conventions.
 
-- **Look-ahead regression (the acceptance test).** Construct a small TAA fixture
-  (or extend an existing simulation fixture) where the offensive universe's
-  `next_asset_1` changes between two adjacent periods and the two candidate tickers
-  have clearly distinct returns. Assert the `COL_KEY_OFFENSIVE` period return equals
-  the return of the pick from the PRIOR period (`next_asset_1[t-1]`), not the
-  current one — i.e. reproduce the 1987-03 shape (sleeve shows the shifted pick's
-  return, never the same-period pick's). This test must FAIL against current `main`.
-- **Contract wiring.** `DecisionData.universe_assets` carries both `"offensive"` and
-  `"defensive"` keys with `next_asset_1..N` columns; `AllocationSeries.chosen_universe_assets`
-  equals the Decision frames shifted by one, with an all-NaN first row.
-- **Label/return share one source.** In the assembled `BacktestResult`, the ticker
-  named for the Offensive tab at period t equals `chosen_universe_assets["offensive"]["next_asset_1"][t]`,
-  and its sleeve return equals that ticker's period-t return — proving the BIL/TLT
-  mislabel is fixed (defensive tickers never appear on the Offensive tab).
+- **Look-ahead regression, both sleeves (the acceptance test).** Construct a small
+  TAA fixture (or extend an existing simulation fixture) where the offensive
+  universe's `next_asset_1` changes between two adjacent periods and the two
+  candidate tickers have clearly distinct returns. Assert the `COL_KEY_OFFENSIVE`
+  period return **equals** the return of the pick from the PRIOR period
+  (`next_asset_1[t-1]`) **and does not equal** the same-period pick's return — i.e.
+  reproduce the 1987-03 shape (sleeve shows the shifted pick's return, never the
+  same-period pick's). Add the **symmetric defensive assertion**: offensive and
+  defensive are separate code branches (`simulation/simulation.py:855`/`:861`), so
+  pin `COL_KEY_DEFENSIVE` to its own prior-period pick with the same
+  equals/not-equals pair. This test must FAIL against current `main`.
+- **Contract wiring, num_assets=2.** With `num_assets=2`, assert
+  `DecisionData.universe_assets` carries both `"offensive"` and `"defensive"` keys
+  with the full `next_asset_1..N` column set (Simulation consumes only slot 1, but
+  Decision and Allocation must preserve and shift **every** slot);
+  `AllocationSeries.chosen_universe_assets` equals the Decision frames shifted by
+  one, with an all-NaN first row.
+- **Label/return share one source (overlap-safe).** In the assembled
+  `BacktestResult`, the ticker named for the Offensive tab at period t equals
+  `chosen_universe_assets["offensive"]["next_asset_1"][t]`, and the Defensive tab
+  label equals `chosen_universe_assets["defensive"]["next_asset_1"][t]`; each tab's
+  sleeve return equals that same ticker's period-t return. Do **not** assert
+  "defensive tickers never appear on the Offensive tab" — universe membership can
+  legitimately overlap (an existing model puts SPY in both universes,
+  `tests/simulation/test_simulation.py:1525`). Include an **overlap case** where the
+  offensive and defensive frames select the same ticker in a period, to prove no
+  membership-based filtering is introduced and each label still tracks its own frame.
+- **Shifted-NaN behavior.** Update the existing mid-series NaN test
+  (`test_universe_nan_stays_nan`, `tests/simulation/test_simulation.py:1469`): after
+  this change a raw NaN pick at period t must produce a sleeve NaN at period **t+1**
+  (the shifted held pick), while period t itself is driven by the t-1 pick.
+  First-row NaN coverage alone does not pin this.
 - **Model path unchanged.** Assert `COL_KEY_MODEL` returns and the Model tab's Ticker
   series are byte-for-byte unchanged from prior behavior (regression guard on the
   out-of-scope path).
-- **Buy-and-hold safety.** A strategy with no `by_universe` asset frames still
-  simulates and reports (the absent-key/absent-column guards hold; no `KeyError`).
+- **Buy-and-hold safety.** An ASSET/PORTFOLIO strategy (whose stubs now carry empty
+  `universe_assets`/`chosen_universe_assets` dicts) still constructs, simulates, and
+  reports — the absent-key/absent-column guards hold; no `KeyError`.
 - Update any existing tests that construct `DecisionData` or `AllocationSeries`
   directly to supply the new fields.
 
@@ -201,6 +234,15 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
 
 ## Docs
 
+Code-adjacent docstring corrections land **with the code** (step 1/4, not on close),
+because they describe contract semantics this change alters:
+- `contracts.py:474` (`SignalData` "Consumed by") — Simulation no longer consumes
+  `SignalData` for the universe hypotheticals; drop that consumer.
+- `contracts.py:613-619` (`BacktestResult` docstring) — the offensive/defensive
+  columns are the **shifted prior-period** #1 pick held this period, not "each
+  period's #1 Signal pick"; correct the NaN-policy note and the always-invested
+  description accordingly.
+
 On close:
 - `docs/layers/decisions.md` — document `DecisionData.universe_assets`.
 - `docs/layers/allocation.md` — document `chosen_universe_assets` and that the
@@ -209,6 +251,8 @@ On close:
   not `SignalData`.
 - `docs/layers/presentation.md` — the Offensive/Defensive Ticker column sources from
   `chosen_universe_assets`.
+- `docs/layers/strategies.md:122` — note the buy-and-hold stubs now also carry empty
+  `universe_assets` / `chosen_universe_assets` dicts.
 - `docs/DECISIONS.md` — addendum recording the boundary-clean thread choice and the
   rejected Simulation-side shift (with the "one sanctioned exception erodes every
   contract" rationale). Never edit old entries; append newest-first.
@@ -223,7 +267,10 @@ On close:
   sleeve reads from `_compute_all_period_returns`; update the `run` call site.
 - `src/tassall/presentation/excel.py` — split the universe-key branch in
   `_resolve_ticker_series`.
-- `tests/` — look-ahead regression + contract wiring + model-unchanged guard
+- `src/tassall/strategies/buy_and_hold.py` — add empty `universe_assets` /
+  `chosen_universe_assets` dicts to the four DecisionData/AllocationSeries stubs.
+- `tests/` — both-sleeve look-ahead regression + num_assets=2 contract wiring +
+  overlap-safe label/return + shifted-NaN update + model-unchanged guard
   (place per existing layer test layout).
 - `docs/layers/*.md`, `docs/DECISIONS.md` — on close.
 
