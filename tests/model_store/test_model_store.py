@@ -16,6 +16,7 @@ Covers:
     case-insensitivity, error paths
 """
 
+import configparser
 from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -2224,6 +2225,188 @@ class TestResolveAll:
         )
         matches = make_model_store().resolve_all(config_dir=tmp_path)
         assert matches == [(sub / "nested.ini", "NESTED")]
+
+
+class TestExcludedStatusResolution:
+    def test_library_default_is_non_filtering(self, tmp_path):
+        ini = _write_ini(
+            tmp_path / "models.ini",
+            (
+                "[ACTIVE]\nstrategy: ASSET\ndescription: active\ntickers: SPY\n\n"
+                "[EXCLUDED]\nstrategy: ASSET\ndescription: excluded\n"
+                "tickers: VOO\nstatus: excluded\n"
+            ),
+        )
+        store = make_model_store()
+
+        assert store.resolve_all(config_dir=tmp_path) == [
+            (ini, "ACTIVE"),
+            (ini, "EXCLUDED"),
+        ]
+        assert store.resolve("models.ini", config_dir=tmp_path) == [
+            (ini, "ACTIVE"),
+            (ini, "EXCLUDED"),
+        ]
+
+    def test_implicit_resolution_filters_only_excluded(self, tmp_path):
+        ini = _write_ini(
+            tmp_path / "models.ini",
+            (
+                "[BLANK]\nstatus:\n\n"
+                "[BENCHMARK]\nstatus: benchmark\n\n"
+                "[EXCLUDED]\nstatus: excluded\n"
+            ),
+        )
+        store = make_model_store()
+        expected_filtered = [(ini, "BENCHMARK"), (ini, "BLANK")]
+        expected_all = [
+            (ini, "BENCHMARK"),
+            (ini, "BLANK"),
+            (ini, "EXCLUDED"),
+        ]
+
+        assert (
+            store.resolve_all(config_dir=tmp_path, with_excluded=False)
+            == expected_filtered
+        )
+        assert (
+            store.resolve_all(config_dir=tmp_path, with_excluded=True) == expected_all
+        )
+        assert store.resolve(
+            "models.ini", config_dir=tmp_path, with_excluded=False
+        ) == [(ini, "BLANK"), (ini, "BENCHMARK")]
+        assert store.resolve("models.ini", config_dir=tmp_path, with_excluded=True) == [
+            (ini, "BLANK"),
+            (ini, "BENCHMARK"),
+            (ini, "EXCLUDED"),
+        ]
+
+    def test_explicit_forms_ignore_filter_parameter(self, tmp_path):
+        ini = _write_ini(tmp_path / "models.ini", "[EXCLUDED]\nstatus: excluded\n")
+        store = make_model_store()
+
+        for with_excluded in (False, True):
+            assert store.resolve(
+                "models.ini:EXCLUDED",
+                config_dir=tmp_path,
+                with_excluded=with_excluded,
+            ) == [(ini, "EXCLUDED")]
+            assert store.resolve(
+                "EXCLUDED",
+                config_dir=tmp_path,
+                with_excluded=with_excluded,
+            ) == [(ini, "EXCLUDED")]
+
+    def test_all_excluded_filename_and_load_default(self, tmp_path):
+        ini = _write_ini(
+            tmp_path / "excluded.ini",
+            (
+                "[ONLY]\nstrategy: ASSET\ndescription: only\n"
+                "tickers: SPY\nstatus: excluded\n"
+            ),
+        )
+        store = make_model_store()
+
+        assert (
+            store.resolve(
+                "excluded.ini",
+                config_dir=tmp_path,
+                with_excluded=False,
+            )
+            == []
+        )
+        assert store.resolve("excluded.ini", config_dir=tmp_path) == [(ini, "ONLY")]
+        assert store.load("excluded.ini", config_dir=tmp_path).status == "excluded"
+
+    def test_status_normalization_and_invalid_value(self, tmp_path):
+        ini = _write_ini(
+            tmp_path / "models.ini",
+            "[MIXED]\nstatus:   ExClUdEd  \n\n[INVALID]\nstatus: retired\n",
+        )
+        store = make_model_store()
+
+        assert store.resolve_all(config_dir=tmp_path, with_excluded=False) == [
+            (ini, "INVALID")
+        ]
+        assert store.resolve(
+            "models.ini", config_dir=tmp_path, with_excluded=False
+        ) == [(ini, "INVALID")]
+
+    def test_file_default_inheritance_matches_hydration(self, tmp_path):
+        ini = _write_ini(
+            tmp_path / "models.ini",
+            (
+                "[DEFAULT]\nstatus: excluded\n\n"
+                "[INHERITED]\nstrategy: ASSET\ndescription: inherited\n"
+                "tickers: SPY\n\n"
+                "[OVERRIDE]\nstrategy: ASSET\ndescription: override\n"
+                "tickers: VOO\nstatus: benchmark\n"
+            ),
+        )
+        store = make_model_store()
+
+        assert store.resolve_all(config_dir=tmp_path, with_excluded=False) == [
+            (ini, "OVERRIDE")
+        ]
+        assert store.resolve(
+            "models.ini", config_dir=tmp_path, with_excluded=False
+        ) == [(ini, "OVERRIDE")]
+        assert store.load_section(ini, "INHERITED").status == "excluded"
+        assert store.load_section(ini, "OVERRIDE").status == "benchmark"
+
+    def test_global_default_inheritance_matches_hydration(self, tmp_path):
+        private_dir = tmp_path / "private"
+        private_dir.mkdir()
+        _write_ini(
+            tmp_path / "defaults.ini",
+            _CONFIGURED_DEFAULTS + "status: excluded\n",
+        )
+        ini = _write_ini(
+            tmp_path / "models.ini",
+            (
+                "[INHERITED]\nstrategy: ASSET\ndescription: inherited\n"
+                "tickers: SPY\n\n"
+                "[OVERRIDE]\nstrategy: ASSET\ndescription: override\n"
+                "tickers: VOO\nstatus: benchmark\n"
+            ),
+        )
+        store = ModelStore(config_dir=tmp_path, private_dir=private_dir)
+
+        assert store.resolve_all(with_excluded=False) == [(ini, "OVERRIDE")]
+        assert store.resolve("models.ini", with_excluded=False) == [(ini, "OVERRIDE")]
+        assert store.load_section(ini, "INHERITED").status == "excluded"
+
+    def test_filter_does_not_mutate_cached_bare_name_index(self, tmp_path):
+        ini = _write_ini(tmp_path / "models.ini", "[EXCLUDED]\nstatus: excluded\n")
+        store = make_model_store()
+
+        assert store.resolve_all(config_dir=tmp_path, with_excluded=False) == []
+        assert store.resolve("EXCLUDED", config_dir=tmp_path) == [(ini, "EXCLUDED")]
+
+    def test_cold_resolve_all_reads_each_model_file_once(self, tmp_path, monkeypatch):
+        model_paths = [
+            _write_ini(tmp_path / "a.ini", "[A]\nstatus: excluded\n"),
+            _write_ini(tmp_path / "b.ini", "[B]\nstatus: benchmark\n"),
+        ]
+        store = make_model_store()
+        read_counts = {path: 0 for path in model_paths}
+        original_read = configparser.ConfigParser.read
+
+        def counting_read(parser, filenames, encoding=None):
+            paths = (
+                [Path(filenames)]
+                if isinstance(filenames, (str, Path))
+                else [Path(filename) for filename in filenames]
+            )
+            for path in model_paths:
+                read_counts[path] += paths.count(path)
+            return original_read(parser, filenames, encoding=encoding)
+
+        monkeypatch.setattr(configparser.ConfigParser, "read", counting_read)
+
+        store.resolve_all(config_dir=tmp_path, with_excluded=False)
+
+        assert read_counts == {path: 1 for path in model_paths}
 
 
 # ---------------------------------------------------------------------------

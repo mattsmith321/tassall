@@ -76,6 +76,13 @@ configured top-level `config_dir/*.ini` and recursive `private_dir` (skipping
 `defaults.ini` and `backfills.ini`; the default top-level scan also excludes
 `configs/test/`).
 
+Implicit batches, meaning `--all` and whole-file `.ini` targets, skip sections
+whose effective `status` is `excluded`. Pass `--with-excluded` to restore the
+complete batch. Bare `NAME` and `file.ini:SECTION` targets are explicit and
+always resolve excluded models. A `--sweep` follows its target: filtering runs
+before the single-resolved-model check for implicit targets, while explicit
+targets are never filtered.
+
 ---
 
 ## Common Recipes
@@ -91,6 +98,9 @@ tassall assets.ini:VFINX
 
 # Preview what would run, without running it
 tassall --all --dry-run
+
+# Include status: excluded models in an implicit batch
+tassall --all --with-excluded
 
 # Formatted Excel workbook per run
 tassall TDM --excel-results
@@ -450,7 +460,8 @@ resolved later against that run's effective lengths and units.
 
 | Flag | Effect |
 |------|--------|
-| `--all` | Run every model in every scanned reference/private file |
+| `--all` | Run every non-excluded model in every scanned reference/private file |
+| `--with-excluded` | Include `status: excluded` models in `--all` and whole-file `.ini` batches; explicit targets are unaffected |
 | `--dry-run` | Resolve and print the run list without executing |
 | `--config-dir DIR` | Directory to search for model INI files |
 | `--force-refresh` | Bypass the market data cache |

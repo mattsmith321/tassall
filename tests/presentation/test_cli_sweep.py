@@ -1575,6 +1575,30 @@ def multi_config_dir(tmp_path):
 
 
 @pytest.fixture()
+def status_config_dir(tmp_path):
+    """A batch file with one active and one excluded model."""
+    _write_ini(
+        tmp_path / "models.ini",
+        (
+            "[ACTIVE]\nstrategy: ASSET\ndescription: active\ntickers: SPY\n\n"
+            "[EXCLUDED]\nstrategy: ASSET\ndescription: excluded\n"
+            "tickers: VOO\nstatus: excluded\n"
+        ),
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def only_excluded_config_dir(tmp_path):
+    """A scan scope whose only two model sections are excluded."""
+    _write_ini(
+        tmp_path / "excluded.ini",
+        ("[EXCLUDED_A]\nstatus: excluded\n\n[EXCLUDED_B]\nstatus: excluded\n"),
+    )
+    return tmp_path
+
+
+@pytest.fixture()
 def ev_config_dir(tmp_path):
     """A single TAA model with a two-slot default LBP for EV expansion."""
     _write_ini(
@@ -2127,6 +2151,39 @@ class TestSweepSingleModelRestriction:
         out = capsys.readouterr().out
         assert "2 run(s) would be executed." in out
 
+    def test_sweep_uses_post_filter_target_count(
+        self, monkeypatch, status_config_dir, capsys
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "models.ini",
+                "--config-dir",
+                str(status_config_dir),
+                "--sweep",
+                "num_assets=[1-2]",
+                "--dry-run",
+            ],
+        )
+        out = capsys.readouterr().out
+        assert "ACTIVE [models.ini]" in out
+        assert "2 run(s) would be executed." in out
+
+        with pytest.raises(SystemExit):
+            _run_cli(
+                monkeypatch,
+                [
+                    "models.ini",
+                    "--config-dir",
+                    str(status_config_dir),
+                    "--with-excluded",
+                    "--sweep",
+                    "num_assets=[1-2]",
+                    "--dry-run",
+                ],
+            )
+        assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
+
 
 class TestDryRun:
     def test_prints_resolved_list_and_total_count(
@@ -2182,6 +2239,95 @@ class TestDryRun:
         assert "DUPLICATE [file_a.ini]" in out
         assert "DUPLICATE [file_b.ini]" in out
         assert "2 run(s) would be executed." in out
+
+
+class TestExcludedStatusCliResolution:
+    @pytest.mark.parametrize("target_args", [["--all"], ["models.ini"]])
+    def test_implicit_targets_filter_and_flag_restores(
+        self,
+        monkeypatch,
+        status_config_dir,
+        capsys,
+        target_args,
+    ):
+        common = [*target_args, "--config-dir", str(status_config_dir), "--dry-run"]
+        _run_cli(monkeypatch, common)
+        filtered = capsys.readouterr().out
+        assert "ACTIVE [models.ini]" in filtered
+        assert "EXCLUDED [models.ini]" not in filtered
+        assert "1 run(s) would be executed." in filtered
+
+        _run_cli(monkeypatch, [*common, "--with-excluded"])
+        included = capsys.readouterr().out
+        assert "ACTIVE [models.ini]" in included
+        assert "EXCLUDED [models.ini]" in included
+        assert "2 run(s) would be executed." in included
+
+    @pytest.mark.parametrize(
+        "target",
+        ["EXCLUDED", "models.ini:EXCLUDED"],
+    )
+    def test_with_excluded_is_no_op_for_explicit_targets(
+        self,
+        monkeypatch,
+        status_config_dir,
+        capsys,
+        target,
+    ):
+        common = [target, "--config-dir", str(status_config_dir), "--dry-run"]
+        _run_cli(monkeypatch, common)
+        without_flag = capsys.readouterr().out
+
+        _run_cli(monkeypatch, [*common, "--with-excluded"])
+        with_flag = capsys.readouterr().out
+
+        assert without_flag == with_flag
+        assert "EXCLUDED [models.ini]" in with_flag
+
+    @pytest.mark.parametrize("target_args", [["--all"], ["excluded.ini"]])
+    def test_only_excluded_implicit_target_is_clean_error(
+        self,
+        monkeypatch,
+        only_excluded_config_dir,
+        capsys,
+        target_args,
+    ):
+        with pytest.raises(SystemExit):
+            _run_cli(
+                monkeypatch,
+                [
+                    *target_args,
+                    "--config-dir",
+                    str(only_excluded_config_dir),
+                    "--dry-run",
+                ],
+            )
+
+        assert "No models resolved for the given target(s)" in capsys.readouterr().err
+
+    def test_non_dry_run_uses_same_filtered_set(
+        self,
+        monkeypatch,
+        status_config_dir,
+        capsys,
+    ):
+        args = ["--all", "--config-dir", str(status_config_dir)]
+        _run_cli(monkeypatch, [*args, "--dry-run"])
+        dry_run = capsys.readouterr().out
+
+        mock_orchestrator = MagicMock()
+        mock_orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(
+            cli_module,
+            "Orchestrator",
+            lambda **kwargs: mock_orchestrator,
+        )
+        _run_cli(monkeypatch, args)
+
+        runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
+        assert "ACTIVE [models.ini]" in dry_run
+        assert "EXCLUDED [models.ini]" not in dry_run
+        assert [run.model_name.rsplit(":", 1)[1] for run in runs] == ["ACTIVE"]
 
 
 class TestRunSpecEncodingThroughOrchestrator:

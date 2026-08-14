@@ -239,6 +239,13 @@ the explicit `file.ini:SECTION` lookup token; when a section name resolves
 in 2+ files, `display_name` folds `"NAME (file.ini)"` for the summary's
 Model column.
 
+The CLI passes argparse's `with_excluded` value into every resolution call.
+Without `--with-excluded`, `--all` and whole-file `.ini` targets omit
+`status: excluded` sections before RunSpec construction. Bare names and
+`file.ini:SECTION` are explicit and never filter. Consequently dry-run and
+execution use the same resolved set, and `--sweep` checks its single-target
+restriction after any implicit-target filtering.
+
 | Flag | Effect |
 |---|---|
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
@@ -246,7 +253,8 @@ Model column.
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
 | `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; explicit model-level `lbp_lengths` tuple-sets `{t1, t2, ...}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, sixteen flat LBP aliases use the shared nested-config grammar, and two scalar TAA possession aliases project onto `TaaConfig` |
-| `--all` | every section in every scanned file (mutually exclusive with positional targets) |
+| `--all` | every non-excluded section in every scanned file (mutually exclusive with positional targets) |
+| `--with-excluded` | include `status: excluded` sections in `--all` and whole-file `.ini` batches; explicit targets are unaffected |
 | `--config-dir` | scope resolution to one directory |
 | `--force-refresh` | bypass market-data disk cache reads |
 | `--info` | INFO pipeline narrative across all layers |

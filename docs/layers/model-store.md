@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-30
+**Last synced with code:** 2026-08-14
 
 ---
 
@@ -91,9 +91,12 @@ Target grammar (all case-insensitive):
 
 API:
 
-- `resolve(target, config_dir=None) -> list[(Path, section_name)]` — the
-  grammar above. A per-call `config_dir` scopes only that scan/lookup to one
-  directory; it does not redirect support files.
+- `resolve(target, config_dir=None, with_excluded=True) -> list[(Path,
+  section_name)]` uses the grammar above. A per-call `config_dir` scopes only
+  that scan/lookup to one directory; it does not redirect support files.
+  `with_excluded=False` filters only whole-file `.ini` expansion.
+- `resolve_all(config_dir=None, with_excluded=True) -> list[(Path,
+  section_name)]` returns the complete scan scope by default.
 - `load_section(file_path, section_name, source_override=None) -> Model` - hydrate
   one section, optionally replacing the parse-time default source.
 - `load(model_name, config_dir=None, source_override=None) -> Model` - thin
@@ -101,11 +104,27 @@ API:
   load if exactly one match; zero or multiple matches raise `ModelError`
   pointing at the explicit forms.
 
+The resolution-method default is deliberately non-filtering. Existing library
+callers, including `load()`, receive every section because they omit
+`with_excluded` and therefore use `True`. The CLI always passes its
+`--with-excluded` flag value. With the flag absent, argparse supplies `False`,
+so `resolve_all()` and whole-file `.ini` expansion skip only sections whose
+effective normalized status is exactly `excluded`. Bare-name and
+`file.ini:SECTION` resolution ignore the parameter and always return explicit
+matches. The cached bare-name index remains complete and unfiltered.
+
 **Critical parsing rule:** every file is parsed with its **own**
 `ConfigParser` instance (`.read([defaults.ini, that_file])`). Sharing one
 parser across files would leak one file's `[DEFAULT]` into another's sections.
 The baseline, backfill registry, and risk-free registry always come from the `ModelStore`
 constructor's configured `config_dir`, even during a per-call scan override.
+Resolution captures each section's normalized status during this same parse,
+using `raw.get("status", "").strip().lower()`. A cold `resolve_all()` reads each
+scanned model INI once while populating both the unfiltered index and its
+scope-keyed status cache. Resolution does not call `validate_model_status()`;
+unrecognized values remain resolvable and fail later if hydration is attempted.
+Inherited file-local or global `[DEFAULT]` status therefore behaves identically
+during resolution and hydration.
 
 **Lookup key vs. display:** the CLI encodes resolved matches into
 `RunSpec.model_name` as the explicit `file.ini:SECTION` token — that token is
@@ -417,10 +436,12 @@ so far live only in code/spec docs:
   list — distinct from the TAA universe lists.
 - **`strategy` holds a registry key, not a class name** — keys are stable
   external contracts; unknown keys fail fast at hydration.
-- **Model status is annotation-only** — `status` and `notes` are hydrated
-  metadata and never affect resolution or execution; every model still runs.
-  `status` uses one shared allowed-value set and validator for INI and CLI
-  overrides.
+- **Excluded status filters only implicit CLI batches** - `status: excluded`
+  is omitted from `--all` and whole-file `.ini` batches unless
+  `--with-excluded` is passed. Explicit bare-name and `file.ini:SECTION`
+  targets always run. `benchmark`, blank, and unrecognized resolution-time
+  values do not filter. Hydration and CLI overrides retain the shared allowed
+  value set and validator.
 - **Per-universe LBP overrides are active** — all six `{universe}_lbp_*` INI
   prefixes parse into per-universe `LbpConfig`s; `TaaConfig.lbp(universe)`
   resolves them over the default. A partial per-universe INI definition seeds

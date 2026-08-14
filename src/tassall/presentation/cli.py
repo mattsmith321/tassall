@@ -986,17 +986,27 @@ def _resolve_targets(
     all_flag: bool,
     store: ModelStore,
     config_dir: Path | None,
+    with_excluded: bool,
 ) -> list[tuple[Path, str]]:
     """
     Resolve CLI positional targets (or --all) to (file_path, section_name)
     pairs via ModelStore's bare-name / filename / file:section grammar.
     """
     if all_flag:
-        return store.resolve_all(config_dir=config_dir)
+        return store.resolve_all(
+            config_dir=config_dir,
+            with_excluded=with_excluded,
+        )
 
     resolved: list[tuple[Path, str]] = []
     for target in models:
-        resolved.extend(store.resolve(target, config_dir=config_dir))
+        resolved.extend(
+            store.resolve(
+                target,
+                config_dir=config_dir,
+                with_excluded=with_excluded,
+            )
+        )
     return resolved
 
 
@@ -1241,6 +1251,7 @@ def main() -> None:
             "  tassall assets.ini\n"
             "  tassall assets.ini:VFINX\n"
             "  tassall --all --dry-run\n"
+            "  tassall --all --with-excluded --dry-run\n"
             "  tassall TDM --set start_date=1872-01-01\n"
             "  tassall TDM --set start_date=1872-01-01 --set start_balance=50000\n"
             "  tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M\n"
@@ -1264,7 +1275,8 @@ def main() -> None:
             "Target grammar:\n"
             "  NAME              bare section name - ambiguous matches across\n"
             "                    files all run, each tagged with its source file\n"
-            "  file.ini          every section in that file\n"
+            "  file.ini          every non-excluded section in that file\n"
+            "                    (--with-excluded restores the full file)\n"
             "  file.ini:SECTION  exactly one model, unambiguous\n"
             "\n"
             "--sweep requires the resolved target set to contain exactly one\n"
@@ -1311,7 +1323,16 @@ def main() -> None:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Run every model in every scanned config/private file",
+        help="Run every non-excluded model in every scanned config/private file",
+    )
+    parser.add_argument(
+        "--with-excluded",
+        action="store_true",
+        help=(
+            "Include status: excluded models in implicit batch runs "
+            "(--all, filename expansion); explicitly-named targets always "
+            "run regardless"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -1426,7 +1447,13 @@ def main() -> None:
         private_dir=app_config.private_dir,
     )
     try:
-        resolved = _resolve_targets(args.models, args.all, store, args.config_dir)
+        resolved = _resolve_targets(
+            args.models,
+            args.all,
+            store,
+            args.config_dir,
+            args.with_excluded,
+        )
     except ModelError as e:
         parser.error(str(e))
 
