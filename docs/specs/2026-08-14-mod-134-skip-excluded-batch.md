@@ -3,7 +3,7 @@
 **Type:** mod - implicit batches (`--all`, filename expansion) skip `status: excluded` models by default; `--with-excluded` opts them back in.
 **Files:** `src/tassall/model_store/model_store.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, tests.
 **Branch:** mod/skip-excluded-batch  (this PR closes #134)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -84,9 +84,15 @@ parsing and the implicit-vs-explicit grammar distinction. This keeps `status`
 reading inside the layer that already parses the INI, and keeps the CLI free of
 grammar knowledge.
 
-The four resolution kinds and their disposition:
+The four resolution kinds and their disposition. The last column is
+**CLI-batch behavior with the flag absent** (i.e. the CLI passing
+`with_excluded=False`) — it is *not* the resolution-method default. A
+no-argument library call to `resolve()` / `resolve_all()` never filters
+(library default `with_excluded=True`); filtering only happens when a caller
+passes `with_excluded=False`, which the CLI does for an implicit batch when
+`--with-excluded` is absent.
 
-| Target form | Entry point | Kind | Skip excluded by default? |
+| Target form | Entry point | Kind | Excluded skipped in a CLI batch (no `--with-excluded`)? |
 |---|---|---|---|
 | `--all` | `resolve_all()` | implicit | yes |
 | `adm.ini` | `resolve()` `.ini` filename branch | implicit | yes |
@@ -124,8 +130,13 @@ A section is skipped when: `with_excluded` is `False` **and** its effective
 normalized status is exactly `"excluded"`.
 
 **Single-parse invariant (finding: parse-once ambiguity).** The status read
-must not parse any file more than once per resolution call, and must not alter
-the index used for bare-name lookups. Concretely:
+must not build a second `ConfigParser` for any scanned model INI within a
+resolution call, and must not alter the index used for bare-name lookups.
+Precisely: *each scanned model INI is read into a `ConfigParser` at most once
+per resolution call.* The `defaults.ini` baseline read that every file-specific
+parse performs (per the existing `config.read([self._defaults_path,
+file_path])` pattern) is inherent to that pattern and is not counted — it is not
+a per-model-file parse. Concretely:
 
 - The bare-name **index stays the complete, unfiltered** section map. Filtering
   is applied by `resolve_all()` and the filename branch *after* the fact, using
@@ -139,8 +150,9 @@ the index used for bare-name lookups. Concretely:
   the extra status field. An equivalent single-parse mechanism (e.g. a memoized
   per-file `dict[str, str]` status cache populated during index build) is
   acceptable; Codex picks one. The invariant is what matters: **cold
-  `resolve_all()` parses each file exactly once, and the bare-name index remains
-  unfiltered.**
+  `resolve_all()` reads each scanned model INI into a `ConfigParser` exactly
+  once, and the bare-name index remains unfiltered.** This is asserted by a
+  parse-count test (see Tests).
 
 ### `resolve_all()` and the filename branch
 
@@ -221,36 +233,50 @@ Single tier:
 
 ## Tests
 
-Model-store resolution (unit, no market data):
+Model-store resolution (unit, no market data). Note the argument on every
+filtering assertion: filtering happens only when a caller passes
+`with_excluded=False`; a no-argument call uses the non-filtering library default
+(`with_excluded=True`).
 
-- `resolve_all()` default drops `status: excluded` sections; keeps blank and
-  `benchmark`.
+- **Library default is non-filtering:** a no-argument `resolve_all()` and a
+  no-argument `resolve("file.ini")` both return the full set including
+  `status: excluded` (locks the library/CLI default split).
+- `resolve_all(with_excluded=False)` drops `status: excluded` sections; keeps
+  blank and `benchmark`.
 - `resolve_all(with_excluded=True)` returns the full set including excluded.
-- `resolve("file.ini")` (filename) default drops excluded; `with_excluded=True`
-  keeps them.
+- `resolve("file.ini", with_excluded=False)` drops excluded;
+  `resolve("file.ini")` (default) and `resolve("file.ini", with_excluded=True)`
+  keep them.
 - `resolve("file.ini:EXCLUDED_SECTION")` returns the excluded section regardless
   of `with_excluded` (explicit always runs).
 - `resolve("BARE_EXCLUDED_NAME")` returns the excluded model regardless of
   `with_excluded` (explicit always runs).
-- A file whose every section is excluded: `resolve("file.ini")` returns `[]`
-  by default, full set with `with_excluded=True`.
+- A file whose every section is excluded: `resolve("file.ini",
+  with_excluded=False)` returns `[]`; the no-arg default and
+  `with_excluded=True` return the full set.
 - Status normalization: mixed-case / whitespace `status` (e.g. `  Excluded `)
   is treated as excluded; an unrecognized status value is kept (not skipped)
   and does not raise from resolution.
-- Deterministic sort of `resolve_all()` is preserved after filtering.
+- Deterministic sort of `resolve_all(with_excluded=False)` is preserved after
+  filtering.
+- **Single-parse invariant:** a cold `resolve_all(with_excluded=False)` reads
+  each scanned model INI into a `ConfigParser` exactly once — assert via a
+  parse-count probe (e.g. patch/spy `configparser.ConfigParser.read` or the
+  `_sections_in_file` parse site and assert one call per scanned model file;
+  the `defaults.ini` baseline read is not counted as a per-model-file parse).
 - **`[DEFAULT]` inheritance parity:** a `status: excluded` set in a file's
   `[DEFAULT]` (or in the global `defaults.ini`) causes the inheriting sections
-  to be filtered by `resolve_all()` / filename `resolve()` by default, and to be
-  kept with `with_excluded=True` — i.e. resolution's effective status matches
-  what hydration reads. Also cover a section-level status that overrides an
-  inherited default.
+  to be filtered by `resolve_all(with_excluded=False)` / `resolve("file.ini",
+  with_excluded=False)`, and to be kept with `with_excluded=True` — i.e.
+  resolution's effective status matches what hydration reads. Also cover a
+  section-level status that overrides an inherited default.
 - **`load()` is unaffected:** `load("file.ini")` on a file whose sole section is
   `excluded` still returns that Model (no filtering, no `IndexError`) —
   `load()`'s `ModelError`/`Model` contract is unchanged by this change.
-- **Index stays unfiltered:** after a `resolve_all()` that drops excluded
-  sections, a subsequent bare-name `resolve("EXCLUDED_NAME")` on the same store
-  instance still returns the excluded model (filtering did not mutate the
-  cached index).
+- **Index stays unfiltered:** after a `resolve_all(with_excluded=False)` that
+  drops excluded sections, a subsequent bare-name `resolve("EXCLUDED_NAME")` on
+  the same store instance still returns the excluded model (filtering did not
+  mutate the cached index).
 
 CLI (use the existing CLI test harness / dry-run path):
 
