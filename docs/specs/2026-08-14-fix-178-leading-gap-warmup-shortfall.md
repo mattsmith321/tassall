@@ -1,9 +1,12 @@
-# Leading data-gap check must account for warm-up shortfalls (#178)
+# Leading-edge availability must be score-based, not price-based (#178)
 
-**Type:** fix - the leading-gap guard under-fires; it misses assets that have data at `start_date` but not enough history to warm up their indicator.
-**Files:** `src/tassall/market_data/market_data.py`, `src/tassall/contracts.py`, `src/tassall/orchestrator.py`, `tests/market_data/test_coverage.py`, `tests/test_orchestrator.py`, `docs/layers/market-data.md`, `docs/DECISIONS.md`
+**Type:** fix - the leading data-gap guard is computed from prices in the Market
+Data layer, so it is blind to assets that have data at `start_date` but cannot be
+selected until their indicator warms up. The user is silently running models with
+assets that are not participating for the first N periods.
+**Files:** `src/tassall/contracts.py`, `src/tassall/simulation/simulation.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/excel.py`, `src/tassall/market_data/market_data.py`, and their tests; `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/DECISIONS.md`
 **Branch:** fix/leading-gap-warmup-shortfall  (this PR closes #178)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; direction reworked; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -11,275 +14,291 @@ Read `docs/AGENTS.md` before touching any code.
 
 ## Goal
 
-The leading data-coverage guard exists to notify the user of any coverage gap on
-a model-universe ticker. Today it fires only when an asset's data starts strictly
-*after* `start_date`. It misses the case where an asset has data at `start_date`
-but not enough history *before* it to warm up its indicator, so the asset
-silently cannot be selected until its lookback fills.
+The runtime guard that warns when a universe asset lacks coverage at the start of
+the backtest is computed in `market_data._check_coverage()` from **price
+availability**: it fires only when an asset's first non-NaN *price* is after
+`start_date`. But the property the user actually needs flagged is
+**selectability**: whether the asset has a valid *indicator score* at
+`start_date`. A score requires the indicator's warm-up to be filled, so an asset
+can have a price at `start_date` yet be unselectable for many periods after it.
 
 Concrete example (TDM, VEU data begins 1970-01-30, 12-month LBP):
 
-- `start_date=1969-01-01` -> today warns `... VEU data starts 1970-01-30 ... (12 month(s) late)`. Fires, but the number understates the gap.
-- `start_date=1970-01-01` -> today emits **no warning**, even though VEU has no
-  valid 12-month score until 1971 and cannot be selected for ~12 months.
+- `start_date=1970-01-01` -> VEU has a price at the window start, so the current
+  price-based check emits **no warning** - even though VEU has no valid 12-month
+  score until 1971 and cannot be selected for ~12 months.
 
-This is an alerting fix only. Simulation already handles the degraded universe
-correctly (the asset is simply not selectable until its score is valid). The
-defect is the silent gap, which contradicts the guard's stated purpose.
+Market Data cannot compute selectability without re-deriving the indicator's
+effective-lookback math (the monthly-unit `* 21` daily conversion, the
+per-(source, unit, trading) frequency matrix in
+`src/tassall/indicators/lbp.py`). That re-derivation is exactly what the first
+Codex spec review showed does not hold in general (`warmup_periods` is
+`max(lbp_lengths)`, unit-agnostic - `model_store.py:933`). So the fix does not try
+to compute the threshold up front; it reads the authoritative signal the
+Indicator layer already produces.
 
-The fix moves the leading-gap threshold from `start_date` to the
-warm-up-extended window start (`start_date - warmup_periods` bars), unifies the
-two situations into one warning, and carries a frequency-correct severity count
-on the `CoverageGap`.
+**One root, two symptoms.** The Excel per-run summary highlights the Start Date
+cell from the same price-based `CoverageGap` (`excel.py:1676`,
+`has_leading = any(g.gap_type == "leading" ...)`), so it is blind to the warm-up
+case too. Both the missing log warning and the missing highlight are the same
+defect. The fix sources both from one score-based signal so they cannot diverge.
 
 ## Scope
 
 In scope:
 
-- Leading-gap detection extended to account for the warm-up window.
-- A single unified leading warning for both "data starts after `start_date`" and
-  "data present at `start_date` but short on warm-up".
-- A severity count (`periods_short`) in trading-frequency periods, computed in
-  the market_data layer and carried on `CoverageGap`.
-- A shortened, frequency-neutral orchestrator warning message.
+- A per-asset leading-shortfall signal derived from indicator scores (or, for
+  buy-and-hold strategies with no indicators, from price availability), computed
+  in the Simulation layer and carried on `BacktestResult`.
+- The orchestrator's leading warning re-sourced from that signal.
+- The Excel Start-Date highlight re-sourced from that signal.
+- Removal of leading-gap detection from `market_data._check_coverage()`.
 
 Out of scope:
 
-- Any change to simulation or allocation results (this is transparency only).
-- Trailing-gap behavior. There is no warm-up analog on the trailing edge; the
-  trailing branch keeps its existing (ME-only) month arithmetic. See Deferred.
-- The "no valid rows in window" both-edges branch (delisted/warmup-only tickers)
-  keeps its current behavior unchanged.
+- Trailing-gap and internal-gap detection stay in Market Data unchanged. Trailing
+  is a genuine price fact with no warm-up analog (the last valid score sits at the
+  last valid price), so it does not move.
+- Any change to simulation numeric results, allocation, warm-up truncation, or the
+  `shift(1)` look-ahead. This is a transparency fix only.
+- The model-level `start_shortfall` / `effective_start` machinery (the asterisked
+  effective-date decoration) is unchanged; the new per-asset signal is
+  complementary to it.
 
 ## Design
 
-### The threshold and why it is `warmup_periods`, not `warmup_periods + 1`
+### The authoritative signal
 
-The momentum indicator is `pct_change(L)` at trading frequency, where
-`L = warmup_periods = max(lbp_lengths)`. At `start_date` (bar `t`) the score
-reads `price[t]` and `price[t - L bars]`. So an asset is fully warmed up at
-`start_date` iff its data reaches back to **exactly** `start_date - L bars`.
+`IndicatorData.by_universe[universe]` is a DataFrame indexed at
+`trading_frequency` (warm-up rows included, not truncated), with MultiIndex
+columns `(ticker, indicator_name)`; scores are read via
+`df.xs("lbp_score", axis=1, level=1)`. Per its contract and
+`indicators._apply_availability()`, **a NaN score means the ticker is unavailable
+that period** - the availability mask is already applied and the effective
+lookback is already baked in for every (source, unit, trading) combination. So
+"periods an asset is not selectable at the leading edge" is exactly the count of
+leading NaN score rows within `[start_date, end_date]`. No threshold, no
+`warmup_periods` arithmetic, no ME/monthly gate - correct universally.
 
-Threshold (freq-aware, computed at the same granularity as the existing
-`_before_window_start` comparison):
+Buy-and-hold strategies (`ASSET`, `PORTFOLIO`) produce an empty
+`by_universe = {}` (no indicators, `warmup_periods = 0`). For them selectability
+equals price availability, so the signal is the leading run of unavailable
+periods in `PriceData.availability[ticker]` resampled to `trading_frequency`.
+This subsumes today's price-based leading detection for buy-and-hold.
 
-```
-threshold = start_date shifted back warmup_periods bars
-  ME  -> start_date - relativedelta(months=warmup_periods)   # compare (year, month)
-  W-* -> start_date - timedelta(weeks=warmup_periods)        # compare ISO (year, week)
-  D/B -> start_date - timedelta(days=warmup_periods)         # compare exact date
-```
+### Where it is computed: the Simulation layer
 
-Leading gap exists iff the asset's first available data date is **after** the
-threshold (same freq-aware "after" test the code already uses).
+`SimulationLayer.run()` already receives `IndicatorData` (`simulation.py:112`) and
+`PriceData` (with `availability`), and already computes the **model-level**
+`effective_start` / `start_shortfall` (`simulation.py:184-192`). The per-asset
+leading shortfall is the natural sibling of that model-level signal and belongs in
+the same place. This respects layer boundaries: Simulation consumes the contracts
+it is already given and produces `BacktestResult`; Presentation does zero
+computation and reads the result; Market Data stops doing a calculation it never
+had the inputs to do correctly.
 
-Boundary behavior (ME, `warmup=12`, `start_date=1970-01` -> threshold month `1969-01`):
+### New contract field
 
-| asset's first data | vs threshold 1969-01 | result |
-|---|---|---|
-| 1968-12 or earlier (fully covered, clipped to frame floor) | before | no gap |
-| 1969-01 (exactly `L` back) | equal | no gap - has the `t-12` point |
-| 1969-02 (one bar short) | after | gap, `periods_short = 1` |
-| 1970-01 (VEU) | after | gap, `periods_short = 12` |
+On `BacktestResult` (`contracts.py`):
 
-The fetch window already reaches `start_date - (warmup_periods + 1)` bars
-(`_warmup_start()`, `market_data.py:284`). That `+1` is a fetch cushion only: it
-puts a fully-covered asset's clipped first row one bar *before* the threshold, so
-it reads as no-gap. The **threshold** uses `warmup_periods` (no `+1`) so that
-"exactly `L` bars of history" is correctly clean and the VEU/`start_date=1970`
-case yields exactly `12`. TDM (`warmup=12`) and TDM-Best (`warmup=11`) are the
-same shape shifted by one month.
-
-### The severity number (`periods_short`)
-
-`periods_short` = number of trading-frequency periods the asset's first data date
-falls short of the threshold. Equivalently: the number of periods after
-`start_date` until the asset is first selectable. Same honest number either way.
-
-```
-ME  -> (data_first.year - threshold.year) * 12 + (data_first.month - threshold.month)
-W-* -> round((data_first - threshold).days / 7)
-D/B -> (data_first - threshold).days
+```python
+# Per-asset leading-edge unavailability, populated by SimulationLayer.
+# ticker -> number of leading trading-frequency periods within
+# [start_date, end_date] the asset has no valid indicator score (TAA) or no
+# price availability (buy-and-hold). Empty dict = every asset selectable from
+# start_date. For a ticker present in multiple universes with different LBP
+# lengths, the value is the max (longest) shortfall. Presentation and the
+# orchestrator read this; neither recomputes it.
+leading_asset_shortfalls: dict[str, int] = field(default_factory=dict)
 ```
 
-`periods_short >= 1` whenever a leading gap is emitted; it is `0` for
-trailing/internal gaps and for the "no valid rows in window" both-edges case.
+`dict[str, int]` is sufficient for both consumers (the warning iterates items; the
+highlight checks non-emptiness). Per-universe granularity is intentionally
+collapsed to the worst-per-ticker for the message.
 
-Deliberate, owner-approved consequence: for an asset whose data starts *after*
-`start_date` (the case that already warned), the number now measures periods
-short of the warm-up-extended start, so it is **larger** than today's value.
-TDM VEU at `start_date=1969-01`: today `12`, after `24` (data starts 1970-01 and
-needs 12 more months to warm up -> not selectable until 1971-01 = 24 periods past
-the 1969 start). This is the intended unification and is strictly more honest.
+### The per-asset computation (new Simulation helper)
 
-### `data_first` is computed on the full (warm-up-extended) frame
+A module-level helper `_leading_asset_shortfalls(model, indicators, availability)
+-> dict[str, int]`:
 
-The frame handed to `_check_coverage()` spans
-`[start_date - (warmup_periods + 1) bars, end_date]` (`market_data.py:193-197`),
-so it already contains the warm-up region. The current code clips each series to
-`[start_date, end_date]` before taking the first valid row, which is exactly why
-the warm-up history is invisible to the check.
+1. Determine the window periods: the `trading_frequency` index restricted to
+   `start_date <= period <= end_date` (same plain-bound convention as
+   `_truncate_weights`, which drops `date < start_date`).
+2. If `indicators.by_universe` is non-empty (TAA): for each universe frame, take
+   its `lbp_score` columns; for each ticker column, over the window periods count
+   the leading run of NaN (first non-NaN score ends the run; all-NaN in window ->
+   count = number of window periods). Keep the max per ticker across universes.
+3. Else (buy-and-hold): for each ticker in `model.tickers`, resample
+   `availability[ticker]` to `trading_frequency` (`.max()` per period), restrict to
+   the window, and count the leading run of unavailable (`False`) periods. A
+   ticker absent from `availability` is treated as fully unavailable (count =
+   window length).
+4. Return only tickers with count > 0.
 
-New logic (only in the non-empty branch - an asset with at least one valid row in
-`[start_date, end_date]`):
+Benchmark and risk-free tickers are excluded (universe frames already contain only
+universe tickers; the buy-and-hold path iterates `model.tickers` only).
 
-- `data_first = series.dropna().index[0].date()` over the **unclipped** series.
-- Compare `data_first` against `threshold` (freq-aware). If after -> leading gap.
-- `CoverageGap.data_start` carries `data_first` (the asset's true first data
-  date). For a warm-up-short asset this may fall in the warm-up region, i.e.
-  before `start_date`. That is the honest display value and matches the message.
+Boundary check (ME, VEU, 12-month LBP): `start_date=1970-01` -> VEU score NaN for
+the 12 window months 1970-01..1970-12, first valid 1971-01 -> count 12.
+`start_date=1969-01` -> NaN for 1969-01..1970-12 -> count 24. The count is the
+score-availability period count; the universal one-period `shift(1)` in Allocation
+is not folded in (it applies equally to every asset and is not a per-asset
+coverage fact).
 
-Trailing detection and internal-gap scanning continue to operate on the
-`[start_date, end_date]`-clipped series, unchanged. The "no valid rows in window"
-branch (`market_data.py:688`) is keyed on window emptiness and is left untouched;
-it must not route through the new threshold logic.
+### Consumers re-sourced
 
-`CoverageGap.window_start` stays `model.start_date` (its documented meaning is not
-overloaded). The orchestrator no longer derives a month count from it for leading
-gaps; it prints `periods_short` directly.
+- **Orchestrator warning.** Move the leading warning out of `_log_coverage_gaps()`
+  (which runs at `orchestrator.py:341`, before indicators exist) to a new logging
+  step after `strategy.run()` (`orchestrator.py:346`), reading
+  `result.leading_asset_shortfalls`. Message:
+  `[%s] DATA GAP (leading): %s missing %d periods` (label, ticker, count).
+  `_log_coverage_gaps()` keeps its **trailing** branch only.
+- **Excel highlight.** In `_write_summary_section()` (`excel.py:1676`) derive
+  `has_leading` from the result instead of `coverage_gaps`:
+  `has_leading = bool(result is not None and result.leading_asset_shortfalls)`.
+  The existing precedence is preserved: a model-level `start_shortfall` still wins
+  (red asterisked effective date); otherwise a per-asset leading shortfall yellow-
+  highlights the plain Start Date. `has_trailing` continues to read
+  `coverage_gaps`.
 
-### The message
+### Market Data change
 
-Orchestrator `_log_coverage_gaps()` leading branch drops its own calendar-month
-arithmetic (`orchestrator.py:412-416`, ME-only and wrong for W/D) and the
-`model start_date ...` echo. New warning:
+`_check_coverage()` stops producing `gap_type="leading"` entries:
 
-```
-[%s] DATA GAP (leading): %s data starts %s (%d period(s) late)
-      label       ticker           data_start       periods_short
-```
+- Remove the leading branch (`market_data.py:732-748`).
+- In the "no valid rows in window" branch (`market_data.py:688-720`), emit the
+  **trailing** gap only (the fully-absent ticker's leading unavailability is now
+  reported by the Simulation signal, which sees all-NaN scores / availability ->
+  full-window count).
+- Trailing detection and the internal-gap `DataCoverageError` are untouched.
 
-Example: `[TDM] DATA GAP (leading): VEU data starts 1970-01-30 (12 period(s) late)`
+`CoverageGap.gap_type` keeps the `"leading"` literal in its documented set but it
+is no longer produced by Market Data; the docstring records that leading-edge
+availability now lives on `BacktestResult.leading_asset_shortfalls`.
 
-The `(leading)` tag and the `late` label are retained: trailing gaps still share
-the log path so the tag still distinguishes them, and `late` reads correctly for
-a warm-up shortfall. The unit word is the literal `period(s)` (matching the house
-`month(s)`/`year(s)` style), because the count is in trading-frequency bars, not
-always months.
+### Supersession
 
-This does not supersede an existing `docs/DECISIONS.md` entry; it refines the
-leading-data-gap / flagged-but-kept design. A new dated addendum records the
-threshold move, the `data_start`-may-precede-`start_date` semantics, and the
-number change.
+`docs/DECISIONS.md` gets a dated addendum (newest-first, no Status field): leading-
+edge coverage is now selectability-based and computed in Simulation from indicator
+scores; Market Data owns only trailing/internal (price facts); the orchestrator
+warning and the Excel highlight are both sourced from the new per-asset signal.
+The prior leading-data-gap / flagged-but-kept decision is refined, not deleted.
 
 ## Implementation
 
-Single tier.
+Single tier, ordered so the suite can be run at each step:
 
-1. `src/tassall/contracts.py` - add `periods_short: int = 0` to `CoverageGap`.
-   Update the docstring: document `periods_short` (leading gaps only; trading-
-   frequency periods short of the warm-up-extended window start) and note that
-   for a leading gap `data_start` is the asset's first available date within the
-   warm-up-extended frame and may precede `window_start`.
-
-2. `src/tassall/market_data/market_data.py`:
-   - Add a module-level freq-aware helper that, given `data_first`, `freq`,
-     `start_date`, and `warmup_periods`, returns `periods_short` (0 when
-     `data_first` is not after the threshold). Keep it under the xenon gate
-     (CC <= 10) - the freq branching is ~3-4 arms.
-   - In the non-empty branch of `_check_coverage()`, compute `data_first` from
-     the unclipped series, replace the `_before_window_start(first_valid, ...)`
-     leading test with the threshold test, and populate `data_start=data_first`
-     and `periods_short` on the emitted `CoverageGap`.
-   - Leave trailing detection, internal-gap scanning, and the empty-window branch
-     unchanged.
-
-3. `src/tassall/orchestrator.py` - rewrite the leading branch of
-   `_log_coverage_gaps()` to use the new message and `gap.periods_short`; drop
-   the local month calculation. Trailing branch unchanged.
+1. `contracts.py` - add `leading_asset_shortfalls` to `BacktestResult`; update the
+   `CoverageGap` docstring (leading no longer produced by Market Data).
+2. `simulation/simulation.py` - add `_leading_asset_shortfalls()`; call it in
+   `run()` alongside the existing shortfall computation; populate the new field on
+   the returned `BacktestResult`. Keep the helper under the xenon gate (CC <= 10);
+   factor the TAA and buy-and-hold arms cleanly.
+3. `orchestrator.py` - strip the leading branch from `_log_coverage_gaps()`; add a
+   post-`strategy.run()` step that logs each `result.leading_asset_shortfalls`
+   entry with the new message.
+4. `presentation/excel.py` - re-source `has_leading` from the result.
+5. `market_data/market_data.py` - remove leading emission (leading branch +
+   leading half of the empty-window branch); keep trailing + internal.
 
 ## Tests
 
-Per `docs/AGENTS.md` -> Testing Conventions. All synthetic, no network/disk.
+Per `docs/AGENTS.md` -> Testing Conventions. Synthetic, no network/disk.
 
-New / updated `tests/market_data/test_coverage.py` (frames must span the warm-up
-region, i.e. index starts at `start_date - (warmup + 1)` months, so a
-fully-covered co-asset is present across the whole span):
+New `tests/simulation/test_simulation.py` cases for `_leading_asset_shortfalls()`:
 
-- **Warm-up-short leading gap** - `warmup=12`, VEU-like asset whose data starts at
-  `start_date` (threshold `start - 12`); assert one leading gap,
-  `periods_short == 12`, `data_start` = the asset's first data date.
-- **Boundary: exactly enough** - asset with data back to exactly the threshold
-  (`start - warmup`) -> **no** leading gap.
-- **Boundary: one period short** - `data_first = threshold + 1 bar` ->
-  `periods_short == 1`.
-- **Fully-covered co-asset in the same frame** -> no spurious leading gap
-  (regression guard against over-firing on a clean warm-up-extended frame).
-- **Data starts after `start_date`, number reflects warm-up** - the 12 -> 24 case:
-  `warmup=12`, `start=1969-01`, data 1970-01 -> `periods_short == 24`,
-  `data_start == 1970-01`.
-- **Parametrize `warmup in {11, 12}`** (TDM-Best / TDM) across the exactly-enough
-  and one-short boundaries.
-- **Non-monthly** - a weekly (`W-FRI`) model with `warmup > 0`; assert
-  `periods_short` counts weeks, not days.
-- **warmup=0 regression** - confirm the threshold collapses to `start_date`, i.e.
-  behavior is identical to today (the existing `_model` helper defaults
-  `warmup_periods=0`, so the existing leading/trailing/internal tests must remain
-  green unchanged).
+- **TAA warm-up shortfall** - a universe frame whose score column is NaN for the
+  first K window periods then valid -> `{ticker: K}`. Include the VEU-style case
+  (data present at `start_date`, score NaN K periods) and the data-starts-after-
+  `start_date` case (larger K), asserting exact counts.
+- **Fully selectable** - score valid from `start_date` -> ticker absent from the
+  dict.
+- **Never selectable in window** - all-NaN score column -> count == number of
+  window periods.
+- **Multi-universe max** - same ticker in two universes with different leading NaN
+  runs -> the max is reported.
+- **Buy-and-hold via availability** - `by_universe = {}`, a `model.tickers` ticker
+  unavailable for the first K window periods -> `{ticker: K}`; a ticker absent from
+  `availability` -> full-window count.
+- **Frequency independence** - a weekly (`W-FRI`) TAA frame with a NaN run ->
+  correct period count with no unit/threshold math (this is the case the old
+  design could not get right).
 
-Existing `test_coverage.py` audit: the `_model` helper leaves `warmup_periods=0`,
-so every current test keeps passing. Do not change them except where a new test
-supersedes one. Any test that raises `warmup_periods > 0` while feeding a frame
-that begins at `start_date` (no warm-up rows) would now newly flag a leading gap -
-audit for this across `tests/market_data/` and `tests/test_orchestrator.py` and
-fix the fixture to include the warm-up region (this is the primary regression
-risk; see Constraints).
+`tests/market_data/test_coverage.py` - remove the leading-gap tests
+(`TestLeadingGap`, the leading assertions in `TestBothGaps`,
+`TestModelTickersChecked`, and the leading half of the empty-window /
+warmup-only cases); keep and retain trailing + internal + exclusion tests. Assert
+`_check_coverage()` no longer returns any `gap_type == "leading"`.
 
-New `tests/test_orchestrator.py` - capture the leading warning (mirror the
-trailing capture at `test_orchestrator.py:2137`) and assert the new string,
-including `period(s)` and the `periods_short` value.
+`tests/test_orchestrator.py` - assert the new leading warning string
+(`missing %d periods`) is logged from a run whose result carries a shortfall
+(mirror the trailing capture at `test_orchestrator.py:2137`); assert
+`_log_coverage_gaps` no longer logs leading.
+
+`tests/presentation/test_excel.py` - update the leading-highlight test to drive
+`has_leading` from `result.leading_asset_shortfalls` rather than a leading
+`CoverageGap`.
+
+`tests/strategies/test_buy_and_hold.py` - a late-starting ASSET ticker now
+surfaces via `leading_asset_shortfalls` (availability path) rather than a
+market_data leading gap.
 
 Acceptance criteria:
 
 - Full suite green (`python -m pytest tests/ -v`).
-- A real CLI run confirms the runtime surface: `tassall TDM` (or a start date that
-  puts a universe asset in warm-up shortfall) logs the unified
-  `DATA GAP (leading): ... (N period(s) late)` warning, and emits **no** spurious
-  leading gap for fully-covered assets. Verified at review time.
-- The local CI gate set passes (see Constraints).
+- Real CLI runs at review time confirm the runtime surface: `tassall TDM` with a
+  `start_date` that puts VEU in warm-up shortfall logs
+  `[TDM] DATA GAP (leading): VEU missing N periods` and the per-run workbook
+  yellow-highlights the Start Date cell; a run where every asset is selectable from
+  `start_date` logs no leading warning and does not highlight. Verify across TDM
+  and TDM-Best (11-month lookback).
+- Local CI gate set passes (see Constraints).
 
 ## Constraints
 
 - xenon complexity gate: max-absolute B, cyclomatic complexity <= 10 on touched
-  code. The new helper and the modified `_check_coverage()` branch must stay
-  within budget - factor the freq-aware count into its own helper rather than
-  inflating `_check_coverage()`.
-- `contracts.py` is the single home for all dataclasses - add the field there,
-  never split.
-- Layer boundaries respected: detection/severity in market_data, presentation in
-  the orchestrator. No simulation/allocation changes.
+  code. Keep `_leading_asset_shortfalls()` within budget by splitting the TAA and
+  buy-and-hold arms into small helpers if needed.
+- `contracts.py` is the single home for all dataclasses; add the field there.
+- Layer boundaries: the signal is computed in Simulation from contracts it already
+  receives; Presentation does zero computation (reads the field); Market Data no
+  longer computes leading availability. No new cross-layer reach.
+- Warm-up truncation stays in Simulation only; `shift(1)` stays in Allocation only
+  - neither is touched.
 - No em-dashes in prose, comments, or log strings; plain hyphens only.
 - `snake_case` functions, `PascalCase` dataclasses.
-- Run the full CI gate set locally before the PR (per repo cheatsheet).
+- Run the full CI gate set locally before the PR.
 
 ## Docs
 
 Update on close:
 
-- `docs/layers/market-data.md` -> "Coverage Validation": the leading threshold is
-  the warm-up-extended window start (not `start_date`); the unified warning; the
-  `periods_short` field; `data_start` may precede `start_date` for a leading gap.
-- `docs/DECISIONS.md` -> dated addendum (newest-first, no Status field): the
-  threshold move, the `data_start`/`periods_short` semantics, and the deliberate
-  number change for the data-starts-after-`start_date` case. Do not edit prior
-  entries.
-- `CoverageGap` docstring in `src/tassall/contracts.py` (done in Implementation).
+- `docs/layers/simulation.md` - the new per-asset leading-shortfall signal
+  (`leading_asset_shortfalls`), how it is computed from indicator scores /
+  availability, and its relationship to the model-level `start_shortfall`.
+- `docs/layers/market-data.md` -> "Coverage Validation" - Market Data now detects
+  trailing + internal only; leading-edge availability moved to Simulation.
+- `docs/DECISIONS.md` - the dated addendum described under Design -> Supersession.
+- `CoverageGap` and `BacktestResult` docstrings in `contracts.py` (done in
+  Implementation).
 
 ## Files
 
-- `src/tassall/contracts.py` - `CoverageGap.periods_short` + docstring.
-- `src/tassall/market_data/market_data.py` - threshold logic + freq-aware count
-  helper.
-- `src/tassall/orchestrator.py` - unified leading message.
-- `tests/market_data/test_coverage.py` - new warm-up-aware + boundary tests.
-- `tests/test_orchestrator.py` - leading-message assertion.
-- `docs/layers/market-data.md`, `docs/DECISIONS.md` - on close.
+- `src/tassall/contracts.py` - `BacktestResult.leading_asset_shortfalls`; docstrings.
+- `src/tassall/simulation/simulation.py` - `_leading_asset_shortfalls()` + wiring.
+- `src/tassall/orchestrator.py` - leading warning re-sourced; `_log_coverage_gaps`
+  trailing-only.
+- `src/tassall/presentation/excel.py` - `has_leading` re-sourced from the result.
+- `src/tassall/market_data/market_data.py` - remove leading detection.
+- Tests as listed above.
+- `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/DECISIONS.md` -
+  on close.
 
 ## Deferred
 
-- Trailing-gap severity remains computed in the orchestrator with ME-only month
-  arithmetic (wrong for W/D). No warm-up analog exists on the trailing edge;
-  making the trailing count frequency-correct is a separate, out-of-scope change.
-- Business-day (`B`) `periods_short` uses the calendar-day convention already used
-  by `_warmup_start()` (weekends counted); exact business-day counting is not
-  worth the complexity for a warning severity number.
+- Making the **trailing** warning frequency-correct / score-based. Trailing has no
+  warm-up analog and stays a Market Data price fact; a score-based trailing signal
+  is a separate, out-of-scope change.
+- Per-universe (rather than worst-per-ticker) reporting of leading shortfalls in
+  the message. The `dict[str, int]` carries the max; a richer per-universe
+  breakdown is not needed for the warning and is deferred.
