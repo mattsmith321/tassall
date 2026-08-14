@@ -41,7 +41,10 @@ python -m pip freeze > requirements.txt  # snapshot current env
 ## pytest
 
 ```powershell
-# Run all tests
+# Run all tests in repo (includes utilities/)
+python -m pytest -v 
+
+# Run all src/ tests (excludes utilities/)
 python -m pytest tests/ -v
 
 # Run one layer's tests (folder mirrors src/tassall/)
@@ -114,6 +117,7 @@ git checkout main              # switch back to main
 git pull origin main           # pull the merge down; local main now has it
 git branch -d feat/short-name  # delete your LOCAL branch (safe delete: refuses if unmerged)
 git fetch --prune              # drop the now-dead origin/feat/short-name tracking ref
+git checkout main; git pull    # one-liner to sync with main
 ```
 
 > You do **not** need `git push origin --delete <branch>` — GitHub removes the
