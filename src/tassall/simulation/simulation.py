@@ -85,6 +85,7 @@ from tassall.contracts import (
     Model,
     PriceData,
     SignalData,
+    TickerConfig,
     Universe,
 )
 
@@ -304,8 +305,27 @@ def _universe_lbp_scores(
 
 
 def _effective_universe_members(model: Model) -> list[tuple[Universe, list[str]]]:
-    """Return de-duplicated effective ticker membership for each TAA role."""
-    possession = model.possession_tickers or model.offensive_tickers
+    """Return de-duplicated effective ticker membership for each TAA role.
+
+    When the possession universe is derived from the offensive tickers
+    (possession_tickers empty) AND possession is scored with the same effective
+    LBP as offensive, the possession-role scores are identical to the offensive
+    scores, so the possession-role shortfalls would duplicate the offensive ones
+    exactly; the possession role is dropped in that case. It is kept whenever
+    possession_lbp diverges (a genuinely different score, hence a real
+    possession-specific shortfall) or when possession_tickers is explicit.
+    """
+    taa = model.taa_config
+    collapse_possession = (
+        not model.possession_tickers
+        and taa is not None
+        and taa.lbp(Universe.POSSESSION) == taa.lbp(Universe.OFFENSIVE)
+    )
+    possession: list[TickerConfig] = (
+        []
+        if collapse_possession
+        else (model.possession_tickers or model.offensive_tickers)
+    )
     configured = (
         (Universe.POSSESSION, possession),
         (Universe.OFFENSIVE, model.offensive_tickers),

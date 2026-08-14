@@ -106,11 +106,16 @@ So the reportable members per role are:
 - offensive: `model.offensive_tickers`;
 - defensive: `model.defensive_tickers`.
 
-A derived-possession ticker can therefore produce both a possession-role and an
-offensive-role entry (with the same count when the roles share an LBP, different
-counts when `possession_lbp` diverges) - that is the intended per-role behavior,
-not a bug. Duplicate `(ticker, role)` pairs within a role are de-duped so the
-one-entry-per-(ticker, role) invariant holds (Codex #3).
+A derived-possession ticker can appear in both the possession and offensive
+roles. When possession is derived (`possession_tickers` empty) AND its effective
+LBP equals offensive's, the possession-role scores are identical to the offensive
+scores, so the possession-role entry would duplicate the offensive one exactly;
+in that case the possession role is dropped (the offensive entry already reports
+it). The possession entry is kept when `possession_lbp` diverges - the scores
+differ, so it is a genuinely separate shortfall. (Post-GO refinement from the
+`/code-review` pass, to keep the common TDM/ADM output from double-logging every
+warm-up-short asset.) Duplicate `(ticker, role)` pairs within a role are de-duped
+so the one-entry-per-(ticker, role) invariant holds (Codex #3).
 
 ### Where it is computed: the Simulation layer
 

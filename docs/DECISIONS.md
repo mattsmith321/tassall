@@ -12,7 +12,10 @@ Simulation counts leading unavailable score periods per effective universe role;
 buy-and-hold uses availability. Market Data retains trailing and internal price
 coverage. Orchestrator warnings and Excel Start-Date highlighting consume
 `BacktestResult.leading_asset_shortfalls`; all-dead runs retain their existing
-Simulation error.
+Simulation error. When the possession universe is derived from the offensive
+tickers (`possession_tickers` empty) and shares the offensive effective LBP, the
+possession-role shortfall duplicates the offensive one and is dropped; it is kept
+only when `possession_lbp` diverges.
 
 ## [2026-08-10] Assembled PriceData is memoized per batch and shared read-only
 

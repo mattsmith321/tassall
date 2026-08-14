@@ -44,6 +44,7 @@ from tassall.contracts import (
     BacktestResult,
     DecisionData,
     IndicatorData,
+    LbpConfig,
     Model,
     PriceData,
     SignalData,
@@ -329,9 +330,16 @@ class TestLeadingAssetShortfalls:
             AssetLeadingShortfall("DUAL", "defensive", 2),
         ]
 
-    def test_derived_possession_reports_offensive_members_in_both_roles(self):
+    def test_derived_possession_with_shared_lbp_collapses_to_offensive_only(self):
+        # possession_tickers empty -> possession universe is derived from
+        # offensive. With a shared (default) LBP the possession scores are
+        # identical to the offensive scores, so the duplicate possession-role
+        # entry is dropped and only the offensive one is reported.
         index = _make_monthly_index(3)
         model = _make_model(offensive=["VEU"], defensive=["AGG"])
+        model.taa_config = TaaConfig(
+            default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+        )
         indicators = _make_score_indicators(
             index,
             {
@@ -343,15 +351,43 @@ class TestLeadingAssetShortfalls:
 
         actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
 
+        assert actual == [AssetLeadingShortfall("VEU", "offensive", 1)]
+
+    def test_derived_possession_kept_when_possession_lbp_diverges(self):
+        # A distinct possession_lbp means the derived possession scores differ
+        # from the offensive scores, so the possession-role shortfall is a real,
+        # separate signal and must be reported alongside the offensive one.
+        index = _make_monthly_index(3)
+        model = _make_model(offensive=["VEU"], defensive=["AGG"])
+        model.taa_config = TaaConfig(
+            default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100]),
+            possession_lbp=LbpConfig(lengths=[2], units=["M"], weights=[100]),
+        )
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"CASH": [0.0] * 3, "VEU": [np.nan, np.nan, 0.2]},
+                "offensive": {"VEU": [np.nan, 0.1, 0.2]},
+                "defensive": {"AGG": [0.1] * 3},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
         assert actual == [
-            AssetLeadingShortfall("VEU", "possession", 1),
+            AssetLeadingShortfall("VEU", "possession", 2),
             AssetLeadingShortfall("VEU", "offensive", 1),
         ]
 
     def test_duplicate_member_is_reported_once_per_role(self):
+        # A duplicated offensive ticker yields exactly one offensive entry.
+        # Derived possession shares the default LBP, so it collapses away.
         index = _make_monthly_index(2)
         model = _make_model(offensive=["SPY"], defensive=["AGG"])
         model.offensive_tickers.append(TickerConfig("SPY", "YF"))
+        model.taa_config = TaaConfig(
+            default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+        )
         indicators = _make_score_indicators(
             index,
             {
@@ -363,8 +399,7 @@ class TestLeadingAssetShortfalls:
 
         actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
 
-        assert actual.count(AssetLeadingShortfall("SPY", "possession", 1)) == 1
-        assert actual.count(AssetLeadingShortfall("SPY", "offensive", 1)) == 1
+        assert actual == [AssetLeadingShortfall("SPY", "offensive", 1)]
 
     @pytest.mark.parametrize("possession_mode", ["ABSOLUTE", "BREADTH"])
     def test_incidental_risk_free_score_is_excluded(self, possession_mode):
