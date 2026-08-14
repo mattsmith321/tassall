@@ -49,6 +49,7 @@ from tassall.contracts import (
     COL_KEY_OFFENSIVE,
     AllocationSeries,
     AllocationStats,
+    AssetLeadingShortfall,
     BacktestResult,
     DecisionData,
     IndicatorData,
@@ -2722,18 +2723,9 @@ class TestExcelStyleVocabulary:
             import openpyxl  # noqa: F401
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
-        from tassall.contracts import CoverageGap
-
         result = _make_backtest_result(n=24)
-        result.price_data.coverage_gaps = [
-            CoverageGap(
-                ticker="VGTSX",
-                gap_type="leading",
-                data_start=date(2000, 1, 31),
-                data_end=date(2026, 2, 28),
-                window_start=date(1998, 1, 1),
-                window_end=date(2026, 2, 28),
-            )
+        result.leading_asset_shortfalls = [
+            AssetLeadingShortfall("VGTSX", "offensive", 12)
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             wb = self._render_and_load(tmpdir, result)

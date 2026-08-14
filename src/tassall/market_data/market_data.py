@@ -86,8 +86,9 @@ class DataCoverageError(ValueError):
     a contiguous run of NaN rows within the simulation window that spans more
     than one full trading period (1.5× threshold).
 
-    Leading/trailing gaps do not raise; they are recorded as CoverageGap
-    objects on PriceData.coverage_gaps for downstream warning/flagging.
+    Trailing gaps do not raise; they are recorded as CoverageGap objects on
+    PriceData.coverage_gaps for downstream warning/flagging. Leading-edge
+    selectability is computed by Simulation from indicator scores.
 
     Caught per-model in Orchestrator.run_batch() — one model's coverage error
     does not abort the batch run.
@@ -213,7 +214,7 @@ class MarketData:
         # runs are the signal. Only interior calendar-mismatch rows were filled
         # selectively in _build_price_matrix, so remaining NaNs — including
         # leading/trailing foreign rows — are real gaps.
-        # Leading/trailing gaps → CoverageGap entries on PriceData.
+        # Trailing gaps → CoverageGap entries on PriceData.
         # Significant internal gaps → DataCoverageError (aborts this model run).
         coverage_gaps = _check_coverage(prices, model)
 
@@ -563,15 +564,6 @@ def _period_days_for_freq(freq: str) -> int:
         return 31
 
 
-def _before_window_start(d: date, freq: str, start_date: date) -> bool:
-    """Return whether d represents a period after the window start."""
-    if freq == "ME":
-        return (d.year, d.month) > (start_date.year, start_date.month)
-    if freq.startswith("W"):
-        return d.isocalendar()[:2] > start_date.isocalendar()[:2]
-    return d > start_date
-
-
 def _after_window_end(d: date, freq: str, end_date: date) -> bool:
     """Return whether d represents a period before the window end."""
     if freq == "ME":
@@ -622,8 +614,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
     """
     Check data coverage for model-universe tickers within [model.start_date, model.end_date].
 
-    Three gap types are detected:
-      leading   — first non-NaN row is after window_start
+    Two coverage conditions are detected:
       trailing  — last non-NaN row is before window_end
       internal  — a contiguous NaN run between first and last non-NaN rows whose
                   length exceeds 1.5 × the trading period in calendar days.
@@ -631,7 +622,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
 
     Only model-universe tickers (tickers + possession + offensive + defensive)
     are checked. Benchmark and risk-free tickers are excluded. A ticker with
-    no valid rows inside the window emits both a leading and a trailing gap.
+    no valid rows inside the window emits a trailing gap.
 
     Args:
         prices: The windowed price matrix (full warmup window — not clipped to
@@ -641,7 +632,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
                 and universe ticker lists.
 
     Returns:
-        List of CoverageGap for leading/trailing gaps found. Empty = clean.
+        List of CoverageGap for trailing gaps found. Empty = clean.
 
     Raises:
         DataCoverageError: if a significant internal gap is detected for any
@@ -686,9 +677,8 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
 
         valid = windowed.dropna()
         if valid.empty:
-            # No valid rows inside the window — the ticker is short at BOTH
-            # edges, so emit a leading and a trailing gap. Use the ticker's
-            # actual data range when it has rows outside the window (e.g.
+            # No valid rows inside the window: emit the trailing price gap.
+            # Use the ticker's actual data range when it has rows outside the window (e.g.
             # warmup-only data for an asset delisted before start_date);
             # fall back to window bounds for an entirely NaN column.
             valid_full = series.dropna()
@@ -697,17 +687,16 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
             else:
                 ds = valid_full.index[0].date()
                 de = valid_full.index[-1].date()
-            for gap_type in ("leading", "trailing"):
-                gaps.append(
-                    CoverageGap(
-                        ticker=ticker,
-                        gap_type=gap_type,
-                        data_start=ds,
-                        data_end=de,
-                        window_start=model.start_date,
-                        window_end=model.end_date,
-                    )
+            gaps.append(
+                CoverageGap(
+                    ticker=ticker,
+                    gap_type="trailing",
+                    data_start=ds,
+                    data_end=de,
+                    window_start=model.start_date,
+                    window_end=model.end_date,
                 )
+            )
             logger.debug(
                 "_check_coverage: %s has no valid rows in window %s..%s "
                 "(data range: %s..%s)",
@@ -722,31 +711,11 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
         first_valid = valid.index[0].date()
         last_valid = valid.index[-1].date()
 
-        # Leading/trailing gap comparisons are frequency-aware to avoid false positives
-        # from index convention mismatches (e.g. monthly data indexed at month-end vs
-        # model.start_date set to the 1st of the month).
+        # Trailing gap comparison is frequency-aware to avoid false positives from
+        # index convention mismatches.
         # ME  : compare at (year, month) granularity
         # W-* : compare at ISO week granularity
         # D/B : compare exact dates
-        # Leading gap
-        if _before_window_start(first_valid, freq, model.start_date):
-            gaps.append(
-                CoverageGap(
-                    ticker=ticker,
-                    gap_type="leading",
-                    data_start=first_valid,
-                    data_end=last_valid,
-                    window_start=model.start_date,
-                    window_end=model.end_date,
-                )
-            )
-            logger.debug(
-                "_check_coverage: %s leading gap — data starts %s, window starts %s",
-                ticker,
-                first_valid,
-                model.start_date,
-            )
-
         # Trailing gap
         if _after_window_end(last_valid, freq, model.end_date):
             gaps.append(

@@ -14,6 +14,7 @@ from tassall.allocation.allocation import AllocationLayer
 from tassall.analytics import AnalyticsLayer, compute_batch_scores
 from tassall.contracts import (
     AllocationSeries,
+    BacktestResult,
     DecisionData,
     IndicatorData,
     LbpConfig,
@@ -344,6 +345,7 @@ class Orchestrator:
 
         strategy = self._build_strategy(strategy_class)
         result = strategy.run(prices=prices, model=config)
+        self._log_leading_asset_shortfalls(result, label)
 
         # Read layer outputs from result for logging and debug Excel.
         indicators = result.indicator_data
@@ -391,7 +393,7 @@ class Orchestrator:
         )
 
     def _log_coverage_gaps(self, prices: PriceData, label: str) -> None:
-        """Log leading/trailing data-coverage gap warnings for a fetched price set."""
+        """Log trailing price-coverage warnings for a fetched price set."""
         for gap in prices.coverage_gaps:
             if gap.gap_type == "trailing":
                 months_short = (
@@ -408,20 +410,24 @@ class Orchestrator:
                     gap.window_end,
                     months_short,
                 )
-            elif gap.gap_type == "leading":
-                months_late = (
-                    (gap.data_start.year - gap.window_start.year) * 12
-                    + gap.data_start.month
-                    - gap.window_start.month
-                )
+
+    def _log_leading_asset_shortfalls(self, result: BacktestResult, label: str) -> None:
+        """Log Simulation's per-asset leading selectability shortfalls."""
+        for shortfall in result.leading_asset_shortfalls:
+            if shortfall.role is None:
                 logger.warning(
-                    "[%s] DATA GAP (leading): %s data starts %s, "
-                    "model start_date %s (%d month(s) late)",
+                    "[%s] DATA GAP (leading): %s missing %d periods",
                     label,
-                    gap.ticker,
-                    gap.data_start,
-                    gap.window_start,
-                    months_late,
+                    shortfall.ticker,
+                    shortfall.periods,
+                )
+            else:
+                logger.warning(
+                    "[%s] DATA GAP (leading): %s (%s) missing %d periods",
+                    label,
+                    shortfall.ticker,
+                    shortfall.role,
+                    shortfall.periods,
                 )
 
     def _log_run_layers(

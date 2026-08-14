@@ -596,6 +596,9 @@ class TestUnifiedDataFramesIncludeTradedTickers:
         model = _make_portfolio_model(tickers=["A", "B"], weights=[60, 40])
         result = _make_portfolio_strategy().run(prices=prices, model=model)
         assert result.start_shortfall is False
+        assert [
+            (s.ticker, s.role, s.periods) for s in result.leading_asset_shortfalls
+        ] == [("B", None, 3)]
         assert result.portfolio_value.index[0].date() == date(2003, 1, 31)
         b_col = result.period_returns_df["B"]
         assert b_col.iloc[0:2].isna().all()  # gap months stay NaN

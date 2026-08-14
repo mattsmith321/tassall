@@ -236,7 +236,7 @@ contracts and their owners:
 |--------------------|--------------------------------------|--------------------------------------|
 | `Model`            | Model Store                          | All layers (read-only)               |
 | `PriceData`        | Market Data                          | Indicator, Simulation, Orchestrator  |
-| `IndicatorData`    | Indicator                            | Signal (carried on `BacktestResult` for Presentation) |
+| `IndicatorData`    | Indicator                            | Signal, Simulation (carried on `BacktestResult` for Presentation) |
 | `SignalData`       | Signal                               | Decision, Simulation                 |
 | `DecisionData`     | Decision                             | Allocation                           |
 | `AllocationSeries` | Allocation (or `buy_and_hold.py`)    | Simulation                           |
@@ -245,8 +245,9 @@ contracts and their owners:
 
 Supporting types (same file): `TickerConfig`, `LbpConfig`, `TaaConfig`,
 `PortfolioConfig` (components of `Model`); `Universe`, `DecisionReason`,
-`PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data →
-Orchestrator warnings); `AllocationStats` (nested in `MetricsResult`);
+`PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data trailing
+warnings); `AssetLeadingShortfall` (Simulation leading warnings/highlight);
+`AllocationStats` (nested in `MetricsResult`);
 `RunSpec`, `RunContext`, `RunSummaryRecord` (orchestration/run metadata;
 its batch-scoped `score` is computed by Analytics and populated by the
 Orchestrator);
@@ -325,9 +326,10 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     config = _apply_overrides(config, spec.overrides)   # sweep/--set runs only
     strategy_class = STRATEGY_REGISTRY.get(config.strategy)  # unknown key → fail fast
     prices = market_data.fetch(config)
-    # log coverage-gap warnings (PriceData.coverage_gaps)
+    # log trailing coverage-gap warnings (PriceData.coverage_gaps)
     Orchestrator.validate_frequency_compatibility(prices, config)  # fail fast
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
+    # log leading selectability warnings (result.leading_asset_shortfalls)
     metrics = analytics_layer.compute(result, config, run_context)
     excel_presenter.render(result, metrics, model=config, output_dir=...)  # --excel-results
 scores = compute_batch_scores(summary_records)             # complete batch only

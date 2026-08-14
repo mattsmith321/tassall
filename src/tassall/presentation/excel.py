@@ -1583,7 +1583,8 @@ def _summary_date_fmt(
     """Return the date-cell decoration format, or None.
 
     Red exception_date for a model-level window shortfall; otherwise
-    yellow warn_bg for a per-ticker coverage gap. None for non-date cells.
+    yellow warn_bg for a per-ticker leading shortfall or trailing coverage gap.
+    None for non-date cells.
     """
     if col_name == "Start Date":
         if start_shortfall:
@@ -1670,10 +1671,10 @@ def _write_summary_section(
       - Model-level window shortfall (result.start_shortfall /
         end_shortfall): the cell shows the asterisk-decorated EFFECTIVE
         date (format_effective_window) with the red exception_date style.
-      - Otherwise, a per-ticker leading/trailing coverage gap keeps the
-        plain requested date with the yellow warn_bg style.
+      - Otherwise, a per-asset leading shortfall or trailing coverage gap keeps
+        the plain requested date with the yellow warn_bg style.
     """
-    has_leading = any(g.gap_type == "leading" for g in (coverage_gaps or []))
+    has_leading = bool(result is not None and result.leading_asset_shortfalls)
     has_trailing = any(g.gap_type == "trailing" for g in (coverage_gaps or []))
     start_shortfall = bool(result is not None and result.start_shortfall)
     end_shortfall = bool(result is not None and result.end_shortfall)

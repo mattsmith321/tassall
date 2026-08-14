@@ -9,16 +9,13 @@ All tests use synthetic monthly price DataFrames — no network calls, no disk I
 Coverage rules under test:
   - Clean data (no gaps) → empty list returned
   - Trailing gap  → CoverageGap(gap_type="trailing") appended
-  - Leading gap   → CoverageGap(gap_type="leading") appended
-  - Both gaps on same ticker → two CoverageGap entries
+  - Leading gaps are not produced by Market Data
   - Small internal gap (≤ threshold) → no raise, not in gap list
   - Large internal gap (> threshold) → DataCoverageError raised
   - Benchmark / risk-free tickers → excluded from check
   - Model.tickers (ASSET/PORTFOLIO traded list) → included in check
-  - ME frequency-aware month comparison: model.start_date on the 1st,
-    price index at month-end → no false-positive leading gap
   - Ticker absent from price matrix → skipped silently
-  - No valid rows within window → leading AND trailing gaps reported
+  - No valid rows within window → trailing gap reported
 """
 
 from __future__ import annotations
@@ -192,28 +189,9 @@ class TestTrailingGap:
         assert "IEF" in tickers
 
 
-# ---------------------------------------------------------------------------
-# Leading gaps
-# ---------------------------------------------------------------------------
-
-
-class TestLeadingGap:
-    def test_leading_gap_detected(self):
-        """Ticker data starts after model.start_date → CoverageGap(leading)."""
-        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
-        # SPY: full; IEF: first 6 months NaN, data starts at month 7
-        ief = [float("nan")] * 6 + list(range(18))
-        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
-        model = _model(
-            start=date(1998, 1, 1), end=date(1999, 12, 31), defensive=["IEF"]
-        )
-        gaps = _check_coverage(prices, model)
-        leading = [g for g in gaps if g.gap_type == "leading"]
-        assert len(leading) == 1
-        assert leading[0].ticker == "IEF"
-
-    def test_leading_gap_data_start_is_correct(self):
-        """CoverageGap.data_start should be the first non-NaN date."""
+class TestLeadingRemoved:
+    def test_leading_nan_run_produces_no_leading_gap(self):
+        """Market Data leaves leading selectability to Simulation."""
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
         ief = [float("nan")] * 6 + list(range(18))
         prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
@@ -221,43 +199,17 @@ class TestLeadingGap:
             start=date(1998, 1, 1), end=date(1999, 12, 31), defensive=["IEF"]
         )
         gaps = _check_coverage(prices, model)
-        leading = [g for g in gaps if g.gap_type == "leading" and g.ticker == "IEF"]
-        assert len(leading) == 1
-        assert leading[0].data_start == date(1998, 7, 31)
-        assert leading[0].window_start == date(1998, 1, 1)
+        assert not any(g.gap_type == "leading" for g in gaps)
 
-    def test_leading_gap_does_not_raise(self):
-        """Leading gaps are warnings, not errors — must not raise."""
+    def test_ticker_with_leading_and_trailing_nans_reports_trailing_only(self):
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
-        ief = [float("nan")] * 6 + list(range(18))
-        prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
-        model = _model(
-            start=date(1998, 1, 1), end=date(1999, 12, 31), defensive=["IEF"]
-        )
-        gaps = _check_coverage(prices, model)
-        assert any(g.gap_type == "leading" for g in gaps)
-
-
-# ---------------------------------------------------------------------------
-# Both leading and trailing on same ticker
-# ---------------------------------------------------------------------------
-
-
-class TestBothGaps:
-    def test_ticker_with_both_gaps(self):
-        """Ticker with NaN at start and end → one leading + one trailing gap."""
-        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
-        # IEF: NaN first 3 months, valid middle 18, NaN last 3
         ief = [float("nan")] * 3 + list(range(18)) + [float("nan")] * 3
         prices = pd.DataFrame({"SPY": range(24), "IEF": ief}, index=idx)
         model = _model(
             start=date(1998, 1, 1), end=date(1999, 12, 31), defensive=["IEF"]
         )
         gaps = _check_coverage(prices, model)
-        ief_gaps = [g for g in gaps if g.ticker == "IEF"]
-        gap_types = {g.gap_type for g in ief_gaps}
-        assert "leading" in gap_types
-        assert "trailing" in gap_types
+        assert [g.gap_type for g in gaps if g.ticker == "IEF"] == ["trailing"]
 
 
 # ---------------------------------------------------------------------------
@@ -402,16 +354,7 @@ class TestInternalGapsWeeklyFrequency:
 
 
 class TestWeeklyConventionAwareness:
-    """W-* leading/trailing comparisons work at ISO-week granularity."""
-
-    def test_no_false_leading_gap_same_iso_week(self):
-        """start_date Mon 2018-01-01 (ISO week 1); first data Fri 2018-01-05
-        (same ISO week) — must not flag a leading gap."""
-        idx = pd.date_range("2018-01-05", periods=26, freq="W-FRI")
-        prices = pd.DataFrame({"SPY": range(26), "IEF": range(26)}, index=idx)
-        model = _model(start=date(2018, 1, 1), end=date(2018, 6, 29), freq="W-FRI")
-        gaps = _check_coverage(prices, model)
-        assert gaps == []
+    """W-* trailing comparison works at ISO-week granularity."""
 
     def test_no_false_trailing_gap_same_iso_week(self):
         """end_date Sat 2018-06-30 (ISO week 26); last data Fri 2018-06-29
@@ -486,9 +429,7 @@ class TestExcludedTickers:
 
 
 class TestModelTickersChecked:
-    def test_asset_model_leading_gap_detected(self):
-        """Single-asset model whose fund starts late: previously escaped the
-        check entirely (Model.tickers was not in the universe set)."""
+    def test_asset_model_leading_gap_not_produced(self):
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
         gsg = [float("nan")] * 12 + list(range(12))  # data starts 1999-01
         prices = pd.DataFrame({"GSG": gsg, "BENCH": range(24)}, index=idx)
@@ -496,8 +437,7 @@ class TestModelTickersChecked:
             start=date(1998, 1, 1), end=date(1999, 12, 31), tickers=["GSG"]
         )
         gaps = _check_coverage(prices, model)
-        assert [g.gap_type for g in gaps if g.ticker == "GSG"] == ["leading"]
-        assert gaps[0].data_start == date(1999, 1, 31)
+        assert gaps == []
 
     def test_asset_model_trailing_gap_detected(self):
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
@@ -524,8 +464,7 @@ class TestModelTickersChecked:
             strategy="PORTFOLIO",
         )
         gaps = _check_coverage(prices, model)
-        assert all(g.ticker == "B" for g in gaps)
-        assert [g.gap_type for g in gaps] == ["leading"]
+        assert gaps == []
 
     def test_asset_model_full_coverage_clean(self):
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
@@ -557,9 +496,7 @@ class TestEdgeCases:
         gaps = _check_coverage(prices, model)
         assert all(g.ticker != "IEF" for g in gaps)
 
-    def test_all_nan_ticker_within_window_reports_both_gaps(self):
-        """A ticker with no valid rows in the window is short at BOTH edges —
-        it must emit a leading and a trailing gap (so both date columns flag)."""
+    def test_all_nan_ticker_within_window_reports_trailing_gap(self):
         idx = pd.date_range("1998-01-31", periods=24, freq="ME")
         prices = pd.DataFrame(
             {
@@ -573,11 +510,10 @@ class TestEdgeCases:
         )
         gaps = _check_coverage(prices, model)
         ief_types = {g.gap_type for g in gaps if g.ticker == "IEF"}
-        assert ief_types == {"leading", "trailing"}
+        assert ief_types == {"trailing"}
 
     def test_warmup_only_ticker_reports_actual_data_range(self):
-        """A ticker whose data lives entirely in the warmup region (before
-        start_date) emits both gaps carrying its real data range."""
+        """A warmup-only ticker's trailing gap carries its real data range."""
         idx = pd.date_range("1997-01-31", periods=36, freq="ME")
         # DEAD has data only for 1997 (12 warmup months), NaN afterwards
         dead = list(range(12)) + [float("nan")] * 24
@@ -586,7 +522,7 @@ class TestEdgeCases:
             start=date(1998, 1, 1), end=date(1999, 12, 31), defensive=["DEAD"]
         )
         gaps = [g for g in _check_coverage(prices, model) if g.ticker == "DEAD"]
-        assert {g.gap_type for g in gaps} == {"leading", "trailing"}
+        assert {g.gap_type for g in gaps} == {"trailing"}
         for g in gaps:
             assert g.data_start == date(1997, 1, 31)
             assert g.data_end == date(1997, 12, 31)
@@ -618,7 +554,7 @@ class TestEdgeCases:
             start=date(1998, 1, 1), end=date(1999, 12, 31), defensive=["IEF"]
         )
         gaps = _check_coverage(prices, model)
-        valid_types = {"leading", "trailing", "internal"}
+        valid_types = {"trailing", "internal"}
         for g in gaps:
             assert g.gap_type in valid_types
 

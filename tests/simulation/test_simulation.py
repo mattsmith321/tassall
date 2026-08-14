@@ -40,12 +40,14 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
     AllocationSeries,
+    AssetLeadingShortfall,
     BacktestResult,
     DecisionData,
     IndicatorData,
     Model,
     PriceData,
     SignalData,
+    TaaConfig,
     TickerConfig,
 )
 from tassall.simulation.simulation import (
@@ -59,6 +61,7 @@ from tassall.simulation.simulation import (
     _compute_period_prices,
     _compute_period_returns,
     _compute_portfolio_value,
+    _leading_asset_shortfalls,
     _lookup_per_period_returns,
     _resolve_asset_tickers,
     _truncate_weights,
@@ -256,6 +259,282 @@ def _make_period_prices(
             prices.append(prices[-1] * (1 + r))
         data[ticker] = prices
     return pd.DataFrame(data, index=idx)
+
+
+def _make_score_indicators(
+    index: pd.DatetimeIndex,
+    scores_by_role: dict[str, dict[str, list[float]]],
+    trading_frequency: str = "ME",
+) -> IndicatorData:
+    """Build contract-shaped LBP score frames for selected universe roles."""
+    by_universe: dict[str, pd.DataFrame] = {}
+    for role, values in scores_by_role.items():
+        frame = pd.DataFrame(values, index=index, dtype=float)
+        frame.columns = pd.MultiIndex.from_tuples(
+            [(ticker, "lbp_score") for ticker in frame.columns],
+            names=["ticker", "indicator"],
+        )
+        by_universe[role] = frame
+    return IndicatorData(
+        by_universe=by_universe,
+        trading_frequency=trading_frequency,
+    )
+
+
+# ===========================================================================
+# TestLeadingAssetShortfalls
+# ===========================================================================
+
+
+class TestLeadingAssetShortfalls:
+    """Leading selectability is measured on Simulation's authoritative grid."""
+
+    def test_taa_counts_score_warmup_and_later_data_start_exactly(self):
+        index = _make_monthly_index(5)
+        model = _make_model(offensive=["SPY"], defensive=["AGG"])
+        model.possession_tickers = [TickerConfig("VEU", "YF")]
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"VEU": [np.nan, np.nan, 0.1, 0.2, 0.3]},
+                "offensive": {"SPY": [np.nan, np.nan, np.nan, 0.1, 0.2]},
+                "defensive": {"AGG": [0.1] * 5},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual == [
+            AssetLeadingShortfall("VEU", "possession", 2),
+            AssetLeadingShortfall("SPY", "offensive", 3),
+        ]
+
+    def test_same_ticker_keeps_distinct_role_counts(self):
+        index = _make_monthly_index(4)
+        model = _make_model(offensive=["DUAL"], defensive=["DUAL"])
+        model.possession_tickers = [TickerConfig("POSS", "YF")]
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"POSS": [0.1] * 4},
+                "offensive": {"DUAL": [np.nan, 0.1, 0.2, 0.3]},
+                "defensive": {"DUAL": [np.nan, np.nan, 0.1, 0.2]},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual == [
+            AssetLeadingShortfall("DUAL", "offensive", 1),
+            AssetLeadingShortfall("DUAL", "defensive", 2),
+        ]
+
+    def test_derived_possession_reports_offensive_members_in_both_roles(self):
+        index = _make_monthly_index(3)
+        model = _make_model(offensive=["VEU"], defensive=["AGG"])
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"CASH": [0.0] * 3, "VEU": [np.nan, 0.1, 0.2]},
+                "offensive": {"VEU": [np.nan, 0.1, 0.2]},
+                "defensive": {"AGG": [0.1] * 3},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual == [
+            AssetLeadingShortfall("VEU", "possession", 1),
+            AssetLeadingShortfall("VEU", "offensive", 1),
+        ]
+
+    def test_duplicate_member_is_reported_once_per_role(self):
+        index = _make_monthly_index(2)
+        model = _make_model(offensive=["SPY"], defensive=["AGG"])
+        model.offensive_tickers.append(TickerConfig("SPY", "YF"))
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"SPY": [np.nan, 0.1]},
+                "offensive": {"SPY": [np.nan, 0.1]},
+                "defensive": {"AGG": [0.1, 0.1]},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual.count(AssetLeadingShortfall("SPY", "possession", 1)) == 1
+        assert actual.count(AssetLeadingShortfall("SPY", "offensive", 1)) == 1
+
+    @pytest.mark.parametrize("possession_mode", ["ABSOLUTE", "BREADTH"])
+    def test_incidental_risk_free_score_is_excluded(self, possession_mode):
+        index = _make_monthly_index(2)
+        model = _make_model(offensive=["SPY"], defensive=["AGG"])
+        model.possession_tickers = [TickerConfig("POSS", "YF")]
+        model.taa_config = TaaConfig(possession_mode=possession_mode)
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {
+                    "CASH": [np.nan, np.nan],
+                    "POSS": [0.1, 0.1],
+                },
+                "offensive": {"SPY": [0.1, 0.1]},
+                "defensive": {"AGG": [0.1, 0.1]},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual == []
+
+    def test_risk_free_symbol_configured_as_member_is_reported(self):
+        index = _make_monthly_index(2)
+        model = _make_model(offensive=["CASH"], defensive=["AGG"])
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"CASH": [np.nan, 0.0]},
+                "offensive": {"CASH": [np.nan, 0.0]},
+                "defensive": {"AGG": [0.1, 0.1]},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual == [
+            AssetLeadingShortfall("CASH", "possession", 1),
+            AssetLeadingShortfall("CASH", "offensive", 1),
+        ]
+
+    def test_missing_effective_score_column_is_full_window(self):
+        index = _make_monthly_index(3)
+        model = _make_model(offensive=["MISSING"], defensive=["AGG"])
+        model.possession_tickers = [TickerConfig("POSS", "YF")]
+        indicators = _make_score_indicators(
+            index,
+            {
+                "possession": {"POSS": [0.1] * 3},
+                "offensive": {"OTHER": [0.1] * 3},
+                "defensive": {"AGG": [0.1] * 3},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(model, indicators, pd.DataFrame(), index)
+
+        assert actual == [AssetLeadingShortfall("MISSING", "offensive", 3)]
+
+    def test_unavailable_run_crossing_start_is_counted_from_window_start(self):
+        full_index = _make_monthly_index(5, start="1997-12-31")
+        window_index = full_index[1:]
+        model = _make_model(offensive=["SPY"], defensive=["AGG"])
+        model.possession_tickers = [TickerConfig("VEU", "YF")]
+        indicators = _make_score_indicators(
+            full_index,
+            {
+                "possession": {"VEU": [0.2, np.nan, np.nan, 0.1, 0.2]},
+                "offensive": {"SPY": [0.1] * 5},
+                "defensive": {"AGG": [0.1] * 5},
+            },
+        )
+
+        actual = _leading_asset_shortfalls(
+            model, indicators, pd.DataFrame(), window_index
+        )
+
+        assert actual == [AssetLeadingShortfall("VEU", "possession", 2)]
+
+    @pytest.mark.parametrize(
+        ("frequency", "window_index"),
+        [
+            ("ME", pd.DatetimeIndex(["2026-01-31", "2026-02-28"])),
+            ("W-FRI", pd.DatetimeIndex(["2026-01-02", "2026-01-09"])),
+        ],
+    )
+    def test_authoritative_grid_counts_period_label_after_open_end_date(
+        self, frequency, window_index
+    ):
+        model = _make_model(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 2, 15),
+            trading_frequency=frequency,
+            offensive=["SPY"],
+            defensive=["AGG"],
+        )
+        model.possession_tickers = [TickerConfig("POSS", "YF")]
+        indicators = _make_score_indicators(
+            window_index,
+            {
+                "possession": {"POSS": [np.nan, np.nan]},
+                "offensive": {"SPY": [0.1, 0.1]},
+                "defensive": {"AGG": [0.1, 0.1]},
+            },
+            trading_frequency=frequency,
+        )
+
+        actual = _leading_asset_shortfalls(
+            model, indicators, pd.DataFrame(), window_index
+        )
+
+        assert actual == [AssetLeadingShortfall("POSS", "possession", 2)]
+
+    def test_buy_and_hold_uses_resampled_availability_and_handles_absent_ticker(self):
+        window_index = _make_monthly_index(3)
+        daily_index = pd.date_range("1998-01-01", "1998-03-31", freq="D")
+        model = _make_model()
+        model.strategy = "PORTFOLIO"
+        model.tickers = [TickerConfig("LATE", "YF"), TickerConfig("ABSENT", "YF")]
+        availability = pd.DataFrame({"LATE": True}, index=daily_index)
+        availability.loc[:"1998-01-31", "LATE"] = False
+        indicators = IndicatorData(by_universe={}, trading_frequency="ME")
+
+        actual = _leading_asset_shortfalls(
+            model, indicators, availability, window_index
+        )
+
+        assert actual == [
+            AssetLeadingShortfall("LATE", None, 1),
+            AssetLeadingShortfall("ABSENT", None, 3),
+        ]
+
+    def test_run_populates_shortfalls_using_pre_clip_window_grid(self):
+        daily_index = pd.date_range("1997-12-01", "1998-03-15", freq="D")
+        prices = _make_prices(["SPY", "AGG"], daily_index)
+        period_index = prices.prices.resample("ME").last().index
+        model = _make_model(
+            start_date=date(1998, 1, 1),
+            end_date=date(1998, 3, 15),
+            offensive=["SPY"],
+            defensive=["AGG"],
+        )
+        allocation = _make_allocation(
+            period_index,
+            ["SPY", "AGG"],
+            [[0.5, 0.5]] * len(period_index),
+        )
+        indicators = _make_score_indicators(
+            period_index,
+            {
+                "possession": {"CASH": [0.0] * 4, "SPY": [0.1, np.nan, 0.1, 0.1]},
+                "offensive": {"SPY": [0.1, np.nan, 0.1, 0.1]},
+                "defensive": {"AGG": [0.1] * 4},
+            },
+        )
+
+        result = SimulationLayer().run(
+            allocation,
+            prices,
+            indicators,
+            _make_passthrough_signals(period_index),
+            _make_passthrough_decisions(period_index),
+            model,
+        )
+
+        assert result.portfolio_value.index[-1] == pd.Timestamp("1998-03-31")
+        assert result.leading_asset_shortfalls == [
+            AssetLeadingShortfall("SPY", "possession", 1),
+            AssetLeadingShortfall("SPY", "offensive", 1),
+        ]
 
 
 # ===========================================================================

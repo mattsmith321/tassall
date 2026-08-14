@@ -78,12 +78,14 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
     AllocationSeries,
+    AssetLeadingShortfall,
     BacktestResult,
     DecisionData,
     IndicatorData,
     Model,
     PriceData,
     SignalData,
+    Universe,
 )
 
 logger = logging.getLogger("tassall.simulation")
@@ -150,6 +152,7 @@ class SimulationLayer:
         # Step 1 — Drop all rows where date < model.start_date.
         # This is the single truncation point in the entire pipeline.
         live_weights = _truncate_weights(allocation.weights, model.start_date)
+        window_index = live_weights.index
         logger.debug(
             "Warmup truncation: %d rows dropped, %d live periods remain (first=%s)",
             len(allocation.weights) - len(live_weights),
@@ -177,6 +180,10 @@ class SimulationLayer:
         # are kept (NaN → 0.0, logged at DEBUG, per DECISIONS.md).
         live_weights, asset_returns = _clip_dead_periods(
             live_weights, asset_returns, prices.availability, model.trading_frequency
+        )
+
+        leading_asset_shortfalls = _leading_asset_shortfalls(
+            model, indicators, prices.availability, window_index
         )
 
         # Effective simulation window + shortfall flags vs the requested
@@ -259,6 +266,7 @@ class SimulationLayer:
             effective_end=effective_end,
             start_shortfall=start_shortfall,
             end_shortfall=end_shortfall,
+            leading_asset_shortfalls=leading_asset_shortfalls,
         )
 
         logger.debug("SimulationLayer.run() complete")
@@ -268,6 +276,105 @@ class SimulationLayer:
 # ===========================================================================
 # Internal helpers — module-level functions for testability
 # ===========================================================================
+
+
+def _leading_unavailable_periods(usable: pd.Series) -> int:
+    """Return the length of the leading False run in a period-availability series."""
+    count = 0
+    for value in usable:
+        if bool(value):
+            break
+        count += 1
+    return count
+
+
+def _universe_lbp_scores(
+    indicators: IndicatorData,
+    universe: Universe,
+) -> pd.DataFrame:
+    """Return one universe's flat LBP score frame, or an empty frame if absent."""
+    frame = indicators.by_universe.get(universe.value)
+    if frame is None:
+        return pd.DataFrame()
+    try:
+        scores = frame.xs("lbp_score", axis=1, level=1)
+    except (KeyError, TypeError):
+        return pd.DataFrame(index=frame.index)
+    return scores.loc[:, ~scores.columns.duplicated()]
+
+
+def _effective_universe_members(model: Model) -> list[tuple[Universe, list[str]]]:
+    """Return de-duplicated effective ticker membership for each TAA role."""
+    possession = model.possession_tickers or model.offensive_tickers
+    configured = (
+        (Universe.POSSESSION, possession),
+        (Universe.OFFENSIVE, model.offensive_tickers),
+        (Universe.DEFENSIVE, model.defensive_tickers),
+    )
+    return [
+        (universe, list(dict.fromkeys(tc.ticker for tc in ticker_configs)))
+        for universe, ticker_configs in configured
+    ]
+
+
+def _taa_leading_asset_shortfalls(
+    model: Model,
+    indicators: IndicatorData,
+    window_index: pd.DatetimeIndex,
+) -> list[AssetLeadingShortfall]:
+    """Compute per-role leading score unavailability for a TAA strategy."""
+    shortfalls: list[AssetLeadingShortfall] = []
+    for universe, tickers in _effective_universe_members(model):
+        scores = _universe_lbp_scores(indicators, universe)
+        for ticker in tickers:
+            if ticker in scores.columns:
+                usable = scores[ticker].reindex(window_index).notna()
+                periods = _leading_unavailable_periods(usable)
+            else:
+                periods = len(window_index)
+            if periods > 0:
+                shortfalls.append(
+                    AssetLeadingShortfall(ticker, universe.value, periods)
+                )
+    return shortfalls
+
+
+def _buy_and_hold_leading_asset_shortfalls(
+    model: Model,
+    availability: pd.DataFrame,
+    window_index: pd.DatetimeIndex,
+) -> list[AssetLeadingShortfall]:
+    """Compute leading price unavailability for a buy-and-hold strategy."""
+    shortfalls: list[AssetLeadingShortfall] = []
+    tickers = dict.fromkeys(tc.ticker for tc in model.tickers)
+    for ticker in tickers:
+        if ticker in availability.columns:
+            usable = (
+                availability[ticker]
+                .resample(model.trading_frequency)
+                .max()
+                .reindex(window_index)
+                .fillna(False)
+                .astype(bool)
+            )
+            periods = _leading_unavailable_periods(usable)
+        else:
+            periods = len(window_index)
+        if periods > 0:
+            shortfalls.append(AssetLeadingShortfall(ticker, None, periods))
+    return shortfalls
+
+
+def _leading_asset_shortfalls(
+    model: Model,
+    indicators: IndicatorData,
+    availability: pd.DataFrame,
+    window_index: pd.DatetimeIndex,
+) -> list[AssetLeadingShortfall]:
+    """Compute leading asset unavailability on Simulation's live period grid."""
+    if indicators.by_universe:
+        return _taa_leading_asset_shortfalls(model, indicators, window_index)
+    return _buy_and_hold_leading_asset_shortfalls(model, availability, window_index)
 
 
 def _truncate_weights(

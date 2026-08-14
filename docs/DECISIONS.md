@@ -5,6 +5,15 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-14] Leading coverage is score-based and owned by Simulation
+
+Leading-edge coverage represents selectability, not merely price presence.
+Simulation counts leading unavailable score periods per effective universe role;
+buy-and-hold uses availability. Market Data retains trailing and internal price
+coverage. Orchestrator warnings and Excel Start-Date highlighting consume
+`BacktestResult.leading_asset_shortfalls`; all-dead runs retain their existing
+Simulation error.
+
 ## [2026-08-10] Assembled PriceData is memoized per batch and shared read-only
 
 **Decision:** `MarketData.fetch()` memoizes fully assembled `PriceData` objects
