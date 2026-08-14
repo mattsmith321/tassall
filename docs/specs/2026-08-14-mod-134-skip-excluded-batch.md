@@ -1,9 +1,9 @@
 # Skip `status: excluded` models from implicit batch runs (#134)
 
 **Type:** mod - implicit batches (`--all`, filename expansion) skip `status: excluded` models by default; `--with-excluded` opts them back in.
-**Files:** `src/tassall/model_store/model_store.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, tests.
+**Files:** `src/tassall/model_store/model_store.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, tests.
 **Branch:** mod/skip-excluded-batch  (this PR closes #134)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -32,7 +32,9 @@ In scope:
 - `--dry-run` reflects the filtered set (filter happens at resolve time, before
   RunSpec construction, so dry-run and the real run agree).
 - Doc updates: `docs/MODEL-CONFIG.md` status row, `docs/USAGE.md` target/flag
-  reference, `docs/layers/model-store.md` resolution grammar.
+  reference, `docs/layers/model-store.md` resolution grammar,
+  `docs/layers/presentation.md` (the CLI flag and its effect on target
+  resolution / dry-run / sweep target counting).
 - Tests.
 
 Out of scope:
@@ -41,19 +43,39 @@ Out of scope:
   resolution: excluded still runs there, with or without the flag.
 - No change to `--sweep` semantics beyond the incidental effect that its
   single-target restriction is checked against the post-filter resolved set
-  (see Design → Edge cases).
+  when the swept target is an *implicit* form (filename or `--all`); see
+  Design -> Edge cases.
 - No change to `benchmark` handling: benchmark models always run in batches.
 - No change to output color-coding of excluded/benchmark models.
 - No new model status values; `ALLOWED_MODEL_STATUSES` is unchanged.
 
 ## Design
 
-### Naming
+### Naming and parameter default
 
 The CLI flag and the internal parameter use the same word for consistency:
 `--with-excluded` (argparse dest `with_excluded`) threads through as a
-`with_excluded: bool = False` parameter on the resolution methods. Default
-`False` = skip excluded in implicit batches.
+`with_excluded` parameter on the resolution methods.
+
+The resolution-method default is **non-filtering** (`with_excluded: bool =
+True`), which preserves the current behavior of every existing caller,
+including `ModelStore.load()`. Only the CLI passes the actual flag value:
+`args.with_excluded` defaults to `False` (argparse `store_true`), so an
+implicit batch without the flag filters, and `--with-excluded` includes. The
+argparse default (`False`) and the library default (`True`) differ on purpose:
+`False` = "the user did not ask to include excluded", `True` = "a library
+caller that did not opt into filtering gets the legacy full set". This is what
+dissolves the `load()` zero-match hazard below.
+
+Why the default matters (finding: `load()` zero-match): `ModelStore.load()`
+delegates to `resolve()` and immediately indexes `matches[0]`. If `resolve()`
+filtered by default, `load("file.ini")` on a file whose sole section is
+`excluded` would resolve to `[]` and raise `IndexError`, breaking `load()`'s
+documented `ModelError` contract. With the non-filtering default, `load()` and
+the Orchestrator (which loads via the explicit `file.ini:SECTION` form) are
+completely unaffected: `load()` never filters, so its contract is unchanged and
+no zero-match guard is added to it. Filtering is exclusively a CLI-batch
+behavior.
 
 ### Where the filter lives
 
@@ -71,47 +93,67 @@ The four resolution kinds and their disposition:
 | `VFINX` | `resolve()` bare-name index lookup | explicit | no |
 | `adm.ini:VFINX` | `resolve()` file:section branch | explicit | no |
 
-Only the two implicit entry points gain a `with_excluded` parameter and apply
-the filter. The bare-name and file:section branches are never filtered, even
-when `with_excluded=False` — naming a specific model always runs it.
+Both `resolve()` and `resolve_all()` gain the `with_excluded` parameter, but
+only the two *implicit* branches (`resolve_all()` aggregation and the `.ini`
+filename branch of `resolve()`) consult it and apply the filter. The bare-name
+and file:section branches ignore the parameter entirely — naming a specific
+model always runs it, whatever `with_excluded` is. The index built for
+bare-name lookups stays the complete, unfiltered map (see "Reading status"
+below); filtering is never baked into the index.
 
 ### Reading status without hydrating a Model
 
 `_sections_in_file()` already builds a `ConfigParser` (with the `defaults.ini`
 baseline) per file and returns its section names. Reading each section's
 `status` is available from that same parse — no Model hydration, no market-data
-fetch.
-
-Add a small private helper that returns section-name -> normalized status for a
-file, e.g.:
-
-```python
-def _section_statuses(self, file_path: Path) -> dict[str, str]:
-    """Map section name -> normalized `status` for one file, reusing the
-    same defaults-baselined ConfigParser as _sections_in_file()."""
-```
+fetch. Because the parse is defaults-baselined, a `status` set in a file's
+`[DEFAULT]` (or in the global `defaults.ini`) is inherited by its sections,
+exactly as hydration reads it (`_parse_core` uses the same `raw.get(...)`
+through the same baseline). Resolution-time status reading must therefore
+produce the same effective status hydration would — an inherited
+`status: excluded` skips the inheriting sections. This parity is a required
+test (see Tests).
 
 Normalize with the existing rule (`raw.get("status", "").strip().lower()`);
 do NOT call `validate_model_status()` here — resolution must not raise on a bad
 status value that hydration will report with a better message. Treat any value
 whose normalized form is exactly `"excluded"` as excluded; everything else
-(including `benchmark`, blank, or an unrecognized value) is kept. Reuse the
-existing per-file parse where practical so a file is not parsed twice in one
-resolution.
+(including `benchmark`, blank, or an unrecognized value) is kept.
 
-A section is skipped when: `with_excluded` is `False` **and** its normalized
-status is exactly `"excluded"`.
+A section is skipped when: `with_excluded` is `False` **and** its effective
+normalized status is exactly `"excluded"`.
+
+**Single-parse invariant (finding: parse-once ambiguity).** The status read
+must not parse any file more than once per resolution call, and must not alter
+the index used for bare-name lookups. Concretely:
+
+- The bare-name **index stays the complete, unfiltered** section map. Filtering
+  is applied by `resolve_all()` and the filename branch *after* the fact, using
+  status data — never by dropping entries from the index.
+- Capture status during the **existing** per-file parse rather than adding a
+  second parse. The recommended shape: have `_sections_in_file()` (or a sibling)
+  yield `(path, section, status)` triples so `_build_index()` can populate both
+  the index (dropping status) and a per-file status map in one pass, and the
+  filename branch gets status inline from the same call. `_lookup_section_in_file`
+  and any other current consumer of `_sections_in_file()` are updated to ignore
+  the extra status field. An equivalent single-parse mechanism (e.g. a memoized
+  per-file `dict[str, str]` status cache populated during index build) is
+  acceptable; Codex picks one. The invariant is what matters: **cold
+  `resolve_all()` parses each file exactly once, and the bare-name index remains
+  unfiltered.**
 
 ### `resolve_all()` and the filename branch
 
-- `resolve_all(config_dir=None, with_excluded=False)`: after gathering all
-  `(path, section)` pairs, drop those whose status is `excluded` unless
-  `with_excluded`. Group the status lookups by file so each file is parsed once.
-  Preserve the existing deterministic sort.
-- `resolve(target, config_dir=None, with_excluded=False)`: the parameter is
+- `resolve_all(config_dir=None, with_excluded=True)`: after gathering all
+  `(path, section)` pairs from the (unfiltered) index, drop those whose
+  effective status is `excluded` unless `with_excluded`. Read status from the
+  status data captured during index build (no re-parse). Preserve the existing
+  deterministic sort.
+- `resolve(target, config_dir=None, with_excluded=True)`: the parameter is
   accepted on the method but only consulted in the `.ini` filename-expansion
-  branch. In that branch, filter `_sections_in_file(file_path)` by status.
-  The file:section and bare-name branches ignore `with_excluded` entirely.
+  branch. In that branch, filter the sections of the file by their effective
+  status, reading status from the same parse that lists the sections. The
+  file:section and bare-name branches ignore `with_excluded` entirely.
 
 Public return types are unchanged (`list[tuple[Path, str]]`): status is read
 and consumed internally for filtering, never surfaced in the return, so nothing
@@ -138,11 +180,19 @@ print or log a "skipped N" message.
 - `--with-excluded` without an implicit batch (e.g. `tassall VFINX
   --with-excluded`): harmless no-op — bare-name resolution never filters. No
   error, no warning.
-- `--sweep` on a filename target: the `--sweep` single-target restriction
-  (`_check_sweep_restriction`) already runs against the resolved set, which is
-  now the post-filter set. This is consistent (sweep operates on what actually
-  resolved) and needs no special handling. `--sweep` is normally used with an
-  explicit single model, where the filter is a no-op anyway.
+- `--sweep` interaction. `--sweep` is *not* a target form; it is a mode applied
+  to whatever the positional target resolves to, and its filtering follows the
+  underlying target's kind:
+  - Sweep over an **explicit** target (bare name or `file.ini:SECTION`): never
+    filtered, so an excluded model is swept normally.
+  - Sweep over an **implicit** target (a filename, or `--all`): the sections are
+    filtered *before* `_check_sweep_restriction` runs. So a filename that would
+    resolve to several sections but reduces to exactly one after excluded ones
+    are dropped now *passes* the single-target check (and sweeps that one
+    model), where previously it failed as multi-target; `--with-excluded`
+    restores the pre-filter set and the original count. This is consistent
+    (sweep operates on what actually resolved) and needs no special handling;
+    it is called out here and covered by a test.
 - A file whose sections are *all* excluded, targeted by filename without
   `--with-excluded`: resolves to an empty list. The existing
   `if not resolved: parser.error("No models resolved ...")` guard in the CLI
@@ -161,9 +211,10 @@ hatch (see Docs).
 
 Single tier:
 
-1. `model_store.py`: add `_section_statuses()` (or equivalent single-parse
-   status reader); add `with_excluded` to `resolve_all()` and `resolve()`;
-   apply the filter at the two implicit sites only.
+1. `model_store.py`: capture per-section status during the existing per-file
+   parse (single-parse invariant above); add `with_excluded=True` to
+   `resolve_all()` and `resolve()`; apply the filter at the two implicit sites
+   only, leaving the bare-name index unfiltered.
 2. `cli.py`: register `--with-excluded`; thread it through `_resolve_targets()`
    into the two resolution calls.
 3. Docs + tests.
@@ -187,6 +238,19 @@ Model-store resolution (unit, no market data):
   is treated as excluded; an unrecognized status value is kept (not skipped)
   and does not raise from resolution.
 - Deterministic sort of `resolve_all()` is preserved after filtering.
+- **`[DEFAULT]` inheritance parity:** a `status: excluded` set in a file's
+  `[DEFAULT]` (or in the global `defaults.ini`) causes the inheriting sections
+  to be filtered by `resolve_all()` / filename `resolve()` by default, and to be
+  kept with `with_excluded=True` — i.e. resolution's effective status matches
+  what hydration reads. Also cover a section-level status that overrides an
+  inherited default.
+- **`load()` is unaffected:** `load("file.ini")` on a file whose sole section is
+  `excluded` still returns that Model (no filtering, no `IndexError`) —
+  `load()`'s `ModelError`/`Model` contract is unchanged by this change.
+- **Index stays unfiltered:** after a `resolve_all()` that drops excluded
+  sections, a subsequent bare-name `resolve("EXCLUDED_NAME")` on the same store
+  instance still returns the excluded model (filtering did not mutate the
+  cached index).
 
 CLI (use the existing CLI test harness / dry-run path):
 
@@ -195,8 +259,19 @@ CLI (use the existing CLI test harness / dry-run path):
 - `tassall <file>.ini --dry-run` omits excluded; `--with-excluded` includes.
 - `tassall <BARE_EXCLUDED> --dry-run` runs it (present in the list) without the
   flag.
-- Filename target resolving to only-excluded sections without `--with-excluded`
-  triggers the existing `No models resolved` parser error.
+- `--with-excluded` is a CLI-level no-op for both explicit forms: passing it
+  with a bare-name target and with a `file.ini:SECTION` target changes nothing
+  (same resolved set as without it).
+- Filename target and `--all` resolving to only-excluded sections without
+  `--with-excluded` each trigger the existing `No models resolved` parser error.
+- **`--sweep` post-filter count:** a filename target with multiple sections that
+  reduces to exactly one non-excluded section passes `_check_sweep_restriction`
+  and sweeps that one model without `--with-excluded`; with `--with-excluded`
+  the pre-filter multi-section set restores the multi-target sweep error.
+- **Real-run parity:** the RunSpec set built for a non-dry `--all` (or filename)
+  run matches the dry-run filtered set — verify the execution path filters, not
+  only the dry-run print. (Assert on the built RunSpec list / stub the run so no
+  market data is fetched.)
 
 Acceptance: full suite green; the CI gate set (see Constraints) passes; a real
 `tassall --all --dry-run` shows excluded models dropped and `--with-excluded`
@@ -223,25 +298,32 @@ Update in the same session as the code:
 
 - `docs/MODEL-CONFIG.md`: rewrite the `status` row - `excluded` now skips the
   model in implicit batch runs (`--all`, filename expansion) unless
-  `--with-excluded` is passed; explicitly-named / `--sweep` targets still run;
-  `benchmark` and blank unchanged.
+  `--with-excluded` is passed; explicit targets (bare name, `file.ini:SECTION`)
+  always run; a `--sweep` follows its underlying target's kind (implicit target
+  filters, explicit target does not); `benchmark` and blank unchanged.
 - `docs/USAGE.md`: note the skip in the target-resolution / `--all` section and
   add `--with-excluded` to the flag reference; add a usage example
   (`tassall --all --with-excluded`).
 - `docs/layers/model-store.md`: document that `resolve_all()` and the filename
-  branch of `resolve()` filter `status: excluded` by default (with
-  `with_excluded`), and that bare-name / file:section never filter.
+  branch of `resolve()` filter `status: excluded` (parameter `with_excluded`,
+  default non-filtering `True`; the CLI passes the flag value), that bare-name /
+  file:section never filter, that `load()` is unaffected, and the single-parse /
+  unfiltered-index invariant.
+- `docs/layers/presentation.md`: document the `--with-excluded` CLI flag and its
+  effect on `--all` / filename-target resolution, dry-run output, and `--sweep`
+  target counting; note explicit targets are unaffected.
 - `docs/DECISIONS.md`: short addendum recording the behavior change (newest
   first; never edit old entries).
 
 ## Files
 
-- `src/tassall/model_store/model_store.py` - status reader + `with_excluded`
-  param on `resolve_all()` and `resolve()`; filter at the two implicit sites.
+- `src/tassall/model_store/model_store.py` - single-parse status capture +
+  `with_excluded` param (default `True`) on `resolve_all()` and `resolve()`;
+  filter at the two implicit sites; index stays unfiltered.
 - `src/tassall/presentation/cli.py` - `--with-excluded` flag; thread through
   `_resolve_targets()`.
 - `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`,
-  `docs/DECISIONS.md` - doc updates.
+  `docs/layers/presentation.md`, `docs/DECISIONS.md` - doc updates.
 - `tests/model_store/test_model_store.py` (resolution tests) and the CLI test
   module - new cases per Tests.
 
