@@ -5,6 +5,28 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-14] Excluded status is skipped only in implicit CLI batches
+
+**Decision:** The CLI omits models whose effective status is `excluded` when
+resolving `--all` or a whole-file `.ini` target. `--with-excluded` restores the
+complete batch. Bare-name and `file.ini:SECTION` targets are explicit intent
+signals and always resolve the named model. A `--sweep` follows its underlying
+target kind and applies its single-target restriction after resolution.
+
+Model Store resolution methods retain a non-filtering `with_excluded=True`
+default for compatibility with library callers and `ModelStore.load()`. The CLI
+passes argparse's flag value explicitly. Status is captured during the existing
+defaults-baselined per-file parse, and the bare-name index remains complete and
+unfiltered. Resolution skips only the normalized value `excluded`; validation
+of other values remains a hydration concern.
+
+**Rationale:** Excluded variants are retained for provenance and explicit
+reruns, but repeatedly executing them in implicit batches wastes work and
+pollutes the comparison set. Keeping library defaults non-filtering avoids a
+behavior change outside the CLI and preserves `load()` semantics.
+
+Spec: `docs/specs/2026-08-14-mod-134-skip-excluded-batch.md`. Closes #134.
+
 ## [2026-08-14] Leading coverage is score-based and owned by Simulation
 
 Leading-edge coverage represents selectability, not merely price presence.

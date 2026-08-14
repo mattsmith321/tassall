@@ -99,6 +99,11 @@ def _default_scan_files(config_dir: Path, private_dir: Path) -> list[Path]:
     return [f for f in files if f.name.lower() not in _INDEX_SKIP_FILENAMES]
 
 
+def _include_status(status: str, with_excluded: bool) -> bool:
+    """Return whether a normalized status belongs in this resolution result."""
+    return with_excluded or status != "excluded"
+
+
 class ModelStore:
     """
     Loads Model objects from INI files.
@@ -146,6 +151,7 @@ class ModelStore:
         # Built lazily on first resolve() call for a given key and kept
         # for the lifetime of this ModelStore instance.
         self._index_cache: dict[Path | None, dict[str, list[tuple[Path, str]]]] = {}
+        self._status_cache: dict[Path | None, dict[tuple[Path, str], str]] = {}
 
     def load(
         self,
@@ -210,7 +216,10 @@ class ModelStore:
     # ------------------------------------------------------------------
 
     def resolve(
-        self, target: str, config_dir: Path | None = None
+        self,
+        target: str,
+        config_dir: Path | None = None,
+        with_excluded: bool = True,
     ) -> list[tuple[Path, str]]:
         """
         Resolve a target string to a list of (file_path, section_name) pairs.
@@ -229,6 +238,10 @@ class ModelStore:
         config_dir, when given, scopes the scan/search to just that directory
         (same as the historical config_dir override) instead of the configured
         top-level config_dir + recursive private_dir scan.
+
+        with_excluded defaults to True to preserve the complete legacy result
+        for library callers. It is consulted only for filename expansion;
+        bare-name and file:section targets are always returned.
 
         Raises ModelError if a bare name matches nothing, or if an explicit
         file or file:section reference cannot be found.
@@ -253,7 +266,11 @@ class ModelStore:
         # filename — expands to every section in the file
         if lower.endswith(".ini"):
             file_path = self._resolve_file_path(target, config_dir)
-            return self._sections_in_file(file_path)
+            return [
+                (path, section)
+                for path, section, status in self._sections_in_file(file_path)
+                if _include_status(status, with_excluded)
+            ]
 
         # bare name — look up in the scanned index
         index = self._get_index(config_dir)
@@ -266,14 +283,27 @@ class ModelStore:
             )
         return list(matches)
 
-    def resolve_all(self, config_dir: Path | None = None) -> list[tuple[Path, str]]:
+    def resolve_all(
+        self,
+        config_dir: Path | None = None,
+        with_excluded: bool = True,
+    ) -> list[tuple[Path, str]]:
         """
         Return every (file_path, section_name) pair in scan scope, sorted by
         file path then section name for deterministic ordering. Used by the
-        CLI's --all flag.
+        CLI's --all flag. with_excluded defaults to True so library callers
+        receive the complete legacy result unless they explicitly opt into
+        filtering.
         """
         index = self._get_index(config_dir)
         all_matches = [pair for matches in index.values() for pair in matches]
+        if not with_excluded:
+            statuses = self._status_cache[config_dir]
+            all_matches = [
+                pair
+                for pair in all_matches
+                if _include_status(statuses[pair], with_excluded)
+            ]
         return sorted(
             all_matches, key=lambda pair: (pair[0].as_posix(), pair[1].lower())
         )
@@ -306,25 +336,34 @@ class ModelStore:
             scan_files = []
 
         index: dict[str, list[tuple[Path, str]]] = {}
+        statuses: dict[tuple[Path, str], str] = {}
         for ini_path in scan_files:
-            for section_name in self._sections_in_file(ini_path):
-                _, section = section_name
+            for path, section, status in self._sections_in_file(ini_path):
                 index.setdefault(section.lower(), []).append((ini_path, section))
+                statuses[(path, section)] = status
+        self._status_cache[config_dir] = statuses
         return index
 
-    def _sections_in_file(self, file_path: Path) -> list[tuple[Path, str]]:
+    def _sections_in_file(self, file_path: Path) -> list[tuple[Path, str, str]]:
         """
-        Parse file_path independently — with the configured defaults.ini as
-        baseline — and return (file_path, section_name) for every non-DEFAULT
-        section, in file order.
+        Parse file_path independently with the configured defaults.ini as its
+        baseline. Return (file_path, section_name, normalized_status) for every
+        non-DEFAULT section, in file order.
         """
         config = configparser.ConfigParser(interpolation=None)
         config.read([self._defaults_path, file_path])
-        return [(file_path, section) for section in config.sections()]
+        return [
+            (
+                file_path,
+                section,
+                config[section].get("status", "").strip().lower(),
+            )
+            for section in config.sections()
+        ]
 
     def _lookup_section_in_file(self, file_path: Path, section_part: str) -> str:
         target_lower = section_part.lower()
-        for _, section in self._sections_in_file(file_path):
+        for _, section, _ in self._sections_in_file(file_path):
             if section.lower() == target_lower:
                 return section
         raise ModelError(f"Section '{section_part}' not found in '{file_path}'")

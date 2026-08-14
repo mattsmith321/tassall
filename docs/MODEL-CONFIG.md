@@ -58,7 +58,7 @@ a field the strategy ignores, or missing one it requires. `Model.strategy`
 | `strategy` | `ASSET`, `PORTFOLIO`, `XDM`, `BAA` | — (required) | Registry key, not a class name. An unregistered key fails fast. Selects which fields above are live. |
 | `description` | free text | — | Shown in summary output. |
 | `link` | URL | none | Provenance only; no runtime effect. |
-| `status` | `excluded`, `benchmark`, or blank | blank | **Annotation only — does NOT filter execution.** `excluded` models still run when named or swept; the tag only color-codes summary/Excel output and documents that a variant wasn't carried forward. `benchmark` marks a comparison baseline. Any other value is a validation error. |
+| `status` | `excluded`, `benchmark`, or blank | blank | `excluded` skips the model in implicit CLI batches (`--all` and filename expansion) unless `--with-excluded` is passed. Explicit bare-name and `file.ini:SECTION` targets always run. A `--sweep` follows its underlying target kind: implicit targets filter, explicit targets do not. The tag still color-codes summary/Excel output and documents that a variant was not carried forward. `benchmark` and blank never filter. Any other value is a hydration validation error. |
 | `notes` | free text | blank | Freeform context for the `status` decision. No validation, no runtime effect. Conventionally also holds the provenance command and sweep results (see existing `configs/adm.ini`). |
 
 ---
