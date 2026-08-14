@@ -4,9 +4,9 @@
 Data layer, so it is blind to assets that have data at `start_date` but cannot be
 selected until their indicator warms up. The user is silently running models with
 assets that are not participating for the first N periods.
-**Files:** `src/tassall/contracts.py`, `src/tassall/simulation/simulation.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/excel.py`, `src/tassall/market_data/market_data.py`, and their tests; `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/layers/presentation.md`, `docs/DECISIONS.md`
+**Files:** `src/tassall/contracts.py`, `src/tassall/simulation/simulation.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/excel.py`, `src/tassall/market_data/market_data.py`, and their tests; `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`
 **Branch:** fix/leading-gap-warmup-shortfall  (this PR closes #178)
-**Status:** draft v4 (reviews #1-#3 folded; awaiting re-review)
+**Status:** GO v5 (approved for implementation; review #3 cleanups folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -294,6 +294,9 @@ one run()-level test, not only helper tests):
   max).
 - **Derived possession** - `possession_tickers` empty: assert the offensive
   tickers also receive possession-role entries (effective membership; Codex #1).
+- **Duplicate within a role** - a role whose membership / score columns contain a
+  duplicated ticker (Model Store permits duplicates) -> exactly one
+  `(ticker, role)` entry, not two (the de-dupe invariant; Codex #3).
 - **Fully selectable** - score valid from `start_date` -> no entry.
 - **Risk-free exclusion** - the possession frame carries the risk-free score
   column; assert no risk-free entry, in both ABSOLUTE and BREADTH possession
@@ -371,9 +374,10 @@ Update on close:
   `BacktestResult.leading_asset_shortfalls`, not a per-ticker `CoverageGap`
   (Codex #10).
 - `docs/ARCHITECTURE.md` - add `AssetLeadingShortfall` to the supporting-contract
-  list; in the orchestration narrative, distinguish trailing
+  list; identify Simulation as an active `IndicatorData` consumer (not merely a
+  carrier to Presentation); in the orchestration narrative, distinguish trailing
   `PriceData.coverage_gaps` (logged after fetch) from leading shortfalls (logged
-  after `strategy.run()`) (Codex #11).
+  after `strategy.run()`) (Codex #11, #5).
 - `docs/DECISIONS.md` - the dated addendum under Design -> Supersession.
 - Docstrings synchronized (Codex #10): `CoverageGap` and `BacktestResult` in
   `contracts.py`, `PriceData.coverage_gaps` comment, `IndicatorData` consumer note,
