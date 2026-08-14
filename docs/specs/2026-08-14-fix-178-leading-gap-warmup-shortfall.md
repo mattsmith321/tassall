@@ -6,7 +6,7 @@ selected until their indicator warms up. The user is silently running models wit
 assets that are not participating for the first N periods.
 **Files:** `src/tassall/contracts.py`, `src/tassall/simulation/simulation.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/excel.py`, `src/tassall/market_data/market_data.py`, and their tests; `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/layers/presentation.md`, `docs/DECISIONS.md`
 **Branch:** fix/leading-gap-warmup-shortfall  (this PR closes #178)
-**Status:** draft v3 (reviews #1-#2 folded; awaiting re-review)
+**Status:** draft v4 (reviews #1-#3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -97,6 +97,21 @@ would misreport the earlier role as short for longer. The signal therefore keeps
 is the `Universe` value ("possession" / "offensive" / "defensive"), or `None` for
 a buy-and-hold traded ticker.
 
+**Effective role membership** (not the literal configured list): the possession
+universe is *derived* from the offensive tickers when `possession_tickers` is
+empty (`lbp.py:372-374`: possession output is `rf + (poss if poss else off)`).
+So the reportable members per role are:
+
+- possession: `model.possession_tickers` if non-empty, else `model.offensive_tickers`;
+- offensive: `model.offensive_tickers`;
+- defensive: `model.defensive_tickers`.
+
+A derived-possession ticker can therefore produce both a possession-role and an
+offensive-role entry (with the same count when the roles share an LBP, different
+counts when `possession_lbp` diverges) - that is the intended per-role behavior,
+not a bug. Duplicate `(ticker, role)` pairs within a role are de-duped so the
+one-entry-per-(ticker, role) invariant holds (Codex #3).
+
 ### Where it is computed: the Simulation layer
 
 `SimulationLayer.run()` already receives `IndicatorData` (`simulation.py:112`) and
@@ -156,21 +171,22 @@ it before counting.
 -> list[AssetLeadingShortfall]`:
 
 **TAA path** (`indicators.by_universe` non-empty). For each role universe U in
-(possession, offensive, defensive) whose configured list `model.<U>_tickers` is
+(possession, offensive, defensive) whose *effective membership* (above) is
 non-empty, let `scores` be the U frame's `lbp_score` columns (or empty if the
-frame is absent). For each **configured** ticker T in `model.<U>_tickers` (this
-excludes the risk-free ticker, which is emitted into the possession frame as the
-absolute-momentum threshold - `lbp.py:354` - but is not a configured universe
-member; Codex #2):
+frame is absent). For each effective member ticker T (this iterates the configured
+/ derived universe lists, so the risk-free ticker - emitted into the possession
+frame as the absolute-momentum threshold, `lbp.py:373-374` - is excluded unless it
+is itself a configured universe member; Codex #2, #4):
 
 - If T is a column in `scores`: `usable = scores[T].reindex(window_index).notna()`;
   `k` = length of the leading `False` run (all-False -> `k = len(window_index)`).
-- Elif T has no data at all (T absent from `availability.columns`, or
-  `availability[T]` is entirely unavailable across the window): T is fully
-  unavailable -> `k = len(window_index)` (Codex #7, the configured-but-absent
-  ticker that indicator construction dropped from the score columns).
-- Else (T has price data but no score column in this role, e.g. a possession
-  ticker not scored in BREADTH mode): skip - not a coverage shortfall.
+- Else (T absent from `scores`): T is fully unavailable in this role ->
+  `k = len(window_index)`. Indicator construction is not possession-mode-dependent
+  (BREADTH scores its configured possession tickers exactly as ABSOLUTE does;
+  `lbp.py` has no mode branch), so an effective member missing its score column is
+  a genuine absence (no price data, dropped from the frame), not a benign
+  non-applicable state - treat it as fully unavailable rather than skipping
+  (Codex #2, #7).
 - If `k > 0`, append `AssetLeadingShortfall(T, U.value, k)`.
 
 **Buy-and-hold path** (`by_universe == {}`). For each ticker T in `model.tickers`:
@@ -276,14 +292,15 @@ one run()-level test, not only helper tests):
 - **Per-role, not collapsed** - the same ticker in two universes with different
   leading NaN runs -> two entries, one per role, each with its own K (not a single
   max).
+- **Derived possession** - `possession_tickers` empty: assert the offensive
+  tickers also receive possession-role entries (effective membership; Codex #1).
 - **Fully selectable** - score valid from `start_date` -> no entry.
 - **Risk-free exclusion** - the possession frame carries the risk-free score
   column; assert no risk-free entry, in both ABSOLUTE and BREADTH possession
   modes. A risk-free symbol also configured as a universe member IS reported.
-- **BREADTH possession tickers with data but no score column** -> skipped (no
-  false positive).
-- **Absent configured TAA ticker** - a configured universe ticker with no price
-  data and no score column -> full-window entry (Codex #7).
+- **Effective member missing its score column** - an effective role member absent
+  from the score frame -> full-window entry (fully unavailable), not skipped
+  (Codex #2, #7).
 - **Crossing-start regression** - a ticker valid before `start_date`, unavailable
   across the boundary, resuming after -> detected via the masked-NaN leading run
   (Codex #5), not relying on the generic data-starts-late case.
@@ -353,6 +370,10 @@ Update on close:
 - `docs/layers/presentation.md` - the yellow Start-Date highlight is now driven by
   `BacktestResult.leading_asset_shortfalls`, not a per-ticker `CoverageGap`
   (Codex #10).
+- `docs/ARCHITECTURE.md` - add `AssetLeadingShortfall` to the supporting-contract
+  list; in the orchestration narrative, distinguish trailing
+  `PriceData.coverage_gaps` (logged after fetch) from leading shortfalls (logged
+  after `strategy.run()`) (Codex #11).
 - `docs/DECISIONS.md` - the dated addendum under Design -> Supersession.
 - Docstrings synchronized (Codex #10): `CoverageGap` and `BacktestResult` in
   `contracts.py`, `PriceData.coverage_gaps` comment, `IndicatorData` consumer note,
@@ -369,7 +390,8 @@ Update on close:
 - `src/tassall/market_data/market_data.py` - remove leading detection.
 - Tests as listed above.
 - `docs/layers/simulation.md`, `docs/layers/market-data.md`,
-  `docs/layers/presentation.md`, `docs/DECISIONS.md` - on close.
+  `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` - on
+  close.
 
 ## Deferred
 
