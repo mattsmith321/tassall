@@ -398,6 +398,10 @@ are joined with `\n`.
 `verify` is optional metadata for the CLI's explicit verification mode. Model
 Store strips its surrounding whitespace but deliberately does not parse the
 nine-field baseline. Parsing and validation occur only when `--verify` is used.
+`raw_verify_values()` reads these trimmed strings for a set of resolved
+(file, section) targets without hydrating any model — each file is parsed once —
+so the `--verify` partition pass can decide which targets carry a baseline
+without building (and potentially failing to build) an unrelated model.
 
 ---
 

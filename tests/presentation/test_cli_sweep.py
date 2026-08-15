@@ -2403,6 +2403,42 @@ class TestVerifyMode:
         assert len(orchestrator.run_verify.call_args.kwargs["checks"]) == 1
         assert "no verify: line" not in capsys.readouterr().out
 
+    def test_all_verify_ignores_unloadable_baseline_less_model(
+        self,
+        monkeypatch,
+        tmp_path,
+        capsys,
+    ):
+        # A broken, baseline-less model must not abort --all --verify: the
+        # partition reads only its (absent) raw verify line and never hydrates
+        # it, so the model that does have a baseline is still verified.
+        _write_verify_defaults(tmp_path)
+        _write_ini(
+            tmp_path / "verified.ini",
+            (
+                "[VERIFIED]\nstrategy: ASSET\ndescription: verified\nticker: SPY\n"
+                "verify: 2000-01-01,2020-12-31,1000,2000,"
+                "0.0500,-0.2000,1.0000,0.2500,YF\n"
+            ),
+        )
+        _write_ini(
+            tmp_path / "broken.ini",
+            "[BROKEN]\nstrategy: BOGUS\ndescription: broken\nticker: SPY\n",
+        )
+        orchestrator = self._mock_orchestrator(
+            monkeypatch,
+            [VerifyResult(model_name="VERIFIED", passed=True)],
+        )
+
+        _run_cli(
+            monkeypatch,
+            ["--all", "--verify", "--config-dir", str(tmp_path)],
+        )
+
+        checks = orchestrator.run_verify.call_args.kwargs["checks"]
+        assert [spec.model_name.split(":")[-1] for spec, _ in checks] == ["VERIFIED"]
+        assert "PASS,VERIFIED" in capsys.readouterr().out
+
     def test_mixed_targets_retain_per_section_provenance(
         self,
         monkeypatch,

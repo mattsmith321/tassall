@@ -1174,25 +1174,34 @@ def _prepare_verify_checks(
     resolved: list[tuple[Path, str, bool]],
     store: ModelStore,
 ) -> tuple[list[tuple[RunSpec, VerifyBaseline]], list[str]]:
-    """Peek-load, parse, and partition resolved verification targets."""
+    """Read raw baselines, parse, and partition resolved verification targets.
+
+    Partitioning reads only the trimmed, unparsed `verify:` metadata (no model
+    hydration), so a target without a baseline — or one that would fail to
+    hydrate for unrelated reasons — never aborts the run; verified models are
+    hydrated once, by run_batch.
+    """
     name_counts = Counter(section.lower() for _, section, _ in resolved)
+    raw_verify = store.raw_verify_values(
+        [(file_path, section_name) for file_path, section_name, _ in resolved]
+    )
     checks: list[tuple[RunSpec, VerifyBaseline]] = []
     notes: list[str] = []
     for file_path, section_name, explicit in resolved:
-        model = store.load_section(file_path, section_name)
         display_name = (
             f"{section_name} ({file_path.name})"
             if name_counts[section_name.lower()] > 1
             else ""
         )
-        if not model.verify:
+        raw = raw_verify[(file_path, section_name)]
+        if not raw:
             if explicit:
                 notes.append(
                     f"{display_name or section_name}: no verify: line, nothing to check"
                 )
             continue
         try:
-            baseline = parse_verify_baseline(model.verify)
+            baseline = parse_verify_baseline(raw)
         except ValueError as exc:
             raise ValueError(f"Model '{display_name or section_name}': {exc}") from exc
         checks.append(
