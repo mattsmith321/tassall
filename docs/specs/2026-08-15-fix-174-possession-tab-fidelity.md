@@ -7,7 +7,7 @@ scores as percentages.
 `docs/layers/indicators.md`, `tests/presentation/` (possession-sheet tests),
 `tests/indicators/` or `tests/model_store/` (inheritance lock-in test).
 **Branch:** fix/possession-tab-fidelity  (this PR closes #174)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
