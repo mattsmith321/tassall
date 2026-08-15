@@ -1,6 +1,6 @@
 # TASSALL Architecture Reference
 # Tactical ASSet ALLocation — Layer Stack, Contracts, and Cross-Layer Invariants
-# Last updated 2026-07-17
+# Last updated 2026-08-15
 
 This document is the **big picture**: the layer stack, the contracts that
 connect layers, the invariants that span layers, and how a run is
@@ -248,7 +248,8 @@ Supporting types (same file): `TickerConfig`, `LbpConfig`, `TaaConfig`,
 `PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data trailing
 warnings); `AssetLeadingShortfall` (Simulation leading warnings/highlight);
 `AllocationStats` (nested in `MetricsResult`);
-`RunSpec`, `RunContext`, `RunSummaryRecord` (orchestration/run metadata;
+`RunSpec`, `RunContext`, `RunSummaryRecord`, `VerifyBaseline`, `VerifyResult`
+(orchestration/run and verification metadata;
 its batch-scoped `score` is computed by Analytics and populated by the
 Orchestrator);
 and the `COL_KEY_*` unified-frame column constants.
@@ -342,6 +343,12 @@ scores = compute_batch_scores(summary_records)             # complete batch only
 - **Failure isolation:** each spec runs in its own try/except — one model's
   failure (including `FrequencyCompatibilityError`) is recorded as a failed
   `RunSummaryRecord` and does not abort the batch.
+- **Verification:** the CLI peek-loads and parses every targeted `verify:` line
+  before execution, retains explicit-versus-expanded target provenance locally,
+  and builds `RunSpec` objects containing only pinned `start_date`, `end_date`,
+  and `start_balance` overrides. `Orchestrator.run_verify()` delegates those
+  specs to unchanged `run_batch()`, then compares the returned summary records
+  with their typed baselines. Source is assert-only and is never injected.
 - **Nested LBP overrides:** `_apply_overrides()` recognizes sixteen flat LBP
   projection aliases in addition to `Model` fields. They cover lengths, units,
   weights, and scalar `PERF`/`RANK` weighting for all four LBP scopes. It rebuilds
@@ -368,8 +375,11 @@ scores = compute_batch_scores(summary_records)             # complete batch only
 - **Sweeps:** `--sweep PARAM=GLOB` expands one model into many override
   runs (requires exactly one resolved model); `--set` applies fixed
   overrides.
+- **Verification:** `--verify` checks the model's live summary against its
+  pinned nine-field INI baseline. It rejects `--set`, `--sweep`, and `--dry-run`
+  before model loading; mismatches and failed runs exit 1.
 - **Flags:** `--dry-run`, `--config-dir`, `--force-refresh`, `--info`, `--debug`,
-  `--excel-dump`, `--excel-results`, `--excel-summary`.
+  `--verify`, `--excel-dump`, `--excel-results`, `--excel-summary`.
   Detail: `docs/layers/presentation.md` and `tassall --help`.
 
 ---

@@ -536,6 +536,7 @@ class ModelStore:
             source=source,
             status=validate_model_status(model_name, status),
             notes=raw.get("notes", ""),
+            verify=raw.get("verify", "").strip(),
             tickers=self._parse_ticker_list(raw, "tickers", source),
             offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
             defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),

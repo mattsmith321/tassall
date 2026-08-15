@@ -28,7 +28,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tassall.contracts import RunSpec, TickerConfig
+from tassall.contracts import RunSpec, TickerConfig, VerifyResult
 from tassall.orchestrator import _apply_overrides
 from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
@@ -1574,6 +1574,78 @@ def multi_config_dir(tmp_path):
     return tmp_path
 
 
+def _write_verify_defaults(path: Path, end_date: str = "2026-07-31") -> None:
+    _write_ini(
+        path / "defaults.ini",
+        (
+            "[DEFAULT]\n"
+            "source: YF\n"
+            "start_date: 1998-01-01\n"
+            f"end_date: {end_date}\n"
+            "start_balance: 1000\n"
+            "risk_free_ticker: FRED|DTB3\n"
+            "benchmark_ticker: SPY\n"
+            "inflation_ticker: FRED|CPIAUCSL\n"
+            "num_assets: 1\n"
+            "timestamp_format: %Y%m%d_%H%M%S\n"
+            "trading_frequency: ME\n"
+        ),
+    )
+
+
+@pytest.fixture()
+def verify_config_dir(tmp_path):
+    """Config scope with explicit, expanded, and baseline-bearing models."""
+    _write_verify_defaults(tmp_path)
+    _write_ini(
+        tmp_path / "explicit.ini",
+        "[EXPLICIT]\nstrategy: ASSET\ndescription: explicit\nticker: SPY\n",
+    )
+    _write_ini(
+        tmp_path / "verified.ini",
+        (
+            "[VERIFIED]\nstrategy: ASSET\ndescription: verified\nticker: SPY\n"
+            "verify: 2000-01-01,2020-12-31,1000,2000,"
+            "0.0500,-0.2000,1.0000,0.2500,YF\n"
+        ),
+    )
+    _write_ini(
+        tmp_path / "expanded.ini",
+        (
+            "[EXPANDED_A]\nstrategy: ASSET\ndescription: expanded a\nticker: SPY\n\n"
+            "[EXPANDED_B]\nstrategy: ASSET\ndescription: expanded b\nticker: VOO\n"
+        ),
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def malformed_verify_config_dir(tmp_path):
+    _write_verify_defaults(tmp_path)
+    _write_ini(
+        tmp_path / "malformed.ini",
+        (
+            "[MALFORMED]\nstrategy: ASSET\ndescription: malformed\nticker: SPY\n"
+            "verify: definitely broken\n"
+        ),
+    )
+    return tmp_path
+
+
+@pytest.fixture()
+def fallback_verify_config_dir(tmp_path):
+    _write_verify_defaults(tmp_path, end_date="")
+    _write_ini(
+        tmp_path / "fallback.ini",
+        (
+            "[FALLBACK]\nstrategy: ASSET\ndescription: fallback\nticker: SPY\n"
+            "verify: 2000-01-01,2020-12-31,1000,2000,"
+            "0.0500,-0.2000,1.0000,0.2500,YF\n"
+        ),
+    )
+    return tmp_path
+
+
 @pytest.fixture()
 def status_config_dir(tmp_path):
     """A batch file with one active and one excluded model."""
@@ -1789,6 +1861,33 @@ class TestMainArgValidation:
                 ],
             )
         assert "Expected format" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("extra_args", "flag"),
+        [
+            (["--set", "source=PV"], "--set"),
+            (["--sweep", "num_assets=[1-2]"], "--sweep"),
+            (["--dry-run"], "--dry-run"),
+        ],
+    )
+    def test_verify_rejects_perturbing_modes_before_model_store_load(
+        self,
+        monkeypatch,
+        capsys,
+        extra_args,
+        flag,
+    ):
+        class BoomStore:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("ModelStore must not be constructed")
+
+        monkeypatch.setattr(cli_module, "ModelStore", BoomStore)
+
+        with pytest.raises(SystemExit) as exc_info:
+            _run_cli(monkeypatch, ["TDM", "--verify", *extra_args])
+
+        assert exc_info.value.code == 2
+        assert f"Cannot combine --verify with {flag}" in capsys.readouterr().err
 
     def test_ev_dry_run_loads_default_lbp_arity(
         self,
@@ -2183,6 +2282,219 @@ class TestSweepSingleModelRestriction:
                 ],
             )
         assert "--sweep requires exactly one resolved model" in capsys.readouterr().err
+
+
+class TestVerifyMode:
+    @staticmethod
+    def _mock_orchestrator(monkeypatch, results):
+        orchestrator = MagicMock()
+        orchestrator.run_verify.return_value = results
+        factory = MagicMock(return_value=orchestrator)
+        monkeypatch.setattr(cli_module, "Orchestrator", factory)
+        return orchestrator
+
+    def test_builds_only_three_pinned_overrides_and_prints_pass(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        capsys,
+    ):
+        orchestrator = self._mock_orchestrator(
+            monkeypatch,
+            [VerifyResult(model_name="VERIFIED", passed=True)],
+        )
+
+        _run_cli(
+            monkeypatch,
+            ["VERIFIED", "--verify", "--config-dir", str(verify_config_dir)],
+        )
+
+        checks = orchestrator.run_verify.call_args.kwargs["checks"]
+        spec, baseline = checks[0]
+        assert spec.model_name.endswith(":VERIFIED")
+        assert spec.overrides == {
+            "start_date": date(2000, 1, 1),
+            "end_date": date(2020, 12, 31),
+            "start_balance": 1000.0,
+        }
+        assert "source" not in spec.overrides
+        assert baseline.data_source == "YF"
+        assert "PASS,VERIFIED" in capsys.readouterr().out
+
+    def test_pinned_end_replaces_model_store_today_fallback(
+        self,
+        monkeypatch,
+        fallback_verify_config_dir,
+    ):
+        store = cli_module.ModelStore(config_dir=fallback_verify_config_dir)
+        assert store.load("FALLBACK").end_date == date.today()
+        orchestrator = self._mock_orchestrator(
+            monkeypatch,
+            [VerifyResult(model_name="FALLBACK", passed=True)],
+        )
+
+        _run_cli(
+            monkeypatch,
+            [
+                "FALLBACK",
+                "--verify",
+                "--config-dir",
+                str(fallback_verify_config_dir),
+            ],
+        )
+
+        spec, _ = orchestrator.run_verify.call_args.kwargs["checks"][0]
+        assert spec.overrides["end_date"] == date(2020, 12, 31)
+
+    @pytest.mark.parametrize("target", ["EXPLICIT", "explicit.ini:EXPLICIT"])
+    def test_explicit_model_without_baseline_is_noted(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        capsys,
+        target,
+    ):
+        class BoomOrchestrator:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("nothing to verify must not build Orchestrator")
+
+        monkeypatch.setattr(cli_module, "Orchestrator", BoomOrchestrator)
+
+        _run_cli(
+            monkeypatch,
+            [target, "--verify", "--config-dir", str(verify_config_dir)],
+        )
+
+        out = capsys.readouterr().out
+        assert "EXPLICIT: no verify: line, nothing to check" in out
+        assert "nothing to verify" in out
+
+    def test_whole_file_no_baseline_sections_are_silent(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        capsys,
+    ):
+        _run_cli(
+            monkeypatch,
+            ["expanded.ini", "--verify", "--config-dir", str(verify_config_dir)],
+        )
+
+        out = capsys.readouterr().out
+        assert "no verify: line" not in out
+        assert "nothing to verify" in out
+
+    def test_all_silently_skips_missing_baselines(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        capsys,
+    ):
+        orchestrator = self._mock_orchestrator(
+            monkeypatch,
+            [VerifyResult(model_name="VERIFIED", passed=True)],
+        )
+
+        _run_cli(
+            monkeypatch,
+            ["--all", "--verify", "--config-dir", str(verify_config_dir)],
+        )
+
+        assert len(orchestrator.run_verify.call_args.kwargs["checks"]) == 1
+        assert "no verify: line" not in capsys.readouterr().out
+
+    def test_mixed_targets_retain_per_section_provenance(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        capsys,
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "EXPLICIT",
+                "expanded.ini",
+                "--verify",
+                "--config-dir",
+                str(verify_config_dir),
+            ],
+        )
+
+        out = capsys.readouterr().out
+        assert "EXPLICIT: no verify: line, nothing to check" in out
+        assert "EXPANDED_A: no verify: line" not in out
+        assert "EXPANDED_B: no verify: line" not in out
+
+    def test_malformed_baseline_aborts_before_orchestrator(
+        self,
+        monkeypatch,
+        malformed_verify_config_dir,
+        capsys,
+    ):
+        class BoomOrchestrator:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("malformed baseline must abort before execution")
+
+        monkeypatch.setattr(cli_module, "Orchestrator", BoomOrchestrator)
+
+        with pytest.raises(SystemExit) as exc_info:
+            _run_cli(
+                monkeypatch,
+                [
+                    "MALFORMED",
+                    "--verify",
+                    "--config-dir",
+                    str(malformed_verify_config_dir),
+                ],
+            )
+
+        assert exc_info.value.code == 2
+        err = capsys.readouterr().err
+        assert "Model 'MALFORMED'" in err
+        assert "Expected fields" in err
+        assert "Traceback" not in err
+
+    def test_malformed_baseline_does_not_affect_normal_run(
+        self,
+        monkeypatch,
+        malformed_verify_config_dir,
+    ):
+        orchestrator = MagicMock()
+        orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: orchestrator)
+
+        _run_cli(
+            monkeypatch,
+            ["MALFORMED", "--config-dir", str(malformed_verify_config_dir)],
+        )
+
+        orchestrator.run_batch.assert_called_once()
+
+    def test_mismatch_sets_exit_one(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        capsys,
+    ):
+        self._mock_orchestrator(
+            monkeypatch,
+            [
+                VerifyResult(
+                    model_name="VERIFIED",
+                    passed=False,
+                    diffs=["final: 2000 -> 1999"],
+                )
+            ],
+        )
+
+        with pytest.raises(SystemExit) as exc_info:
+            _run_cli(
+                monkeypatch,
+                ["VERIFIED", "--verify", "--config-dir", str(verify_config_dir)],
+            )
+
+        assert exc_info.value.code == 1
+        assert "final: 2000 -> 1999" in capsys.readouterr().out
 
 
 class TestDryRun:

@@ -58,6 +58,14 @@ class TestModelStatus:
         model = make_model_store().load("STATUS-TEST", tmp_path)
         assert model.status == ""
         assert model.notes == ""
+        assert model.verify == ""
+
+    def test_verify_metadata_is_trimmed_but_not_parsed(self, tmp_path):
+        _write_status_model(tmp_path, "verify:   malformed baseline   \n")
+
+        model = make_model_store().load("STATUS-TEST", tmp_path)
+
+        assert model.verify == "malformed baseline"
 
     @pytest.mark.parametrize("status", ["excluded", "benchmark"])
     def test_allowed_status_parsed(self, tmp_path, status):

@@ -60,6 +60,7 @@ a field the strategy ignores, or missing one it requires. `Model.strategy`
 | `link` | URL | none | Provenance only; no runtime effect. |
 | `status` | `excluded`, `benchmark`, or blank | blank | `excluded` skips the model in implicit CLI batches (`--all` and filename expansion) unless `--with-excluded` is passed. Explicit bare-name and `file.ini:SECTION` targets always run. A `--sweep` follows its underlying target kind: implicit targets filter, explicit targets do not. The tag still color-codes summary/Excel output and documents that a variant was not carried forward. `benchmark` and blank never filter. Any other value is a hydration validation error. |
 | `notes` | free text | blank | Freeform context for the `status` decision. No validation, no runtime effect. Conventionally also holds the provenance command and sweep results (see existing `configs/adm.ini`). |
+| `verify` | nine comma-separated Run Summary fields | blank | Optional `start, end, initial, final, CAGR, MaxDD, Sortino, UPI, source` baseline consumed only by `--verify`. It is stored as trimmed, unparsed metadata and has no effect on ordinary backtests. Copy columns 5-13 from a successful Run Summary row. |
 
 ---
 

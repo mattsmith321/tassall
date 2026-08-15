@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-07-29
+**Last synced with code:** 2026-08-15
 
 ---
 
@@ -69,6 +69,9 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   `Orchestrator.run_batch()`; one row per run, including failed runs. Model
   `status` and `notes` remain attached even when a hydrated model fails later
   in the pipeline.
+- **`list[VerifyResult]`** (verify console block only) - produced by
+  `Orchestrator.run_verify()` after comparing each pinned run with its typed
+  `VerifyBaseline`.
 
 ### Output
 
@@ -262,6 +265,7 @@ restriction after any implicit-target filtering.
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
+| `--verify` | run only models with a valid `verify:` baseline, replace the console Run Summary with a compact PASS/FAIL block, and exit 1 on any mismatch or failed run; incompatible with `--set`, `--sweep`, and `--dry-run` |
 | `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; explicit model-level `lbp_lengths` tuple-sets `{t1, t2, ...}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
 | `--set PARAM=VALUE` | fixed override for all runs; Model fields use type hints, sixteen flat LBP aliases use the shared nested-config grammar, and two scalar TAA possession aliases project onto `TaaConfig` |
 | `--all` | every non-excluded section in every scanned file (mutually exclusive with positional targets) |
@@ -295,6 +299,14 @@ Data Source after the contiguous Variant-through-UPI workflow block. It
 intentionally omits the Excel-only Score and Notes columns (21 CLI columns
 versus 23 in the batch workbook). A failed row stops after Model, Strategy,
 Status, Variant, and `ERROR: <msg>`; Data Source and metric fields are omitted.
+
+The nine fields from Start Date through Data Source share one per-field
+formatter with verification comparison. Both a typed baseline and its
+`RunSummaryRecord` are reduced to canonical strings: dates, `.0f` balances,
+`.4f` CAGR/MaxDD/Sortino/UPI, and source. The Verify block replaces the Run
+Summary only for `--verify`; failed records show their retained error instead of
+synthetic field diffs. CLI target provenance owns no-baseline notes: explicit
+targets are noted, while `--all` and whole-file expansions skip silently.
 
 LBP `--set` aliases cover lengths, units, weights, and weighting for the default
 and all three per-universe targets. Commas or whitespace separate list items.

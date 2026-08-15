@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-14
+**Last synced with code:** 2026-08-15
 
 ---
 
@@ -154,14 +154,17 @@ in Windows filenames).
    unchanged for open-ended runs.
 3. **Core fields:** ticker lists, `trading_frequency`, `num_assets`,
    `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
-   `inflation_ticker`, `source`, `status`, `notes`, and output/timestamp
+   `inflation_ticker`, `source`, `status`, `notes`, `verify`, and output/timestamp
    settings. The current global baseline supplies `source: Tiingo`,
    `trading_frequency: ME`, `num_assets: 1`, `start_balance: 1000`,
    `risk_free_ticker: RISKFREE`, `benchmark_ticker: SPY`,
    `inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS`, and
    `timestamp_format: %Y%m%d_%H%M%S`.
    `source` is uppercased; `status` defaults to empty and is normalized to
-   lowercase; `notes` defaults to empty and remains freeform.
+   lowercase; `notes` defaults to empty and remains freeform. `verify` defaults
+   to empty and is stored as a trimmed, unparsed raw string. Hydration never
+   validates or consumes it, so malformed verification metadata cannot affect a
+   normal backtest.
    When `source_override` is present, it replaces the INI source before this
    step and is stripped and uppercased in `_hydrate`.
 4. **Strategy dispatch** on the `strategy` key:
@@ -391,6 +394,10 @@ weight below 1 is rejected.
 `notes` has no validation. Multiline values are stored exactly as
 `configparser` yields them: continuation indentation is removed and lines
 are joined with `\n`.
+
+`verify` is optional metadata for the CLI's explicit verification mode. Model
+Store strips its surrounding whitespace but deliberately does not parse the
+nine-field baseline. Parsing and validation occur only when `--verify` is used.
 
 ---
 
