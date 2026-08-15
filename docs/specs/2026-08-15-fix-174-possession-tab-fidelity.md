@@ -7,7 +7,7 @@ scores as percentages.
 `docs/layers/indicators.md`, `tests/presentation/` (possession-sheet tests),
 `tests/indicators/` or `tests/model_store/` (inheritance lock-in test).
 **Branch:** fix/possession-tab-fidelity  (this PR closes #174)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -124,9 +124,9 @@ is_rank = has_lbp and poss_cfg.weighting == LBP_WEIGHTING_RANK
 - **Non-TAA / no-LBP gating (Codex #1, finding 4):** the Possession sheet is
   written unconditionally for every strategy (excel.py:396); buy-and-hold ships
   `IndicatorData(by_universe={})`. When `has_lbp` is False: source scores via
-  `.get()` (columns render blank), use the default percent style (no score cells
-  exist to mis-format), and **apply no sign CF**. Never index `by_universe[...]`
-  directly.
+  `.get()` (the score cells are present but blank - no numeric values to
+  mis-format), use the default percent style, and **apply no sign CF**. Never
+  index `by_universe[...]` directly.
 
 ### Composition
 
@@ -196,21 +196,33 @@ universes** so a regression to the old fallback would visibly fail.
 - RANK: score cells use the `0.00` format object (assert the format/num_format via
   the project's existing xlsxwriter test approach).
 
-**Conditional formatting**
-- No CF formula references Asset Signal (winner CF removed).
-- Sign CF present under PERF; absent under RANK.
-- Possession-column stance CF present and unchanged.
+**Conditional formatting** (assert through the emitted workbook rules, Codex #2
+finding 2)
+- Winner CF removed: derive the Asset Signal column letter from the model's tab
+  layout and assert **no** emitted CF formula references it.
+- Sign CF under PERF: both rules present (the `> 0` and `< 0` rules), each over the
+  exact score-block range, with their existing good/bad formats. Under RANK and
+  non-LBP: no sign CF rules emitted at all.
+- Possession-column stance CF: both formulas present (`="offensive"` and
+  `="defensive"`), over the Possession-column range only, unchanged from today.
 
 **Non-TAA rendering (Codex #1, finding 4)**
 - ASSET and PORTFOLIO models: `write_possession_sheet` renders without error on
   empty `by_universe`, no sign CF, no crash from missing `"possession"` key.
 
-**Inheritance lock-in (mandatory, not "if practical" - Codex #1, findings 6/8)**
+**Inheritance lock-in (mandatory, not "if practical" - Codex #1 findings 6/8,
+Codex #2 finding 1)**
 - End-to-end on Model C (below): the possession universe outputs the offensive
   tickers (+ rf) and scores them under `default_lbp` (PERF), NOT `offensive_lbp`
   (RANK). Assert at the `model.indicator_config(POSSESSION)` seam **and** on the
-  produced `by_universe["possession"]` weighting-dependent values, pinning the
-  full mode-resolution seam.
+  produced `by_universe["possession"]` weighting-dependent values.
+- **Pin the Presentation half of the seam (Codex #2 finding 1):** render the
+  Possession sheet from the *same* Model C result/model pair and assert the score
+  cells use the `0.00%` (PERF) format and the PERF sign CF is present - i.e. the
+  tab resolves PERF, not RANK. Without this, a `write_possession_sheet` that
+  wrongly resolved OFFENSIVE (RANK) would pass every other test. This is the
+  operational mode-resolution invariant (Indicator and Presentation receive the
+  same model); the test pins it end to end.
 
 **Acceptance**
 - Full suite green; a real CLI run on a RANK model produces a Possession tab whose
