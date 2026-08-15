@@ -84,6 +84,13 @@ Producer notes beyond the class docs:
    d. Assemble `(ticker, indicator)` MultiIndex columns.
 3. Return `IndicatorData`.
 
+Possession ticker inheritance and LBP-config inheritance are deliberately
+independent. When `model.possession_tickers` is empty, the POSSESSION scope uses
+`model.offensive_tickers`; this is ticker inheritance only. Its LBP config still
+resolves through `TaaConfig.lbp(POSSESSION)`, so an explicit `possession_lbp`
+wins and otherwise `default_lbp` is used. `offensive_lbp` is never consulted for
+the POSSESSION universe.
+
 ---
 
 ## LBP (Lookback Period) Indicator

@@ -132,20 +132,24 @@ remains nominal.
 
 **Possession tab:** row T₀ (last warmup period — indicators fired, nothing
 held yet) then one row per live period. Columns: Date, Possession, Asset,
-one LBP-score column per ticker (rf first, then possession/offensive/
-defensive order), Possession Signal, Asset Signal. Hold columns show what
-was held *this* period; Signal columns show what was decided at its close.
+one LBP-score column per possession-universe output ticker (risk-free first,
+then explicit possession tickers, or offensive tickers when possession is
+derived), Possession Signal, Asset Signal. Separately declared offensive and
+defensive tickers do not add score columns. Hold columns show what was held
+*this* period; Signal columns show what was decided at its close. PERF scores
+use `0.00%`; RANK scores use `0.00`.
 
 **Conditional formatting conventions:**
 - Possession column: orange background = offensive, blue = defensive.
 - Winner highlight (Excel 'Good' style — `#C6EFCE` fill, `#006100` font,
-  bold): the score cell whose column matches that row's Asset Signal; on
-  hub tabs, the Return cell of periods where that tab was the held
+  bold): on hub tabs, the Return cell of periods where that tab was the held
   possession/asset — implemented as cross-sheet
   `INDIRECT("Possession!...")` formulas with a computed row offset.
   (Was gold + orange border before the 2026-07-19 colour consolidation.)
-- Green/red sign CF on return and score columns (Excel 'Good'/'Bad'
-  fonts).
+- The Possession tab has no per-cell winner highlight. A faithful stored-data
+  design with explicit ABSOLUTE/BREADTH semantics is deferred to #184.
+- Green/red sign CF on return columns and PERF score columns (Excel
+  'Good'/'Bad' fonts). RANK scores have no sign CF.
 
 **Colour vocabulary:** every hex used by the workbooks lives in the
 `_CLR_*` palette block at the top of `excel.py`. Where a colour matches an

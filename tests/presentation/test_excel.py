@@ -56,13 +56,16 @@ from tassall.contracts import (
     LbpConfig,
     MetricsResult,
     Model,
+    PortfolioConfig,
     PriceData,
     RunContext,
     RunSummaryRecord,
     SignalData,
     TaaConfig,
     TickerConfig,
+    Universe,
 )
+from tassall.indicators.indicators import IndicatorLayer
 from tassall.presentation.excel import (
     _BATCH_CF_DIRECTIONS,
     _BATCH_CURR_COLS,
@@ -210,8 +213,8 @@ def _make_indicator_data(
     tickers: list[str] | None = None,
 ) -> IndicatorData:
     """
-    Build a minimal IndicatorData with a MultiIndex (ticker, "LBP") column
-    structure for the "offensive" universe.
+    Build a minimal IndicatorData with a production-shaped MultiIndex
+    (ticker, "lbp_score") column structure for the possession universe.
 
     The index starts one period before the live period (T₀) so that
     build_possession_table() has the pre-period warmup row available.
@@ -220,11 +223,27 @@ def _make_indicator_data(
     """
     tickers = tickers or ["VFINX", "VBMFX"]
     idx = _monthly_index(n, start=start)
-    mi = pd.MultiIndex.from_product([tickers, ["LBP"]], names=["ticker", "indicator"])
+    mi = pd.MultiIndex.from_product(
+        [tickers, ["lbp_score"]], names=["ticker", "indicator"]
+    )
     df = pd.DataFrame(0.10, index=idx, columns=mi)
     return IndicatorData(
-        by_universe={"offensive": df},
+        by_universe={"possession": df},
         trading_frequency="ME",
+    )
+
+
+def _make_indicator_frame(
+    index: pd.DatetimeIndex, scores: dict[str, float]
+) -> pd.DataFrame:
+    """Return a production-shaped single-indicator universe frame."""
+    columns = pd.MultiIndex.from_product(
+        [list(scores), ["lbp_score"]], names=["ticker", "indicator"]
+    )
+    return pd.DataFrame(
+        [[scores[ticker] for ticker in scores]] * len(index),
+        index=index,
+        columns=columns,
     )
 
 
@@ -234,7 +253,7 @@ def _make_run_context(run_id: str = "Test_Model_Results_20260319T120000") -> Run
     return RunContext(run_id=run_id, timestamp=datetime(2026, 3, 19, 12, 0, 0))
 
 
-def _make_model(name: str = "Test Model") -> Model:
+def _make_model(name: str = "Test Model", weighting: str = "PERF") -> Model:
     return Model(
         name=name,
         description="Test model for unit tests",
@@ -245,7 +264,9 @@ def _make_model(name: str = "Test Model") -> Model:
         offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
         defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
         taa_config=TaaConfig(
-            default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])
+            default_lbp=LbpConfig(
+                lengths=[12], units=["M"], weights=[100], weighting=weighting
+            )
         ),
     )
 
@@ -1346,7 +1367,7 @@ class TestPossessionTickerOrder:
     """_possession_ticker_order returns correctly ordered, deduplicated tickers."""
 
     def test_basic_order(self):
-        """Risk-free first, then offensive alpha, then defensive alpha."""
+        """Derived possession is risk-free followed by offensive model order."""
         model = Model(
             name="T",
             description="",
@@ -1359,7 +1380,7 @@ class TestPossessionTickerOrder:
             defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
         )
         result = _possession_ticker_order(model)
-        assert result == ["CASH", "VFINX", "VGTSX", "VBMFX"]
+        assert result == ["CASH", "VFINX", "VGTSX"]
 
     def test_possession_tickers_after_risk_free(self):
         """Explicit possession universe tickers follow the risk-free ticker."""
@@ -1373,27 +1394,26 @@ class TestPossessionTickerOrder:
             defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
         )
         result = _possession_ticker_order(model)
-        assert result == ["CASH", "VEIEX", "VFINX", "VBMFX"]
+        assert result == ["CASH", "VEIEX"]
 
-    def test_deduplication_rf_in_defensive(self):
-        """Risk-free ticker appearing in defensive universe is not duplicated."""
+    def test_deduplication_rf_in_derived_possession(self):
+        """Risk-free ticker appearing in offensive is not duplicated."""
         model = Model(
             name="T",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
-            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
-            defensive_tickers=[
+            offensive_tickers=[
                 TickerConfig(ticker="CASH", source="PV"),
-                TickerConfig(ticker="VBMFX", source="YF"),
+                TickerConfig(ticker="VFINX", source="YF"),
             ],
         )
         result = _possession_ticker_order(model)
         assert result.count("CASH") == 1
         assert result[0] == "CASH"
 
-    def test_offensive_is_alphabetical(self):
-        """Offensive tickers are sorted alphabetically within their group."""
+    def test_derived_possession_preserves_offensive_order(self):
+        """Derived possession preserves offensive model order."""
         model = Model(
             name="T",
             description="",
@@ -1406,7 +1426,7 @@ class TestPossessionTickerOrder:
             defensive_tickers=[],
         )
         result = _possession_ticker_order(model)
-        assert result == ["CASH", "VFINX", "VGTSX"]
+        assert result == ["CASH", "VGTSX", "VFINX"]
 
     def test_empty_universes(self):
         """Only risk-free ticker when all universes are empty."""
@@ -1464,11 +1484,12 @@ class TestBuildPossessionTable:
 
         # Override indicator_data to match full_idx
         mi = pd.MultiIndex.from_product(
-            [["VFINX", "VBMFX"], ["LBP"]], names=["ticker", "indicator"]
+            [["VFINX", "VBMFX"], ["lbp_score"]],
+            names=["ticker", "indicator"],
         )
         ind_df = pd.DataFrame(0.10, index=full_idx, columns=mi)
         result.indicator_data = IndicatorData(
-            by_universe={"offensive": ind_df},
+            by_universe={"possession": ind_df},
             trading_frequency="ME",
         )
 
@@ -1530,11 +1551,12 @@ class TestBuildPossessionTable:
             trading_frequency="ME",
         )
         mi = pd.MultiIndex.from_product(
-            [["VFINX", "VBMFX"], ["LBP"]], names=["ticker", "indicator"]
+            [["VFINX", "VBMFX"], ["lbp_score"]],
+            names=["ticker", "indicator"],
         )
         ind_df = pd.DataFrame(0.10, index=many_warmup_idx, columns=mi)
         result.indicator_data = IndicatorData(
-            by_universe={"offensive": ind_df}, trading_frequency="ME"
+            by_universe={"possession": ind_df}, trading_frequency="ME"
         )
 
         df = build_possession_table(result, model)
@@ -1584,6 +1606,117 @@ class TestBuildPossessionTable:
         assert df.loc[t0, "Possession Signal"] != ""
         assert df.loc[t0, "Asset Signal"] != ""
 
+    def test_canary_columns_and_scores_come_only_from_possession(self):
+        """Explicit possession excludes separate offensive and defensive scores."""
+        model = Model(
+            name="Canary",
+            description="",
+            strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            possession_tickers=[
+                TickerConfig(ticker="CAN2", source="YF"),
+                TickerConfig(ticker="CAN1", source="YF"),
+            ],
+            offensive_tickers=[TickerConfig(ticker="OFF", source="YF")],
+            defensive_tickers=[TickerConfig(ticker="DEF", source="YF")],
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+            ),
+        )
+        result = _make_backtest_result(n=3)
+        index = result.period_returns.index
+        result.indicator_data = IndicatorData(
+            by_universe={
+                "possession": _make_indicator_frame(
+                    index, {"CASH": 0.01, "CAN2": 0.12, "CAN1": 0.11}
+                ),
+                "offensive": _make_indicator_frame(index, {"OFF": 9.0}),
+                "defensive": _make_indicator_frame(index, {"DEF": -9.0}),
+            },
+            trading_frequency="ME",
+        )
+
+        table = build_possession_table(result, model)
+
+        assert table is not None
+        assert list(table.columns) == [
+            "Possession",
+            "Asset",
+            "CASH",
+            "CAN2",
+            "CAN1",
+            "Possession Signal",
+            "Asset Signal",
+        ]
+        assert table.iloc[0]["CAN2"] == 0.12
+        assert "OFF" not in table.columns
+        assert "DEF" not in table.columns
+
+    def test_derived_possession_columns_preserve_offensive_order(self):
+        """Blank possession_tickers derives rf plus offensive model order."""
+        model = Model(
+            name="Derived",
+            description="",
+            strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            offensive_tickers=[
+                TickerConfig(ticker="OFF2", source="YF"),
+                TickerConfig(ticker="OFF1", source="YF"),
+            ],
+            defensive_tickers=[TickerConfig(ticker="DEF", source="YF")],
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+            ),
+        )
+        result = _make_backtest_result(n=3)
+        index = result.period_returns.index
+        result.indicator_data = IndicatorData(
+            by_universe={
+                "possession": _make_indicator_frame(
+                    index, {"CASH": 0.01, "OFF2": 0.12, "OFF1": 0.11}
+                ),
+                "offensive": _make_indicator_frame(index, {"OFF2": 8.0, "OFF1": 7.0}),
+                "defensive": _make_indicator_frame(index, {"DEF": -9.0}),
+            },
+            trading_frequency="ME",
+        )
+
+        table = build_possession_table(result, model)
+
+        assert table is not None
+        assert list(table.columns[2:5]) == ["CASH", "OFF2", "OFF1"]
+        assert table.iloc[0]["OFF2"] == 0.12
+
+    def test_missing_possession_score_renders_blank_configured_column(self):
+        """A configured ticker dropped from IndicatorData remains a blank column."""
+        model = Model(
+            name="Missing",
+            description="",
+            strategy="XDM",
+            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+            possession_tickers=[
+                TickerConfig(ticker="CAN", source="YF"),
+                TickerConfig(ticker="MISSING", source="YF"),
+            ],
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+            ),
+        )
+        result = _make_backtest_result(n=3)
+        index = result.period_returns.index
+        result.indicator_data = IndicatorData(
+            by_universe={
+                "possession": _make_indicator_frame(index, {"CASH": 0.01, "CAN": 0.12})
+            },
+            trading_frequency="ME",
+        )
+
+        table = build_possession_table(result, model)
+
+        assert table is not None
+        assert "MISSING" in table.columns
+        assert table["MISSING"].isna().all()
+
     def test_returns_none_when_indicator_data_is_none(self):
         """Returns None when result.indicator_data is None."""
         result, model, _, _ = self._make_result_with_preperiod()
@@ -1610,6 +1743,32 @@ class TestBuildPossessionTable:
 
 class TestWritePossessionSheet:
     """write_possession_sheet produces a readable Possession tab."""
+
+    @staticmethod
+    def _render_and_load(tmp_path, result, model):
+        openpyxl = pytest.importorskip("openpyxl")
+        path = ExcelPresenter().render(
+            result,
+            _make_metrics(model_name=model.name, n=len(result.period_returns)),
+            model=model,
+            output_dir=tmp_path,
+        )
+        return openpyxl.load_workbook(path)
+
+    @staticmethod
+    def _cf_rules(ws):
+        return [
+            (str(formatting.sqref), rule)
+            for formatting in ws.conditional_formatting
+            for rule in formatting.rules
+        ]
+
+    @staticmethod
+    def _score_range(ws) -> str:
+        headers = [cell.value for cell in ws[2]]
+        poss_signal_col = headers.index("Possession Signal") + 1
+        last_score_letter = ws.cell(2, poss_signal_col - 1).column_letter
+        return f"D3:{last_score_letter}{ws.max_row}"
 
     def test_possession_sheet_exists_in_output(self):
         """render() always produces a Possession sheet."""
@@ -1667,6 +1826,199 @@ class TestWritePossessionSheet:
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1
 
+    @pytest.mark.parametrize(
+        ("weighting", "expected_format"),
+        [("PERF", "0.00%"), ("RANK", "0.00")],
+    )
+    def test_score_number_format_tracks_possession_weighting(
+        self, tmp_path, weighting, expected_format
+    ):
+        result = _make_backtest_result(n=4)
+        model = _make_model(weighting=weighting)
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession"]
+        headers = [cell.value for cell in ws[2]]
+        poss_signal_col = headers.index("Possession Signal") + 1
+        for col in range(4, poss_signal_col):
+            assert ws.cell(3, col).number_format == expected_format
+        wb.close()
+
+    def test_perf_cf_rules_have_exact_ranges_formulas_and_formats(self, tmp_path):
+        result = _make_backtest_result(n=4)
+        model = _make_model(weighting="PERF")
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession"]
+        rules = self._cf_rules(ws)
+        score_range = self._score_range(ws)
+        possession_range = f"B3:B{ws.max_row}"
+
+        sign_rules = [
+            (cell_range, rule) for cell_range, rule in rules if rule.type == "cellIs"
+        ]
+        assert len(sign_rules) == 2
+        by_operator = {
+            rule.operator: (cell_range, rule) for cell_range, rule in sign_rules
+        }
+        assert set(by_operator) == {"greaterThan", "lessThan"}
+        for operator in ("greaterThan", "lessThan"):
+            cell_range, rule = by_operator[operator]
+            assert cell_range == score_range
+            assert rule.formula == ["0"]
+        assert str(by_operator["greaterThan"][1].dxf.font.color.rgb).endswith("006100")
+        assert str(by_operator["lessThan"][1].dxf.font.color.rgb).endswith("9C0006")
+
+        stance_rules = [
+            (cell_range, rule)
+            for cell_range, rule in rules
+            if rule.type == "expression"
+        ]
+        assert len(stance_rules) == 2
+        assert {cell_range for cell_range, _ in stance_rules} == {possession_range}
+        assert {rule.formula[0] for _, rule in stance_rules} == {
+            '$B3="offensive"',
+            '$B3="defensive"',
+        }
+
+        asset_signal_letter = _possession_asset_signal_col_letter(model)
+        emitted_formulas = [
+            formula for _, rule in rules for formula in (rule.formula or [])
+        ]
+        assert all(
+            f"${asset_signal_letter}" not in formula for formula in emitted_formulas
+        )
+        wb.close()
+
+    def test_rank_has_stance_cf_but_no_sign_or_winner_cf(self, tmp_path):
+        result = _make_backtest_result(n=4)
+        model = _make_model(weighting="RANK")
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession"]
+        rules = self._cf_rules(ws)
+        assert not [rule for _, rule in rules if rule.type == "cellIs"]
+        stance_rules = [
+            (cell_range, rule)
+            for cell_range, rule in rules
+            if rule.type == "expression"
+        ]
+        assert len(stance_rules) == 2
+        assert {cell_range for cell_range, _ in stance_rules} == {f"B3:B{ws.max_row}"}
+        asset_signal_letter = _possession_asset_signal_col_letter(model)
+        assert all(
+            f"${asset_signal_letter}" not in formula
+            for _, rule in rules
+            for formula in (rule.formula or [])
+        )
+        wb.close()
+
+    @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
+    def test_non_taa_empty_indicators_have_no_sign_cf(self, tmp_path, strategy):
+        model = Model(
+            name=f"{strategy} Test",
+            description="",
+            strategy=strategy,
+            tickers=[TickerConfig(ticker="VFINX", source="YF")],
+            portfolio_config=(
+                PortfolioConfig(weights=[100]) if strategy == "PORTFOLIO" else None
+            ),
+        )
+        result = _make_backtest_result(n=4)
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession"]
+        rules = self._cf_rules(ws)
+        assert not [rule for _, rule in rules if rule.type == "cellIs"]
+        assert ws["D3"].value is None
+        wb.close()
+
+    def test_model_c_uses_default_perf_through_indicator_and_presentation(
+        self, tmp_path
+    ):
+        default_lbp = LbpConfig(
+            lengths=[1], units=["M"], weights=[100], weighting="PERF"
+        )
+        offensive_lbp = LbpConfig(
+            lengths=[1], units=["M"], weights=[100], weighting="RANK"
+        )
+        model = Model(
+            name="Model C",
+            description="",
+            strategy="XDM",
+            start_date=date(1998, 1, 1),
+            end_date=date(1998, 12, 31),
+            offensive_tickers=[
+                TickerConfig(ticker="SPY", source="YF"),
+                TickerConfig(ticker="EFA", source="YF"),
+            ],
+            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+            risk_free_ticker=TickerConfig(ticker="CASH", source="YF"),
+            indicators=["LBP"],
+            taa_config=TaaConfig(
+                default_lbp=default_lbp,
+                offensive_lbp=offensive_lbp,
+            ),
+        )
+        price_index = pd.date_range("1997-01-31", periods=36, freq="ME")
+        price_frame = pd.DataFrame(
+            {
+                "CASH": [100.0 * (1.001**i) for i in range(36)],
+                "SPY": [100.0 * (1.020**i) for i in range(36)],
+                "EFA": [100.0 * (1.010**i) for i in range(36)],
+                "VBMFX": [100.0 * (1.005**i) for i in range(36)],
+            },
+            index=price_index,
+        )
+        prices = PriceData(
+            prices=price_frame,
+            returns=price_frame.pct_change(),
+            availability=pd.DataFrame(
+                True, index=price_index, columns=price_frame.columns
+            ),
+            date_range=(price_index[0].date(), price_index[-1].date()),
+            tickers=list(price_frame.columns),
+            source_frequencies={ticker: "ME" for ticker in price_frame.columns},
+        )
+
+        indicator_data = IndicatorLayer().compute(prices, model)
+        assert model.indicator_config(Universe.POSSESSION, "LBP") is default_lbp
+        possession_scores = indicator_data.by_universe["possession"].xs(
+            "lbp_score", axis=1, level="indicator"
+        )
+        assert set(possession_scores.columns) == {"CASH", "SPY", "EFA"}
+        expected = price_frame[["CASH", "SPY", "EFA"]].pct_change(1)
+        valid_index = possession_scores.dropna().index
+        assert np.allclose(
+            possession_scores.loc[valid_index, ["CASH", "SPY", "EFA"]].values,
+            expected.loc[valid_index, ["CASH", "SPY", "EFA"]].values,
+        )
+
+        result = _make_backtest_result(
+            n=12,
+            start="1998-01-31",
+            tickers=["VFINX", "SPY", "EFA", "VBMFX", "CASH"],
+        )
+        result.indicator_data = indicator_data
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession"]
+        headers = [cell.value for cell in ws[2]]
+        poss_signal_col = headers.index("Possession Signal") + 1
+        for col in range(4, poss_signal_col):
+            assert ws.cell(3, col).number_format == "0.00%"
+        sign_rules = [
+            (cell_range, rule)
+            for cell_range, rule in self._cf_rules(ws)
+            if rule.type == "cellIs"
+        ]
+        assert len(sign_rules) == 2
+        assert {rule.operator for _, rule in sign_rules} == {
+            "greaterThan",
+            "lessThan",
+        }
+        wb.close()
+
 
 # ===========================================================================
 # TestPossessionAssetSignalColLetter
@@ -1679,10 +2031,10 @@ class TestPossessionAssetSignalColLetter:
     def test_no_possession_tickers(self):
         """
         With no possession universe tickers, layout is:
-          A=Date, B=Possession, C=Asset, D=CASH, E=VBMFX, F=VFINX,
-          G=Possession Signal, H=Asset Signal
-        risk_free=CASH, offensive=[VFINX], defensive=[VBMFX] → 3 ticker cols
-        asset_sig_idx = 3 + 3 + 1 = 7 → col H
+          A=Date, B=Possession, C=Asset, D=CASH, E=VFINX,
+          F=Possession Signal, G=Asset Signal
+        risk_free=CASH, offensive=[VFINX] → 2 ticker cols
+        asset_sig_idx = 3 + 2 + 1 = 6 → col G
         """
         model = Model(
             name="T",
@@ -1692,13 +2044,13 @@ class TestPossessionAssetSignalColLetter:
             offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
             defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
         )
-        assert _possession_asset_signal_col_letter(model) == "H"
+        assert _possession_asset_signal_col_letter(model) == "G"
 
     def test_with_possession_ticker(self):
         """
-        Adding a possession ticker (VEIEX) inserts one more column:
-          ticker cols = CASH, VEIEX, VFINX, VBMFX → 4 tickers
-          asset_sig_idx = 3 + 4 + 1 = 8 → col I
+        Explicit possession replaces separate offensive/defensive score columns:
+          ticker cols = CASH, VEIEX → 2 tickers
+          asset_sig_idx = 3 + 2 + 1 = 6 → col G
         """
         model = Model(
             name="T",
@@ -1709,7 +2061,7 @@ class TestPossessionAssetSignalColLetter:
             offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
             defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
         )
-        assert _possession_asset_signal_col_letter(model) == "I"
+        assert _possession_asset_signal_col_letter(model) == "G"
 
     def test_single_ticker(self):
         """
@@ -2720,6 +3072,10 @@ class TestExcelStyleVocabulary:
 
         result = result or _make_backtest_result(n=24)
         metrics = _make_metrics(n=24)
+        metrics.universe_metrics = {
+            COL_KEY_OFFENSIVE: metrics,
+            COL_KEY_DEFENSIVE: metrics,
+        }
         ExcelPresenter().render(
             result, metrics, model=_make_model(), output_dir=Path(tmpdir)
         )
@@ -2728,7 +3084,7 @@ class TestExcelStyleVocabulary:
         shutil.copy2(files[0], check_path)
         return openpyxl.load_workbook(check_path)
 
-    def test_winner_cf_is_excel_good_style(self):
+    def test_hub_winner_cf_is_excel_good_style(self):
         try:
             import openpyxl  # noqa: F401
         except ImportError:
@@ -2736,7 +3092,7 @@ class TestExcelStyleVocabulary:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             wb = self._render_and_load(tmpdir)
-            ws = wb["Possession"]
+            ws = wb["Offensive"]
             good_fill = good_font = False
             for cf in ws.conditional_formatting:
                 for rule in cf.rules:
