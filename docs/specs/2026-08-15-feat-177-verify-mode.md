@@ -3,7 +3,7 @@
 **Type:** feat - a per-model result baseline pinned in the INI plus a `--verify` run mode that re-checks it against live data.
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, plus tests.
 **Branch:** feat/verify-mode  (this PR closes #177)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -48,7 +48,8 @@ line by hand. There is no capture tooling.
   handled by a separate `configs/pv.ini`, out of scope here).
 - Pinning the full permutation space (the baseline set is curated: base models,
   `-Best`, a few representative variants).
-- Any interaction with `--set` / `--sweep` beyond rejecting them (see Design).
+- Any interaction with `--set` / `--sweep` / `--dry-run` beyond rejecting them
+  (see Design).
 
 ## Design
 
@@ -89,7 +90,8 @@ Summary row, paste after `verify:`.
 
 - `Model` gains `verify: str = ""` (raw string, mirroring `notes`/`link`).
   Populated in `ModelStore` hydration via `raw.get("verify", "").strip()`. The
-  loader stores it verbatim and **ignores it for a normal backtest** - a normal
+  loader stores it as a trimmed, unparsed raw string and **ignores it for a
+  normal backtest** - a normal
   `tassall TDM` run is completely unaffected by the presence, absence, or
   malformedness of a `verify:` line (Codex review #1, confirmation 12).
 - Parsing into a typed baseline happens **only in verify mode**, in the up-front
@@ -113,27 +115,36 @@ nine-field order):
 ### Comparison (exact rounded match on every field)
 
 The compare operates purely on the already-built `RunSummaryRecord` plus the
-parsed baseline - no recomputation. For each field, format the record's value to
-the **same displayed precision the emitter uses** and require exact equality.
+`VerifyBaseline` (typed values parsed from the line) - no recomputation.
 
-To guarantee the comparator and the emitter cannot drift, the per-field
-formatting is extracted into a **single shared formatter** used by both
-`_print_summary_block` and the comparator (one source of truth for the `.0f` /
-`.4f` / date-string formats). The comparator formats the record's fields with
-that shared formatter and string-compares against the pinned strings:
+**Normalization rule (both sides through the shared formatter).** `VerifyBaseline`
+holds typed values (dates, floats, a source string); the record holds bare floats
+for the metrics and pre-formatted strings for the dates/source. To compare
+coherently and prevent the comparator and emitter from drifting, **both** the
+baseline and the record are reduced to the same nine canonical display strings
+via a **single shared per-field formatter**, and equality is plain string
+equality. That formatter is the one source of truth for the field formats and is
+also used by `_print_summary_block`. This means accepted-but-non-canonical inputs
+such as `1000.0`, `1e3`, or an over-precise ratio all normalize to the same
+canonical string before comparison, so they compare equal to a matching run.
 
-- `initial`, `final`: `.0f` (whole dollars).
-- `CAGR`, `MaxDD`, `Sortino`, `UPI`: `.4f`.
-- `source`: assert-only. Compare `record.data_source` (populated from the
-  resolved `config.source` - Codex review #1, confirmation 12) to the pinned
-  `source` string. A different resolved source is a **fail**, never a silent
-  re-fetch. The baseline source is never used as a fetch input.
-- `start`, `end`: string-equality against the record's emitted (possibly
-  asterisk-decorated) date string. Because pinned dates are always clean, a run
-  that emits a decorated date (a new model-level effective-window shortfall
-  appeared) will not match and correctly fails (Codex review #1, confirmation
-  11: only model-level shortfalls decorate; ordinary per-asset coverage warnings
-  do not).
+Per field:
+
+- `initial`, `final`: `.0f` (whole dollars) applied to both the baseline float
+  and the record float.
+- `CAGR`, `MaxDD`, `Sortino`, `UPI`: `.4f` applied to both.
+- `source`: assert-only, compared as strings. The record side is
+  `record.data_source` (populated from the resolved `config.source` - Codex
+  review #1, confirmation 12); the baseline side is the pinned `source` string.
+  A different resolved source is a **fail**, never a silent re-fetch; the
+  baseline source is never a fetch input.
+- `start`, `end`: string equality. The baseline typed date renders as plain ISO
+  (`date.isoformat()`); the record contributes its already-emitted date string,
+  which may carry the asterisk shortfall decoration. Because pinned dates are
+  always clean ISO, a run that emits a decorated date (a new model-level
+  effective-window shortfall appeared) will not match and correctly fails (Codex
+  review #1, confirmation 11: only model-level shortfalls decorate; ordinary
+  per-asset coverage warnings do not).
 
 No epsilon, no relative tolerance, no last-dollar slack. A moved dollar is a
 deliberate re-bless, not a tolerated drift.
@@ -179,8 +190,13 @@ allowed to perturb them:
   window. All `--set` is rejected, not merged.
 - `--verify` with `--sweep` -> hard CLI error. A sweep produces many variants,
   which is meaningless against a single pinned baseline per model.
-- Non-perturbing flags stay compatible: `--all`, `--with-excluded`, `--dry-run`,
-  `--excel-results` / `--excel-dump` / `--excel-summary`, logging flags.
+- `--verify` with `--dry-run` -> hard CLI error. The existing `--dry-run` path
+  returns before the orchestrator is built and has no verify-mode meaning; rather
+  than define a second control-flow path, the combination is rejected. (There is
+  no need to preview a verify run - `verify:` lives on a curated handful of final
+  models, not the whole permutation space.)
+- Compatible flags: `--all`, `--with-excluded`, `--excel-results` /
+  `--excel-dump` / `--excel-summary`, logging flags.
 
 The rejection is an argparse-level usage error (clean message via
 `parser.error`, exit code 2), checked before any model loads.
@@ -260,7 +276,8 @@ The models still run normally, so `--excel-results` / `--excel-dump` /
 - Any metric / source / date mismatch, or a failed run -> exit `1`.
 - Malformed `verify:` line on a targeted model -> abort with clean message,
   non-zero exit.
-- `--verify` with `--set` or `--sweep` -> usage error, exit `2` (argparse).
+- `--verify` with `--set`, `--sweep`, or `--dry-run` -> usage error, exit `2`
+  (argparse).
 - "Nothing to verify" (no targeted model has a baseline) -> exit `0` with the
   `nothing to verify` note. An empty check is not a failure.
 - All verified models pass -> exit `0`.
@@ -309,6 +326,9 @@ Per `docs/AGENTS.md` Testing Conventions. Cover:
 
 **Comparison:**
 - Exact rounded match passes when the run reproduces the pinned rounded values.
+- Normalization: non-canonical accepted inputs (`initial` given as `1000.0` or
+  `1e3`, an over-precise ratio) normalize to the same canonical string and PASS
+  against a matching run (both sides go through the shared formatter).
 - A one-dollar final-balance difference -> FAIL (no slack).
 - A 4th-dp ratio difference -> FAIL.
 - `source` mismatch -> FAIL (assert-only; not re-fetched).
@@ -330,10 +350,15 @@ Per `docs/AGENTS.md` Testing Conventions. Cover:
   baseline -> visible note; model reached via `--all` / whole-file expansion
   without a baseline -> silent skip; explicitly-named `file.ini:SECTION`
   behaves as explicit.
+- Mixed positional targets in one invocation (an explicit model plus a whole-file
+  expansion) -> provenance is retained per resolved section, not inferred
+  globally: the explicit model without a baseline still gets a visible note while
+  the expanded no-baseline sections are silently skipped.
 - Malformed baseline on a targeted model aborts the whole run before executing,
   with a clean message and non-zero exit (one bad target blocks the run).
 - Failed run (fetch or execution failure) -> FAIL and exit 1.
-- `--verify --set ...` and `--verify --sweep ...` -> usage error (exit 2).
+- `--verify --set ...`, `--verify --sweep ...`, and `--verify --dry-run` ->
+  usage error (exit 2).
 - Exit code: `0` when all pass, `0` with note when nothing to verify, `1` on any
   mismatch or failed run.
 
