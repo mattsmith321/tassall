@@ -3,7 +3,7 @@
 **Type:** feat - execute the batch run loop across worker processes instead of serially.
 **Files:** `src/tassall/orchestrator.py`, `src/tassall/config.py`, `src/tassall/contracts.py`, `src/tassall/presentation/cli.py`, `src/tassall/market_data/cache.py`, `src/tassall/market_data/market_data.py`, new `src/tassall/logging_setup.py`, plus tests and docs (see Files).
 **Branch:** feat/parallel-batch-loop  (this PR closes #162)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -32,11 +32,13 @@ precisely in Acceptance).
 **In**
 - Process-based parallel execution of the batch run loop, on a pinned `spawn`
   multiprocessing context.
-- A true **cache-only** Fetcher mode (raises `CacheMissError` instead of
-  fetching/saving) that workers run in, making "workers never call a source,
-  never write" a hard, testable invariant.
-- A parent **prewarm** pass that populates the disk cache before dispatch, so
-  cache-only workers can read what they need.
+- A true **cache-only** Fetcher mode driven by a prewarm **outcome manifest**
+  (serves `OK` keys, re-raises `FileNotFoundError` for optional-absent keys,
+  raises `CacheMissError` otherwise; never fetches/saves), making "workers never
+  call a source, never write" a hard, testable invariant that also preserves the
+  optional-inflation semantics.
+- A parent **prewarm** pass that warms raw cache entries and builds the manifest
+  before dispatch, so cache-only workers behave identically to serial.
 - Atomic cache writes (`CacheUtil.save`) as defense-in-depth.
 - Injecting a single resolved `today` into every worker so open-ended models
   resolve identically.
@@ -82,39 +84,59 @@ The disk cache is not process-safe as written: `Fetcher._get_or_fetch`
 each live-fetch (different snapshots), partial-read, or clobber the same ticker
 CSV - breaking determinism and failure isolation. Three coordinated pieces:
 
-1. **Cache-only Fetcher mode (the hard invariant).** Add a `cache_only: bool`
-   flag to `Fetcher` (default `False`). In `_get_or_fetch`, when `cache_only` is
-   set: if the disk entry **exists**, load and return it **regardless of
-   staleness** (a read-only consumer must never trigger a re-fetch); if it does
-   **not** exist, raise a new `CacheMissError(source_key, ticker)` instead of
-   calling the source or `CacheUtil.save`. Workers are constructed with
-   `cache_only=True`, so "a worker never invokes a source and never writes the
-   cache" is guaranteed unconditionally - independent of how complete prewarm
-   was. This replaces the weak `force_refresh=False` guarantee from v2.
-2. **Parent prewarm (parallel path only).** Before dispatch, the parent populates
-   the disk cache so cache-only workers find what they need. For each spec it
-   hydrates the **fully effective, post-override** model via the shared
-   `_load_effective_model` helper (see below - the same load/override path the
-   worker uses, so the enumerated tickers cannot drift from what the worker
-   requests) and fetches its tickers through the parent's normal (writable)
-   `MarketData`/`Fetcher`, honoring `--force-refresh` exactly once. `MarketData`
-   ticker collection already includes traded/universe tickers plus risk_free,
-   benchmark, and inflation references (market_data.py:~251), and `Fetcher.fetch`
-   follows backfill chains recursively - all covered because prewarm receives the
-   overridden model and calls the same `fetch()`. Fetches dedupe through the
-   parent's session/PriceData caches, so even a 30K sweep prewarms a small ticker
-   union once. The per-spec model hydration (INI load + override apply) is cheap
-   relative to the backtest it enables; deduping hydration by ticker-signature is
-   a possible future optimization, noted in Deferred.
-   - **Prewarm is best-effort and owns no result semantics.** Each spec's prewarm
-     is wrapped in try/except; on any error (load, override, or fetch) it logs at
-     debug and continues - it never aborts the batch and never builds a record.
-     The **worker remains the single authoritative producer of every run's
-     record**: a spec whose model fails to load/override fails identically in the
-     worker (`_run_one_spec` -> failure record), and a spec whose data could not
-     be prewarmed hits `CacheMissError` in the cache-only worker (also a failure
-     record). Failure isolation and the record taxonomy are therefore unchanged
-     from today, and no worker is ever pushed into a live fetch by a prewarm miss.
+1. **Cache-only Fetcher mode driven by a prewarm outcome manifest (the hard
+   invariant).** Add `cache_only: bool` and an `accepted: Mapping[(source,ticker)
+   -> Outcome] | None` to `Fetcher` (default `False`/`None`). A bare existence
+   check is **not** enough: a stale on-disk file left behind by a *failed* refresh
+   would otherwise be accepted, so a parallel run would succeed on stale data
+   where serial re-fetches and fails (review #2 finding 1 / review #3 finding 1).
+   Instead the parent hands workers an explicit manifest of what prewarm actually
+   accepted, keyed by `(source_key, ticker)` with an `Outcome` enum:
+   - `OK` - prewarm fetched a fresh entry; `_get_or_fetch` loads and returns the
+     disk file **regardless of staleness** (manifest membership is
+     time-independent, so an entry that crosses the staleness threshold *during* a
+     long sweep is still served - no spurious mid-sweep failure).
+   - `FILE_NOT_FOUND` - prewarm's fetch raised `FileNotFoundError`; `_get_or_fetch`
+     re-raises `FileNotFoundError`, so `MarketData.fetch`'s existing optional-
+     inflation tolerance (market_data.py:175-190) behaves exactly as today
+     (tolerated for the inflation reference; fatal for a required ticker).
+   - `FAILED` (any other prewarm error) or a **key not in the manifest** -
+     `_get_or_fetch` raises `CacheMissError`. `CacheMissError` deliberately does
+     **not** subclass `FileNotFoundError`, so it is never swallowed by the
+     optional-inflation branch - a failing FRED/other inflation source stays fatal
+     exactly as today (review #3 finding 2).
+
+   A worker with `cache_only=True` never calls a source and never writes the
+   cache - guaranteed unconditionally, independent of prewarm completeness. This
+   replaces the weak `force_refresh=False` guarantee from v2.
+2. **Parent prewarm (parallel path only) builds the manifest.** Before dispatch,
+   for each spec the **Orchestrator** hydrates the fully effective, post-override
+   model via `_load_effective_model` (an Orchestrator helper - the same
+   load/override path the worker uses, so enumerated tickers cannot drift) and
+   calls `MarketData.prewarm(model, manifest)`. That Market Data method collects
+   the model's `TickerConfig`s (reusing `_collect_configs`: traded/universe
+   tickers plus risk_free, benchmark, inflation references, with `Fetcher.fetch`
+   following backfill chains recursively) and, for each `(source,ticker)` **not
+   already in the manifest**, calls the parent's normal (writable) `Fetcher.fetch`
+   once, honoring `--force-refresh` exactly once, and records the `Outcome`
+   (`OK` / `FILE_NOT_FOUND` / `FAILED`). It warms **raw Fetcher entries only** - it
+   does not run the windowing / matrix / mask / returns / coverage assembly of
+   `MarketData.fetch(model)`, which would be wasteful across 30K specs (review #3
+   finding 4). Deduping via manifest membership bounds live-source calls to one
+   attempt per unique key, so even a 30K sweep prewarms a small ticker union once.
+   The per-spec hydration (INI load + override apply) is cheap relative to the
+   backtest it enables; deduping hydration by ticker-signature is a future
+   optimization (Deferred).
+   - **Prewarm owns no run-result semantics; the worker is the single
+     authoritative record producer.** A spec whose model fails to load/override
+     fails identically in the worker (`_run_one_spec` -> failure record). A spec
+     whose required data prewarm could not fetch gets `CacheMissError` in the
+     cache-only worker (-> failure record) - matching serial, which would also
+     fail that run. A spec whose only missing datum is the optional inflation
+     reference proceeds without it (via `FILE_NOT_FOUND` -> `FileNotFoundError` ->
+     the existing tolerance) - also matching serial. Failure isolation and the
+     record taxonomy are therefore unchanged from today, and no worker is ever
+     pushed into a live fetch.
 3. **Atomic writes (defense-in-depth).** `CacheUtil.save` writes to a
    **uniquely-named** temp file in the destination directory
    (`tempfile.mkstemp(dir=cache_path.parent)`, or
@@ -139,6 +161,12 @@ its try/except, so a hydration error becomes a failure record) and the parent
 prewarm call it, so the tickers prewarm enumerates are exactly the tickers the
 worker will request - they cannot drift.
 
+**Layer ownership.** `_load_effective_model` is an **Orchestrator** helper (it uses
+`ModelStore` + the override helpers - an orchestration concern). `MarketData.prewarm`
+accepts an already-effective `Model` (never a `RunSpec`) and calls no
+orchestration/model-loading helper; it only warms raw `Fetcher` entries and
+records outcomes. The Orchestrator drives the prewarm loop and owns the manifest.
+
 ### Worker reconstruction (the picklable boundary) + shared `today`
 
 `Orchestrator.__init__` takes paths and flags, all picklable, but rebuilding a
@@ -160,9 +188,11 @@ models. Fix: resolve `today` once and inject it.
   `build_fetcher` -> `Fetcher(cache_only=...)`.
 - `Orchestrator` gains `_worker_config() -> OrchestratorConfig` (build the carrier
   from `self`, setting `cache_only=True` for workers) and a `classmethod
-  from_config(cfg) -> Orchestrator` that constructs explicitly (keyword-by-keyword,
-  mypy-clean). The pool initializer calls `Orchestrator.from_config(cfg)`; the
-  parent's own Orchestrator keeps `cache_only=False`.
+  from_config(cfg, *, accepted=None) -> Orchestrator` that constructs explicitly
+  (keyword-by-keyword, mypy-clean) and, when `accepted` is given, applies the
+  prewarm manifest to the worker's cache-only `Fetcher`. The pool initializer
+  calls `Orchestrator.from_config(cfg, accepted=accepted)`; the parent's own
+  Orchestrator keeps `cache_only=False` and no manifest.
 
 The worker-local Orchestrator is built once in the initializer and reused for
 every task that worker handles, so its `MarketData._pricedata_cache` persists
@@ -230,10 +260,12 @@ so the suffix is safe. Its docstring/layer-doc contract is updated (see Docs).
   calling `_run_one_spec`; behaviourally the current code and the deliberate
   force-serial escape hatch. No prewarm.
 - `workers > 1` -> **parallel path** (`_run_batch_parallel`): run the prewarm
-  pass, then a `ProcessPoolExecutor(max_workers=workers,
+  pass (building the outcome manifest `accepted`), then a
+  `ProcessPoolExecutor(max_workers=workers,
   mp_context=multiprocessing.get_context("spawn"), initializer=_init_worker,
-  initargs=(worker_config, log_level))`, dispatching via
+  initargs=(worker_config, log_level, accepted))`, dispatching via
   `executor.map(_run_spec_in_worker, tasks, chunksize=_resolve_chunksize(...))`.
+  `Outcome` values and the manifest are small and picklable.
 
 Pinning the **spawn** context makes behaviour identical on Windows and Linux
 (both spawn) and means no fork-only assumption is relied on - and it lets Linux CI
@@ -316,10 +348,15 @@ def configure_logging(level) -> None:
 - **Infrastructure failures** abort the whole batch (they are not per-model and
   cannot become a meaningful record):
   - **Task/result (de)serialization errors** - e.g. a caller submitting a
-    non-picklable `RunSpec`. `_run_batch_parallel` catches
-    `(pickle.PicklingError, TypeError)` around the `map` and re-raises a clear
-    `RuntimeError` naming the picklability precondition. Acceptance test: an
-    intentionally non-picklable task aborts with that message.
+    non-picklable `RunSpec` (a lambda or local function in `overrides`). The
+    pickling error surfaces while **iterating** the lazy `executor.map` result,
+    so the guard wraps that iteration and catches
+    `(pickle.PicklingError, AttributeError, TypeError)` - Python 3.12 raises
+    `AttributeError` for local functions and `PicklingError` for lambdas, not only
+    `PicklingError`/`TypeError` - re-raising a clear `RuntimeError` naming the
+    picklability precondition. Acceptance test: a `RunSpec` carrying a real lambda
+    / local-function override aborts with that message (not a specially crafted
+    `PicklingError`-raising object).
   - **Worker startup / unexpected termination** - an initializer exception or a
     worker dying (OOM, segfault) both surface as `BrokenProcessPool`.
     `_run_batch_parallel` catches it and re-raises a `RuntimeError` worded to
@@ -366,10 +403,11 @@ closures/methods):
 
 ```
 _WORKER_ORCHESTRATOR: Orchestrator | None = None
-def _init_worker(worker_config: OrchestratorConfig, log_level) -> None:
+def _init_worker(worker_config, log_level, accepted) -> None:
     global _WORKER_ORCHESTRATOR
     configure_logging(log_level)
-    _WORKER_ORCHESTRATOR = Orchestrator.from_config(worker_config)
+    # worker_config carries cache_only=True; `accepted` is the prewarm manifest
+    _WORKER_ORCHESTRATOR = Orchestrator.from_config(worker_config, accepted=accepted)
 def _run_spec_in_worker(task):
     assert _WORKER_ORCHESTRATOR is not None  # set by _init_worker; narrows Optional
     spec, config_dir, excel_dump, excel_results, output_dir, idx, total = task
@@ -390,8 +428,10 @@ Single PR, in this order:
 
 1. `logging_setup.py`; refactor `main()` onto it.
 2. Atomic `CacheUtil.save` (unique temp + `os.replace` + `finally` cleanup).
-3. `Fetcher` `cache_only` mode + `CacheMissError` (exists->read ignoring
-   staleness; miss->raise; never fetch/save).
+3. `Fetcher` `cache_only` mode + `accepted` manifest + `CacheMissError` (not a
+   `FileNotFoundError` subclass): `OK`->read ignoring staleness;
+   `FILE_NOT_FOUND`->raise `FileNotFoundError`; `FAILED`/unknown->`CacheMissError`;
+   never fetch/save. `Outcome` enum.
 4. `OrchestratorConfig` (with `today`, `cache_only`) in contracts.py; `Orchestrator`
    `today` + `cache_only` + `_worker_config` + `from_config`; thread `today` into
    `ModelStore` and `cache_only` into `build_fetcher`.
@@ -399,10 +439,12 @@ Single PR, in this order:
 6. Extract `_load_effective_model`; extract `_run_one_spec` (run_id suffix, no
    shared mutation); `_run_batch_serial` with unified console rendering; verify
    serial parity.
-7. `MarketData.prewarm_disk_cache` (per-spec `_load_effective_model` + fetch,
-   best-effort); `_init_worker` / `_run_spec_in_worker` / `_resolve_chunksize` /
-   `_run_batch_parallel` (spawn context, prewarm, cache-only workers, abort
-   taxonomy translation); branch `run_batch` on `workers`.
+7. `MarketData.prewarm(model, manifest)` (warm raw entries, record outcomes);
+   Orchestrator prewarm loop (`_load_effective_model` per spec, accumulate the
+   manifest); `_init_worker` (applies `cache_only` + manifest to the worker
+   Fetcher) / `_run_spec_in_worker` / `_resolve_chunksize` / `_run_batch_parallel`
+   (spawn context, prewarm, cache-only workers, abort taxonomy translation);
+   branch `run_batch` on `workers`.
 8. `--workers` + `_resolve_workers` (+ platform cap) + `--verify` rejection;
    thread into `run_batch`.
 9. Tests, then docs.
@@ -425,19 +467,33 @@ Per `docs/AGENTS.md` -> Testing Conventions (shared fixtures in `conftest.py`;
   left intact, no `.tmp` artifact remains, and a successful save replaces the
   destination via `os.replace`; two concurrent-style saves use distinct temp
   names (no shared `.tmp` path).
-- **Cache-only mode:** a `Fetcher(cache_only=True)` returns an existing entry even
-  when stale (no re-fetch), and raises `CacheMissError` on a miss **without**
-  calling the source or `CacheUtil.save` (assert via a source spy / patched
-  `save`).
+- **Cache-only mode (manifest-driven):** a `Fetcher(cache_only=True, accepted=...)`
+  (a) serves an `OK` entry even when the on-disk file is **stale** (no re-fetch);
+  (b) on a `FILE_NOT_FOUND` key raises `FileNotFoundError`; (c) on a `FAILED` key
+  and on a key **absent from the manifest** raises `CacheMissError` (which is
+  **not** a `FileNotFoundError`); (d) never calls the source or `CacheUtil.save`
+  in any case (assert via a source spy / patched `save`).
+- **Stale-after-failed-refresh (review #3 finding 1):** a stale on-disk entry
+  whose prewarm refresh **fails** is recorded `FAILED`, so the cache-only worker
+  raises `CacheMissError` and the run **fails** - matching serial, which
+  re-fetches and fails - rather than silently succeeding on stale data.
+- **Optional-inflation semantics (review #3 finding 2):** with inflation the only
+  missing datum, (a) an **absent optional CUSTOM inflation file** ->
+  `FILE_NOT_FOUND` -> `FileNotFoundError` -> the run proceeds without inflation
+  (real metrics unavailable), exactly as serial; (b) a **failing inflation source**
+  (non-`FileNotFoundError`) -> `FAILED` -> `CacheMissError` -> the run **fails**,
+  exactly as serial.
 - **Prewarm coverage:** with a source spy, a prewarm pass over specs carrying a
-  **source override** and **ticker overrides** fetches the effective universe, and
-  covers **risk-free, benchmark, inflation, and recursive backfill** tickers; a
-  cache-only worker over the same specs then makes **zero** source/`save` calls.
+  **source override** and **ticker overrides** warms the effective universe plus
+  **risk-free, benchmark, inflation, and recursive backfill** tickers (raw entries
+  only, no assembly), records the manifest, and dedupes to one source call per key;
+  a cache-only worker over the same specs then makes **zero** source/`save` calls.
 - **Prewarm failure isolation:** a spec whose load/override fails, and a spec whose
-  data cannot be prewarmed (forced fetch error -> worker `CacheMissError`), each
-  still yield a failure record and do not abort the batch, under `workers=2`.
-- **Non-picklable task:** submitting an intentionally non-picklable `RunSpec` to
-  the parallel path aborts with the clear picklability-precondition `RuntimeError`.
+  required data cannot be prewarmed (-> worker `CacheMissError`), each still yield a
+  failure record and do not abort the batch, under `workers=2`.
+- **Non-picklable task:** a `RunSpec` carrying a real **lambda / local-function**
+  override submitted to the parallel path aborts with the clear
+  picklability-precondition `RuntimeError` (raised while iterating `executor.map`).
 - **`today` injection:** two Orchestrators built `from_config` with a fixed
   `today` resolve an open-ended model's `end_date` to that date, independent of
   the wall clock.
@@ -506,9 +562,10 @@ same specs produce:
 - Worker entry points (`_init_worker`, `_run_spec_in_worker`) stay module-level
   and import-safe for spawn - never methods or closures; `_run_spec_in_worker`
   asserts the initialized global. Product code pins the `spawn` mp-context.
-- Nothing large crosses the boundary: `OrchestratorConfig` (paths/flags/`today`)
-  + `RunSpec` in; `(RunSummaryRecord, list[Path])` out. `RunSpec`s must be
-  picklable (documented precondition).
+- Nothing large crosses the boundary: `OrchestratorConfig` (paths/flags/`today`/
+  `cache_only`) + the small prewarm manifest via `initargs`, and `RunSpec` per
+  task in; `(RunSummaryRecord, list[Path])` out. `RunSpec`s must be picklable
+  (documented precondition).
 - Parallel and serial results equal per Acceptance.
 - Run the full local CI gate set before pushing (`docs/AGENTS.md`).
 - Plain hyphens, no em-dashes, in code/logs/docs.
@@ -527,7 +584,9 @@ Update on close:
 - **`docs/ARCHITECTURE.md`** - orchestration section: serial vs parallel batch
   execution and the worker boundary.
 - **`docs/layers/market-data.md`** - atomic cache write, the `cache_only` read
-  mode + `CacheMissError` semantics, and the disk-prewarm contract.
+  mode + prewarm outcome manifest (`OK` / `FILE_NOT_FOUND` / `FAILED`) +
+  `CacheMissError` semantics (and why it is not a `FileNotFoundError`), and the
+  disk-prewarm contract.
 - **`docs/layers/presentation.md`** - `run_id` filename-stem contract now carries
   the submission-index suffix (presentation.md:86).
 - **`src/tassall/contracts.py`** - `RunContext` docstring: `run_id` format now
@@ -547,9 +606,11 @@ Update on close:
   (with `today`, `cache_only`); `RunContext` docstring.
 - `src/tassall/market_data/cache.py` - atomic `save` (unique temp + `os.replace`
   + cleanup).
-- `src/tassall/market_data/fetcher.py` - `cache_only` mode; `CacheMissError`
-  (location per the layer's error conventions).
-- `src/tassall/market_data/market_data.py` - `prewarm_disk_cache`.
+- `src/tassall/market_data/fetcher.py` - `cache_only` mode + `accepted` manifest;
+  `Outcome` enum; `CacheMissError` (not a `FileNotFoundError` subclass; location
+  per the layer's error conventions).
+- `src/tassall/market_data/market_data.py` - `prewarm(model, manifest)` (warm raw
+  entries, record outcomes; reuse `_collect_configs`).
 - `src/tassall/orchestrator.py` - `today` + `cache_only`, `OrchestratorConfig`
   carrier (`_worker_config` / `from_config`), `_load_effective_model`,
   `_run_one_spec`, `_run_batch_serial`, `_run_batch_parallel`, `_init_worker`,
