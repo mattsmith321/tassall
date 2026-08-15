@@ -219,6 +219,7 @@ def _make_stub_backtest_result(
         weights=pd.DataFrame({"SPY": [1.0] * len(idx)}, index=idx),
         possession=pd.Series(["offensive"] * len(idx), index=idx),
         chosen_assets=pd.DataFrame({"final_asset_1": ["SPY"] * len(idx)}, index=idx),
+        chosen_universe_assets={},
         signal_period=pd.Series(idx, index=idx),
     )
     signal = SignalData(
@@ -232,6 +233,7 @@ def _make_stub_backtest_result(
     decision = DecisionData(
         decisions=pd.DataFrame(index=idx),
         final_assets=pd.DataFrame(index=idx),
+        universe_assets={},
         final_possession=pd.Series(["offensive"] * len(idx), index=idx),
         trading_frequency="ME",
     )
@@ -3108,6 +3110,7 @@ class TestComputeAllocationStats:
             ),
             possession=possession,
             chosen_assets=chosen,
+            chosen_universe_assets={},
             signal_period=pd.Series(idx, index=idx),
         )
         signal = SignalData(
@@ -3120,6 +3123,7 @@ class TestComputeAllocationStats:
         decision = DecisionData(
             decisions=pd.DataFrame(index=idx),
             final_assets=pd.DataFrame(index=idx),
+            universe_assets={},
             final_possession=possession.copy(),
             trading_frequency="ME",
         )
@@ -3526,6 +3530,7 @@ class TestAllocationStatsMultiSlot:
             weights=pd.DataFrame({"SPY": [1.0] * n}, index=idx),
             possession=pd.Series(["offensive"] * n, index=idx),
             chosen_assets=chosen,
+            chosen_universe_assets={},
             signal_period=pd.Series(idx, index=idx),
         )
         result = BacktestResult(
@@ -3538,6 +3543,7 @@ class TestAllocationStatsMultiSlot:
             decision_data=DecisionData(
                 decisions=pd.DataFrame(index=idx),
                 final_assets=pd.DataFrame(index=idx),
+                universe_assets={},
                 final_possession=pd.Series(["offensive"] * n, index=idx),
                 trading_frequency="ME",
             ),

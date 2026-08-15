@@ -33,6 +33,7 @@ from tassall.allocation.allocation import (
     _build_weights,
     _shift_chosen_assets,
     _shift_possession,
+    _shift_universe_assets,
 )
 from tassall.contracts import AllocationSeries, DecisionData, Model, TickerConfig
 
@@ -107,26 +108,46 @@ def _make_decisions(
         poss_list, index=index, dtype=object, name="final_possession"
     )
 
+    off_values = (
+        offensive_assets
+        if offensive_assets is not None
+        else [None] * warmup + ["SPY"] * (n - warmup)
+    )
+    def_values = (
+        defensive_assets
+        if defensive_assets is not None
+        else [None] * warmup + ["AGG"] * (n - warmup)
+    )
+
     # Build final_assets DataFrame (object dtype, mirrors Decision layer output)
     rows: list[list] = []
     for i, poss in enumerate(poss_list):
         if poss is None:
             rows.append([None] * num_assets)
         elif poss == "offensive":
-            if offensive_assets is not None:
-                asset = offensive_assets[i]
-            else:
-                asset = "SPY"
+            asset = off_values[i]
             rows.append([asset] + [None] * (num_assets - 1))
         else:
-            if defensive_assets is not None:
-                asset = defensive_assets[i]
-            else:
-                asset = "AGG"
+            asset = def_values[i]
             rows.append([asset] + [None] * (num_assets - 1))
 
     cols = [f"final_asset_{i + 1}" for i in range(num_assets)]
     final_assets = pd.DataFrame(rows, index=index, columns=cols, dtype=object)
+    universe_cols = [f"next_asset_{i + 1}" for i in range(num_assets)]
+    universe_assets = {
+        "offensive": pd.DataFrame(
+            [[asset] + [None] * (num_assets - 1) for asset in off_values],
+            index=index,
+            columns=universe_cols,
+            dtype=object,
+        ),
+        "defensive": pd.DataFrame(
+            [[asset] + [None] * (num_assets - 1) for asset in def_values],
+            index=index,
+            columns=universe_cols,
+            dtype=object,
+        ),
+    }
 
     # decisions audit DataFrame — minimal; Allocation layer ignores it
     decisions_df = pd.DataFrame(
@@ -143,6 +164,7 @@ def _make_decisions(
     return DecisionData(
         decisions=decisions_df,
         final_assets=final_assets,
+        universe_assets=universe_assets,
         final_possession=possession,
         trading_frequency="ME",
     )
@@ -198,6 +220,38 @@ class TestShift:
                 assert pd.isna(shifted_val)
             else:
                 assert shifted_val == orig_val
+
+    def test_universe_assets_shift_every_slot_by_one_period(self):
+        """Both num_assets=2 universe frames shift without dropping a slot."""
+        decisions = _make_decisions(n=4, warmup=0, num_assets=2)
+        index = decisions.final_assets.index
+        decisions.universe_assets = {
+            "offensive": pd.DataFrame(
+                {
+                    "next_asset_1": ["SPY", "QQQ", "SPY", "QQQ"],
+                    "next_asset_2": ["EFA", "IWM", "EFA", "IWM"],
+                },
+                index=index,
+            ),
+            "defensive": pd.DataFrame(
+                {
+                    "next_asset_1": ["AGG", "BIL", "AGG", "BIL"],
+                    "next_asset_2": ["IEF", "TLT", "IEF", "TLT"],
+                },
+                index=index,
+            ),
+        }
+
+        shifted = _shift_universe_assets(decisions.universe_assets)
+
+        assert set(shifted) == {"offensive", "defensive"}
+        for universe, original in decisions.universe_assets.items():
+            pd.testing.assert_frame_equal(shifted[universe], original.shift(1))
+            assert list(shifted[universe].columns) == [
+                "next_asset_1",
+                "next_asset_2",
+            ]
+            assert shifted[universe].iloc[0].isna().all()
 
     def test_signal_period_is_shifted_index(self):
         """signal_period[t] must equal the index date of decisions[t-1]."""
@@ -467,6 +521,20 @@ class TestMultiAsset:
         return DecisionData(
             decisions=decisions_df,
             final_assets=final_assets,
+            universe_assets={
+                "offensive": final_assets.rename(
+                    columns={
+                        "final_asset_1": "next_asset_1",
+                        "final_asset_2": "next_asset_2",
+                    }
+                ).copy(),
+                "defensive": final_assets.rename(
+                    columns={
+                        "final_asset_1": "next_asset_1",
+                        "final_asset_2": "next_asset_2",
+                    }
+                ).copy(),
+            },
             final_possession=possession,
             trading_frequency="ME",
         )

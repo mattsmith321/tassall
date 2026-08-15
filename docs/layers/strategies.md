@@ -121,6 +121,9 @@ Shared conventions:
   lag.
 - **Stub contracts** — `IndicatorData(by_universe={})`, minimal empty
   `SignalData` / `DecisionData` frames (all periods held, `"offensive"`).
+  `DecisionData.universe_assets` and
+  `AllocationSeries.chosen_universe_assets` are explicit empty dictionaries,
+  so Simulation and Presentation omit the inapplicable universe sleeves.
   Required by the `BacktestResult` contract; ignored by Analytics. The
   Orchestrator's per-run logging block is guarded for strategies without a
   full signal pipeline.

@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tassall.allocation.allocation import AllocationLayer
 from tassall.contracts import (
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
@@ -161,6 +162,7 @@ def _make_allocation(
     index: pd.DatetimeIndex,
     tickers: list[str],
     rows: list[list[float | None]],
+    chosen_universe_assets: dict[str, pd.DataFrame] | None = None,
 ) -> AllocationSeries:
     """Build a minimal AllocationSeries for simulation tests."""
     weights = _make_weights(index, tickers, rows)
@@ -170,11 +172,22 @@ def _make_allocation(
     chosen_assets = pd.DataFrame(
         {"final_asset_1": ["SPY"] * len(index)}, index=index, dtype=object
     )
+    if chosen_universe_assets is None:
+        defensive_ticker = tickers[1] if len(tickers) > 1 else tickers[0]
+        chosen_universe_assets = {
+            "offensive": pd.DataFrame(
+                {"next_asset_1": [tickers[0]] * len(index)}, index=index
+            ),
+            "defensive": pd.DataFrame(
+                {"next_asset_1": [defensive_ticker] * len(index)}, index=index
+            ),
+        }
     signal_period = index.to_series().shift(1).rename("signal_period")
     return AllocationSeries(
         weights=weights,
         possession=possession,
         chosen_assets=chosen_assets,
+        chosen_universe_assets=chosen_universe_assets,
         signal_period=signal_period,
     )
 
@@ -213,6 +226,14 @@ def _make_passthrough_decisions(index: pd.DatetimeIndex) -> DecisionData:
         final_assets=pd.DataFrame(
             {"final_asset_1": ["SPY"] * len(index)}, index=index, dtype=object
         ),
+        universe_assets={
+            "offensive": pd.DataFrame(
+                {"next_asset_1": ["SPY"] * len(index)}, index=index
+            ),
+            "defensive": pd.DataFrame(
+                {"next_asset_1": ["AGG"] * len(index)}, index=index
+            ),
+        },
         final_possession=pd.Series(
             ["offensive"] * len(index), index=index, dtype=object
         ),
@@ -1294,13 +1315,17 @@ class TestUnifiedNaNBehavior:
         )
         weights_index = idx[1:]
         model = _make_model(benchmark="SPY", offensive=["SPY"], defensive=["AGG"])
-        signals = _make_passthrough_signals(weights_index)
+        allocation = _make_allocation(
+            weights_index,
+            ["SPY", "AGG"],
+            [[1.0, 0.0]] * len(weights_index),
+        )
         model_rets = pd.Series([0.0] * 3, index=weights_index)
 
         df = _compute_all_period_returns(
             period_prices=pp,
             weights_index=weights_index,
-            signals=signals,
+            allocation=allocation,
             model=model,
             asset_tickers=_resolve_asset_tickers(model),
             model_period_returns=model_rets,
@@ -1312,30 +1337,26 @@ class TestUnifiedNaNBehavior:
         assert np.isclose(df["SPY"].iloc[0], 0.02)
         assert np.isclose(df["SPY"].iloc[1], 0.0)  # the filled gap
 
-    def test_empty_signal_universes_omit_hypothetical_columns(self):
-        """Buy-and-hold stub SignalData (no next_asset_1 columns) → the
+    def test_empty_allocation_universes_omit_hypothetical_columns(self):
+        """Buy-and-hold allocation (no next_asset_1 columns) → the
         offensive/defensive hypothetical columns are absent, no crash."""
         pp = _make_period_prices(
             ["SPY", "AGG"], {"SPY": [0.01, 0.01], "AGG": [0.0, 0.0]}, start="1997-12-31"
         )
         weights_index = pp.index[1:]
         model = _make_model(benchmark="SPY", offensive=["SPY"], defensive=["AGG"])
-        stub_signals = SignalData(
-            by_universe={
-                "possession": pd.DataFrame(
-                    {"next_possession": pd.Series(dtype=object)}, index=weights_index
-                ),
-                "offensive": pd.DataFrame(index=weights_index),
-                "defensive": pd.DataFrame(index=weights_index),
-            },
-            trading_frequency="ME",
+        allocation = _make_allocation(
+            weights_index,
+            ["SPY", "AGG"],
+            [[1.0, 0.0]] * len(weights_index),
+            chosen_universe_assets={},
         )
         model_rets = pd.Series([0.0] * len(weights_index), index=weights_index)
 
         df = _compute_all_period_returns(
             period_prices=pp,
             weights_index=weights_index,
-            signals=stub_signals,
+            allocation=allocation,
             model=model,
             asset_tickers=_resolve_asset_tickers(model),
             model_period_returns=model_rets,
@@ -1404,6 +1425,69 @@ class TestUnifiedDataFrames:
             signals,
             decisions,
             model,
+        )
+
+    def test_sleeves_use_prior_period_picks_for_both_universes(self):
+        price_index = pd.date_range("1997-12-31", periods=4, freq="ME")
+        decision_index = price_index[1:]
+        period_prices = pd.DataFrame(
+            {
+                "OFF_A": [100.0, 110.0, 110.0, 115.5],
+                "OFF_B": [100.0, 100.0, 120.0, 120.0],
+                "DEF_A": [100.0, 105.0, 105.0, 107.1],
+                "DEF_B": [100.0, 100.0, 110.0, 110.0],
+                "BM": [100.0, 100.0, 100.0, 100.0],
+            },
+            index=price_index,
+        )
+        decisions = DecisionData(
+            decisions=pd.DataFrame(index=decision_index),
+            final_assets=pd.DataFrame(
+                {"final_asset_1": ["OFF_A", "OFF_B", "OFF_A"]},
+                index=decision_index,
+            ),
+            universe_assets={
+                "offensive": pd.DataFrame(
+                    {"next_asset_1": ["OFF_A", "OFF_B", "OFF_A"]},
+                    index=decision_index,
+                ),
+                "defensive": pd.DataFrame(
+                    {"next_asset_1": ["DEF_A", "DEF_B", "DEF_A"]},
+                    index=decision_index,
+                ),
+            },
+            final_possession=pd.Series("offensive", index=decision_index),
+            trading_frequency="ME",
+        )
+        model = _make_model(
+            offensive=["OFF_A", "OFF_B"],
+            defensive=["DEF_A", "DEF_B"],
+            benchmark="BM",
+        )
+        allocation = AllocationLayer().compute(decisions, model)
+        live_index = decision_index[1:]
+        result = _compute_all_period_returns(
+            period_prices=period_prices,
+            weights_index=live_index,
+            allocation=allocation,
+            model=model,
+            asset_tickers=_resolve_asset_tickers(model),
+            model_period_returns=pd.Series(0.0, index=live_index),
+        )
+
+        test_period = live_index[0]
+        off_prior_return = period_prices["OFF_A"].pct_change().loc[test_period]
+        off_current_return = period_prices["OFF_B"].pct_change().loc[test_period]
+        def_prior_return = period_prices["DEF_A"].pct_change().loc[test_period]
+        def_current_return = period_prices["DEF_B"].pct_change().loc[test_period]
+
+        assert np.isclose(result.loc[test_period, COL_KEY_OFFENSIVE], off_prior_return)
+        assert not np.isclose(
+            result.loc[test_period, COL_KEY_OFFENSIVE], off_current_return
+        )
+        assert np.isclose(result.loc[test_period, COL_KEY_DEFENSIVE], def_prior_return)
+        assert not np.isclose(
+            result.loc[test_period, COL_KEY_DEFENSIVE], def_current_return
         )
 
     # --- period_returns_df columns ---
@@ -1480,7 +1564,24 @@ class TestUnifiedDataFrames:
         prices = _make_prices(tickers, daily, {"SPY": spy_prices, "AGG": agg_prices})
 
         rows = [[1.0, 0.0]] * n
-        allocation = _make_allocation(index, tickers, rows)
+        shifted_offensive_picks = [None, "SPY", "SPY", None, "SPY", "SPY"]
+        allocation = _make_allocation(
+            index,
+            tickers,
+            rows,
+            chosen_universe_assets={
+                "offensive": pd.DataFrame(
+                    {"next_asset_1": shifted_offensive_picks},
+                    index=index,
+                    dtype=object,
+                ),
+                "defensive": pd.DataFrame(
+                    {"next_asset_1": [None] + ["AGG"] * (n - 1)},
+                    index=index,
+                    dtype=object,
+                ),
+            },
+        )
         model = _make_model(
             start_date=date(1998, 1, 1),
             end_date=date(1998, 6, 30),
@@ -1513,10 +1614,9 @@ class TestUnifiedDataFrames:
             model,
         )
 
-        # Period at index[2] should be NaN in the offensive column
-        assert pd.isna(result.period_returns_df.loc[index[2], COL_KEY_OFFENSIVE])
-        # Other periods should not be NaN
-        assert not pd.isna(result.period_returns_df.loc[index[0], COL_KEY_OFFENSIVE])
+        # The raw NaN at index[2] is held at index[3] after Allocation's shift.
+        assert not pd.isna(result.period_returns_df.loc[index[2], COL_KEY_OFFENSIVE])
+        assert pd.isna(result.period_returns_df.loc[index[3], COL_KEY_OFFENSIVE])
 
     # --- asset tickers (Decision 4) ---
 

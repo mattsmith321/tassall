@@ -160,6 +160,10 @@ def _make_allocation(
         weights=weights,
         possession=poss,
         chosen_assets=chosen,
+        chosen_universe_assets={
+            "offensive": pd.DataFrame({"next_asset_1": [tickers[0]] * n}, index=idx),
+            "defensive": pd.DataFrame({"next_asset_1": [tickers[-1]] * n}, index=idx),
+        },
         signal_period=sigp,
     )
 
@@ -191,6 +195,10 @@ def _make_decision_data(n: int, start: str = "1998-01-31") -> DecisionData:
     return DecisionData(
         decisions=dec,
         final_assets=assets,
+        universe_assets={
+            "offensive": pd.DataFrame({"next_asset_1": ["SPY"] * n}, index=idx),
+            "defensive": pd.DataFrame({"next_asset_1": ["AGG"] * n}, index=idx),
+        },
         final_possession=poss,
         trading_frequency="ME",
     )
@@ -1449,6 +1457,7 @@ class TestBuildPossessionTable:
         result.decision_data = DecisionData(
             decisions=dec,
             final_assets=assets,
+            universe_assets={},
             final_possession=poss,
             trading_frequency="ME",
         )
@@ -1516,6 +1525,7 @@ class TestBuildPossessionTable:
         result.decision_data = DecisionData(
             decisions=dec,
             final_assets=assets,
+            universe_assets={},
             final_possession=poss,
             trading_frequency="ME",
         )
@@ -1796,6 +1806,10 @@ def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
         weights=result.allocations.weights,
         possession=result.allocations.possession,
         chosen_assets=pd.DataFrame({"final_asset_1": ["SPY"] * n}, index=idx),
+        chosen_universe_assets={
+            "offensive": pd.DataFrame({"next_asset_1": ["SPY"] * n}, index=idx),
+            "defensive": pd.DataFrame({"next_asset_1": ["AGG"] * n}, index=idx),
+        },
         signal_period=result.allocations.signal_period,
     )
 
@@ -1817,11 +1831,40 @@ class TestResolveTickerSeries:
         assert (series.iloc[:6] == "VFINX").all()
         assert (series.iloc[6:] == "SPY").all()
 
-    def test_universe_tab_returns_chosen_assets(self):
+    def test_model_tab_returns_chosen_model_assets(self):
         result = _make_result_with_source_tickers(n=12)
-        series = _resolve_ticker_series(COL_KEY_OFFENSIVE, result)
+        series = _resolve_ticker_series(COL_KEY_MODEL, result)
         assert series is not None
         assert (series == "SPY").all()
+
+    def test_universe_tabs_return_their_own_shifted_assets(self):
+        result = _make_result_with_source_tickers(n=12)
+        offensive = _resolve_ticker_series(COL_KEY_OFFENSIVE, result)
+        defensive = _resolve_ticker_series(COL_KEY_DEFENSIVE, result)
+        assert offensive is not None
+        assert defensive is not None
+        assert (offensive == "SPY").all()
+        assert (defensive == "AGG").all()
+
+    def test_universe_tabs_allow_same_ticker_overlap(self):
+        result = _make_result_with_source_tickers(n=12)
+        overlap_date = result.allocations.weights.index[4]
+        result.allocations.chosen_universe_assets["defensive"].loc[
+            overlap_date, "next_asset_1"
+        ] = "SPY"
+
+        offensive = _resolve_ticker_series(COL_KEY_OFFENSIVE, result)
+        defensive = _resolve_ticker_series(COL_KEY_DEFENSIVE, result)
+
+        assert offensive is not None
+        assert defensive is not None
+        assert offensive.loc[overlap_date] == "SPY"
+        assert defensive.loc[overlap_date] == "SPY"
+
+    def test_universe_tab_returns_none_when_shifted_source_is_absent(self):
+        result = _make_result_with_source_tickers(n=12)
+        result.allocations.chosen_universe_assets = {}
+        assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result) is None
 
     def test_asset_tab_returns_none_when_col_key_not_in_source_tickers(self):
         result = _make_result_with_source_tickers(n=12)

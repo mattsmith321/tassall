@@ -237,7 +237,7 @@ contracts and their owners:
 | `Model`            | Model Store                          | All layers (read-only)               |
 | `PriceData`        | Market Data                          | Indicator, Simulation, Orchestrator  |
 | `IndicatorData`    | Indicator                            | Signal, Simulation (carried on `BacktestResult` for Presentation) |
-| `SignalData`       | Signal                               | Decision, Simulation                 |
+| `SignalData`       | Signal                               | Decision, Simulation (carried on `BacktestResult` for Presentation) |
 | `DecisionData`     | Decision                             | Allocation                           |
 | `AllocationSeries` | Allocation (or `buy_and_hold.py`)    | Simulation                           |
 | `BacktestResult`   | Simulation                           | Analytics, Presentation              |
@@ -266,6 +266,8 @@ the owning layer's doc.
   Decision confirms or overrides it, still unshifted.
 - Allocation applies the one-period lag, once, when converting to weights:
   `weights[t]` is always and provably driven by `decisions[t-1]`.
+- Allocation applies the same lag to the offensive and defensive reference
+  sleeve picks; Simulation and Presentation consume only those shifted picks.
 - The shift is frequency-relative: monthly data = 1-month lag, weekly =
   1-week lag. Detail: `docs/layers/allocation.md`.
 

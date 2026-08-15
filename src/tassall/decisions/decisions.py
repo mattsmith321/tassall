@@ -30,6 +30,8 @@ DecisionData.decisions  — date × {signal_reason, final_reason, overridden,
                            override_cause} DataFrame, one row per rebalance period.
 DecisionData.final_assets — date × slot DataFrame, mirrors SignalData offensive/
                             defensive selections based on confirmed possession.
+DecisionData.universe_assets - dict keyed "offensive"/"defensive", carrying
+                               unshifted next_asset_1..N frames for both sleeves.
 DecisionData.final_possession — pd.Series, date → "offensive"|"defensive"|NaN.
 DecisionData.trading_frequency — carried forward from SignalData.
 
@@ -110,9 +112,15 @@ class DecisionLayer:
         final_assets_df = _build_final_assets(signals, possession_series, model)
         logger.debug("Final assets head:\n%s", final_assets_df.head())
 
+        universe_assets = {
+            _POSSESSION_OFFENSIVE: signals.by_universe[_POSSESSION_OFFENSIVE].copy(),
+            _POSSESSION_DEFENSIVE: signals.by_universe[_POSSESSION_DEFENSIVE].copy(),
+        }
+
         result = DecisionData(
             decisions=decisions_df,
             final_assets=final_assets_df,
+            universe_assets=universe_assets,
             final_possession=possession_series,
             trading_frequency=signals.trading_frequency,
         )

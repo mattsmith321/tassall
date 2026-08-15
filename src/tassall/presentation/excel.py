@@ -1175,9 +1175,11 @@ def _resolve_ticker_series(
 
     Returns None if source_tickers is not available (no backfill chains).
 
-    For Model/Offensive/Defensive tabs (col_key is a universe key):
-        Returns the canonical held asset per period from allocations —
-        always the configured ticker name, never the backfill source.
+    For the Model tab:
+        Returns the model's canonical held asset per period from allocations.
+
+    For Offensive/Defensive tabs:
+        Returns that sleeve's shifted canonical pick per period from allocations.
 
     For asset tabs (col_key is a bare ticker string):
         Returns the actual source ticker per row from source_tickers,
@@ -1187,19 +1189,22 @@ def _resolve_ticker_series(
         result.price_data.source_tickers if result.price_data is not None else None
     )
 
-    universe_keys = {COL_KEY_MODEL, COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}
+    if source_tickers is None:
+        return None
 
-    if col_key in universe_keys:
-        if source_tickers is None:
-            return None
+    if col_key == COL_KEY_MODEL:
         chosen = result.allocations.chosen_assets
         if "final_asset_1" not in chosen.columns:
             return None
         series = chosen["final_asset_1"]
 
-    else:
-        if source_tickers is None:
+    elif col_key in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
+        chosen = result.allocations.chosen_universe_assets.get(col_key)
+        if chosen is None or "next_asset_1" not in chosen.columns:
             return None
+        series = chosen["next_asset_1"]
+
+    else:
         if col_key not in source_tickers.columns:
             return None
         series = source_tickers[col_key]
