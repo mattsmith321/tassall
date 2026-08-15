@@ -4,7 +4,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/allocation/allocation.py` — `AllocationLayer` class
 **Output contract:** `AllocationSeries` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-18
+**Last synced with code:** 2026-08-14
 
 ---
 
@@ -45,6 +45,7 @@ src/tassall/allocation/
 - **`DecisionData`** — defined in `contracts.py`; producing behavior in
   `decisions.md`. Properties relied on: `final_assets`
   (`final_asset_1..N`, object dtype, ticker strings / None / NaN),
+  `universe_assets` (offensive and defensive `next_asset_1..N` frames),
   `final_possession`, and their shared trading-frequency index.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
   `model-store.md`. Fields read: `offensive_tickers`, `defensive_tickers`,
@@ -63,8 +64,10 @@ shift-vs-no-shift producer distinction live in the class docstring in
 
 ## Pipeline — `AllocationLayer.compute(decisions, model)`
 
-1. **`shift(1)`** applied to `final_assets` and `final_possession`; the
-   first row becomes NaN (nothing to shift from — a warmup row).
+1. **`shift(1)`** applied to `final_assets`, every frame in
+   `universe_assets`, and `final_possession`; the first row becomes NaN
+   (nothing to shift from - a warmup row). The shifted universe frames are
+   exposed as `chosen_universe_assets` with all `next_asset_1..N` slots intact.
 2. **`signal_period` audit series** — `index.to_series().shift(1)`:
    for each period, the decision date whose recommendation drove that
    period's weights (`NaT` on the first row).
@@ -91,7 +94,8 @@ shift-vs-no-shift producer distinction live in the class docstring in
 
 - Signal output is an end-of-period recommendation for the **next** period;
   Decision confirms it, still unshifted.
-- Allocation applies the one-period lag, once, when converting to weights.
+- Allocation applies the one-period lag, once, to the model decision and both
+  always-invested universe sleeve picks.
 - The shift is frequency-relative: monthly data → one-month lag, weekly →
   one-week lag (it's a positional `shift(1)` on the trading-frequency index).
 - Downstream: Simulation dots `weights[t]` against period-`t` returns, so
@@ -107,6 +111,8 @@ that so far live only in code:
 
 - **`shift(1)` owned exclusively here** — one auditable point of look-ahead
   prevention for the whole pipeline (core architecture decision).
+- **Both universe sleeves shift here too** - Simulation and Presentation read
+  `chosen_universe_assets`; neither reaches back to unshifted Signal picks.
 - **Equal weight across filled slots only** — no cash remainder for
   unfilled slots; fewer available assets means more concentration, not a
   defensive drift. (The old layer doc claimed remainder-to-cash; the code

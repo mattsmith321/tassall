@@ -118,6 +118,13 @@ PORTFOLIO models.
   tab shows Model then Benchmark because its own series is the leading Model
   series.
 
+When the Ticker column is present, the Model tab uses
+`allocations.chosen_assets["final_asset_1"]`. The Offensive and Defensive
+tabs instead use their own shifted
+`allocations.chosen_universe_assets[universe]["next_asset_1"]` series. Each
+sleeve label therefore names the same canonical ticker whose return is shown;
+the existing month-end resample aligns it to the monthly table.
+
 The Metrics sheet places `Real End Balance` after End Balance and
 `Real CAGR (inflation-adjusted)` after nominal CAGR for both strategy and
 benchmark. Non-finite real values render blank. The hub Performance Summary

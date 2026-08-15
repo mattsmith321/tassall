@@ -49,15 +49,16 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
 - **`AllocationSeries`** (behavior: `allocation.md`, or built directly by
   `buy_and_hold.py`). Properties relied on: `weights` rows sum to 1.0
   (non-warmup) or are NaN (warmup); the weights index is the
-  **authoritative** rebalance date sequence.
+  **authoritative** rebalance date sequence. TAA allocations also carry
+  shifted offensive and defensive picks in `chosen_universe_assets`; empty
+  buy-and-hold dictionaries omit those sleeve columns.
 - **`PriceData`** (behavior: `market-data.md`). Only `prices` (daily
   ffilled adj_close) is computed on; the object is carried into
   `BacktestResult` unchanged.
 - **`IndicatorData` / `SignalData` / `DecisionData`** — carried into
   `BacktestResult` unchanged for Analytics/Presentation. Indicator scores are
-  also read for per-role leading selectability. `SignalData`'s
-  offensive/defensive `next_asset_1` picks are also read to build the
-  universe hypothetical columns.
+  also read for per-role leading selectability. `SignalData` is not read for
+  sleeve returns.
 - **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `start_date` (truncation point), `start_balance`, `trading_frequency`,
   `benchmark_ticker`, and every ticker-list field (via
@@ -115,7 +116,8 @@ missing-GSG-tab bug).
 6. **Unified derived DataFrames** — one column universe shared by all four
    frames (see Contracts → Output): per-column period returns → compounded
    values → drawdowns (`(v − cummax) / cummax`) → calendar-year compound
-   returns (integer-year index).
+   returns (integer-year index). Offensive and defensive sleeve returns use
+   each period's shifted `AllocationSeries.chosen_universe_assets` slot 1.
 
 ---
 
@@ -163,9 +165,10 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   history; only the model (never-NaN by construction) and benchmark
   (0.0-filled) columns differ.
 - **Universe columns are always-invested hypotheticals** — the offensive/
-  defensive columns track each period's #1 pick regardless of actual
-  possession stance (Option A decision); they answer "what did the universe
-  recommend," not "what did the model hold."
+  defensive columns hold the prior period's #1 universe pick regardless of
+  actual possession stance (Option A decision). The shifted picks come from
+  Allocation, so each return is realizable with information available before
+  that period began.
 - **SimulationLayer assembles `BacktestResult`** — not the Orchestrator;
   the layer that computes the series owns the contract construction.
 - **`indicator_data` carried on `BacktestResult`** — originally deferred,

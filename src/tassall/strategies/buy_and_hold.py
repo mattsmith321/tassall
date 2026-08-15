@@ -148,6 +148,7 @@ def _build_allocation(ticker: str, index: pd.DatetimeIndex) -> AllocationSeries:
         weights=weights,
         possession=possession,
         chosen_assets=chosen_assets,
+        chosen_universe_assets={},
         signal_period=signal_period,
     )
 
@@ -175,6 +176,7 @@ def _build_decision_stub(
     return DecisionData(
         decisions=pd.DataFrame(index=index),
         final_assets=pd.DataFrame({"final_asset_1": ticker}, index=index),
+        universe_assets={},
         final_possession=pd.Series("offensive", index=index, dtype=object),
         trading_frequency=model.trading_frequency,
     )
@@ -251,6 +253,7 @@ def _build_portfolio_allocation(
         weights=weights,
         possession=possession,
         chosen_assets=chosen_assets,
+        chosen_universe_assets={},
         signal_period=signal_period,
     )
 
@@ -268,6 +271,7 @@ def _build_portfolio_decision_stub(
     return DecisionData(
         decisions=pd.DataFrame(index=index),
         final_assets=final_assets,
+        universe_assets={},
         final_possession=pd.Series("offensive", index=index, dtype=object),
         trading_frequency=model.trading_frequency,
     )

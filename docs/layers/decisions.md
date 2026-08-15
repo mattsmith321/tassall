@@ -4,7 +4,7 @@
 **Status:** Built ✓ — as a deliberate confirmed pass-through; all override logic deferred
 **Entry point:** `src/tassall/decisions/decisions.py` — `DecisionLayer` class
 **Output contract:** `DecisionData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-10
+**Last synced with code:** 2026-08-14
 
 ---
 
@@ -59,7 +59,10 @@ This layer owns three types — canonical definitions and semantics
 (string-enum storage, pass-through state, schema roles) live in their
 docstrings in `src/tassall/contracts.py`:
 
-- **`DecisionData`** — the output contract.
+- **`DecisionData`** - the output contract. `universe_assets` carries copies
+  of both unshifted offensive and defensive `next_asset_1..N` frames so
+  Allocation can lag the always-invested reference sleeves without reaching
+  back to `SignalData`.
 - **`DecisionReason`** — the six-value reason enum. Only `BEST_ASSET` is
   produced today; the other five await the deferred override logic below.
 - **`PeriodDecision`** — schema documentation for the `decisions` frame's
@@ -82,7 +85,10 @@ docstrings in `src/tassall/contracts.py`:
    unrecognized possession value is treated as NaN with an aggregated WARNING
    that retains each offending date and value (defensive-in-depth; Signal
    shouldn't produce one).
-4. Carry `next_possession` through unchanged as `final_possession`.
+4. Copy both offensive and defensive `next_asset_1..N` frames into
+   `universe_assets` unchanged. Both frames are retained regardless of the
+   confirmed possession because the reference sleeves are always invested.
+5. Carry `next_possession` through unchanged as `final_possession`.
 
 No shifting here — outputs remain end-of-period recommendations for the
 next period; `shift(1)` is applied once, in Allocation.

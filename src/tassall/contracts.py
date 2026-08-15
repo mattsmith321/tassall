@@ -472,7 +472,7 @@ class SignalData:
 
     Produced by: SignalLayer.compute() (TAA strategies); buy-and-hold
                  strategies construct minimal stub frames.
-    Consumed by: Decision layer; Simulation (universe hypothetical columns).
+    Consumed by: Decision layer.
 
     by_universe frames (all on the trading_frequency index, full window):
       "possession" → column "next_possession":
@@ -529,6 +529,8 @@ class DecisionData:
     #          overridden, override_cause}
     # one row per rebalance period
     final_assets: pd.DataFrame  # date × slot (final_asset_1..N)
+    universe_assets: dict[str, pd.DataFrame]
+    # "offensive" / "defensive" -> date × next_asset_1..N, unshifted
     final_possession: pd.Series  # date → "offensive"|"defensive"|NaN
     # confirmed possession stance after any overrides
     # currently mirrors SignalData (pass-through)
@@ -562,6 +564,8 @@ class AllocationSeries:
     possession: pd.Series  # date → "offensive"|"defensive"|NaN
     # ("cash" arrives when Decision's TIMEOUT lands)
     chosen_assets: pd.DataFrame  # date × slot (up to num_assets), shifted
+    chosen_universe_assets: dict[str, pd.DataFrame]
+    # "offensive" / "defensive" -> date × next_asset_1..N, shifted
     signal_period: pd.Series  # date → date (audit trail: which signal drove this)
 
 
@@ -611,13 +615,14 @@ class BacktestResult:
 
         column                 key                            NaN policy
         COL_KEY_MODEL          "model"                        never NaN
-        COL_KEY_OFFENSIVE /    constants                      NaN when the
-        COL_KEY_DEFENSIVE                                     Signal pick is NaN
+        COL_KEY_OFFENSIVE /    constants                      NaN when the shifted
+        COL_KEY_DEFENSIVE                                     universe pick is NaN
         benchmark              model.benchmark_ticker.ticker  NaN filled 0.0
         per-asset              bare ticker strings            NaN stays NaN
 
     The offensive/defensive columns are always-invested hypotheticals of
-    each period's #1 Signal pick — they ignore actual possession stance.
+    the prior period's #1 universe pick held this period. They ignore actual
+    possession stance.
     Per-asset columns cover simulation._resolve_asset_tickers(model)'s
     union (Model.tickers + universe lists + rf + benchmark); a ticker
     absent from that union is invisible to Analytics and Presentation.

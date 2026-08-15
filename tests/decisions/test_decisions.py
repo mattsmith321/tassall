@@ -564,6 +564,29 @@ class TestEdgeCases:
         assert result.final_assets["final_asset_1"].iloc[0] == "AGG"
         assert result.final_assets["final_asset_2"].iloc[0] == "TLT"
 
+    def test_num_assets_2_carries_both_universe_frames(self):
+        signals = _make_signal_data(
+            possession=["offensive", "defensive"],
+            offensive_assets=[["SPY", "EFA"], ["QQQ", "IWM"]],
+            defensive_assets=[["AGG", "TLT"], ["BIL", "IEF"]],
+            num_assets=2,
+        )
+
+        result = DecisionLayer().compute(signals, _make_model(num_assets=2))
+
+        assert set(result.universe_assets) == {"offensive", "defensive"}
+        for universe in ("offensive", "defensive"):
+            pd.testing.assert_frame_equal(
+                result.universe_assets[universe], signals.by_universe[universe]
+            )
+            assert list(result.universe_assets[universe].columns) == [
+                "next_asset_1",
+                "next_asset_2",
+            ]
+
+        result.universe_assets["offensive"].iloc[0, 0] = "mutated"
+        assert signals.by_universe["offensive"].iloc[0, 0] == "SPY"
+
     def test_num_assets_2_unfilled_slot_is_nan(self):
         """If Signal only filled slot 1 (slot 2 NaN), final_assets preserves that."""
         signals = _make_signal_data(

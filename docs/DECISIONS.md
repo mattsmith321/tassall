@@ -5,6 +5,24 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-14] Reference sleeve picks follow every layer boundary
+
+**Decision:** Offensive and Defensive always-invested reference sleeves carry
+their unshifted per-universe picks from Signal through `DecisionData`, then
+Allocation applies the pipeline's single `shift(1)` and publishes the held picks
+on `AllocationSeries`. Simulation computes sleeve returns from that allocation
+contract, and Presentation labels each sleeve from the same shifted frame.
+Buy-and-hold contracts use explicit empty dictionaries because those strategies
+have no universe sleeves.
+
+**Rationale:** Reading unshifted Signal picks in Simulation both skipped the
+Decision and Allocation contracts and credited a pick with the return from the
+period that produced it. Shifting inside Simulation was rejected because a
+second sanctioned lag site would weaken the single-owner invariant and leave
+the cross-layer reach in place. One sanctioned exception erodes every contract.
+
+Spec: `docs/specs/2026-08-14-fix-175-sleeve-lookahead-shift.md`. Closes #175.
+
 ## [2026-08-14] Excluded status is skipped only in implicit CLI batches
 
 **Decision:** The CLI omits models whose effective status is `excluded` when

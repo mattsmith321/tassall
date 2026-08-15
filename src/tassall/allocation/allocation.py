@@ -7,9 +7,10 @@ the actual portfolio weights to be applied in each rebalance period.
 
 ## Responsibilities
 
-  - Apply shift(1) to final_assets, final_possession, and the index (signal_period).
-    This is the only layer that applies shift(1). This is a hard architectural
-    invariant documented in ARCHITECTURE.md — do not move the shift elsewhere.
+  - Apply shift(1) to final_assets, both per-universe asset frames,
+    final_possession, and the index (signal_period). This is the only layer that
+    applies shift(1). This is a hard architectural invariant documented in
+    ARCHITECTURE.md - do not move the shift elsewhere.
   - Distribute weight equally across filled slots (sum = 1.0 per non-NaN row).
   - Propagate warmup NaN rows unchanged — truncation is the Simulation layer's job.
 
@@ -30,6 +31,8 @@ the actual portfolio weights to be applied in each rebalance period.
   chosen_assets  — pd.DataFrame, date × slot. Column names carry forward
                    final_asset_1..N from DecisionData. Values are the shifted
                    asset selections (tickers or None/NaN).
+  chosen_universe_assets - dict keyed "offensive"/"defensive". Each date ×
+                           next_asset_1..N frame is shifted by one period.
   signal_period  — pd.Series, date → date. The DecisionData index date whose
                    recommendation drove this period's weights (i.e. index[t-1]).
 
@@ -93,10 +96,16 @@ class AllocationLayer:
             model.num_assets,
         )
 
-        # Step 1 — shift(1) the three decision outputs.
+        # Step 1 - shift(1) the decision outputs.
         # All shifts happen here and only here. The first row becomes NaN (warmup).
         chosen_assets = _shift_chosen_assets(decisions.final_assets)
         logger.debug("chosen_assets (shifted) head:\n%s", chosen_assets.head())
+
+        chosen_universe_assets = _shift_universe_assets(decisions.universe_assets)
+        logger.debug(
+            "chosen_universe_assets (shifted) keys=%s",
+            list(chosen_universe_assets),
+        )
 
         possession = _shift_possession(decisions.final_possession)
         logger.debug("possession (shifted) head:\n%s", possession.head())
@@ -118,6 +127,7 @@ class AllocationLayer:
             weights=weights,
             possession=possession,
             chosen_assets=chosen_assets,
+            chosen_universe_assets=chosen_universe_assets,
             signal_period=signal_period,
         )
 
@@ -151,6 +161,13 @@ def _shift_chosen_assets(final_assets: pd.DataFrame) -> pd.DataFrame:
     pd.DataFrame, same shape as final_assets, dtype=object.
     """
     return final_assets.shift(1)
+
+
+def _shift_universe_assets(
+    universe_assets: dict[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+    """Apply shift(1) independently to every per-universe asset frame."""
+    return {universe: assets.shift(1) for universe, assets in universe_assets.items()}
 
 
 def _shift_possession(final_possession: pd.Series) -> pd.Series:

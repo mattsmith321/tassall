@@ -232,7 +232,7 @@ class SimulationLayer:
         period_ret_df = _compute_all_period_returns(
             period_prices=period_prices,
             weights_index=live_weights.index,
-            signals=signals,
+            allocation=allocation,
             model=model,
             asset_tickers=asset_tickers,
             model_period_returns=period_returns,
@@ -804,7 +804,7 @@ def _lookup_per_period_returns(
 def _compute_all_period_returns(
     period_prices: pd.DataFrame,
     weights_index: pd.DatetimeIndex,
-    signals: SignalData,
+    allocation: AllocationSeries,
     model: Model,
     asset_tickers: list[str],
     model_period_returns: pd.Series,
@@ -815,10 +815,10 @@ def _compute_all_period_returns(
     Columns
     -------
     COL_KEY_MODEL     — the model portfolio period returns (pre-computed, no NaN).
-    COL_KEY_OFFENSIVE — return of the signal-layer offensive pick each period.
-                        NaN if signal pick is NaN (Decision 7).
-    COL_KEY_DEFENSIVE — return of the signal-layer defensive pick each period.
-                        NaN if signal pick is NaN (Decision 7).
+    COL_KEY_OFFENSIVE - return of the shifted offensive pick held each period.
+                        NaN if the shifted pick is NaN (Decision 7).
+    COL_KEY_DEFENSIVE - return of the shifted defensive pick held each period.
+                        NaN if the shifted pick is NaN (Decision 7).
     bm_ticker         — raw period return of the benchmark ticker; NaN filled
                         0.0 so the benchmark series compounds gap-free (same
                         hold-at-prior-value treatment as the model column).
@@ -830,8 +830,8 @@ def _compute_all_period_returns(
         Period-end prices at trading_frequency.
     weights_index : pd.DatetimeIndex
         Live (post-warmup) rebalance date sequence.
-    signals : SignalData
-        Signal layer output carrying per-universe offensive/defensive picks.
+    allocation : AllocationSeries
+        Allocation layer output carrying shifted offensive/defensive picks.
     model : Model
     asset_tickers : list[str]
         Sorted unique union of all model ticker categories.
@@ -852,14 +852,18 @@ def _compute_all_period_returns(
     # Model column (pre-computed, no NaN)
     data[COL_KEY_MODEL] = model_period_returns
 
-    # Offensive universe hypothetical — from signal layer, gap-free
-    off_univ = signals.by_universe.get("offensive", pd.DataFrame(index=weights_index))
+    # Offensive universe hypothetical - from shifted allocation picks
+    off_univ = allocation.chosen_universe_assets.get(
+        "offensive", pd.DataFrame(index=weights_index)
+    )
     if "next_asset_1" in off_univ.columns:
         off_picks = off_univ["next_asset_1"].reindex(weights_index)
         data[COL_KEY_OFFENSIVE] = _lookup_per_period_returns(off_picks, aligned)
 
-    # Defensive universe hypothetical — from signal layer, gap-free
-    def_univ = signals.by_universe.get("defensive", pd.DataFrame(index=weights_index))
+    # Defensive universe hypothetical - from shifted allocation picks
+    def_univ = allocation.chosen_universe_assets.get(
+        "defensive", pd.DataFrame(index=weights_index)
+    )
     if "next_asset_1" in def_univ.columns:
         def_picks = def_univ["next_asset_1"].reindex(weights_index)
         data[COL_KEY_DEFENSIVE] = _lookup_per_period_returns(def_picks, aligned)

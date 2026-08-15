@@ -143,6 +143,12 @@ class TestStructure:
     def test_decision_data_present(self):
         assert self.result.decision_data is not None
 
+    def test_universe_asset_stubs_are_empty(self):
+        assert self.result.decision_data.universe_assets == {}
+        assert self.result.allocations.chosen_universe_assets == {}
+        assert "offensive" not in self.result.period_returns_df.columns
+        assert "defensive" not in self.result.period_returns_df.columns
+
 
 # ===========================================================================
 # TestBehavior
@@ -310,6 +316,12 @@ class TestPortfolioStructure:
 
     def test_indicator_data_empty(self):
         assert self.result.indicator_data.by_universe == {}
+
+    def test_universe_asset_stubs_are_empty(self):
+        assert self.result.decision_data.universe_assets == {}
+        assert self.result.allocations.chosen_universe_assets == {}
+        assert "offensive" not in self.result.period_returns_df.columns
+        assert "defensive" not in self.result.period_returns_df.columns
 
 
 # ===========================================================================
