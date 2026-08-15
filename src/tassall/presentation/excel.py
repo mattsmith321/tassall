@@ -24,9 +24,8 @@ Possession tab layout:
 
   Ticker column ordering:
     1. Risk-free ticker (BIL)
-    2. Possession universe tickers (if any, in model order)
-    3. Offensive tickers (alphabetical)
-    4. Defensive tickers (alphabetical)
+    2. Possession universe tickers (in model order), or offensive tickers when
+       the possession universe is derived
     Duplicates suppressed — each ticker appears once in its first eligible position.
 
   The T₀ row has empty Possession/Asset (nothing held yet) but has indicator
@@ -36,9 +35,8 @@ CF design:
   Possession tab:
     - "Possession" column (col B) only: orange bg = offensive, blue bg = defensive.
       Single-column formula CF, self-referencing.
-    - Indicator score columns: winner highlight (gold bg) on the cell whose column
-      header matches "Asset Signal" for that row. Keyed on Asset Signal column.
-    - Sign CF on all indicator score columns (green/red font).
+    - PERF indicator score columns: sign CF (green/red font).
+    - RANK indicator score columns: no sign CF.
 
   Hub-spoke tabs (Offensive, Defensive, asset tabs):
     - "Return" cell only in the Monthly Returns table.
@@ -72,6 +70,7 @@ from tassall.contracts import (
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    LBP_WEIGHTING_RANK,
     POSSESSION_MODE_ABSOLUTE,
     BacktestResult,
     CoverageGap,
@@ -79,6 +78,7 @@ from tassall.contracts import (
     Model,
     RunSummaryRecord,
     TickerConfig,
+    Universe,
 )
 
 logger = logging.getLogger("tassall.presentation")
@@ -512,10 +512,8 @@ def _make_styles(wb: Any) -> dict[str, Any]:
         {"bg_color": _CLR_NEUTRAL_BG, "font_color": _CLR_NEUTRAL_TEXT}
     )
     s["cf_bad"] = wb.add_format({"bg_color": _CLR_BAD_BG, "font_color": _CLR_BAD_TEXT})
-    # Winner highlight — Excel 'Good' style + bold. Used for:
-    #   (a) the winning asset's LBP score cell on the Possession tab, and
-    #   (b) the Return cell on hub-spoke tabs when that tab was the selected
-    #       possession/asset for that period.
+    # Winner highlight — Excel 'Good' style + bold. Used on hub-spoke Return
+    # cells when that tab was the selected possession/asset for that period.
     s["cf_winner"] = wb.add_format(
         {"bg_color": _CLR_GOOD_BG, "font_color": _CLR_GOOD_TEXT, "bold": True}
     )
@@ -933,9 +931,8 @@ def _possession_ticker_order(model: Model) -> list[str]:
 
     Order:
       1. Risk-free ticker (e.g. BIL)
-      2. Possession universe tickers (model order, if any)
-      3. Offensive tickers (alphabetical)
-      4. Defensive tickers (alphabetical)
+      2. Possession universe tickers (model order), or offensive tickers when
+         possession_tickers is empty
 
     Each ticker appears at most once — its first eligible position wins.
 
@@ -950,12 +947,12 @@ def _possession_ticker_order(model: Model) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
 
-    candidates = (
-        [model.risk_free_ticker.ticker]
-        + [tc.ticker for tc in model.possession_tickers]
-        + sorted(tc.ticker for tc in model.offensive_tickers)
-        + sorted(tc.ticker for tc in model.defensive_tickers)
+    possession = (
+        model.possession_tickers
+        if model.possession_tickers
+        else model.offensive_tickers
     )
+    candidates = [model.risk_free_ticker.ticker] + [tc.ticker for tc in possession]
     for t in candidates:
         if t not in seen:
             seen.add(t)
@@ -994,26 +991,26 @@ def _build_possession_scores(
     ticker_cols: list[str],
     full_index: pd.DatetimeIndex,
 ) -> dict[str, pd.Series]:
-    """Build the first-available per-ticker LBP score series."""
+    """Build per-ticker LBP score series from the possession universe only."""
     score_series: dict[str, pd.Series] = {}
-    for universe in ("possession", "offensive", "defensive"):
-        ind_df = result.indicator_data.by_universe.get(universe)
-        if ind_df is None or ind_df.empty:
+    ind_df = result.indicator_data.by_universe.get("possession")
+    if ind_df is None or ind_df.empty:
+        return score_series
+
+    for ticker in ticker_cols:
+        if ticker not in ind_df.columns.get_level_values(0):
             continue
-        for ticker in ticker_cols:
-            if ticker in score_series:
-                continue  # already sourced from a higher-priority universe
-            if ticker not in ind_df.columns.get_level_values(0):
-                continue
-            ticker_slice = ind_df[ticker]
-            if isinstance(ticker_slice, pd.DataFrame):
-                if "LBP" in ticker_slice.columns:
-                    raw = ticker_slice["LBP"]
-                else:
-                    raw = ticker_slice.iloc[:, 0]  # fallback: first column
+        ticker_slice = ind_df[ticker]
+        if isinstance(ticker_slice, pd.DataFrame):
+            if "lbp_score" in ticker_slice.columns:
+                raw = ticker_slice["lbp_score"]
+            elif "LBP" in ticker_slice.columns:
+                raw = ticker_slice["LBP"]
             else:
-                raw = ticker_slice  # already a Series
-            score_series[ticker] = raw.reindex(full_index)
+                raw = ticker_slice.iloc[:, 0]  # fallback: first indicator column
+        else:
+            raw = ticker_slice  # already a Series
+        score_series[ticker] = raw.reindex(full_index)
     return score_series
 
 
@@ -1090,9 +1087,8 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
 
     # ---------- LBP indicator score columns ----------
     # IndicatorData.by_universe[universe] has MultiIndex columns: (ticker, indicator_name).
-    # We want the "LBP" score for each ticker. Search universes in priority order
-    # (possession → offensive → defensive); take each ticker from the first universe
-    # that provides it to avoid duplicates.
+    # We want the possession universe's LBP score for each ticker. Configured
+    # tickers absent from that frame remain present as blank table columns.
     ticker_cols = _possession_ticker_order(model)
     score_series = _build_possession_scores(result, ticker_cols, full_index)
 
@@ -2289,13 +2285,13 @@ def write_parameters_sheet(wb: Any, model: Model, styles: dict[str, Any]) -> Non
 
 
 def _write_possession_score_cell(
-    ws: Any, row: int, col: int, val: Any, styles: dict[str, Any]
+    ws: Any, row: int, col: int, val: Any, score_style: Any
 ) -> None:
     """Write one Possession-table indicator score cell."""
     if val is None or (not isinstance(val, str) and pd.isna(val)):
-        ws.write_blank(row, col, None, styles["percent"])
+        ws.write_blank(row, col, None, score_style)
     else:
-        ws.write_number(row, col, float(val), styles["percent"])
+        ws.write_number(row, col, float(val), score_style)
 
 
 def _write_possession_data_rows(
@@ -2308,9 +2304,11 @@ def _write_possession_data_rows(
     ticker_start: int,
     poss_sig_idx: int,
     asset_sig_idx: int,
+    is_rank: bool,
     styles: dict[str, Any],
 ) -> None:
     """Write all Possession-table data rows."""
+    score_style = styles["ratio"] if is_rank else styles["percent"]
     for row_offset, (dt, row) in enumerate(df.iterrows()):
         excel_row = data_row + row_offset
 
@@ -2338,7 +2336,7 @@ def _write_possession_data_rows(
         for col_offset, ticker in enumerate(ticker_cols):
             col_idx = ticker_start + col_offset
             val = row.get(ticker)
-            _write_possession_score_cell(ws, excel_row, col_idx, val, styles)
+            _write_possession_score_cell(ws, excel_row, col_idx, val, score_style)
 
         # Possession Signal
         ps_val = row.get("Possession Signal", "")
@@ -2353,21 +2351,18 @@ def _write_possession_cf(
     ws: Any,
     n_rows: int,
     poss_col_idx: int,
-    asset_sig_idx: int,
     ticker_cols: list[str],
     ticker_start: int,
     ticker_end: int,
     data_row: int,
     last_row: int,
-    hdr_row: int,
+    has_lbp: bool,
+    is_rank: bool,
     styles: dict[str, Any],
 ) -> None:
-    """Apply Possession-table winner, state, and sign conditional formatting."""
+    """Apply Possession-table state and PERF sign conditional formatting."""
     if n_rows > 0:
         poss_col_letter = _xl_col(poss_col_idx)  # "B"
-        asset_sig_col_letter = _xl_col(
-            asset_sig_idx
-        )  # dynamic — depends on ticker count
 
         # 1. Possession column only: orange = offensive, blue = defensive.
         poss_range = f"{poss_col_letter}{data_row + 1}:{poss_col_letter}{last_row + 1}"
@@ -2388,35 +2383,25 @@ def _write_possession_cf(
             },
         )
 
-        # 2. Winner highlight on each indicator score cell where the column's
-        #    ticker matches Asset Signal for that row.
-        #    Formula per score column: =$<asset_sig_col><data_row+1>=<ticker_col_letter>$<hdr_row+1>
-        #    i.e. "does Asset Signal on this row equal this column's header value?"
-        for col_offset, ticker in enumerate(ticker_cols):
-            score_col_idx = ticker_start + col_offset
-            score_col_letter = _xl_col(score_col_idx)
-            score_range = (
-                f"{score_col_letter}{data_row + 1}:{score_col_letter}{last_row + 1}"
-            )
-            ws.conditional_format(
-                score_range,
-                {
-                    "type": "formula",
-                    "criteria": (
-                        f"=${asset_sig_col_letter}{data_row + 1}"
-                        f"={score_col_letter}${hdr_row + 1}"
-                    ),
-                    "format": styles["cf_winner"],
-                },
-            )
-
-        # 3. Sign CF on all indicator score columns (layered after winner highlight).
-        if ticker_cols:
+        # 2. Sign CF on PERF indicator scores only. RANK values are always
+        #    positive, and non-LBP sheets contain no numeric score values.
+        if ticker_cols and has_lbp and not is_rank:
             score_range = (
                 f"{_xl_col(ticker_start)}{data_row + 1}:"
                 f"{_xl_col(ticker_end)}{last_row + 1}"
             )
             _apply_sign_cf(ws, score_range, styles)
+
+
+def _resolve_possession_lbp_mode(
+    result: BacktestResult, model: Model
+) -> tuple[bool, bool]:
+    """Return (has_lbp, is_rank) for Possession-sheet formatting."""
+    poss_cfg = model.indicator_config(Universe.POSSESSION, "LBP")
+    poss_scores = (result.indicator_data.by_universe or {}).get("possession")
+    if poss_cfg is None or poss_scores is None or poss_scores.empty:
+        return False, False
+    return True, poss_cfg.weighting == LBP_WEIGHTING_RANK
 
 
 def write_possession_sheet(
@@ -2436,9 +2421,9 @@ def write_possession_sheet(
     Named table: tbl_possession.
 
     Conditional formatting:
-      - Possession and Asset columns: orange bg = offensive, blue bg = defensive.
-        Applied as full-row CF (entire table width) keyed on Possession column.
-      - Indicator score columns: green/red sign CF.
+      - Possession column: orange bg = offensive, blue bg = defensive.
+      - PERF indicator score columns: green/red sign CF; RANK has no sign CF.
+      - No per-cell possession winner highlight (deferred to #184).
 
     Returns
     -------
@@ -2476,6 +2461,8 @@ def write_possession_sheet(
     poss_sig_idx = headers.index("Possession Signal")
     asset_sig_idx = headers.index("Asset Signal")
 
+    has_lbp, is_rank = _resolve_possession_lbp_mode(result, model)
+
     # --- Heading ---
     ws.write(_POSSESSION_TITLE_ROW, 0, "Possession", styles["heading1"])
 
@@ -2494,6 +2481,7 @@ def write_possession_sheet(
         ticker_start,
         poss_sig_idx,
         asset_sig_idx,
+        is_rank,
         styles,
     )
 
@@ -2514,13 +2502,13 @@ def write_possession_sheet(
         ws,
         n_rows,
         poss_col_idx,
-        asset_sig_idx,
         ticker_cols,
         ticker_start,
         ticker_end,
         data_row,
         last_row,
-        hdr_row,
+        has_lbp,
+        is_rank,
         styles,
     )
 
