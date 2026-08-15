@@ -1,9 +1,9 @@
 # Per-model `--verify` mode with a `verify:` INI baseline field (#177)
 
 **Type:** feat - a per-model result baseline pinned in the INI plus a `--verify` run mode that re-checks it against live data.
-**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/*.md` (loader + presentation/orchestration), plus tests.
+**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, plus tests.
 **Branch:** feat/verify-mode  (this PR closes #177)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -36,7 +36,8 @@ line by hand. There is no capture tooling.
 - A `verify:` INI metadata field, surfaced raw on `Model`.
 - A `--verify` run mode (new CLI flag + orchestrator entry + compare + table +
   exit code).
-- Docs: `MODEL-CONFIG.md` field row, `USAGE.md` mode section, touched layer docs.
+- Docs: `MODEL-CONFIG.md` field row, `USAGE.md` mode section, touched layer/arch
+  docs, a `DECISIONS.md` addendum.
 
 **Out (deferred / non-goals):**
 - CI integration (manual trigger with live data only).
@@ -47,6 +48,7 @@ line by hand. There is no capture tooling.
   handled by a separate `configs/pv.ini`, out of scope here).
 - Pinning the full permutation space (the baseline set is curated: base models,
   `-Best`, a few representative variants).
+- Any interaction with `--set` / `--sweep` beyond rejecting them (see Design).
 
 ## Design
 
@@ -65,7 +67,8 @@ Example:
 verify: 1970-01-01,2026-07-31,1000,2152909,0.1453,-0.2124,1.4243,2.4205,TIINGO
 ```
 
-Mapping to the emitter header in `orchestrator.py` (`_SUMMARY_HEADER`):
+Mapping to the emitter header in `orchestrator.py` (`_SUMMARY_HEADER`), verified
+against the current code (Codex review #1, confirmation 9):
 
 | # | Field | Summary column | Format the emitter uses |
 |---|-------|----------------|--------------------------|
@@ -86,15 +89,15 @@ Summary row, paste after `verify:`.
 
 - `Model` gains `verify: str = ""` (raw string, mirroring `notes`/`link`).
   Populated in `ModelStore` hydration via `raw.get("verify", "").strip()`. The
-  loader stores it verbatim and **ignores it for a normal backtest** — a normal
+  loader stores it verbatim and **ignores it for a normal backtest** - a normal
   `tassall TDM` run is completely unaffected by the presence, absence, or
-  malformedness of a `verify:` line.
-- Parsing into a typed baseline happens **only in verify mode**, when the field
-  is actually consumed. A typo in a pin therefore surfaces exactly when you
-  `--verify`, not on ordinary runs.
+  malformedness of a `verify:` line (Codex review #1, confirmation 12).
+- Parsing into a typed baseline happens **only in verify mode**, in the up-front
+  parse/partition pass (see control flow). A typo in a pin therefore surfaces
+  only when you `--verify`.
 
-Parsing rules (all violations are hard errors in verify mode, each naming the
-canonical nine-field order):
+Parsing rules (all violations are hard errors, each naming the canonical
+nine-field order):
 
 - Exactly nine comma-separated fields. Any other count is a hard error. Only the
   trimmed nine-field slice is accepted; the full ~21-column row is **not**
@@ -110,65 +113,132 @@ canonical nine-field order):
 ### Comparison (exact rounded match on every field)
 
 The compare operates purely on the already-built `RunSummaryRecord` plus the
-parsed baseline — no recomputation. For each field, format the record's value to
-the **same displayed precision the emitter uses** and require exact equality:
+parsed baseline - no recomputation. For each field, format the record's value to
+the **same displayed precision the emitter uses** and require exact equality.
 
-- `initial`, `final`: `format(value, ".0f")` (whole dollars).
-- `CAGR`, `MaxDD`, `Sortino`, `UPI`: `format(value, ".4f")`.
-- `source`: assert-only. Compare `record.data_source` to the pinned `source`
-  string. A different resolved source is a **fail**, never a silent re-fetch.
+To guarantee the comparator and the emitter cannot drift, the per-field
+formatting is extracted into a **single shared formatter** used by both
+`_print_summary_block` and the comparator (one source of truth for the `.0f` /
+`.4f` / date-string formats). The comparator formats the record's fields with
+that shared formatter and string-compares against the pinned strings:
+
+- `initial`, `final`: `.0f` (whole dollars).
+- `CAGR`, `MaxDD`, `Sortino`, `UPI`: `.4f`.
+- `source`: assert-only. Compare `record.data_source` (populated from the
+  resolved `config.source` - Codex review #1, confirmation 12) to the pinned
+  `source` string. A different resolved source is a **fail**, never a silent
+  re-fetch. The baseline source is never used as a fetch input.
 - `start`, `end`: string-equality against the record's emitted (possibly
   asterisk-decorated) date string. Because pinned dates are always clean, a run
-  that emits a decorated date (a new coverage shortfall appeared) will not match
-  and correctly fails.
+  that emits a decorated date (a new model-level effective-window shortfall
+  appeared) will not match and correctly fails (Codex review #1, confirmation
+  11: only model-level shortfalls decorate; ordinary per-asset coverage warnings
+  do not).
 
 No epsilon, no relative tolerance, no last-dollar slack. A moved dollar is a
 deliberate re-bless, not a tolerated drift.
 
+**Failed-run records are a FAIL.** `run_batch` catches every per-run exception
+and returns a `RunSummaryRecord` with `failed=True` rather than raising. The
+comparator must treat such a record as a verification **FAIL** that surfaces the
+underlying `error_msg` (not nine misleading field diffs against empty failure
+fields) and contributes to the non-zero exit.
+
 ### Override threading (reuse the existing `--set` seam)
 
 The pinned `start` / `end` / `initial` reuse the existing override path with no
-new mechanism. `--set start_date=`, `--set end_date=`, and `--set start_balance=`
-already thread through `RunSpec.overrides` -> `_apply_overrides`. Verify mode
-auto-generates those three overrides per model from its baseline line, exactly as
-if the user had typed them. This is how the pinned window overrides the INI dates
-**and** any app-config `end_date`, through the same seam and precedence `--set`
-uses.
+new mechanism (Codex review #1, confirmation 10). `--set start_date=`,
+`--set end_date=`, and `--set start_balance=` already thread through
+`RunSpec.overrides` -> `_apply_overrides`. Verify mode auto-generates those three
+overrides per model from its baseline line.
 
 - `start` -> `start_date` override
 - `end` -> `end_date` override
 - `initial` -> `start_balance` override
 
+These typed post-load overrides replace the loaded INI `start_date` / `end_date`
+/ `start_balance` values, and for `end_date` they also replace the ModelStore's
+`date.today()` fallback used when the INI omits `end_date`. **There is no
+app-config end date** - `AppConfig` (contracts.py) carries paths, cache, and
+logging only; the store's `self._today` (`date.today()`) is the sole dynamic
+end-date fallback, and the pinned end overrides it.
+
 `source` is **not** injected as an override (it is assert-only). The model
-resolves its own source as configured; the baseline `source` is checked against
-what the run resolved.
+resolves its own source from the config hierarchy as configured; the baseline
+`source` is checked against what the run resolved.
+
+### Flag interaction: `--verify` rejects `--set` and `--sweep`
+
+In verify mode the run parameters come solely from the baseline (the three
+pinned fields) plus the config-hierarchy source. Nothing on the command line is
+allowed to perturb them:
+
+- `--verify` with `--set` -> hard CLI error. A user `--set source=` is consumed
+  at load time and would change the source the run actually uses, defeating the
+  source assert; a user `--set start_date=` etc. would collide with the pinned
+  window. All `--set` is rejected, not merged.
+- `--verify` with `--sweep` -> hard CLI error. A sweep produces many variants,
+  which is meaningless against a single pinned baseline per model.
+- Non-perturbing flags stay compatible: `--all`, `--with-excluded`, `--dry-run`,
+  `--excel-results` / `--excel-dump` / `--excel-summary`, logging flags.
+
+The rejection is an argparse-level usage error (clean message via
+`parser.error`, exit code 2), checked before any model loads.
 
 ### Ownership and control flow
 
-The compare is post-run **reporting**, living beside `_print_summary_block` in
-`orchestrator.py` (the same reporting seam that renders the summary). It is
-**not** in Analytics, which computes metrics and knows nothing about baselines.
+Provenance (explicitly-named vs expanded target) and note rendering are **owned
+by the CLI**, which already distinguishes the target forms during resolution
+(`_resolve_targets` / `_build_run_specs` know whether a section came from a bare
+name / `file.ini:SECTION` explicit target, a whole-file `file.ini` expansion, or
+`--all`). `RunSpec` is **not** given a provenance field. The verify flow in the
+CLI:
+
+1. Resolve targets (existing plumbing), retaining per-target provenance
+   (explicit vs expanded).
+2. Peek-load each target via the ModelStore to read its `Model.verify` field.
+3. Up-front parse/partition pass:
+   - **Malformed baseline on any targeted model** -> abort the entire verify run
+     before executing any model, with a clean parser-style message naming the
+     model and the parse problem; non-zero exit. (Fail-fast: a broken baseline
+     means the verify set cannot be trusted; fix it first.)
+   - **Has a valid baseline** -> parse it and build a pinned `RunSpec`
+     (start_date / end_date / start_balance overrides).
+   - **Named target without a baseline** -> a visible note ("no verify: line,
+     nothing to check"), rendered by the CLI.
+   - **Expanded target (from `--all` / whole-file) without a baseline** ->
+     silent skip.
+4. Call the orchestrator entry with the partitioned baseline-bearing specs plus
+   their parsed baselines.
 
 New thin orchestrator entry `Orchestrator.run_verify(...)`:
 
-1. Resolve targets (already done by the CLI; `run_verify` receives the resolved
-   targets / specs like `run_batch` does).
-2. Peek-load each target to read its `Model.verify` field.
-3. Partition: targets **with** a baseline vs targets **without**.
-   - Named target without a baseline -> a visible note ("no verify: line,
-     nothing to check"), not a silent skip.
-   - Unnamed target (from `--all` / filename expansion) without a baseline ->
-     silent skip.
-4. For each target with a baseline, parse it (hard error on malformed) and build
-   a pinned `RunSpec` (start_date / end_date / start_balance overrides).
-5. Run the pinned specs via the unchanged `run_batch`.
-6. Compare each returned `RunSummaryRecord` to its baseline; collect per-model
-   pass/fail plus per-field diffs on mismatch.
-7. Return a verify result the CLI renders.
+- Receives the already-built pinned `RunSpec`s paired with their parsed
+  baselines. It does **not** need provenance (the CLI already handled notes).
+- Runs the pinned specs via the unchanged `run_batch`.
+- Compares each returned `RunSummaryRecord` (including `failed=True` records) to
+  its baseline; returns a list of `VerifyResult` (per-model pass flag + per-field
+  diffs / error).
 
-`main()`'s `--verify` branch calls `run_verify`, prints the compact table, and
-`sys.exit(1)` on any mismatch. This is a **new exit-code path** — `main()`
-currently never sets a non-zero exit.
+The compare functions live in `orchestrator.py`, beside `_print_summary_block`
+(the reporting seam that renders the summary) - **not** in Analytics, which
+computes metrics and knows nothing about baselines (Codex review #1,
+confirmation 13).
+
+`main()`'s `--verify` branch calls the CLI verify flow, prints the compact
+table, and sets the exit code. Exit `1` on any mismatch or failed run is a **new
+exit-code path** - `main()` currently never sets a non-zero exit.
+
+### Typed objects (dataclasses in contracts.py)
+
+Per the repo guardrail that ALL dataclasses live in `src/tassall/contracts.py`,
+two new dataclasses are defined there (not in `orchestrator.py`, which holds only
+the parse/compare functions):
+
+- `VerifyBaseline` - the nine parsed, typed baseline fields.
+- `VerifyResult` - one model's verify outcome: model name, pass flag, the
+  per-field diffs on mismatch (`field: expected -> actual`), and any retained
+  failure error.
 
 ### Output (compact pass/fail, diff-on-mismatch)
 
@@ -178,16 +248,19 @@ The models still run normally, so `--excel-results` / `--excel-dump` /
 
 - One row per verified model: `PASS` or `FAIL`.
 - On `FAIL`, the diverging fields are shown inline as `field: expected -> actual`
-  (only the fields that differ; passing fields are not listed).
+  (only the fields that differ). A failed run shows its retained error instead of
+  field diffs.
 - Footer tally: `N passed, M failed`, or `nothing to verify` when no targeted
   model had a baseline.
-- Per-target "no verify: line" notes for explicitly-named targets that lacked
-  one are printed alongside.
+- Per-target "no verify: line" notes for explicitly-named targets that lacked one
+  are printed alongside.
 
 ### Exit codes
 
-- Any metric / source / date mismatch -> exit `1`.
-- A malformed `verify:` line on a targeted model -> hard error (non-zero).
+- Any metric / source / date mismatch, or a failed run -> exit `1`.
+- Malformed `verify:` line on a targeted model -> abort with clean message,
+  non-zero exit.
+- `--verify` with `--set` or `--sweep` -> usage error, exit `2` (argparse).
 - "Nothing to verify" (no targeted model has a baseline) -> exit `0` with the
   `nothing to verify` note. An empty check is not a failure.
 - All verified models pass -> exit `0`.
@@ -203,29 +276,30 @@ machine-checked baseline convention.
 
 Single tier (no staged rollout):
 
-1. **Contract** - add `Model.verify: str = ""` in `contracts.py`, documented as
-   raw metadata with no backtest effect.
+1. **Contract** - add `Model.verify: str = ""`, plus `VerifyBaseline` and
+   `VerifyResult` dataclasses, in `contracts.py`.
 2. **Loader** - populate `verify` from `raw.get("verify", "").strip()` in
    `ModelStore` hydration, alongside `notes`. No parsing at load.
-3. **Verify baseline parse + compare** - a small, self-contained unit
-   (functions or a tiny helper) beside `_print_summary_block` in
-   `orchestrator.py`: `parse_verify_baseline(str) -> VerifyBaseline` and
-   `compare_baseline(record, baseline) -> VerifyResult` (pass flag + per-field
-   diffs). Keep both under the xenon complexity budget.
-4. **Orchestrator entry** - `run_verify(...)`: peek-load, partition, pin specs,
-   `run_batch`, compare, return results.
-5. **CLI** - add `--verify` flag; a `--verify` branch in `main()` that calls
-   `run_verify`, renders the compact table, and sets the exit code.
-6. **Docs** - `MODEL-CONFIG.md` metadata-field row; `USAGE.md` verify-mode
-   section; touched layer docs (loader doc for the new field, the
-   presentation/orchestration doc for the verify block + compare).
+3. **Shared formatter** - extract the per-field summary formatting into one
+   helper used by both `_print_summary_block` and the comparator.
+4. **Verify baseline parse + compare** - self-contained functions beside
+   `_print_summary_block` in `orchestrator.py`:
+   `parse_verify_baseline(str) -> VerifyBaseline` and
+   `compare_baseline(record, baseline) -> VerifyResult` (handles the
+   `failed=True` record case). Keep each under the xenon budget.
+5. **Orchestrator entry** - `run_verify(...)`: run the pinned specs via
+   `run_batch`, compare, return `list[VerifyResult]`.
+6. **CLI** - add `--verify` flag; reject `--set` / `--sweep` in verify mode; the
+   verify flow (resolve + provenance + peek-load + partition + notes), call
+   `run_verify`, render the compact table, set the exit code.
+7. **Docs** - see Docs section.
 
 ## Tests
 
 Per `docs/AGENTS.md` Testing Conventions. Cover:
 
 **Parsing (verify-mode only):**
-- A well-formed nine-field line parses to the expected typed baseline.
+- A well-formed nine-field line parses to the expected `VerifyBaseline`.
 - Whitespace after commas is tolerated.
 - Wrong field count (8, 10, full-row paste) -> hard error naming the canonical
   order.
@@ -239,15 +313,29 @@ Per `docs/AGENTS.md` Testing Conventions. Cover:
 - A 4th-dp ratio difference -> FAIL.
 - `source` mismatch -> FAIL (assert-only; not re-fetched).
 - Emitted asterisk-decorated date vs clean pinned date -> FAIL.
+- A `failed=True` record -> FAIL that surfaces the error, not field diffs.
 - Diff output lists only the diverging fields as `expected -> actual`.
 
+**Round-trip (drift guard):**
+- Render a real successful `_print_summary_block` row, take actual columns 5-13,
+  parse that slice, and compare it against the same record -> PASS. This locks
+  the emitter and the parser/comparator to the shared formatter so they cannot
+  drift.
+
 **Mode / control flow (CLI or orchestrator level):**
-- Override threading: verify mode runs at the pinned start/end/initial, and the
-  pinned window overrides an INI date and an app-config `end_date`.
-- Model without a `verify:` line: silently skipped under `--all`; visibly noted
-  when explicitly named.
+- Override threading: verify mode runs at the pinned start/end/initial; the
+  pinned end overrides both an INI `end_date` and the `date.today()` fallback
+  (INI omitting `end_date`).
+- Provenance / notes across all target forms: explicitly-named model without a
+  baseline -> visible note; model reached via `--all` / whole-file expansion
+  without a baseline -> silent skip; explicitly-named `file.ini:SECTION`
+  behaves as explicit.
+- Malformed baseline on a targeted model aborts the whole run before executing,
+  with a clean message and non-zero exit (one bad target blocks the run).
+- Failed run (fetch or execution failure) -> FAIL and exit 1.
+- `--verify --set ...` and `--verify --sweep ...` -> usage error (exit 2).
 - Exit code: `0` when all pass, `0` with note when nothing to verify, `1` on any
-  mismatch.
+  mismatch or failed run.
 
 **Acceptance:** full suite green; a real `tassall <model> --verify` run against
 live data shows a PASS for a correctly-blessed baseline and a FAIL (with diff and
@@ -258,12 +346,14 @@ non-zero exit) for a deliberately-wrong one.
 - Full test suite green.
 - The CI gate set passes locally before push (per `docs/AGENTS.md` /
   `ci-precheck`), including the **xenon complexity gate** (max-absolute B,
-  cyclomatic complexity <= 10). The parse/compare/run_verify functions must stay
-  within budget - decompose rather than growing one large function.
+  cyclomatic complexity <= 10). The parse / compare / run_verify / CLI-verify
+  functions must stay within budget - decompose (separate the provenance,
+  partition, and failure cases) rather than growing one large function.
 - Layer boundaries respected: the compare is reporting (orchestrator seam beside
   `_print_summary_block`), never Analytics. Pinned overrides use the existing
-  `RunSpec.overrides` / `_apply_overrides` path - no new override mechanism, no
-  reaching across layers.
+  `RunSpec.overrides` / `_apply_overrides` path - no new override mechanism.
+- All new dataclasses (`VerifyBaseline`, `VerifyResult`) live in `contracts.py`;
+  `orchestrator.py` holds only functions.
 - `validate_frequency_compatibility` and the existing run flow are unchanged;
   verify mode routes through the unchanged `run_batch`.
 - No em-dashes in prose, logs, or output (house style).
@@ -274,21 +364,28 @@ non-zero exit) for a deliberately-wrong one.
   documenting the nine-field order, that it is ignored for a normal backtest, and
   that it is consumed only by `--verify`.
 - `docs/USAGE.md` - add a `--verify` mode section: what it does, the blessing
-  workflow (run / copy / paste), no-baseline behavior, and exit codes.
-- Touched layer docs (`docs/layers/*.md`): the loader doc for the new stored
-  field; the presentation/orchestration doc for the verify block and compare.
+  workflow (run / copy / paste), the `--set` / `--sweep` rejection, no-baseline
+  behavior, and exit codes.
+- `docs/layers/model-store.md` - the new stored `verify` field (raw, ignored for
+  backtest).
+- `docs/layers/presentation.md` - the `--verify` flag, the Verify block, and the
+  shared summary formatter.
+- `docs/ARCHITECTURE.md` - the orchestration/CLI sections: `run_verify` and the
+  verify control flow (there is no `docs/layers/` orchestration doc).
 - `docs/DECISIONS.md` - new dated addendum recording the `verify:` machine-checked
   baseline convention and that it supersedes the retired result-block convention.
 
 ## Files
 
-- `src/tassall/contracts.py` - `Model.verify` field.
+- `src/tassall/contracts.py` - `Model.verify`, `VerifyBaseline`, `VerifyResult`.
 - `src/tassall/model_store/model_store.py` - hydrate `verify` (raw).
-- `src/tassall/orchestrator.py` - `parse_verify_baseline`, `compare_baseline`,
-  `run_verify`, verify block renderer beside `_print_summary_block`.
-- `src/tassall/presentation/cli.py` - `--verify` flag + `main()` branch + exit
-  code.
-- `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/*.md`, `docs/DECISIONS.md`.
+- `src/tassall/orchestrator.py` - shared formatter, `parse_verify_baseline`,
+  `compare_baseline`, `run_verify`, verify block renderer beside
+  `_print_summary_block`.
+- `src/tassall/presentation/cli.py` - `--verify` flag, `--set`/`--sweep`
+  rejection, verify flow (provenance + partition + notes), exit code.
+- `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`,
+  `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
 - Tests under the matching `tests/` paths.
 
 ## Deferred
@@ -299,3 +396,4 @@ non-zero exit) for a deliberately-wrong one.
 - Frozen / hermetic data snapshots.
 - Multiple baselines per model (and the multi-line INI syntax that would need).
 - Pinning the full permutation space.
+- Any `--set` / `--sweep` merge semantics beyond rejection.
