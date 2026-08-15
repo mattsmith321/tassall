@@ -258,7 +258,10 @@ Without `--with-excluded`, `--all` and whole-file `.ini` targets omit
 `status: excluded` sections before RunSpec construction. Bare names and
 `file.ini:SECTION` are explicit and never filter. Consequently dry-run and
 execution use the same resolved set, and `--sweep` checks its single-target
-restriction after any implicit-target filtering.
+restriction after any implicit-target filtering. `--verify` is the exception:
+`_resolve_verify_targets` always resolves with `with_excluded=True`, so a
+baselined `status: excluded` model is still verified (the `verify:` line is the
+opt-in gate; non-baselined excluded sections are skipped anyway).
 
 | Flag | Effect |
 |---|---|

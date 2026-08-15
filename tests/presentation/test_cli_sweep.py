@@ -2439,6 +2439,41 @@ class TestVerifyMode:
         assert [spec.model_name.split(":")[-1] for spec, _ in checks] == ["VERIFIED"]
         assert "PASS,VERIFIED" in capsys.readouterr().out
 
+    @pytest.mark.parametrize(
+        "argv",
+        [["pv.ini", "--verify"], ["--all", "--verify"]],
+    )
+    def test_excluded_baselined_model_is_verified_without_with_excluded(
+        self,
+        monkeypatch,
+        tmp_path,
+        capsys,
+        argv,
+    ):
+        # status: excluded keeps a model out of normal --all runs but must not
+        # hide it from --verify: the baseline is the opt-in gate. Neither file
+        # expansion nor --all should require --with-excluded here.
+        _write_verify_defaults(tmp_path)
+        _write_ini(
+            tmp_path / "pv.ini",
+            (
+                "[PVCHECK]\nstrategy: ASSET\ndescription: pv check\nticker: SPY\n"
+                "status: excluded\n"
+                "verify: 2000-01-01,2020-12-31,1000,2000,"
+                "0.0500,-0.2000,1.0000,0.2500,YF\n"
+            ),
+        )
+        orchestrator = self._mock_orchestrator(
+            monkeypatch,
+            [VerifyResult(model_name="PVCHECK", passed=True)],
+        )
+
+        _run_cli(monkeypatch, [*argv, "--config-dir", str(tmp_path)])
+
+        checks = orchestrator.run_verify.call_args.kwargs["checks"]
+        assert [spec.model_name.split(":")[-1] for spec, _ in checks] == ["PVCHECK"]
+        assert "PASS,PVCHECK" in capsys.readouterr().out
+
     def test_mixed_targets_retain_per_section_provenance(
         self,
         monkeypatch,
