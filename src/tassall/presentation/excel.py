@@ -965,6 +965,10 @@ def _possession_asset_signal_col_letter(model: Model) -> str:
     Return the Excel column letter for the 'Asset Signal' column on the
     Possession tab, derived from the model's ticker layout.
 
+    Retained after the Asset-Signal winner CF was removed: the guard tests use
+    it to assert no CF references the Asset Signal column, and the faithful
+    winner highlight deferred to #184 will need it again.
+
     Possession tab column layout (0-based indices):
       0: Date
       1: Possession
@@ -1002,6 +1006,9 @@ def _build_possession_scores(
             continue
         ticker_slice = ind_df[ticker]
         if isinstance(ticker_slice, pd.DataFrame):
+            # The indicator layer always names the column LBP_SCORE_COL
+            # ("lbp_score"); the legacy-name and positional branches are
+            # defensive fallbacks only.
             if "lbp_score" in ticker_slice.columns:
                 raw = ticker_slice["lbp_score"]
             elif "LBP" in ticker_slice.columns:
@@ -2397,9 +2404,15 @@ def _resolve_possession_lbp_mode(
     result: BacktestResult, model: Model
 ) -> tuple[bool, bool]:
     """Return (has_lbp, is_rank) for Possession-sheet formatting."""
-    poss_cfg = model.indicator_config(Universe.POSSESSION, "LBP")
+    # Check for produced scores first: indicator_config() raises when a TAA
+    # model has a taa_config but no resolvable LBP config, and Presentation
+    # must not introduce that raise path. Scores exist only if a config
+    # produced them, so indicator_config() is safe to call below.
     poss_scores = (result.indicator_data.by_universe or {}).get("possession")
-    if poss_cfg is None or poss_scores is None or poss_scores.empty:
+    if poss_scores is None or poss_scores.empty:
+        return False, False
+    poss_cfg = model.indicator_config(Universe.POSSESSION, "LBP")
+    if poss_cfg is None:
         return False, False
     return True, poss_cfg.weighting == LBP_WEIGHTING_RANK
 
