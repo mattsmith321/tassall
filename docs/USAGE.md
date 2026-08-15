@@ -160,7 +160,10 @@ effective-window dates. A new shortfall therefore fails verification. A failed
 model run also reports `FAIL` with its underlying error.
 
 Explicitly named models without a baseline print a note. Missing baselines found
-through `--all` or whole-file expansion are skipped silently. A malformed
+through `--all` or whole-file expansion are skipped silently. Verify resolution
+always includes `status: excluded` models — the `verify:` baseline is itself the
+opt-in, so a baselined model kept out of normal `--all` runs (for example a PV
+cross-check) is still checked without needing `--with-excluded`. A malformed
 baseline aborts the complete verify invocation before any model executes.
 `--verify` cannot be combined with `--set`, `--sweep`, or `--dry-run`; these are
 usage errors with exit code 2. All passes and an empty verify set exit 0. Any

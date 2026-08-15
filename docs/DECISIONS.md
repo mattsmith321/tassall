@@ -5,6 +5,21 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-15] `--verify` ignores `status: excluded` filtering
+
+**Decision:** Verify resolution always resolves with `with_excluded=True`, so a
+baselined model is verified regardless of its `status`. A model may therefore be
+marked `status: excluded` to stay out of normal `--all` batches while still being
+checked by `--verify` (via `--all` or file expansion) with no `--with-excluded`
+needed. Non-baselined excluded models are skipped as before.
+
+**Rationale:** The `verify:` baseline is itself the opt-in gate — `--verify` only
+acts on models that carry a baseline, so including excluded ones cannot trigger an
+unwanted run. `status` exists to filter normal batch runs; a verify run is not one.
+The alternative (requiring `--with-excluded` alongside `--verify`) was rejected as
+redundant friction that blocked the intended pattern of curating PV cross-check
+models out of `--all`. Refines the #177 verify feature; see #187.
+
 ## [2026-08-15] Model verification uses a pinned Run Summary slice
 
 **Decision:** A model may carry one optional `verify:` baseline containing the

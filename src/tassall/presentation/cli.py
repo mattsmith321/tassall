@@ -1021,15 +1021,21 @@ def _resolve_verify_targets(
     all_flag: bool,
     store: ModelStore,
     config_dir: Path | None,
-    with_excluded: bool,
 ) -> list[tuple[Path, str, bool]]:
-    """Resolve targets while retaining CLI-local explicit/expanded provenance."""
+    """Resolve targets while retaining CLI-local explicit/expanded provenance.
+
+    Verify resolution always includes status:excluded models
+    (with_excluded=True): the `verify:` baseline is itself the opt-in gate, so a
+    baselined-but-excluded model (e.g. a PV cross-check kept out of normal --all
+    runs) must still be checked, and a non-baselined excluded model is silently
+    skipped anyway. `status` filters normal batch runs; a verify run is not one.
+    """
     if all_flag:
         return [
             (file_path, section_name, False)
             for file_path, section_name in store.resolve_all(
                 config_dir=config_dir,
-                with_excluded=with_excluded,
+                with_excluded=True,
             )
         ]
 
@@ -1041,7 +1047,7 @@ def _resolve_verify_targets(
             for file_path, section_name in store.resolve(
                 target,
                 config_dir=config_dir,
-                with_excluded=with_excluded,
+                with_excluded=True,
             )
         )
     return resolved
@@ -1234,7 +1240,6 @@ def _run_verify_mode(
             args.all,
             store,
             args.config_dir,
-            args.with_excluded,
         )
         if not resolved:
             parser.error("No models resolved for the given target(s).")
