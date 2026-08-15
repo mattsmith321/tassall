@@ -3,7 +3,7 @@
 **Type:** feat - a per-model result baseline pinned in the INI plus a `--verify` run mode that re-checks it against live data.
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/presentation/cli.py`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, plus tests.
 **Branch:** feat/verify-mode  (this PR closes #177)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -178,7 +178,7 @@ end-date fallback, and the pinned end overrides it.
 resolves its own source from the config hierarchy as configured; the baseline
 `source` is checked against what the run resolved.
 
-### Flag interaction: `--verify` rejects `--set` and `--sweep`
+### Flag interaction: `--verify` rejects `--set`, `--sweep`, and `--dry-run`
 
 In verify mode the run parameters come solely from the baseline (the three
 pinned fields) plus the config-hierarchy source. Nothing on the command line is
@@ -306,7 +306,8 @@ Single tier (no staged rollout):
    `failed=True` record case). Keep each under the xenon budget.
 5. **Orchestrator entry** - `run_verify(...)`: run the pinned specs via
    `run_batch`, compare, return `list[VerifyResult]`.
-6. **CLI** - add `--verify` flag; reject `--set` / `--sweep` in verify mode; the
+6. **CLI** - add `--verify` flag; reject `--set` / `--sweep` / `--dry-run` in
+   verify mode; the
    verify flow (resolve + provenance + peek-load + partition + notes), call
    `run_verify`, render the compact table, set the exit code.
 7. **Docs** - see Docs section.
@@ -358,7 +359,8 @@ Per `docs/AGENTS.md` Testing Conventions. Cover:
   with a clean message and non-zero exit (one bad target blocks the run).
 - Failed run (fetch or execution failure) -> FAIL and exit 1.
 - `--verify --set ...`, `--verify --sweep ...`, and `--verify --dry-run` ->
-  usage error (exit 2).
+  usage error (exit 2), and each asserts no model was loaded (the rejection
+  happens before any load, per the spec).
 - Exit code: `0` when all pass, `0` with note when nothing to verify, `1` on any
   mismatch or failed run.
 
@@ -389,8 +391,8 @@ non-zero exit) for a deliberately-wrong one.
   documenting the nine-field order, that it is ignored for a normal backtest, and
   that it is consumed only by `--verify`.
 - `docs/USAGE.md` - add a `--verify` mode section: what it does, the blessing
-  workflow (run / copy / paste), the `--set` / `--sweep` rejection, no-baseline
-  behavior, and exit codes.
+  workflow (run / copy / paste), the `--set` / `--sweep` / `--dry-run`
+  rejection, no-baseline behavior, and exit codes.
 - `docs/layers/model-store.md` - the new stored `verify` field (raw, ignored for
   backtest).
 - `docs/layers/presentation.md` - the `--verify` flag, the Verify block, and the
@@ -407,8 +409,8 @@ non-zero exit) for a deliberately-wrong one.
 - `src/tassall/orchestrator.py` - shared formatter, `parse_verify_baseline`,
   `compare_baseline`, `run_verify`, verify block renderer beside
   `_print_summary_block`.
-- `src/tassall/presentation/cli.py` - `--verify` flag, `--set`/`--sweep`
-  rejection, verify flow (provenance + partition + notes), exit code.
+- `src/tassall/presentation/cli.py` - `--verify` flag, `--set`/`--sweep`/
+  `--dry-run` rejection, verify flow (provenance + partition + notes), exit code.
 - `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/layers/model-store.md`,
   `docs/layers/presentation.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`.
 - Tests under the matching `tests/` paths.
@@ -421,4 +423,5 @@ non-zero exit) for a deliberately-wrong one.
 - Frozen / hermetic data snapshots.
 - Multiple baselines per model (and the multi-line INI syntax that would need).
 - Pinning the full permutation space.
-- Any `--set` / `--sweep` merge semantics beyond rejection.
+- Any `--set` / `--sweep` / `--dry-run` merge or preview semantics beyond
+  rejection.
