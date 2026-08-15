@@ -211,6 +211,38 @@ class ModelStore:
             source_override=source_override,
         )
 
+    def raw_verify_values(
+        self, targets: list[tuple[Path, str]]
+    ) -> dict[tuple[Path, str], str]:
+        """
+        Read the trimmed, unparsed `verify` metadata for each
+        (file_path, section_name) target without hydrating any model.
+
+        Each file is parsed once (with the configured defaults.ini as baseline),
+        so a target lacking a `verify:` line — or one that would fail full
+        hydration for unrelated reasons — never triggers a Model build. Used by
+        the CLI's `--verify` partition pass so an un-loadable model that is not
+        being verified cannot abort the run, and verified models are hydrated
+        only once (in run_batch).
+        """
+        sections_by_file: dict[Path, list[str]] = {}
+        for file_path, section_name in targets:
+            sections_by_file.setdefault(file_path, []).append(section_name)
+
+        values: dict[tuple[Path, str], str] = {}
+        for file_path, section_names in sections_by_file.items():
+            config = configparser.ConfigParser(interpolation=None)
+            config.read([self._defaults_path, file_path])
+            for section_name in section_names:
+                if section_name not in config:
+                    raise ModelError(
+                        f"Section '[{section_name}]' not found in '{file_path}'"
+                    )
+                values[(file_path, section_name)] = (
+                    config[section_name].get("verify", "").strip()
+                )
+        return values
+
     # ------------------------------------------------------------------
     # Resolution — bare name / filename / file:section grammar
     # ------------------------------------------------------------------
@@ -536,6 +568,7 @@ class ModelStore:
             source=source,
             status=validate_model_status(model_name, status),
             notes=raw.get("notes", ""),
+            verify=raw.get("verify", "").strip(),
             tickers=self._parse_ticker_list(raw, "tickers", source),
             offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),
             defensive_tickers=self._parse_ticker_list(raw, "defensive_tickers", source),

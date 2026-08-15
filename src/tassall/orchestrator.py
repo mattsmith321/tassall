@@ -6,7 +6,7 @@ import math
 import os
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -25,6 +25,8 @@ from tassall.contracts import (
     RunSummaryRecord,
     SignalData,
     TaaConfig,
+    VerifyBaseline,
+    VerifyResult,
 )
 from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
@@ -287,6 +289,33 @@ class Orchestrator:
         )
 
         return summary_records
+
+    def run_verify(
+        self,
+        checks: list[tuple[RunSpec, VerifyBaseline]],
+        config_dir: Path | None = None,
+        excel_dump: bool = False,
+        excel_results: bool = False,
+        excel_summary: bool = False,
+        output_dir: Path = Path("output"),
+        open_per_model: bool = False,
+        open_summary: bool = False,
+    ) -> list[VerifyResult]:
+        """Run pinned verification specs and compare their summary records."""
+        records = self.run_batch(
+            runs=[spec for spec, _ in checks],
+            config_dir=config_dir,
+            excel_dump=excel_dump,
+            excel_results=excel_results,
+            excel_summary=excel_summary,
+            output_dir=output_dir,
+            open_per_model=open_per_model,
+            open_summary=open_summary,
+        )
+        return [
+            compare_baseline(record, baseline)
+            for record, (_, baseline) in zip(records, checks, strict=True)
+        ]
 
     def _finalize_excel_outputs(
         self,
@@ -1012,6 +1041,135 @@ _SUMMARY_HEADER = (
     "Sharpe Ratio,US Mkt Correlation,Ulcer Index,Real End Balance,Real CAGR"
 )
 
+_VERIFY_FIELD_NAMES = (
+    "start",
+    "end",
+    "initial",
+    "final",
+    "CAGR",
+    "MaxDD",
+    "Sortino",
+    "UPI",
+    "source",
+)
+_VERIFY_FIELD_ORDER = ", ".join(_VERIFY_FIELD_NAMES)
+
+
+def _format_verify_fields(
+    values: "VerifyBaseline | RunSummaryRecord",
+) -> tuple[str, ...]:
+    """Return the canonical displayed nine-field verification slice."""
+    start = (
+        values.start_date.isoformat()
+        if isinstance(values.start_date, date)
+        else values.start_date
+    )
+    end = (
+        values.end_date.isoformat()
+        if isinstance(values.end_date, date)
+        else values.end_date
+    )
+    return (
+        start,
+        end,
+        format(values.start_balance, ".0f"),
+        format(values.end_balance, ".0f"),
+        format(values.cagr, ".4f"),
+        format(values.max_drawdown, ".4f"),
+        format(values.sortino, ".4f"),
+        format(values.upi, ".4f"),
+        values.data_source,
+    )
+
+
+def _verify_parse_error(detail: str) -> ValueError:
+    return ValueError(
+        f"Invalid verify baseline ({detail}). Expected fields: {_VERIFY_FIELD_ORDER}"
+    )
+
+
+def _parse_verify_date(value: str, field_name: str) -> date:
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as exc:
+        raise _verify_parse_error(f"{field_name} must be a plain ISO date") from exc
+    if parsed.isoformat() != value:
+        raise _verify_parse_error(f"{field_name} must be a plain ISO date")
+    return parsed
+
+
+def _parse_verify_number(value: str, field_name: str) -> float:
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise _verify_parse_error(f"{field_name} must be numeric") from exc
+
+
+def parse_verify_baseline(raw: str) -> VerifyBaseline:
+    """Parse one trimmed nine-field verification baseline."""
+    fields = [field.strip() for field in raw.split(",")]
+    if len(fields) != len(_VERIFY_FIELD_NAMES):
+        raise _verify_parse_error(f"found {len(fields)} fields, expected 9")
+    if not fields[8]:
+        raise _verify_parse_error("source must be a non-empty key")
+    return VerifyBaseline(
+        start_date=_parse_verify_date(fields[0], "start"),
+        end_date=_parse_verify_date(fields[1], "end"),
+        start_balance=_parse_verify_number(fields[2], "initial"),
+        end_balance=_parse_verify_number(fields[3], "final"),
+        cagr=_parse_verify_number(fields[4], "CAGR"),
+        max_drawdown=_parse_verify_number(fields[5], "MaxDD"),
+        sortino=_parse_verify_number(fields[6], "Sortino"),
+        upi=_parse_verify_number(fields[7], "UPI"),
+        data_source=fields[8],
+    )
+
+
+def compare_baseline(
+    record: RunSummaryRecord,
+    baseline: VerifyBaseline,
+) -> VerifyResult:
+    """Compare one summary record to its canonicalized verification baseline."""
+    if record.failed:
+        return VerifyResult(
+            model_name=record.model_name,
+            passed=False,
+            error_msg=record.error_msg,
+        )
+    expected = _format_verify_fields(baseline)
+    actual = _format_verify_fields(record)
+    diffs = [
+        f"{name}: {wanted} -> {got}"
+        for name, wanted, got in zip(
+            _VERIFY_FIELD_NAMES,
+            expected,
+            actual,
+            strict=True,
+        )
+        if wanted != got
+    ]
+    return VerifyResult(
+        model_name=record.model_name,
+        passed=not diffs,
+        diffs=diffs,
+    )
+
+
+def _print_verify_block(results: "list[VerifyResult]") -> None:
+    """Print compact verification outcomes and a footer tally."""
+    print()
+    print("=== Verify ===")
+    if not results:
+        print("nothing to verify")
+        return
+    for result in results:
+        status = "PASS" if result.passed else "FAIL"
+        detail = result.error_msg or "; ".join(result.diffs)
+        suffix = f" - {detail}" if detail else ""
+        print(f"{status},{result.model_name}{suffix}")
+    passed = sum(result.passed for result in results)
+    print(f"{passed} passed, {len(results) - passed} failed")
+
 
 def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     """
@@ -1042,13 +1200,10 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
                 f"ERROR: {r.error_msg}"
             )
         else:
+            verify_fields = _format_verify_fields(r)
             print(
                 f"{r.model_name},{r.strategy},{r.status},{r.variant},"
-                f"{r.start_date},{r.end_date},"
-                f"{r.start_balance:.0f},{r.end_balance:.0f},"
-                f"{r.cagr:.4f},{r.max_drawdown:.4f},"
-                f"{r.sortino:.4f},{r.upi:.4f},"
-                f"{r.data_source},"
+                f"{','.join(verify_fields)},"
                 f"{r.stdev:.4f},"
                 f"{r.best_year:.4f},{r.worst_year:.4f},"
                 f"{r.sharpe:.4f},{r.market_corr:.4f},{r.ulcer_index:.4f},"

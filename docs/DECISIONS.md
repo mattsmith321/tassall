@@ -5,6 +5,25 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-15] Model verification uses a pinned Run Summary slice
+
+**Decision:** A model may carry one optional `verify:` baseline containing the
+nine contiguous Run Summary fields from Start Date through Data Source. The
+loader stores this value as trimmed, unparsed metadata. `--verify` parses every
+targeted baseline before execution, pins start/end/balance through the existing
+`RunSpec.overrides` path, runs unchanged `run_batch()`, and compares canonical
+display strings from a formatter shared with the Run Summary emitter. Source is
+assert-only. A mismatch or failed run exits 1; malformed pins and incompatible
+`--set`, `--sweep`, or `--dry-run` combinations fail before execution.
+
+**Rationale:** Unit and analytics-golden tests do not detect every live
+whole-model regression. Keeping a copy-pasteable baseline beside the model makes
+changes reviewable without introducing capture tooling, a second baseline file,
+or Analytics knowledge of presentation precision. This supersedes the retired
+hand-maintained result-block convention.
+
+Spec: `docs/specs/2026-08-15-feat-177-verify-mode.md`. Closes #177.
+
 ## [2026-08-14] Reference sleeve picks follow every layer boundary
 
 **Decision:** Offensive and Defensive always-invested reference sleeves carry

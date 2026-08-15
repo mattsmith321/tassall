@@ -6,6 +6,7 @@ import itertools
 import logging
 import os
 import re
+import sys
 from collections import Counter
 from collections.abc import Mapping
 from datetime import date
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 from tassall.config import AppConfigError, load_app_config
-from tassall.contracts import Model, RunSpec
+from tassall.contracts import AppConfig, Model, RunSpec, VerifyBaseline
 from tassall.model_store.lbp_override_keys import (
     LBP_OVERRIDE_ITEM_TYPE,
     LBP_OVERRIDE_KEYS,
@@ -25,7 +26,12 @@ from tassall.model_store.lbp_weights import (
     is_weight_symbol,
 )
 from tassall.model_store.model_store import ModelError, ModelStore
-from tassall.orchestrator import Orchestrator, _print_summary_block
+from tassall.orchestrator import (
+    Orchestrator,
+    _print_summary_block,
+    _print_verify_block,
+    parse_verify_baseline,
+)
 
 # ---------------------------------------------------------------------------
 # Type coercion for --set values
@@ -1010,6 +1016,37 @@ def _resolve_targets(
     return resolved
 
 
+def _resolve_verify_targets(
+    models: list[str],
+    all_flag: bool,
+    store: ModelStore,
+    config_dir: Path | None,
+    with_excluded: bool,
+) -> list[tuple[Path, str, bool]]:
+    """Resolve targets while retaining CLI-local explicit/expanded provenance."""
+    if all_flag:
+        return [
+            (file_path, section_name, False)
+            for file_path, section_name in store.resolve_all(
+                config_dir=config_dir,
+                with_excluded=with_excluded,
+            )
+        ]
+
+    resolved: list[tuple[Path, str, bool]] = []
+    for target in models:
+        explicit = not target.strip().lower().endswith(".ini")
+        resolved.extend(
+            (file_path, section_name, explicit)
+            for file_path, section_name in store.resolve(
+                target,
+                config_dir=config_dir,
+                with_excluded=with_excluded,
+            )
+        )
+    return resolved
+
+
 def _check_sweep_restriction(
     sweep_args: list[str], resolved: list[tuple[Path, str]]
 ) -> None:
@@ -1094,6 +1131,140 @@ def _resolve_log_level(
         "info": logging.INFO,
         "debug": logging.DEBUG,
     }.get(config_default, logging.WARNING)
+
+
+def _validate_main_args(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+) -> None:
+    """Validate top-level mode combinations before any model is loaded."""
+    if args.verify:
+        if args.set_args:
+            parser.error("Cannot combine --verify with --set.")
+        if args.sweep:
+            parser.error("Cannot combine --verify with --sweep.")
+        if args.dry_run:
+            parser.error("Cannot combine --verify with --dry-run.")
+    if args.all:
+        if args.models:
+            parser.error("Cannot combine explicit target(s) with --all.")
+    elif not args.models:
+        parser.error(
+            "Specify at least one model/file/file:section target, or use --all."
+        )
+
+
+def _create_orchestrator(
+    args: argparse.Namespace, app_config: AppConfig
+) -> Orchestrator:
+    """Construct the orchestrator from edge-loaded application settings."""
+    return Orchestrator(
+        cache_dir=app_config.cache_dir,
+        force_refresh=args.force_refresh,
+        max_cache_age_hours=app_config.cache_max_age_hours,
+        config_dir=app_config.config_dir,
+        private_dir=app_config.private_dir,
+        pv_dir=app_config.pv_dir,
+        lzp_dir=app_config.lzp_dir,
+        custom_data_dir=app_config.custom_data_dir,
+    )
+
+
+def _prepare_verify_checks(
+    resolved: list[tuple[Path, str, bool]],
+    store: ModelStore,
+) -> tuple[list[tuple[RunSpec, VerifyBaseline]], list[str]]:
+    """Read raw baselines, parse, and partition resolved verification targets.
+
+    Partitioning reads only the trimmed, unparsed `verify:` metadata (no model
+    hydration), so a target without a baseline — or one that would fail to
+    hydrate for unrelated reasons — never aborts the run; verified models are
+    hydrated once, by run_batch.
+    """
+    name_counts = Counter(section.lower() for _, section, _ in resolved)
+    raw_verify = store.raw_verify_values(
+        [(file_path, section_name) for file_path, section_name, _ in resolved]
+    )
+    checks: list[tuple[RunSpec, VerifyBaseline]] = []
+    notes: list[str] = []
+    for file_path, section_name, explicit in resolved:
+        display_name = (
+            f"{section_name} ({file_path.name})"
+            if name_counts[section_name.lower()] > 1
+            else ""
+        )
+        raw = raw_verify[(file_path, section_name)]
+        if not raw:
+            if explicit:
+                notes.append(
+                    f"{display_name or section_name}: no verify: line, nothing to check"
+                )
+            continue
+        try:
+            baseline = parse_verify_baseline(raw)
+        except ValueError as exc:
+            raise ValueError(f"Model '{display_name or section_name}': {exc}") from exc
+        checks.append(
+            (
+                RunSpec(
+                    model_name=_encode_target(file_path, section_name),
+                    overrides={
+                        "start_date": baseline.start_date,
+                        "end_date": baseline.end_date,
+                        "start_balance": baseline.start_balance,
+                    },
+                    display_name=display_name,
+                ),
+                baseline,
+            )
+        )
+    return checks, notes
+
+
+def _run_verify_mode(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    store: ModelStore,
+    app_config: AppConfig,
+) -> None:
+    """Resolve, partition, execute, and render one CLI verification run."""
+    try:
+        resolved = _resolve_verify_targets(
+            args.models,
+            args.all,
+            store,
+            args.config_dir,
+            args.with_excluded,
+        )
+        if not resolved:
+            parser.error("No models resolved for the given target(s).")
+        checks, notes = _prepare_verify_checks(resolved, store)
+    except (ModelError, ValueError) as exc:
+        parser.error(str(exc))
+
+    for note in notes:
+        print(note)
+    if not checks:
+        _print_verify_block([])
+        return
+
+    orchestrator = _create_orchestrator(args, app_config)
+    results = orchestrator.run_verify(
+        checks=checks,
+        config_dir=args.config_dir,
+        excel_dump=args.excel_dump,
+        excel_results=args.excel_results,
+        excel_summary=args.excel_summary,
+        output_dir=app_config.output_dir,
+        open_per_model=_auto_open_per_model(
+            args,
+            [(file_path, section) for file_path, section, _ in resolved],
+        ),
+        open_summary=True,
+    )
+    _print_verify_block(results)
+    if any(not result.passed for result in results):
+        sys.exit(1)
 
 
 def _collect_base_overrides(
@@ -1252,6 +1423,7 @@ def main() -> None:
             "  tassall assets.ini:VFINX\n"
             "  tassall --all --dry-run\n"
             "  tassall --all --with-excluded --dry-run\n"
+            "  tassall TDM --verify\n"
             "  tassall TDM --set start_date=1872-01-01\n"
             "  tassall TDM --set start_date=1872-01-01 --set start_balance=50000\n"
             "  tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M\n"
@@ -1338,6 +1510,11 @@ def main() -> None:
         "--dry-run",
         action="store_true",
         help="Resolve and print the run list without executing",
+    )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Run models against their pinned verify: baselines",
     )
     parser.add_argument(
         "--config-dir",
@@ -1432,20 +1609,18 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
 
-    if args.all and args.models:
-        parser.error("Cannot combine explicit target(s) with --all.")
-    if not args.all and not args.models:
-        parser.error(
-            "Specify at least one model/file/file:section target, or use --all."
-        )
-
-    # Parse --set args into base_overrides (applied to every run in the batch).
-    base_overrides = _collect_base_overrides(args.set_args, parser)
+    _validate_main_args(args, parser)
 
     store = ModelStore(
         config_dir=app_config.config_dir,
         private_dir=app_config.private_dir,
     )
+    if args.verify:
+        _run_verify_mode(args, parser, store, app_config)
+        return
+
+    # Parse --set args into base_overrides (applied to every run in the batch).
+    base_overrides = _collect_base_overrides(args.set_args, parser)
     try:
         resolved = _resolve_targets(
             args.models,
@@ -1481,16 +1656,7 @@ def main() -> None:
         _print_dry_run(display_rows)
         return
 
-    orchestrator = Orchestrator(
-        cache_dir=app_config.cache_dir,
-        force_refresh=args.force_refresh,
-        max_cache_age_hours=app_config.cache_max_age_hours,
-        config_dir=app_config.config_dir,
-        private_dir=app_config.private_dir,
-        pv_dir=app_config.pv_dir,
-        lzp_dir=app_config.lzp_dir,
-        custom_data_dir=app_config.custom_data_dir,
-    )
+    orchestrator = _create_orchestrator(args, app_config)
     records = orchestrator.run_batch(
         runs=all_specs,
         config_dir=args.config_dir,

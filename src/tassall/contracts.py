@@ -183,6 +183,31 @@ class RunSpec:
     display_name: str = ""
 
 
+@dataclass(frozen=True)
+class VerifyBaseline:
+    """Typed nine-field verification baseline parsed from model metadata."""
+
+    start_date: date
+    end_date: date
+    start_balance: float
+    end_balance: float
+    cagr: float
+    max_drawdown: float
+    sortino: float
+    upi: float
+    data_source: str
+
+
+@dataclass
+class VerifyResult:
+    """One model's verification outcome and any mismatch details."""
+
+    model_name: str
+    passed: bool
+    diffs: list[str] = field(default_factory=list)
+    error_msg: str = ""
+
+
 @dataclass
 class RunSummaryRecord:
     """
@@ -359,7 +384,8 @@ class Model:
     "BAA") — never a class name. status is a normalized optional model
     annotation constrained by ALLOWED_MODEL_STATUSES; empty means no
     disposition decision has been documented. notes is freeform context for
-    that annotation and has no execution effect.
+    that annotation and has no execution effect. verify is trimmed, unparsed
+    metadata consumed only by the CLI's explicit verification mode.
 
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups
@@ -378,6 +404,7 @@ class Model:
     link: str | None = None
     status: str = ""  # "excluded" | "benchmark" | "" (undocumented)
     notes: str = ""  # freeform annotation; no validation
+    verify: str = ""  # trimmed raw verification metadata; no backtest effect
 
     # Tickers — ASSET and PORTFOLIO use tickers; TAA uses the three universe lists
     tickers: list[TickerConfig] = field(default_factory=list)

@@ -99,6 +99,9 @@ tassall assets.ini:VFINX
 # Preview what would run, without running it
 tassall --all --dry-run
 
+# Check a model against its pinned verify: baseline
+tassall TDM --verify
+
 # Include status: excluded models in an implicit batch
 tassall --all --with-excluded
 
@@ -129,6 +132,39 @@ group is at the bottom. Failed or incomplete rows have no Score and stay at the
 top. The metric set and weights are fixed in this version; there is no config
 value or CLI flag. Editing metrics or the formula recalculates Score but does
 not physically re-sort the Table; re-sort Score descending manually afterward.
+
+---
+
+## Verify Mode
+
+`tassall MODEL --verify` checks live end-to-end results against the optional
+`verify:` baseline stored on each model. The baseline is the contiguous
+Run Summary slice in columns 5-13:
+
+```ini
+verify: start,end,initial,final,CAGR,MaxDD,Sortino,UPI,source
+```
+
+To bless a model, run it normally, copy those nine displayed fields from its
+Run Summary row, and paste them after `verify:`. Verify mode pins the run to the
+stored start date, end date, and initial balance through the ordinary
+`RunSpec.overrides` path. The pinned end replaces either an INI `end_date` or
+the Model Store's `date.today()` fallback. The source is never overridden or
+used to select another adapter; it is compared with the source resolved from
+the model configuration.
+
+Both expected and actual values use the Run Summary display formats before
+comparison: whole dollars for balances, four decimals for CAGR, MaxDD, Sortino,
+and UPI, plain ISO dates for the baseline, and the record's possibly decorated
+effective-window dates. A new shortfall therefore fails verification. A failed
+model run also reports `FAIL` with its underlying error.
+
+Explicitly named models without a baseline print a note. Missing baselines found
+through `--all` or whole-file expansion are skipped silently. A malformed
+baseline aborts the complete verify invocation before any model executes.
+`--verify` cannot be combined with `--set`, `--sweep`, or `--dry-run`; these are
+usage errors with exit code 2. All passes and an empty verify set exit 0. Any
+mismatch or failed run exits 1. Excel output flags remain available.
 
 ---
 

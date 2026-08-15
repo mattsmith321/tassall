@@ -32,6 +32,7 @@ from tassall.contracts import (
     RunSummaryRecord,
     TaaConfig,
     TickerConfig,
+    VerifyBaseline,
 )
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
@@ -44,6 +45,9 @@ from tassall.orchestrator import (
     _dump_debug_excel,
     _open_file,
     _print_summary_block,
+    _print_verify_block,
+    compare_baseline,
+    parse_verify_baseline,
 )
 from tests.conftest import make_daily_prices
 
@@ -366,8 +370,17 @@ class TestApplyOverrides:
     def test_non_ticker_fields_pass_through(self):
         model = make_model()
         result = _apply_overrides(
-            model, {"start_balance": 50_000.0, "num_assets": 2}, self._store()
+            model,
+            {
+                "start_date": date(2000, 1, 1),
+                "end_date": date(2020, 12, 31),
+                "start_balance": 50_000.0,
+                "num_assets": 2,
+            },
+            self._store(),
         )
+        assert result.start_date == date(2000, 1, 1)
+        assert result.end_date == date(2020, 12, 31)
         assert result.start_balance == 50_000.0
         assert result.num_assets == 2
         assert model.start_balance != 50_000.0  # original untouched
@@ -1565,6 +1578,194 @@ class TestPrintSummaryBlock:
         )
         _print_summary_block([record])
         assert ",n/a,n/a" in capsys.readouterr().out
+
+
+class TestVerifyBaseline:
+    _BASELINE = "1998-01-01,2026-02-28,10000,155759,0.1024,-0.2107,1.0200,1.2776,YF"
+
+    def test_parses_typed_values_and_whitespace(self):
+        baseline = parse_verify_baseline(self._BASELINE.replace(",", ", "))
+
+        assert baseline == VerifyBaseline(
+            start_date=date(1998, 1, 1),
+            end_date=date(2026, 2, 28),
+            start_balance=10_000.0,
+            end_balance=155_759.0,
+            cagr=0.1024,
+            max_drawdown=-0.2107,
+            sortino=1.02,
+            upi=1.2776,
+            data_source="YF",
+        )
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "1998-01-01,2026-02-28,10000,155759,0.1024,-0.2107,1.0200,YF",
+            (
+                "1998-01-01,2026-02-28,10000,155759,0.1024,-0.2107,"
+                "1.0200,1.2776,YF,extra"
+            ),
+            (
+                "TDM,XDM,benchmark,,1998-01-01,2026-02-28,10000,155759,"
+                "0.1024,-0.2107,1.0200,1.2776,YF,0.1246,0.2987,-0.1827,"
+                "0.6800,0.7400,0.0801,75000,0.0712"
+            ),
+        ],
+    )
+    def test_wrong_field_count_names_canonical_order(self, raw):
+        with pytest.raises(ValueError) as exc_info:
+            parse_verify_baseline(raw)
+
+        assert "start, end, initial, final, CAGR, MaxDD, Sortino, UPI, source" in str(
+            exc_info.value
+        )
+
+    @pytest.mark.parametrize("bad_date", ["1998/01/01", "*1998-01-01", "19980101"])
+    def test_rejects_non_plain_iso_dates(self, bad_date):
+        with pytest.raises(ValueError, match="plain ISO date"):
+            parse_verify_baseline(self._BASELINE.replace("1998-01-01", bad_date))
+
+    @pytest.mark.parametrize(
+        ("index", "field"),
+        [
+            (2, "initial"),
+            (3, "final"),
+            (4, "CAGR"),
+            (5, "MaxDD"),
+            (6, "Sortino"),
+            (7, "UPI"),
+        ],
+    )
+    def test_rejects_non_numeric_fields(self, index, field):
+        fields = self._BASELINE.split(",")
+        fields[index] = "not-a-number"
+        with pytest.raises(ValueError, match=field):
+            parse_verify_baseline(",".join(fields))
+
+    def test_noncanonical_numbers_normalize_to_matching_display(self):
+        baseline = parse_verify_baseline(
+            "1998-01-01,2026-02-28,1e4,155759.1,"
+            "0.1024001,-0.2107001,1.0200001,1.2776001,YF"
+        )
+
+        assert compare_baseline(_make_summary_records()[0], baseline).passed
+
+    def test_actual_emitted_slice_round_trips(self, capsys):
+        record = _make_summary_records()[0]
+        _print_summary_block([record])
+        row = next(
+            line
+            for line in capsys.readouterr().out.splitlines()
+            if line.startswith("TDM,")
+        )
+
+        baseline = parse_verify_baseline(",".join(row.split(",")[4:13]))
+
+        assert compare_baseline(record, baseline).passed
+
+
+class TestCompareBaseline:
+    def _baseline(self) -> VerifyBaseline:
+        return parse_verify_baseline(TestVerifyBaseline._BASELINE)
+
+    def test_one_dollar_final_difference_fails(self):
+        baseline = replace(self._baseline(), end_balance=155_760.0)
+
+        result = compare_baseline(_make_summary_records()[0], baseline)
+
+        assert result.passed is False
+        assert result.diffs == ["final: 155760 -> 155759"]
+
+    def test_fourth_decimal_ratio_difference_fails(self):
+        baseline = replace(self._baseline(), cagr=0.1025)
+
+        result = compare_baseline(_make_summary_records()[0], baseline)
+
+        assert result.diffs == ["CAGR: 0.1025 -> 0.1024"]
+
+    def test_source_mismatch_is_a_diff(self):
+        baseline = replace(self._baseline(), data_source="PV")
+
+        result = compare_baseline(_make_summary_records()[0], baseline)
+
+        assert result.diffs == ["source: PV -> YF"]
+
+    @pytest.mark.parametrize(
+        ("replacement", "expected"),
+        [
+            ({"start_date": "*1998-02-28"}, "start: 1998-01-01 -> *1998-02-28"),
+            ({"end_date": "2026-01-31*"}, "end: 2026-02-28 -> 2026-01-31*"),
+        ],
+    )
+    def test_decorated_date_fails_against_clean_pin(self, replacement, expected):
+        record = replace(_make_summary_records()[0], **replacement)
+
+        result = compare_baseline(record, self._baseline())
+
+        assert result.diffs == [expected]
+
+    def test_failed_record_surfaces_error_without_field_diffs(self):
+        result = compare_baseline(_make_summary_records()[1], self._baseline())
+
+        assert result.passed is False
+        assert result.error_msg == "boom"
+        assert result.diffs == []
+
+
+class TestPrintVerifyBlock:
+    def test_prints_results_diffs_errors_and_tally(self, capsys):
+        baseline = parse_verify_baseline(TestVerifyBaseline._BASELINE)
+        results = [
+            compare_baseline(_make_summary_records()[0], baseline),
+            compare_baseline(_make_summary_records()[1], baseline),
+        ]
+
+        _print_verify_block(results)
+
+        out = capsys.readouterr().out
+        assert "PASS,TDM" in out
+        assert "FAIL,BROKEN - boom" in out
+        assert "1 passed, 1 failed" in out
+
+    def test_empty_results_prints_nothing_to_verify(self, capsys):
+        _print_verify_block([])
+
+        assert "nothing to verify" in capsys.readouterr().out
+
+
+class TestRunVerify:
+    def test_reuses_run_batch_and_compares_aligned_records(self, tmp_path):
+        orchestrator = MagicMock()
+        orchestrator.run_batch.return_value = [_make_summary_records()[0]]
+        spec = RunSpec(
+            model_name="TDM",
+            overrides={
+                "start_date": date(1998, 1, 1),
+                "end_date": date(2026, 2, 28),
+                "start_balance": 10_000.0,
+            },
+        )
+        baseline = parse_verify_baseline(TestVerifyBaseline._BASELINE)
+
+        results = Orchestrator.run_verify(
+            orchestrator,
+            [(spec, baseline)],
+            config_dir=tmp_path,
+            excel_results=True,
+        )
+
+        assert results[0].passed
+        orchestrator.run_batch.assert_called_once_with(
+            runs=[spec],
+            config_dir=tmp_path,
+            excel_dump=False,
+            excel_results=True,
+            excel_summary=False,
+            output_dir=Path("output"),
+            open_per_model=False,
+            open_summary=False,
+        )
 
 
 # ---------------------------------------------------------------------------
