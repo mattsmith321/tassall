@@ -3,7 +3,7 @@
 **Type:** feat - execute the batch run loop across worker processes instead of serially.
 **Files:** `src/tassall/orchestrator.py`, `src/tassall/config.py`, `src/tassall/contracts.py`, `src/tassall/presentation/cli.py`, `src/tassall/market_data/cache.py`, `src/tassall/market_data/fetcher.py`, `src/tassall/market_data/market_data.py`, new `src/tassall/logging_setup.py`, plus tests and docs (see Files).
 **Branch:** feat/parallel-batch-loop  (this PR closes #162)
-**Status:** draft v6 (review #5 folded - lock-design detail fixes; awaiting re-review)
+**Status:** draft v7 (review #6 folded - error-scope + test-seam precision; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -35,7 +35,8 @@ precisely in Acceptance).
 - A **cross-process write lock** (single-flight) that makes the shared disk cache
   safe under concurrent workers: workers run the normal fetch path, but the
   cold/stale fetch-and-save critical section is serialized and double-checked, so
-  each `(source, ticker)` is fetched from its source at most once per batch.
+  each `(source, ticker)` is populated in the cache at most once per batch (a fetch
+  whose save fails leaves no entry and may be retried).
 - **Atomic cache writes** (`CacheUtil.save`) so lock-free reads never see a
   partial file.
 - Injecting a single resolved `today` into every worker so open-ended models
@@ -97,26 +98,43 @@ Three pieces:
 1. **Cross-process write lock (single-flight).** `Fetcher` gains an optional
    `write_lock` (a `Manager`-backed lock - the cross-process analogue of an
    in-process mutex; a single-process `threading.Lock` would not coordinate
-   separate worker processes, and a raw `multiprocessing.Lock` cannot be passed
-   through `ProcessPoolExecutor` `initargs` under spawn, whereas a `Manager` lock
-   proxy can). The guarding is added to the existing `_fetch_one` (the method that
-   holds the session -> disk -> live-fetch logic; `fetch` stays the recursive
-   backfill wrapper above it). The **read** fast path is unchanged and lock-free:
-   session cache, then a fresh disk entry, are returned without acquiring the lock
-   (atomic writes, below, guarantee a reader sees either the complete old file or
-   the complete new file, never a torn one). Only the **write** path (cold, stale,
-   or `force_refresh`) acquires the lock, and inside it **re-checks** the cache
-   (double-checked locking): if another worker populated the entry in the
-   meantime, this worker reads it instead of re-fetching. So the first worker to
-   need a cold `(source, ticker)` **successfully** fetches it under the lock and
-   every other worker reuses the written entry - one source fetch per key per
-   batch, one shared snapshot, matching serial. On a warm cache (the common case
-   for repeated sweeps) no worker takes the lock at all.
-   - **Single-flight is over successful population only.** A source or save
-     **failure** leaves no disk entry, so a later run that needs the same key
-     re-attempts the fetch (and likely fails again) - which is exactly serial's
-     per-run retry behaviour. The guarantee is "at most one *successful* fetch per
-     key per batch," not "at most one attempt"; the spec states it that way.
+   separate worker processes). A raw `mp_context.Lock()` could also be passed
+   through `ProcessPoolExecutor` `initargs` under spawn, but a single `Manager` is
+   used to own both the lock and the `force_refresh` dict (below) uniformly, rather
+   than mixing a raw lock with a Manager dict. The guarding is added to the existing
+   `_fetch_one` (the method that holds the session -> disk -> live-fetch logic;
+   `fetch` stays the recursive backfill wrapper above it). The **read** fast path is
+   unchanged and lock-free: session cache, then a fresh disk entry, are returned
+   without acquiring the lock (atomic writes, below, guarantee a reader sees either
+   the complete old file or the complete new file, never a torn one). Only the
+   **write** path (cold, stale, or `force_refresh`) acquires the lock, and inside it
+   **re-checks** the cache (double-checked locking): if another worker populated the
+   entry in the meantime, this worker reads it instead of re-fetching. So the first
+   worker to need a cold `(source, ticker)` populates it under the lock and every
+   other worker reuses the written entry - one shared snapshot, matching serial. On
+   a warm cache (the common case for repeated sweeps) no worker takes the lock at
+   all.
+   - **Single-flight is over successful cache *population*, not source attempts.**
+     The guarantee is "at most one successful fetch-and-save per key per batch." A
+     `source.fetch()` failure, **or a successful fetch whose `CacheUtil.save()`
+     then fails**, leaves no disk entry, so a later run that needs the same key
+     re-attempts (and may successfully fetch again) - exactly serial's per-run
+     retry behaviour. Source attempts, and even successful source returns whose
+     save fails, may repeat; only a completed cache population is single-flight.
+   - **Infrastructure-error wrapping is narrowly scoped.** `source.fetch()` and
+     `CacheUtil.save()` run *while the lock is held*, but their exceptions must
+     stay ordinary per-run failures (a Tiingo network blip is not a batch abort).
+     So only the **`Manager` coordination operations** are wrapped into
+     `BatchInfrastructureError`: `write_lock.acquire()` / `.release()` and the
+     `refreshed_keys` proxy reads/writes. Concretely, those calls are wrapped to
+     catch the manager/proxy failure set (`EOFError`, `BrokenPipeError`,
+     `ConnectionError`, and `multiprocessing.managers.RemoteError`) and re-raise
+     `BatchInfrastructureError`; the `source.fetch()` / `save()` calls are **not**
+     inside that wrapper, so a source-raised `ConnectionError` remains a per-run
+     failure record. `BatchInfrastructureError` is defined in the `market_data`
+     package (a `fetcher.py` or sibling exceptions module) and re-exported;
+     `orchestrator` imports it (cycle-free, since orchestrator already imports from
+     `tassall.market_data`).
 2. **`force_refresh` single-flight.** `force_refresh` bypasses the disk check, so
    without coordination every worker would re-fetch every key (hammering the data
    source - the exact anti-pattern this avoids). `Fetcher` gains an optional
@@ -228,13 +246,14 @@ It owns the existing try/except (load, override, execute): on success returns
 `(_build_failure_record(config, summary_name, variant, str(e)), written_paths)`.
 It never raises for a per-run failure. **Exception:** a
 `BatchInfrastructureError` (see the abort taxonomy) is **re-raised, not converted
-to a record** - so a `Manager` lock/set proxy failure (the manager process dying
+to a record** - so a `Manager` lock/dict proxy failure (the manager process dying
 or the proxy connection dropping, which would otherwise be swallowed here as a
-misleading model failure on every subsequent run) aborts the batch instead. The
-`Fetcher`'s write-coordination code wraps proxy/connection errors
-(`BrokenPipeError`, `EOFError`, `ConnectionError`, `multiprocessing` manager
-errors) into `BatchInfrastructureError`; `_run_one_spec` catches `Exception` but
-re-raises that one type. This is the single source of truth for
+misleading model failure on every subsequent run) aborts the batch instead.
+`_run_one_spec` catches `Exception` but re-raises that one type. Precise scoping
+lives in the Fetcher (see the cache section): only the `Manager` coordination
+operations are wrapped into `BatchInfrastructureError` - an ordinary
+`source.fetch()`/`CacheUtil.save()` failure, even one raising `ConnectionError`,
+stays a per-run failure record. This is the single source of truth for
 per-run execution, called by both paths, and gives failure isolation for free -
 including under `executor.map`, which only raises on true process death, not on a
 returned failure record. Because workers run the real fetch path, a genuine data
@@ -363,13 +382,16 @@ def configure_logging(level) -> None:
     resource exhaustion; try a lower --workers"), not asserting resource
     exhaustion specifically. Acceptance test: a worker forced to die (`os._exit`)
     surfaces the translated error, not a raw `BrokenProcessPool`.
-  - **`Manager` lock/set proxy failures** - the manager process dying or a proxy
-    connection dropping during a fetch. These arise inside `_run_one_spec` (in the
-    Fetcher's coordination code), so the Fetcher wraps them into a
-    `BatchInfrastructureError` that `_run_one_spec` re-raises rather than recording;
-    `_run_batch_parallel` translates it to a clear `RuntimeError`. Acceptance test:
-    a simulated manager/proxy failure aborts the batch, not producing a cascade of
-    per-run failure records.
+  - **`Manager` lock/dict proxy failures** - the manager process dying or a proxy
+    connection dropping. The Fetcher wraps **only** its coordination operations
+    (`write_lock` acquire/release, `refreshed_keys` proxy access) into
+    `BatchInfrastructureError` (catching `EOFError`/`BrokenPipeError`/
+    `ConnectionError`/`multiprocessing.managers.RemoteError`); `_run_one_spec`
+    re-raises it and `_run_batch_parallel` translates it to a clear `RuntimeError`.
+    A `source.fetch()`/`save()` failure under the lock is **not** wrapped and stays
+    a per-run failure record. Acceptance tests: a proxy-raised failure aborts the
+    batch (no cascade of per-run records); a source-raised `ConnectionError`
+    produces a single per-run failure record and the batch continues.
   - **Parent-side finalization / executor-construction errors** propagate as-is.
   No serial-fallback retry.
 
@@ -470,18 +492,25 @@ Per `docs/AGENTS.md` -> Testing Conventions (shared fixtures in `conftest.py`;
 - **Atomic save:** on a simulated mid-write failure, an existing destination is
   left intact, no `.tmp` artifact remains, and a successful save replaces the
   destination via `os.replace`; two concurrent-style saves use distinct temp names.
-- **Single-flight write lock (genuinely cross-process):** a real spawned pool via
-  the **product initializer path** (`_init_worker` with the Manager lock), over
-  self-contained models on an empty cache, with a **cross-process call counter**
-  (a `Manager`-backed counter incremented inside the source spy) asserts a cold
-  `(source, ticker)` is fetched from the source **exactly once** across workers.
-  Must run in real spawned processes, not one process. Also assert a warm entry is
-  read without acquiring the lock (unit-level: patch the lock, assert not-acquired
-  on the read path).
+- **Single-flight write lock (genuinely cross-process):** a real spawned pool over
+  self-contained models on an empty cache, using a **module-level test initializer**
+  (`_test_init_worker`, importable under spawn) that calls the product `_init_worker`
+  and then installs a counter-backed source spy - the source-call counter and the
+  set of worker PIDs that ran tasks are both `Manager`-backed (parent monkeypatches
+  do not survive spawn, so the seam must be module-level + Manager-shared). Asserts
+  (a) the cold `(source, ticker)` source-call count is **exactly 1** (saves
+  succeeding), and (b) **at least two distinct worker PIDs** executed tasks -
+  otherwise one worker serving everything from its own session cache could pass the
+  exactly-once check without real cross-process coordination. Also assert
+  (unit-level) a warm entry is read without acquiring the lock.
 - **`force_refresh` single-flight (genuinely cross-process):** the same spawned
-  pool + cross-process counter under `--force-refresh` asserts a key (including one
-  with a pre-existing fresh disk entry) is fetched **exactly once** across workers,
-  matching serial.
+  pool + Manager counter + `>= 2` distinct-PID assertion under `--force-refresh`
+  asserts a key (including one with a pre-existing fresh disk entry) is fetched
+  **exactly once** across workers, matching serial.
+- **Save-failure retry:** when `source.fetch()` succeeds but `CacheUtil.save()`
+  fails, no entry or `refreshed_keys` marker is recorded, so a later run re-attempts
+  the fetch - confirming single-flight is over *successful population*, not source
+  attempts.
 - **Backfill under parallel:** a model with a recursive backfill chain runs under
   `workers=2` and produces the same records as serial (the real fetch path handles
   the chain; no special-casing needed).
@@ -504,10 +533,12 @@ Per `docs/AGENTS.md` -> Testing Conventions (shared fixtures in `conftest.py`;
   completes, under `workers=1` and `workers=2`.
 - **BrokenProcessPool translation:** a worker forced to die (`os._exit`) surfaces
   the clear `RuntimeError`, not a raw `BrokenProcessPool`.
-- **Manager/proxy failure:** a simulated lock/set proxy failure (raise a
-  `ConnectionError`/`BrokenPipeError` from the coordination path) aborts the batch
-  via `BatchInfrastructureError` -> translated `RuntimeError`, rather than
-  producing per-run failure records.
+- **Manager/proxy failure vs source failure (error-scope boundary):** a simulated
+  proxy failure raised from a **coordination** operation (`write_lock` acquire /
+  `refreshed_keys` access) aborts the batch via `BatchInfrastructureError` ->
+  translated `RuntimeError`; but a `ConnectionError` raised from **`source.fetch()`**
+  under the lock produces a single per-run failure record and the batch continues.
+  This pins the narrow wrapping scope.
 - **Non-picklable task:** a `RunSpec` carrying a real lambda / local-function
   override aborts with the clear picklability-precondition `RuntimeError` (raised
   while iterating `executor.map`).
@@ -625,6 +656,9 @@ Update on close:
 - `src/tassall/presentation/cli.py` - `--workers`, `_resolve_workers`, `--verify`
   rejection, `configure_logging`, thread `workers`.
 - `configs/test/` + `tests/fixtures.py` - self-contained CUSTOM-data test model.
+- `tests/` (module-level) - `_test_init_worker` spawn-safe seam that wraps the
+  product `_init_worker` and installs the Manager-backed counter/PID-tracking
+  source spy.
 - `tests/` - config, CLI, cache-atomicity, single-flight, force-refresh,
   today-injection, orchestrator serial/parallel/failure/BrokenProcessPool/
   determinism/run_id/picklability/worker-logging/backfill/optional-inflation tests.
