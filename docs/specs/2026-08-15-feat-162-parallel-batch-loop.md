@@ -3,7 +3,7 @@
 **Type:** feat - execute the batch run loop across worker processes instead of serially.
 **Files:** `src/tassall/orchestrator.py`, `src/tassall/config.py`, `src/tassall/contracts.py`, `src/tassall/presentation/cli.py`, `src/tassall/market_data/cache.py`, `src/tassall/market_data/fetcher.py`, `src/tassall/market_data/market_data.py`, new `src/tassall/logging_setup.py`, plus tests and docs (see Files).
 **Branch:** feat/parallel-batch-loop  (this PR closes #162)
-**Status:** draft v8 (review #7 folded - catch-set + deterministic test seam; awaiting re-review)
+**Status:** GO v9 (approved for implementation; review #8 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -137,8 +137,10 @@ Three pieces:
      mistaken by `MarketData.fetch` for optional-missing inflation data. Because the
      wrapper is scoped to the coordination ops only, catching broad `OSError` there
      is safe; the `source.fetch()` / `save()` calls are **not** inside that wrapper,
-     so a source-raised `ConnectionError`/`FileNotFoundError` remains a per-run
-     failure record. `BatchInfrastructureError` is defined in the `market_data`
+     so a source-raised exception stays on the **ordinary data path** - normally a
+     per-run failure record, or, for an optional-inflation `FileNotFoundError`, the
+     existing tolerance in `MarketData.fetch` (market_data.py:175-190) - never a
+     batch abort. `BatchInfrastructureError` is defined in the `market_data`
      package (a `fetcher.py` or sibling exceptions module) and re-exported;
      `orchestrator` imports it (cycle-free, since orchestrator already imports from
      `tassall.market_data`).
