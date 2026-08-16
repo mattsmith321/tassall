@@ -40,6 +40,19 @@ key. Submission-order collection keeps records and scores deterministic under
 identical immutable input. The run-id suffix prevents same-second same-model
 workbook collisions; it is a filename/log label, not a stable external ID.
 
+**Operational defaults (benchmarked 2026-08-16, 2,432- and 8,316-run sweeps):**
+the auto worker count is `cpu_count // 2`, not `cpu_count - 1`. Half the logical
+cores captures most of the achievable speedup while leaving the machine usable;
+CPU-bound pandas saturates the physical cores, so the upper half (hyperthread /
+efficiency siblings) mostly adds contention, not throughput, and `cpu_count - 1`
+pinned the machine at ~98% for a modest incremental gain. `--workers` and
+`[batch].workers` still allow max throughput. `run_batch` floors the count to
+`min(workers, len(runs))`, so a single-run batch (the common `tassall MODEL`
+invocation) stays serial and never pays pool/spawn/Manager startup for one task.
+The `executor.map` chunk size is capped small (8) because `map` surfaces results
+only per completed chunk; the earlier `ceil(total/(workers*4))` scaled chunks up
+with batch size and stalled progress output for minutes on large sweeps.
+
 Spec: `docs/specs/2026-08-15-feat-162-parallel-batch-loop.md`. Closes #162.
 
 ## [2026-08-15] `--verify` ignores `status: excluded` filtering
