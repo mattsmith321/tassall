@@ -132,6 +132,12 @@ class CacheUtil:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
                 df.to_csv(handle)
                 handle.flush()
+            # mkstemp creates the temp file 0600; restore the umask-derived mode
+            # a normal open() (the prior df.to_csv path) produced, so cache files
+            # keep their previous POSIX permissions. Effectively a no-op on Windows.
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(temp_path, 0o666 & ~umask)
             os.replace(temp_path, cache_path)
             logger.debug("Cache save complete in %.3fs", time.monotonic() - t0)
         except Exception:

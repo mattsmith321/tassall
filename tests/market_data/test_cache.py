@@ -11,6 +11,7 @@ staleness logic, and missing-file behavior.
 from __future__ import annotations
 
 import os
+import sys
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -168,6 +169,17 @@ class TestSaveLoad:
             CacheUtil.save(path, df)
 
         assert len(set(temp_names)) == 2
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file-mode bits only")
+    def test_saved_file_honours_umask_not_mkstemp_0600(self, tmp_path):
+        # mkstemp creates 0600; save() must restore the umask-derived mode a
+        # normal open() would have produced (typically group/other-readable).
+        path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        df = make_daily_prices("SPY", "2020-01-02", "2020-03-31")
+        umask = os.umask(0)
+        os.umask(umask)
+        CacheUtil.save(path, df)
+        assert (path.stat().st_mode & 0o777) == (0o666 & ~umask)
 
 
 # ---------------------------------------------------------------------------

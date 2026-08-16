@@ -263,7 +263,11 @@ class Orchestrator:
         batch_run_id = f"batch_Results_{batch_timestamp}"
         logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
 
-        if workers == 1:
+        # Never spawn more workers than tasks: a single-run batch (the most
+        # common `tassall MODEL` invocation) stays serial and avoids the
+        # multi-second spawn + Manager + re-import cost of a pool for one task.
+        effective_workers = min(workers, len(runs))
+        if effective_workers <= 1:
             summary_records, written_paths = self._run_batch_serial(
                 runs, config_dir, excel_dump, excel_results, output_dir
             )
@@ -274,7 +278,7 @@ class Orchestrator:
                 excel_dump,
                 excel_results,
                 output_dir,
-                workers,
+                effective_workers,
             )
 
         scores = compute_batch_scores(summary_records)

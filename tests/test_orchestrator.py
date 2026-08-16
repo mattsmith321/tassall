@@ -2924,6 +2924,36 @@ class TestResolveChunksize:
         assert _resolve_chunksize(0, 4) == 1
 
 
+class TestWorkerFloor:
+    """run_batch never spawns more workers than tasks (single-run -> serial)."""
+
+    def _dispatch_taken(self, tmp_path, monkeypatch, n_runs, workers):
+        orch = Orchestrator(cache_dir=tmp_path / "cache")
+        taken: list[str] = []
+        monkeypatch.setattr(
+            orch,
+            "_run_batch_serial",
+            lambda *a, **k: (taken.append("serial"), ([], []))[1],
+        )
+        monkeypatch.setattr(
+            orch,
+            "_run_batch_parallel",
+            lambda *a, **k: (taken.append("parallel"), ([], []))[1],
+        )
+        specs = [RunSpec(model_name=f"m{i}") for i in range(n_runs)]
+        orch.run_batch(specs, workers=workers)
+        return taken[0]
+
+    def test_single_run_stays_serial_despite_high_workers(self, tmp_path, monkeypatch):
+        assert self._dispatch_taken(tmp_path, monkeypatch, 1, 8) == "serial"
+
+    def test_multi_run_parallelizes(self, tmp_path, monkeypatch):
+        assert self._dispatch_taken(tmp_path, monkeypatch, 4, 8) == "parallel"
+
+    def test_workers_one_stays_serial(self, tmp_path, monkeypatch):
+        assert self._dispatch_taken(tmp_path, monkeypatch, 4, 1) == "serial"
+
+
 class TestSpawnedParallelBatch:
     @pytest.mark.parametrize("force_refresh", [False, True])
     def test_cross_process_single_flight(self, tmp_path, force_refresh):
@@ -3085,7 +3115,7 @@ trading_frequency: ME\n
         with patch("tassall.orchestrator._run_spec_in_worker", _kill_worker):
             with pytest.raises(RuntimeError, match="worker failed to start"):
                 orchestrator.run_batch(
-                    [RunSpec(model_name=PARALLEL_TEST.name)],
+                    [RunSpec(model_name=PARALLEL_TEST.name)] * 2,
                     config_dir=Path("configs/test"),
                     output_dir=tmp_path,
                     workers=2,
@@ -3099,7 +3129,7 @@ trading_frequency: ME\n
         ):
             with pytest.raises(RuntimeError, match="cache coordination failed"):
                 orchestrator.run_batch(
-                    [RunSpec(model_name=PARALLEL_TEST.name)],
+                    [RunSpec(model_name=PARALLEL_TEST.name)] * 2,
                     config_dir=Path("configs/test"),
                     output_dir=tmp_path,
                     workers=2,
@@ -3113,7 +3143,7 @@ trading_frequency: ME\n
         )
         with pytest.raises(RuntimeError, match="must be picklable"):
             orchestrator.run_batch(
-                [spec],
+                [spec, RunSpec(model_name=PARALLEL_TEST.name)],
                 config_dir=Path("configs/test"),
                 output_dir=tmp_path,
                 workers=2,
@@ -3133,7 +3163,8 @@ trading_frequency: ME\n
                         model_name=PARALLEL_TEST.name,
                         overrides={"end_date": date(2026, 12, 31)},
                     )
-                ],
+                ]
+                * 2,
                 config_dir=Path("configs/test"),
                 output_dir=tmp_path,
                 workers=2,

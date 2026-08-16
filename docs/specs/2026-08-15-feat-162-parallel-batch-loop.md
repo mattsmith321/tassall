@@ -289,12 +289,17 @@ so the suffix is safe. Its docstring/layer-doc contract is updated (see Docs).
 
 ### Dispatch: serial vs parallel
 
-`run_batch` gains `workers: int = 1`.
+`run_batch` gains `workers: int = 1`. It first floors the count to the task
+count: `effective_workers = min(workers, len(runs))` - never spawn more workers
+than tasks, so a single-run batch (the most common `tassall MODEL` invocation)
+stays serial and skips the multi-second spawn + Manager + re-import cost of a pool
+for one task. (This is the degenerate-case guard, not a size-based serial
+threshold - the deliberate no-threshold decision still stands.)
 
-- `workers == 1` -> **serial path** (`_run_batch_serial`): the existing loop
-  calling `_run_one_spec`; behaviourally the current code and the deliberate
+- `effective_workers <= 1` -> **serial path** (`_run_batch_serial`): the existing
+  loop calling `_run_one_spec`; behaviourally the current code and the deliberate
   force-serial escape hatch. No lock.
-- `workers > 1` -> **parallel path** (`_run_batch_parallel`): create a
+- `effective_workers > 1` -> **parallel path** (`_run_batch_parallel`): create a
   `multiprocessing`/`Manager` context, a write lock, and (only if `force_refresh`)
   a shared `refreshed_keys` set; then a `ProcessPoolExecutor(max_workers=workers,
   mp_context=multiprocessing.get_context("spawn"), initializer=_init_worker,
