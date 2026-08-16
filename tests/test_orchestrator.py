@@ -55,6 +55,7 @@ from tassall.orchestrator import (
     _open_file,
     _print_summary_block,
     _print_verify_block,
+    _resolve_chunksize,
     _run_spec_in_worker,
     compare_baseline,
     parse_verify_baseline,
@@ -2908,6 +2909,19 @@ class TestPriceDataBatchCacheLifetime:
         orch.market_data.reset_batch_cache.assert_called_once_with()
         if batch_kind == "empty":
             assert events == ["reset"]
+
+
+class TestResolveChunksize:
+    def test_small_batch_uses_balanced_chunk(self):
+        # ceil(6 / (4*4)) = 1, under the cap.
+        assert _resolve_chunksize(6, 4) == 1
+
+    def test_large_batch_is_capped_for_live_progress(self):
+        # ceil(38760 / (4*4)) = 2423 would stall progress; capped to 8.
+        assert _resolve_chunksize(38760, 4) == 8
+
+    def test_never_below_one(self):
+        assert _resolve_chunksize(0, 4) == 1
 
 
 class TestSpawnedParallelBatch:

@@ -775,9 +775,20 @@ def _run_spec_in_worker(task: RunTask) -> RunResult:
     )
 
 
+_MAX_MAP_CHUNKSIZE = 8
+
+
 def _resolve_chunksize(total_runs: int, workers: int) -> int:
-    """Choose a locality-friendly ProcessPool map chunk size."""
-    return max(1, math.ceil(total_runs / (workers * 4)))
+    """Choose a small ProcessPool map chunk size.
+
+    `executor.map` surfaces results (and prints progress) only per completed
+    chunk, so the chunk size is capped: a large chunk would stall the progress
+    display for minutes on a big batch before dumping a burst of lines. Per-worker
+    memoization spans the worker's whole lifetime, independent of chunk
+    boundaries, so small chunks cost nothing there and keep feedback live.
+    """
+    balanced = math.ceil(total_runs / (workers * 4))
+    return max(1, min(balanced, _MAX_MAP_CHUNKSIZE))
 
 
 def _render_run_completion(

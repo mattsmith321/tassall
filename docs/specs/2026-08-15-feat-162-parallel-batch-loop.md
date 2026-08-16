@@ -310,11 +310,16 @@ Pinning the **spawn** context makes behaviour identical on Windows and Linux
 reassembly directly: `summary_records[i]` corresponds to `specs[i]`, and
 `compute_batch_scores` runs over the ordered population unchanged.
 
-`_resolve_chunksize`: `max(1, ceil(len(runs) / (workers * 4)))`. This groups
-contiguous specs onto the same worker; because sweeps emit specs in structured
-order (universe fixed, `lbp_lengths` varying), contiguous specs usually share a
-universe, giving the per-worker cache locality that makes memoization pay off,
-while `* 4` keeps load balanced.
+`_resolve_chunksize`: `max(1, min(ceil(len(runs) / (workers * 4)), 8))`. The chunk
+size is **capped small** because `executor.map` surfaces results (and prints the
+progress line) only per *completed chunk* - a large chunk stalls the progress
+display for minutes on a big batch, then dumps a burst of lines. The cap keeps
+feedback live. Chunking does **not** affect per-worker memoization: a worker keeps
+its `_pricedata_cache` for its whole lifetime, across every chunk it handles, so
+small chunks cost nothing there while improving progress cadence and load balance.
+(Corrected from the earlier draft, which scaled chunk size *up* with batch size on
+a mistaken "cache locality needs big chunks" rationale - discovered running a
+38,760-permutation sweep.)
 
 ### Console rendering (serial and parallel, unified)
 
