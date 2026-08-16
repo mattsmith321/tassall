@@ -13,14 +13,14 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
 from tassall.contracts import TickerConfig
 from tassall.market_data.cache import CacheUtil
-from tassall.market_data.fetcher import Fetcher
+from tassall.market_data.fetcher import BatchInfrastructureError, Fetcher
 from tassall.market_data.sources.base_source import BaseSource
 from tests.conftest import make_daily_prices
 
@@ -284,6 +284,123 @@ class TestSessionCache:
 
         yf_source.fetch.assert_called_once_with("SPY")
         pv_source.fetch.assert_called_once_with("SPY")
+
+
+class TestWriteCoordination:
+    def test_cold_entry_is_populated_once_across_fetchers(
+        self, registry, mock_source, tmp_path
+    ):
+        lock = MagicMock()
+        lock.acquire.return_value = True
+        first = Fetcher(registry, tmp_path, write_lock=lock)
+        second = Fetcher(registry, tmp_path, write_lock=lock)
+
+        first.fetch(TickerConfig(ticker="SPY", source="YF"))
+        second.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        mock_source.fetch.assert_called_once_with("SPY")
+        lock.acquire.assert_called_once_with()
+        lock.release.assert_called_once_with()
+
+    def test_warm_entry_does_not_acquire_lock(
+        self, registry, mock_source, tmp_path, spy_df
+    ):
+        path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        CacheUtil.save(path, spy_df)
+        lock = MagicMock()
+        fetcher = Fetcher(registry, tmp_path, write_lock=lock)
+
+        fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        lock.acquire.assert_not_called()
+        mock_source.fetch.assert_not_called()
+
+    def test_force_refresh_uses_shared_dict_as_set(
+        self, registry, mock_source, tmp_path
+    ):
+        lock = MagicMock()
+        lock.acquire.return_value = True
+        refreshed: dict[tuple[str, str], bool] = {}
+        first = Fetcher(
+            registry,
+            tmp_path,
+            force_refresh=True,
+            write_lock=lock,
+            refreshed_keys=refreshed,
+        )
+        second = Fetcher(
+            registry,
+            tmp_path,
+            force_refresh=True,
+            write_lock=lock,
+            refreshed_keys=refreshed,
+        )
+
+        first.fetch(TickerConfig(ticker="SPY", source="YF"))
+        second.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        mock_source.fetch.assert_called_once_with("SPY")
+        assert refreshed == {("YF", "SPY"): True}
+
+    def test_save_failure_records_no_marker_and_later_fetch_retries(
+        self, registry, mock_source, tmp_path
+    ):
+        lock = MagicMock()
+        lock.acquire.return_value = True
+        refreshed: dict[tuple[str, str], bool] = {}
+        first = Fetcher(
+            registry,
+            tmp_path,
+            force_refresh=True,
+            write_lock=lock,
+            refreshed_keys=refreshed,
+        )
+        second = Fetcher(
+            registry,
+            tmp_path,
+            force_refresh=True,
+            write_lock=lock,
+            refreshed_keys=refreshed,
+        )
+        real_save = CacheUtil.save
+        calls = 0
+
+        def fail_once(path, df):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError("synthetic save failure")
+            real_save(path, df)
+
+        with patch.object(CacheUtil, "save", side_effect=fail_once):
+            with pytest.raises(OSError, match="synthetic save failure"):
+                first.fetch(TickerConfig(ticker="SPY", source="YF"))
+            assert refreshed == {}
+            second.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        assert mock_source.fetch.call_count == 2
+        assert refreshed == {("YF", "SPY"): True}
+
+    def test_proxy_file_not_found_is_batch_infrastructure_error(
+        self, registry, tmp_path
+    ):
+        lock = MagicMock()
+        lock.acquire.side_effect = FileNotFoundError("manager pipe missing")
+        fetcher = Fetcher(registry, tmp_path, write_lock=lock)
+
+        with pytest.raises(BatchInfrastructureError, match="acquisition failed"):
+            fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+    def test_source_connection_error_remains_ordinary(self, registry, tmp_path):
+        lock = MagicMock()
+        lock.acquire.return_value = True
+        registry["YF"].fetch.side_effect = ConnectionError("source offline")
+        fetcher = Fetcher(registry, tmp_path, write_lock=lock)
+
+        with pytest.raises(ConnectionError, match="source offline"):
+            fetcher.fetch(TickerConfig(ticker="SPY", source="YF"))
+
+        lock.release.assert_called_once_with()
 
 
 # ---------------------------------------------------------------------------

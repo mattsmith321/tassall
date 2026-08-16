@@ -19,6 +19,7 @@ Config-dir tests use tmp_path fixtures; no network calls, no real Orchestrator.
 from __future__ import annotations
 
 import logging
+import pickle
 import sys
 from dataclasses import replace
 from datetime import date
@@ -41,6 +42,7 @@ from tassall.presentation.cli import (
     _parse_sweep_arg,
     _preflight_source,
     _resolve_log_level,
+    _resolve_workers,
     _sweep_override_and_label,
     _unwrap_optional,
 )
@@ -289,6 +291,15 @@ class TestParseSweepArg:
 
 
 class TestExpandSweeps:
+    def test_expanded_specs_are_picklable(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["lbp_lengths=[1-2]", "source={CUSTOM,PV}"],
+            base_overrides={"start_date": date(2020, 1, 1)},
+        )
+
+        assert pickle.loads(pickle.dumps(specs)) == specs
+
     def test_no_sweep_no_base_returns_single_spec(self):
         specs = _expand_sweeps("TDM", [])
         assert len(specs) == 1
@@ -1802,6 +1813,32 @@ class TestLogLevelResolution:
         assert _env_truthy(value) is True
 
 
+class TestWorkerResolution:
+    def test_cli_precedes_config(self):
+        assert _resolve_workers(3, 5) == 3
+
+    def test_config_precedes_auto(self):
+        assert _resolve_workers(None, 4) == 4
+
+    def test_auto_uses_half_cpu_count(self, monkeypatch):
+        monkeypatch.setattr(cli_module.os, "cpu_count", lambda: 8)
+        assert _resolve_workers(None, None) == 4
+
+    def test_auto_floors_at_one(self, monkeypatch):
+        monkeypatch.setattr(cli_module.os, "cpu_count", lambda: 1)
+        assert _resolve_workers(None, None) == 1
+
+    def test_cli_rejects_non_positive(self):
+        with pytest.raises(ValueError, match="positive"):
+            _resolve_workers(0, None)
+
+    def test_windows_caps_explicit_and_auto(self, monkeypatch):
+        monkeypatch.setattr(cli_module.sys, "platform", "win32")
+        monkeypatch.setattr(cli_module.os, "cpu_count", lambda: 128)
+        assert _resolve_workers(100, None) == 61
+        assert _resolve_workers(None, None) == 61
+
+
 class TestMainArgValidation:
     """main()'s argparse-level validation errors (exit code 2 + stderr)."""
 
@@ -1834,6 +1871,26 @@ class TestMainArgValidation:
         with pytest.raises(SystemExit):
             _run_cli(monkeypatch, ["--config-dir", str(multi_config_dir)])
         assert "Specify at least one model" in capsys.readouterr().err
+
+    def test_non_positive_workers_maps_to_parser_error(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
+        monkeypatch.setattr(cli_module, "Orchestrator", MagicMock())
+
+        with pytest.raises(SystemExit) as exc_info:
+            _run_cli(
+                monkeypatch,
+                [
+                    "SOLO",
+                    "--config-dir",
+                    str(multi_config_dir),
+                    "--workers",
+                    "0",
+                ],
+            )
+
+        assert exc_info.value.code == 2
+        assert "--workers must be a positive integer" in capsys.readouterr().err
 
     @pytest.mark.parametrize(
         "removed_flag",
@@ -1868,6 +1925,7 @@ class TestMainArgValidation:
             (["--set", "source=PV"], "--set"),
             (["--sweep", "num_assets=[1-2]"], "--sweep"),
             (["--dry-run"], "--dry-run"),
+            (["--workers", "2"], "--workers"),
         ],
     )
     def test_verify_rejects_perturbing_modes_before_model_store_load(
@@ -2791,6 +2849,8 @@ custom_data_dir = "configured-custom"
 max_age_hours = 36
 [logging]
 default_level = "quiet"
+[batch]
+workers = 3
 """,
             encoding="utf-8",
         )
@@ -2824,6 +2884,7 @@ default_level = "quiet"
         assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(
             "configured-output"
         )
+        assert orchestrator.run_batch.call_args.kwargs["workers"] == 3
 
 
 # ---------------------------------------------------------------------------

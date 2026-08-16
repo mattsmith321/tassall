@@ -23,7 +23,10 @@ per-call, matching the --force-refresh CLI flag semantics.
 from __future__ import annotations
 
 import logging
+from collections.abc import MutableMapping
+from multiprocessing.managers import RemoteError
 from pathlib import Path
+from typing import Protocol
 
 import pandas as pd
 
@@ -35,6 +38,19 @@ from tassall.market_data.splice import snap_month_end_to_business_day, splice
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_CACHE_AGE_HOURS = 12
+CacheKey = tuple[str, str]
+
+
+class BatchInfrastructureError(RuntimeError):
+    """Raised when batch-level cross-process cache coordination fails."""
+
+
+class WriteLock(Protocol):
+    """Structural type shared by raw and Manager-backed process locks."""
+
+    def acquire(self) -> bool: ...
+
+    def release(self) -> None: ...
 
 
 class Fetcher:
@@ -56,15 +72,28 @@ class Fetcher:
         cache_dir: Path,
         force_refresh: bool = False,
         max_cache_age_hours: int = DEFAULT_MAX_CACHE_AGE_HOURS,
+        write_lock: WriteLock | None = None,
+        refreshed_keys: MutableMapping[CacheKey, bool] | None = None,
     ) -> None:
         self._registry = registry
         self._cache_dir = cache_dir
         self._force_refresh = force_refresh
         self._max_cache_age_hours = max_cache_age_hours
+        self._write_lock = write_lock
+        self._refreshed_keys = refreshed_keys
 
         # In-memory session cache: avoids fetching the same ticker twice in one run.
         # Key: (source_key, ticker). Value: normalized DataFrame.
         self._session_cache: dict[tuple[str, str], pd.DataFrame] = {}
+
+    def set_write_coordination(
+        self,
+        write_lock: WriteLock | None,
+        refreshed_keys: MutableMapping[CacheKey, bool] | None,
+    ) -> None:
+        """Inject batch-runtime cross-process cache write coordination."""
+        self._write_lock = write_lock
+        self._refreshed_keys = refreshed_keys
 
     def fetch(self, ticker_config: TickerConfig) -> pd.DataFrame:
         """
@@ -109,37 +138,134 @@ class Fetcher:
         source_key = ticker_config.source
         ticker = ticker_config.ticker
         session_key = (source_key, ticker)
-
-        # 1. Session cache
-        if session_key in self._session_cache:
-            logger.debug("Session cache hit: %s / %s", source_key, ticker)
-            return self._session_cache[session_key]
-
-        # 2. Disk cache
         cache_path = CacheUtil.cache_path(self._cache_dir, source_key, ticker)
-        if not self._force_refresh and CacheUtil.exists(cache_path):
-            if not CacheUtil.is_stale(cache_path, self._max_cache_age_hours):
-                logger.info("Disk cache hit: %s / %s", source_key, ticker)
-                df = CacheUtil.load(cache_path)
-                self._session_cache[session_key] = df
-                return df
-            else:
-                logger.info(
-                    "Disk cache stale: %s / %s - re-fetching", source_key, ticker
-                )
-        elif self._force_refresh:
+
+        cached = self._read_fast_cache(session_key, cache_path)
+        if cached is not None:
+            return cached
+        self._log_cache_miss(session_key, cache_path)
+
+        if self._write_lock is None:
+            return self._fetch_and_store(ticker_config, cache_path, session_key)
+        return self._fetch_with_coordination(ticker_config, cache_path, session_key)
+
+    def _read_fast_cache(self, key: CacheKey, cache_path: Path) -> pd.DataFrame | None:
+        """Return a lock-free session or fresh-disk hit, if one exists."""
+        source_key, ticker = key
+        if key in self._session_cache:
+            logger.debug("Session cache hit: %s / %s", source_key, ticker)
+            return self._session_cache[key]
+        if self._force_refresh or not CacheUtil.exists(cache_path):
+            return None
+        if CacheUtil.is_stale(cache_path, self._max_cache_age_hours):
+            return None
+        logger.info("Disk cache hit: %s / %s", source_key, ticker)
+        df = CacheUtil.load(cache_path)
+        self._session_cache[key] = df
+        return df
+
+    def _log_cache_miss(self, key: CacheKey, cache_path: Path) -> None:
+        """Log why the lock-free cache path did not return data."""
+        source_key, ticker = key
+        if self._force_refresh:
             logger.info("Force refresh: %s / %s", source_key, ticker)
+        elif CacheUtil.exists(cache_path):
+            logger.info("Disk cache stale: %s / %s - re-fetching", source_key, ticker)
         else:
             logger.info("No cache: %s / %s - fetching", source_key, ticker)
 
-        # 3. Live fetch
+    def _fetch_with_coordination(
+        self,
+        ticker_config: TickerConfig,
+        cache_path: Path,
+        key: CacheKey,
+    ) -> pd.DataFrame:
+        """Double-check then populate one cache entry under the Manager lock."""
+        self._acquire_write_lock()
+        try:
+            cached = self._read_cache_after_wait(key, cache_path)
+            if cached is not None:
+                return cached
+            df = self._fetch_and_store(ticker_config, cache_path, key)
+            if self._force_refresh:
+                self._record_refreshed(key)
+            return df
+        finally:
+            self._release_write_lock()
+
+    def _read_cache_after_wait(
+        self, key: CacheKey, cache_path: Path
+    ) -> pd.DataFrame | None:
+        """Return data populated by a preceding lock holder, if present."""
+        if self._force_refresh:
+            available = self._is_refreshed(key)
+        else:
+            available = CacheUtil.exists(cache_path) and not CacheUtil.is_stale(
+                cache_path, self._max_cache_age_hours
+            )
+        if not available:
+            return None
+        source_key, ticker = key
+        logger.info("Disk cache hit after wait: %s / %s", source_key, ticker)
+        df = CacheUtil.load(cache_path)
+        self._session_cache[key] = df
+        return df
+
+    def _fetch_and_store(
+        self,
+        ticker_config: TickerConfig,
+        cache_path: Path,
+        session_key: CacheKey,
+    ) -> pd.DataFrame:
+        """Fetch one source entry, persist it, and memoize it in this process."""
+        source_key, ticker = session_key
         source = self._resolve_source(source_key, ticker)
         df = source.fetch(ticker)
-
         CacheUtil.save(cache_path, df)
         self._session_cache[session_key] = df
-
         return df
+
+    def _acquire_write_lock(self) -> None:
+        """Acquire the Manager lock, translating proxy failures only."""
+        assert self._write_lock is not None
+        try:
+            self._write_lock.acquire()
+        except (OSError, EOFError, RemoteError) as exc:
+            raise BatchInfrastructureError(
+                "cross-process cache write-lock acquisition failed"
+            ) from exc
+
+    def _release_write_lock(self) -> None:
+        """Release the Manager lock, translating proxy failures only."""
+        assert self._write_lock is not None
+        try:
+            self._write_lock.release()
+        except (OSError, EOFError, RemoteError) as exc:
+            raise BatchInfrastructureError(
+                "cross-process cache write-lock release failed"
+            ) from exc
+
+    def _is_refreshed(self, key: CacheKey) -> bool:
+        """Return shared force-refresh membership, translating proxy failures."""
+        if self._refreshed_keys is None:
+            return False
+        try:
+            return key in self._refreshed_keys
+        except (OSError, EOFError, RemoteError) as exc:
+            raise BatchInfrastructureError(
+                "cross-process refreshed-key lookup failed"
+            ) from exc
+
+    def _record_refreshed(self, key: CacheKey) -> None:
+        """Record force-refresh completion, translating proxy failures."""
+        if self._refreshed_keys is None:
+            return
+        try:
+            self._refreshed_keys[key] = True
+        except (OSError, EOFError, RemoteError) as exc:
+            raise BatchInfrastructureError(
+                "cross-process refreshed-key update failed"
+            ) from exc
 
     def _resolve_source(self, source_key: str, ticker: str) -> BaseSource:
         """

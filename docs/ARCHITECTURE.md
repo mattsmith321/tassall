@@ -340,6 +340,18 @@ scores = compute_batch_scores(summary_records)             # complete batch only
 # optional consolidated batch summary workbook (--excel-summary)
 ```
 
+`run_batch(workers=1)` executes that body in the caller. Higher worker counts
+use a process pool pinned to the `spawn` context. Module-level worker entry
+points receive a frozen, picklable `OrchestratorConfig`, construct one complete
+Orchestrator per worker, and return only `RunSummaryRecord` plus written paths.
+`executor.map` preserves submission order, so scoring and presentation consume
+the same ordered record list in both modes. A Manager-owned cache-write lock is
+passed through the pool initializer; market-data reads remain lock-free, while
+cold, stale, and force-refresh population is single-flight and atomically
+replaces disk entries. Ordinary per-run exceptions remain records. Worker
+startup/death, task serialization, and cache-coordination failures abort the
+batch as infrastructure errors.
+
 - **Failure isolation:** each spec runs in its own try/except — one model's
   failure (including `FrequencyCompatibilityError`) is recorded as a failed
   `RunSummaryRecord` and does not abort the batch.
@@ -378,8 +390,9 @@ scores = compute_batch_scores(summary_records)             # complete batch only
 - **Verification:** `--verify` checks the model's live summary against its
   pinned nine-field INI baseline. It rejects `--set`, `--sweep`, and `--dry-run`
   before model loading; mismatches and failed runs exit 1.
-- **Flags:** `--dry-run`, `--config-dir`, `--force-refresh`, `--info`, `--debug`,
-  `--verify`, `--excel-dump`, `--excel-results`, `--excel-summary`.
+- **Flags:** `--dry-run`, `--config-dir`, `--force-refresh`, `--workers`,
+  `--info`, `--debug`, `--verify`, `--excel-dump`, `--excel-results`,
+  `--excel-summary`.
   Detail: `docs/layers/presentation.md` and `tassall --help`.
 
 ---

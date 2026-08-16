@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-10
+**Last synced with code:** 2026-08-15
 
 ---
 
@@ -252,18 +252,36 @@ Three levels:
   before any mutation.
 
 - **Session cache** — in-memory per `Fetcher` instance, keyed
-  `(source_key, ticker)`. A ticker shared by several models in one batch run
-  is fetched once. It remains orchestrator-lifetime and is not cleared by the
-  PriceData batch reset.
+  `(source_key, ticker)`. In serial mode it remains Orchestrator-lifetime and
+  is not cleared by the PriceData batch reset. In parallel mode each spawned
+  worker has its own session cache; the shared disk-cache coordination below
+  prevents duplicate successful population across workers.
 - **Disk cache** — one CSV per ticker per source:
   `.tassall_cache/{SOURCE_KEY}/{ticker}.csv` (e.g.
   `.tassall_cache/TIINGO/VFINX.csv`).
   Stores the **full available history** (windowing happens later, in
   `MarketData`). Staleness by file mtime, default 12 hours
-  (`max_cache_age_hours`).
-- `--force-refresh` bypasses disk cache **reads** only — fresh fetches are
-  still written back. Never touches `data/custom/`; the PriceData memo does not
-  alter these Fetcher semantics.
+  (`max_cache_age_hours`). `CacheUtil.save()` writes through a unique temporary
+  file in the destination directory and publishes it with atomic
+  `os.replace()`. Lock-free readers therefore see either the complete old file
+  or the complete replacement, never a partial CSV.
+- **Parallel write coordination** - the Orchestrator creates one Manager-owned
+  write lock per parallel `run_batch()` call and injects it through
+  `MarketData.set_write_coordination()`. Session and fresh-disk reads stay
+  lock-free. Only the cold, stale, or force-refresh path acquires the lock and
+  then rechecks disk/shared state before fetching and saving. This gives at
+  most one successful fetch-and-save per `(source, ticker)` per batch. A failed
+  fetch or save records no completion, so a later run may retry. Manager proxy
+  operations alone translate to `BatchInfrastructureError`; source and save
+  exceptions remain ordinary per-run failures.
+- `--force-refresh` bypasses the initial disk read. During a parallel batch, a
+  Manager dictionary used as a set records successfully refreshed keys, so
+  waiting workers load the first replacement instead of refreshing it again.
+  The marker is scoped to one `run_batch()` invocation. Never touches
+  `data/custom/`; the PriceData memo does not alter these Fetcher semantics.
+- A very long parallel batch can cross a cache staleness threshold. A worker
+  that already holds a session snapshot retains it, while another worker may
+  refresh that key once for that staleness crossing.
 - Indicator values are never cached — recomputation is cheap; cache
   invalidation would not be.
 

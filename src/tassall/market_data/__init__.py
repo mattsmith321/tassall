@@ -23,7 +23,12 @@ import logging
 import os
 from pathlib import Path
 
-from tassall.market_data.fetcher import Fetcher
+from tassall.market_data.fetcher import (
+    BatchInfrastructureError,
+    CacheKey,
+    Fetcher,
+    WriteLock,
+)
 from tassall.market_data.market_data import DataCoverageError, MarketData
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.custom_source import CustomSource
@@ -146,4 +151,7 @@ __all__ = [
     "build_registry",
     "build_fetcher",
     "BaseSource",
+    "BatchInfrastructureError",
+    "CacheKey",
+    "WriteLock",
 ]

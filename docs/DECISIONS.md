@@ -5,6 +5,56 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-15] Batch parallelism uses spawned processes and coordinated atomic cache writes
+
+**Decision:** `Orchestrator.run_batch()` has a serial path for `workers=1` and
+a `ProcessPoolExecutor` path pinned to the `spawn` context for higher counts.
+The pool initializer constructs one complete worker Orchestrator from a frozen
+`OrchestratorConfig`, including one parent-resolved `today`. Module-level worker
+entry points are import-safe and the parent consumes `executor.map` results in
+submission order before computing unchanged batch scores. Each per-run
+`run_id` ends with its one-based submission index.
+
+Parallel workers use the normal Market Data fetch path. One Manager owns a
+cross-process write lock and, only for force refresh, a dictionary used as a
+refreshed-key set. Fresh reads remain lock-free. Cold, stale, and force-refresh
+writes double-check under the lock, fetch, save to a unique temporary file, and
+publish with atomic `os.replace()`. This preserves recursive backfills and real
+source exceptions without maintaining a shadow cache-only path. The Manager
+lives for the complete batch invocation.
+
+**Failure boundary:** ordinary model, source, and cache-save exceptions become
+failed `RunSummaryRecord` values and do not stop sibling runs. Task/result
+serialization failures, worker startup/death, and Manager coordination failures
+abort the parallel batch; no automatic serial retry occurs. Manager exception
+translation is deliberately limited to lock and shared-dictionary operations,
+so a source-raised `ConnectionError` remains an ordinary run failure. Worker
+logging reuses a neutral shared setup module at the parent's effective root
+level; attribution below Orchestrator-level warnings is best-effort.
+
+**Rationale:** processes provide useful parallelism for independent model runs,
+while pinned spawn makes Linux CI exercise Windows-style import and pickling
+constraints. Atomic replacement makes lock-free readers safe, and single-flight
+population prevents workers from fetching divergent live snapshots for the same
+key. Submission-order collection keeps records and scores deterministic under
+identical immutable input. The run-id suffix prevents same-second same-model
+workbook collisions; it is a filename/log label, not a stable external ID.
+
+**Operational defaults (benchmarked 2026-08-16, 2,432- and 8,316-run sweeps):**
+the auto worker count is `cpu_count // 2`, not `cpu_count - 1`. Half the logical
+cores captures most of the achievable speedup while leaving the machine usable;
+CPU-bound pandas saturates the physical cores, so the upper half (hyperthread /
+efficiency siblings) mostly adds contention, not throughput, and `cpu_count - 1`
+pinned the machine at ~98% for a modest incremental gain. `--workers` and
+`[batch].workers` still allow max throughput. `run_batch` floors the count to
+`min(workers, len(runs))`, so a single-run batch (the common `tassall MODEL`
+invocation) stays serial and never pays pool/spawn/Manager startup for one task.
+The `executor.map` chunk size is capped small (8) because `map` surfaces results
+only per completed chunk; the earlier `ceil(total/(workers*4))` scaled chunks up
+with batch size and stalled progress output for minutes on large sweeps.
+
+Spec: `docs/specs/2026-08-15-feat-162-parallel-batch-loop.md`. Closes #162.
+
 ## [2026-08-15] `--verify` ignores `status: excluded` filtering
 
 **Decision:** Verify resolution always resolves with `with_excluded=True`, so a
