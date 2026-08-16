@@ -15,6 +15,8 @@ cache read. The cache is always written after a fresh fetch.
 from __future__ import annotations
 
 import logging
+import os
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -118,10 +120,23 @@ class CacheUtil:
         """
         logger.debug("Cache save: %s (%d rows)", cache_path, len(df))
         t0 = time.monotonic()
+        temp_path: Path | None = None
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            df.to_csv(cache_path)
+            fd, temp_name = tempfile.mkstemp(
+                prefix=f".{cache_path.name}.",
+                suffix=".tmp",
+                dir=cache_path.parent,
+            )
+            temp_path = Path(temp_name)
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                df.to_csv(handle)
+                handle.flush()
+            os.replace(temp_path, cache_path)
             logger.debug("Cache save complete in %.3fs", time.monotonic() - t0)
         except Exception:
             logger.exception("Failed to save cache: %s", cache_path)
             raise
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)

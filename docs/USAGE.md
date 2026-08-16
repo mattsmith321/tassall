@@ -50,6 +50,9 @@ max_age_hours = 12
 
 [logging]
 default_level = "quiet"  # quiet | info | debug
+
+[batch]
+workers = 4  # optional; omit for CPU count - 1 (minimum 1)
 ```
 
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
@@ -58,6 +61,12 @@ default. `config_dir` supplies standard models plus `defaults.ini` and
 root. `pv_dir` and `lzp_dir` locate the local workbooks used by the tracked PV
 and LZP source adapters. Secrets remain in their existing environment
 variables.
+
+`--workers N` overrides `[batch].workers`. An explicit `1` forces the serial
+loop. Windows values are capped at the process-pool platform limit of 61.
+Non-integer TOML values are configuration errors; non-positive TOML values warn
+and fall back to automatic selection. `--workers` is rejected with `--verify`,
+which remains serial.
 
 ---
 
@@ -115,6 +124,10 @@ tassall tdm.ini --excel-summary
 
 # Bypass the market data cache (force fresh fetch)
 tassall TDM --force-refresh
+
+# Choose batch process count (1 preserves the serial path)
+tassall tdm.ini --workers 4
+tassall tdm.ini --workers 1
 
 # Pipeline narrative / full debugging
 tassall TDM --info
@@ -504,6 +517,7 @@ resolved later against that run's effective lengths and units.
 | `--dry-run` | Resolve and print the run list without executing |
 | `--config-dir DIR` | Directory to search for model INI files |
 | `--force-refresh` | Bypass the market data cache |
+| `--workers N` | Batch worker processes; `1` forces serial; CLI overrides `[batch].workers`, then auto selects CPU count minus one; incompatible with `--verify` |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
 | `--excel-dump` | Raw layer DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |

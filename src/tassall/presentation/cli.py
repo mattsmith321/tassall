@@ -15,6 +15,7 @@ from typing import Any, get_type_hints
 
 from tassall.config import AppConfigError, load_app_config
 from tassall.contracts import AppConfig, Model, RunSpec, VerifyBaseline
+from tassall.logging_setup import configure_logging
 from tassall.model_store.lbp_override_keys import (
     LBP_OVERRIDE_ITEM_TYPE,
     LBP_OVERRIDE_KEYS,
@@ -1139,6 +1140,19 @@ def _resolve_log_level(
     }.get(config_default, logging.WARNING)
 
 
+def _resolve_workers(cli_workers: int | None, config_workers: int | None) -> int:
+    """Resolve CLI, app-config, and automatic worker precedence."""
+    if cli_workers is not None:
+        if cli_workers < 1:
+            raise ValueError("--workers must be a positive integer")
+        resolved = cli_workers
+    elif config_workers is not None:
+        resolved = config_workers
+    else:
+        resolved = max(1, (os.cpu_count() or 1) - 1)
+    return min(resolved, 61) if sys.platform == "win32" else resolved
+
+
 def _validate_main_args(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
@@ -1151,6 +1165,8 @@ def _validate_main_args(
             parser.error("Cannot combine --verify with --sweep.")
         if args.dry_run:
             parser.error("Cannot combine --verify with --dry-run.")
+        if args.workers is not None:
+            parser.error("Cannot combine --verify with --workers.")
     if args.all:
         if args.models:
             parser.error("Cannot combine explicit target(s) with --all.")
@@ -1531,6 +1547,15 @@ def main() -> None:
         "--force-refresh", action="store_true", help="Bypass market data cache"
     )
     parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help=(
+            "Worker processes for the batch loop. 1 = serial. "
+            "Default: CPU count - 1, capped at the platform limit."
+        ),
+    )
+    parser.add_argument(
         "--debug", action="store_true", help="Enable DEBUG level logging"
     )
     parser.add_argument("--info", action="store_true", help="Enable INFO level logging")
@@ -1603,15 +1628,13 @@ def main() -> None:
     except AppConfigError as exc:
         parser.error(str(exc))
 
-    logging.basicConfig(
-        level=_resolve_log_level(
+    configure_logging(
+        _resolve_log_level(
             args.debug,
             args.info,
             os.environ,
             app_config.default_log_level,
-        ),
-        format="%(asctime)s %(levelname)-8s %(name)s - %(message)s",
-        datefmt="%H:%M:%S",
+        )
     )
 
     _validate_main_args(args, parser)
@@ -1662,6 +1685,10 @@ def main() -> None:
         return
 
     orchestrator = _create_orchestrator(args, app_config)
+    try:
+        workers = _resolve_workers(args.workers, app_config.batch_workers)
+    except ValueError as exc:
+        parser.error(str(exc))
     records = orchestrator.run_batch(
         runs=all_specs,
         config_dir=args.config_dir,
@@ -1671,6 +1698,7 @@ def main() -> None:
         output_dir=app_config.output_dir,
         open_per_model=_auto_open_per_model(args, resolved),
         open_summary=True,
+        workers=workers,
     )
 
     _print_summary_block(records)

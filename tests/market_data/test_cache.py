@@ -10,7 +10,9 @@ staleness logic, and missing-file behavior.
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -124,6 +126,48 @@ class TestSaveLoad:
         path = CacheUtil.cache_path(tmp_path, "YF", "MISSING")
         with pytest.raises(Exception):
             CacheUtil.load(path)
+
+    def test_failed_write_preserves_destination_and_cleans_temp(
+        self, tmp_path, monkeypatch
+    ):
+        path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        original = make_daily_prices("SPY", "2020-01-02", "2020-03-31")
+        CacheUtil.save(path, original)
+        before = path.read_bytes()
+
+        def fail_write(*args, **kwargs):
+            raise OSError("synthetic partial write")
+
+        monkeypatch.setattr(pd.DataFrame, "to_csv", fail_write)
+        with pytest.raises(OSError, match="synthetic partial write"):
+            CacheUtil.save(path, original)
+
+        assert path.read_bytes() == before
+        assert list(path.parent.glob("*.tmp")) == []
+
+    def test_success_uses_atomic_replace(self, tmp_path):
+        path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        df = make_daily_prices("SPY", "2020-01-02", "2020-03-31")
+        with patch("tassall.market_data.cache.os.replace", wraps=os.replace) as replace:
+            CacheUtil.save(path, df)
+        replace.assert_called_once()
+        assert path.exists()
+
+    def test_each_save_uses_a_distinct_temp_name(self, tmp_path):
+        path = CacheUtil.cache_path(tmp_path, "YF", "SPY")
+        df = make_daily_prices("SPY", "2020-01-02", "2020-03-31")
+        temp_names: list[str] = []
+        real_replace = os.replace
+
+        def record_replace(source, destination):
+            temp_names.append(str(source))
+            real_replace(source, destination)
+
+        with patch("tassall.market_data.cache.os.replace", side_effect=record_replace):
+            CacheUtil.save(path, df)
+            CacheUtil.save(path, df)
+
+        assert len(set(temp_names)) == 2
 
 
 # ---------------------------------------------------------------------------

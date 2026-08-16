@@ -6,18 +6,23 @@ Unit tests for tassall.orchestrator.Orchestrator.
 Specifically covers frequency compatibility validation —
 the cross-layer check that runs post-fetch before indicators.
 
-All market data I/O is mocked. These tests do not touch disk or network.
+Most market data I/O is mocked. Spawn integration tests use only committed
+CUSTOM data and temporary caches; no test requires network access.
 """
 
 from __future__ import annotations
 
 import logging
+import multiprocessing
+import os
+import pickle
 import subprocess
 import sys
-from dataclasses import replace
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import fields, replace
 from datetime import date
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 import pandas as pd
 import pytest
@@ -27,6 +32,7 @@ from tassall.contracts import (
     CoverageGap,
     LbpConfig,
     Model,
+    OrchestratorConfig,
     PriceData,
     RunSpec,
     RunSummaryRecord,
@@ -34,6 +40,8 @@ from tassall.contracts import (
     TickerConfig,
     VerifyBaseline,
 )
+from tassall.market_data import BatchInfrastructureError
+from tassall.market_data.cache import CacheUtil
 from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.model_store.model_store import ModelError
@@ -43,17 +51,92 @@ from tassall.orchestrator import (
     _apply_overrides,
     _build_summary_record,
     _dump_debug_excel,
+    _init_worker,
     _open_file,
     _print_summary_block,
     _print_verify_block,
+    _run_spec_in_worker,
     compare_baseline,
     parse_verify_baseline,
 )
 from tests.conftest import make_daily_prices
+from tests.fixtures import PARALLEL_TEST
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+_TEST_BARRIER = None
+_TEST_PID_SET = None
+
+
+class _CountingSourceSpy:
+    """Worker-local source wrapper with Manager-backed call recording."""
+
+    def __init__(self, delegate, call_log) -> None:
+        self._delegate = delegate
+        self._call_log = call_log
+        self.source_frequency = delegate.source_frequency
+
+    def fetch(self, ticker):
+        self._call_log.append((ticker, os.getpid()))
+        return self._delegate.fetch(ticker)
+
+    def frequency_for(self, ticker):
+        return self._delegate.frequency_for(ticker)
+
+
+def _test_init_worker(
+    worker_config,
+    log_level,
+    write_lock,
+    refreshed_keys,
+    barrier,
+    call_log,
+    pid_set,
+):
+    """Spawn-importable seam around the product worker initializer."""
+    global _TEST_BARRIER, _TEST_PID_SET
+    _init_worker(worker_config, log_level, write_lock, refreshed_keys)
+    import tassall.orchestrator as orchestrator_module
+
+    assert orchestrator_module._WORKER_ORCHESTRATOR is not None
+    registry = orchestrator_module._WORKER_ORCHESTRATOR._registry
+    registry["CUSTOM"] = _CountingSourceSpy(registry["CUSTOM"], call_log)
+    _TEST_BARRIER = barrier
+    _TEST_PID_SET = pid_set
+
+
+def _test_run_spec_in_worker(task):
+    """Force two worker tasks to meet before entering the contended fetch."""
+    assert _TEST_BARRIER is not None
+    assert _TEST_PID_SET is not None
+    _TEST_PID_SET[os.getpid()] = True
+    _TEST_BARRIER.wait(timeout=30)
+    return _run_spec_in_worker(task)
+
+
+def _kill_worker(task):
+    """Spawn-importable worker-death hook for BrokenProcessPool translation."""
+    os._exit(7)
+
+
+def _raise_batch_infrastructure(task):
+    """Spawn-importable infrastructure-failure hook for parent translation."""
+    raise BatchInfrastructureError("synthetic manager failure")
+
+
+def _records_equal(left: RunSummaryRecord, right: RunSummaryRecord) -> bool:
+    """Return field-wise equality while treating paired NaNs as equal."""
+    for record_field in fields(RunSummaryRecord):
+        left_value = getattr(left, record_field.name)
+        right_value = getattr(right, record_field.name)
+        if isinstance(left_value, float) and isinstance(right_value, float):
+            if pd.isna(left_value) and pd.isna(right_value):
+                continue
+        if left_value != right_value:
+            return False
+    return True
 
 
 def make_price_data(source_frequencies: dict[str, str]) -> PriceData:
@@ -270,6 +353,7 @@ class TestOrchestratorCallsValidation:
         store_class.assert_called_once_with(
             config_dir=config_dir,
             private_dir=private_dir,
+            today=ANY,
         )
 
     def test_cache_max_age_is_forwarded_to_fetcher(self, tmp_path):
@@ -1919,11 +2003,12 @@ class TestSummaryRecordFields:
         assert records[0].status == ""
         assert records[0].notes == ""
 
-    def test_load_failure_has_no_heartbeat(self, tmp_path, capsys):
+    def test_load_failure_has_unified_completion_heartbeat(self, tmp_path, capsys):
         self._run_failing_batch(tmp_path)
         out = capsys.readouterr().out
         assert "ERROR [NOPE]: boom" in out
-        assert "[1/1]" not in out
+        assert "[1/1] NOPE" in out
+        assert out.index("[1/1] NOPE") < out.index("ERROR [NOPE]: boom")
 
     def test_quiet_failure_prints_one_liner_and_failed_summary_without_traceback(
         self,
@@ -2036,7 +2121,7 @@ class TestSummaryRecordFields:
 # must never leak into filenames, run_ids, or log labels (bugfix 2026-07-16)
 # ---------------------------------------------------------------------------
 
-_RUN_ID_RE = r"_Results_\d{8}T\d{6}$"
+_RUN_ID_RE = r"_Results_\d{8}T\d{6}_\d+$"
 
 
 def _make_fake_result(
@@ -2455,6 +2540,7 @@ class TestRunIdFromHydratedModelName:
 
         for rc in run_contexts:
             assert re.fullmatch(f"VFINX{_RUN_ID_RE}", rc.run_id), rc.run_id
+        assert len({rc.run_id for rc in run_contexts}) == 2
         assert [r.model_name for r in records] == [
             "VFINX (file_a.ini)",
             "VFINX (file_b.ini)",
@@ -2822,3 +2908,318 @@ class TestPriceDataBatchCacheLifetime:
         orch.market_data.reset_batch_cache.assert_called_once_with()
         if batch_kind == "empty":
             assert events == ["reset"]
+
+
+class TestSpawnedParallelBatch:
+    @pytest.mark.parametrize("force_refresh", [False, True])
+    def test_cross_process_single_flight(self, tmp_path, force_refresh):
+        context = multiprocessing.get_context("spawn")
+        cache_dir = tmp_path / "cache"
+        orchestrator = Orchestrator(
+            cache_dir=cache_dir,
+            force_refresh=force_refresh,
+            config_dir=Path("configs"),
+            custom_data_dir=Path("custom_data"),
+            today=date(2022, 12, 31),
+        )
+        if force_refresh:
+            cached = orchestrator._registry["CUSTOM"].fetch("CASH")
+            CacheUtil.save(cache_dir / "CUSTOM" / "CASH.csv", cached)
+
+        tasks = [
+            (
+                RunSpec(model_name=PARALLEL_TEST.name, variant=f"worker={index}"),
+                Path("configs/test"),
+                False,
+                False,
+                tmp_path,
+                index,
+                2,
+            )
+            for index in (1, 2)
+        ]
+        with context.Manager() as manager:
+            write_lock = manager.Lock()
+            refreshed_keys = manager.dict() if force_refresh else None
+            barrier = context.Barrier(2)
+            call_log = manager.list()
+            pid_set = manager.dict()
+            with ProcessPoolExecutor(
+                max_workers=2,
+                mp_context=context,
+                initializer=_test_init_worker,
+                initargs=(
+                    orchestrator._worker_config(),
+                    logging.WARNING,
+                    write_lock,
+                    refreshed_keys,
+                    barrier,
+                    call_log,
+                    pid_set,
+                ),
+            ) as executor:
+                results = list(
+                    executor.map(_test_run_spec_in_worker, tasks, chunksize=1)
+                )
+
+            cash_calls = [item for item in call_log if item[0] == "CASH"]
+            assert len(cash_calls) == 1, [record.error_msg for record, _ in results]
+            assert len(pid_set) >= 2
+            assert all(not record.failed for record, _ in results)
+
+    def test_parallel_matches_serial_including_failure(self, tmp_path):
+        custom_data_dir = tmp_path / "custom-data"
+        custom_data_dir.mkdir()
+        for ticker in ("CASH", "SAVINGS", "CHECKING"):
+            source = Path("custom_data") / f"{ticker}.csv"
+            (custom_data_dir / source.name).write_text(
+                source.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+        (custom_data_dir / "BAD.csv").write_text(
+            "date,return\n2020-01-31,not-a-number\n", encoding="utf-8"
+        )
+        model_file = tmp_path / "parallel-models.ini"
+        model_file.write_text(
+            """[Backfill]\n
+strategy: ASSET\n
+description: Recursive CUSTOM backfill\n
+source: CUSTOM\n
+start_date: 2020-01-01\n
+end_date: 2022-12-31\n
+start_balance: 10000\n
+ticker: CUSTOM|CASH>CUSTOM|SAVINGS>CUSTOM|CHECKING\n
+risk_free_ticker: CUSTOM|CASH\n
+benchmark_ticker: CUSTOM|CASH\n
+inflation_ticker: CUSTOM|CASH\n
+trading_frequency: ME\n
+\n
+[Optional-Inflation]\n
+strategy: ASSET\n
+description: Missing optional CUSTOM inflation\n
+source: CUSTOM\n
+start_date: 2020-01-01\n
+end_date: 2022-12-31\n
+start_balance: 10000\n
+ticker: CUSTOM|CASH\n
+risk_free_ticker: CUSTOM|CASH\n
+benchmark_ticker: CUSTOM|CASH\n
+inflation_ticker: CUSTOM|ABSENT\n
+trading_frequency: ME\n
+\n
+[Fatal-Inflation]\n
+strategy: ASSET\n
+description: Invalid CUSTOM inflation\n
+source: CUSTOM\n
+start_date: 2020-01-01\n
+end_date: 2022-12-31\n
+start_balance: 10000\n
+ticker: CUSTOM|CASH\n
+risk_free_ticker: CUSTOM|CASH\n
+benchmark_ticker: CUSTOM|CASH\n
+inflation_ticker: CUSTOM|BAD\n
+trading_frequency: ME\n
+""",
+            encoding="utf-8",
+        )
+        specs = [
+            RunSpec(model_name=f"{model_file.as_posix()}:Backfill", variant="first"),
+            RunSpec(
+                model_name=f"{model_file.as_posix()}:Optional-Inflation",
+                variant="optional",
+            ),
+            RunSpec(
+                model_name=f"{model_file.as_posix()}:Fatal-Inflation",
+                variant="failure",
+            ),
+        ]
+        common = {
+            "config_dir": Path("configs"),
+            "custom_data_dir": custom_data_dir,
+            "today": date(2022, 12, 31),
+        }
+        serial = Orchestrator(cache_dir=tmp_path / "serial-cache", **common).run_batch(
+            specs,
+            config_dir=Path("configs/test"),
+            output_dir=tmp_path / "serial-output",
+            workers=1,
+        )
+        parallel = Orchestrator(
+            cache_dir=tmp_path / "parallel-cache", **common
+        ).run_batch(
+            specs,
+            config_dir=Path("configs/test"),
+            output_dir=tmp_path / "parallel-output",
+            workers=2,
+        )
+
+        assert [record.variant for record in serial] == [
+            "first",
+            "optional",
+            "failure",
+        ]
+        assert [record.failed for record in serial] == [False, False, True]
+        assert all(
+            _records_equal(left, right)
+            for left, right in zip(serial, parallel, strict=True)
+        )
+        assert [record.score for record in serial] == [
+            record.score for record in parallel
+        ]
+
+    def test_broken_process_pool_has_clear_error(self, tmp_path):
+        orchestrator = Orchestrator(cache_dir=tmp_path / "cache")
+        with patch("tassall.orchestrator._run_spec_in_worker", _kill_worker):
+            with pytest.raises(RuntimeError, match="worker failed to start"):
+                orchestrator.run_batch(
+                    [RunSpec(model_name=PARALLEL_TEST.name)],
+                    config_dir=Path("configs/test"),
+                    output_dir=tmp_path,
+                    workers=2,
+                )
+
+    def test_batch_infrastructure_error_aborts(self, tmp_path):
+        orchestrator = Orchestrator(cache_dir=tmp_path / "cache")
+        with patch(
+            "tassall.orchestrator._run_spec_in_worker",
+            _raise_batch_infrastructure,
+        ):
+            with pytest.raises(RuntimeError, match="cache coordination failed"):
+                orchestrator.run_batch(
+                    [RunSpec(model_name=PARALLEL_TEST.name)],
+                    config_dir=Path("configs/test"),
+                    output_dir=tmp_path,
+                    workers=2,
+                )
+
+    def test_non_picklable_task_has_clear_error(self, tmp_path):
+        orchestrator = Orchestrator(cache_dir=tmp_path / "cache")
+        spec = RunSpec(
+            model_name=PARALLEL_TEST.name,
+            overrides={"start_balance": lambda: 10_000},
+        )
+        with pytest.raises(RuntimeError, match="must be picklable"):
+            orchestrator.run_batch(
+                [spec],
+                config_dir=Path("configs/test"),
+                output_dir=tmp_path,
+                workers=2,
+            )
+
+    def test_worker_warning_survives_spawn_logging_setup(self, tmp_path, capfd):
+        root_logger = logging.getLogger()
+        prior_level = root_logger.level
+        root_logger.setLevel(logging.WARNING)
+        try:
+            records = Orchestrator(
+                cache_dir=tmp_path / "cache",
+                today=date(2026, 12, 31),
+            ).run_batch(
+                [
+                    RunSpec(
+                        model_name=PARALLEL_TEST.name,
+                        overrides={"end_date": date(2026, 12, 31)},
+                    )
+                ],
+                config_dir=Path("configs/test"),
+                output_dir=tmp_path,
+                workers=2,
+            )
+        finally:
+            root_logger.setLevel(prior_level)
+
+        captured = capfd.readouterr()
+        assert not records[0].failed
+        assert "DATA GAP (trailing)" in captured.err
+
+
+class TestWorkerConstruction:
+    def test_config_task_and_open_ended_today_are_picklable(self, tmp_path):
+        (tmp_path / "Open.ini").write_text(
+            "[Open]\n"
+            "strategy: ASSET\n"
+            "description: Open-ended today test\n"
+            "source: CUSTOM\n"
+            "start_date: 2020-01-01\n"
+            "end_date:\n"
+            "start_balance: 10000\n"
+            "ticker: CASH\n"
+            "risk_free_ticker: CUSTOM|CASH\n"
+            "benchmark_ticker: CUSTOM|CASH\n"
+            "trading_frequency: ME\n",
+            encoding="utf-8",
+        )
+        fixed_today = date(2024, 2, 29)
+        config = OrchestratorConfig(
+            cache_dir=tmp_path / "cache",
+            force_refresh=False,
+            max_cache_age_hours=12,
+            config_dir=Path("configs"),
+            private_dir=tmp_path / "private",
+            pv_dir=tmp_path / "pv",
+            lzp_dir=tmp_path / "lzp",
+            custom_data_dir=Path("custom_data"),
+            today=fixed_today,
+        )
+        round_tripped = pickle.loads(pickle.dumps(config))
+        first = Orchestrator.from_config(round_tripped)
+        second = Orchestrator.from_config(round_tripped)
+
+        assert (
+            first.model_store.load("Open", config_dir=tmp_path).end_date == fixed_today
+        )
+        assert (
+            second.model_store.load("Open", config_dir=tmp_path).end_date == fixed_today
+        )
+
+        task = (
+            RunSpec(
+                model_name="Open",
+                overrides={"start_date": date(2021, 1, 1), "lbp_lengths": [1, 3]},
+                variant="pickled",
+            ),
+            tmp_path,
+            False,
+            False,
+            tmp_path / "output",
+            1,
+            1,
+        )
+        assert pickle.loads(pickle.dumps(task)) == task
+
+
+class TestExtractedRunBody:
+    def test_direct_success_and_failure_return_records(self, tmp_path):
+        orchestrator = _make_batch_cache_test_orchestrator()
+        orchestrator.model_store = MagicMock()
+        orchestrator.model_store.load.return_value = make_model()
+        orchestrator.market_data = MagicMock()
+        orchestrator.market_data.fetch.return_value = _make_fake_prices()
+        _configure_fake_downstream(orchestrator)
+
+        with patch.object(Orchestrator, "validate_frequency_compatibility"):
+            success, success_paths = orchestrator._run_one_spec(
+                RunSpec(model_name="compat_test"),
+                None,
+                False,
+                False,
+                tmp_path,
+                1,
+                2,
+            )
+
+        orchestrator.model_store.load.side_effect = ModelError("load failed")
+        failure, failure_paths = orchestrator._run_one_spec(
+            RunSpec(model_name="NOPE"),
+            None,
+            False,
+            False,
+            tmp_path,
+            2,
+            2,
+        )
+
+        assert not success.failed
+        assert success_paths == []
+        assert failure.failed
+        assert failure.error_msg == "load failed"
+        assert failure_paths == []

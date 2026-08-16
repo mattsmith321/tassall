@@ -38,6 +38,9 @@ max_age_hours = 48
 
 [logging]
 default_level = "debug"
+
+[batch]
+workers = 4
 """,
         )
 
@@ -52,6 +55,7 @@ default_level = "debug"
         assert config.private_dir == Path("custom/private")
         assert config.cache_max_age_hours == 48
         assert config.default_log_level == "debug"
+        assert config.batch_workers == 4
 
     def test_partial_file_overlays_defaults(self, tmp_path):
         path = _write_toml(
@@ -65,6 +69,7 @@ default_level = "debug"
         assert config.cache_dir == _DEFAULTS.cache_dir
         assert config.cache_max_age_hours == _DEFAULTS.cache_max_age_hours
         assert config.default_log_level == _DEFAULTS.default_log_level
+        assert config.batch_workers is None
 
     def test_unknown_key_and_section_warn_without_failing(self, tmp_path, caplog):
         path = _write_toml(
@@ -73,6 +78,9 @@ default_level = "debug"
 [paths]
 output_dir = "elsewhere"
 ouput_dir = "typo"
+
+[batch]
+workerz = 3
 
 [future]
 enabled = true
@@ -84,6 +92,7 @@ enabled = true
 
         assert config.output_dir == Path("elsewhere")
         assert "unknown key paths.ouput_dir" in caplog.text
+        assert "unknown key batch.workerz" in caplog.text
         assert "unknown section [future]" in caplog.text
 
     @pytest.mark.parametrize(
@@ -98,6 +107,8 @@ enabled = true
             '[cache]\nmax_age_hours = "12"\n',
             "[cache]\nmax_age_hours = 12.5\n",
             "[logging]\ndefault_level = 3\n",
+            '[batch]\nworkers = "4"\n',
+            "[batch]\nworkers = true\n",
         ],
     )
     def test_malformed_or_wrongly_typed_file_raises(self, tmp_path, content):
@@ -125,6 +136,18 @@ enabled = true
                 "default_log_level",
                 _DEFAULTS.default_log_level,
                 "must be quiet, info, or debug",
+            ),
+            (
+                "[batch]\nworkers = 0\n",
+                "batch_workers",
+                None,
+                "must be positive",
+            ),
+            (
+                "[batch]\nworkers = -1\n",
+                "batch_workers",
+                None,
+                "must be positive",
             ),
         ],
     )

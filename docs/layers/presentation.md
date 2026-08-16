@@ -84,7 +84,9 @@ a contract type.
 
 Written when the CLI runs with `--excel-results`. File:
 `output/{run_context.run_id}.xlsx` (run_id is built from the hydrated
-`Model.name` — always filesystem-safe).
+`Model.name` and ends with the one-based batch submission index, so repeated
+same-model submissions cannot overwrite one another; it is a filename/log
+label, not a stable identifier).
 
 On the CLI, the workbook opens automatically only when every positional target
 names one model. `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous
@@ -275,6 +277,7 @@ opt-in gate; non-baselined excluded sections are skipped anyway).
 | `--with-excluded` | include `status: excluded` sections in `--all` and whole-file `.ini` batches; explicit targets are unaffected |
 | `--config-dir` | scope resolution to one directory |
 | `--force-refresh` | bypass market-data disk cache reads |
+| `--workers N` | process count for the batch loop; `1` forces serial, otherwise CLI value overrides `[batch].workers`, then auto uses CPU count minus one; capped at 61 on Windows; incompatible with `--verify` |
 | `--info` | INFO pipeline narrative across all layers |
 | `--debug` | DEBUG logging, including DataFrame diagnostics and failure tracebacks |
 | `--excel-dump` | raw layer-DataFrame dump; same CLI auto-open gate as `--excel-results`; an **Orchestrator debug tool**, not part of this layer |
@@ -283,8 +286,11 @@ Logging level configuration belongs to `cli.py`. After argument parsing, the
 CLI loads `tassall.toml` once; its `default_level` is the no-flag fallback.
 `_resolve_log_level()` selects DEBUG when `--debug` or a truthy
 `TASSALL_DEBUG` is present, otherwise INFO for `--info`, otherwise the config
-default; `basicConfig()` is then called once with that resolved level. The same
-edge-loaded config supplies `output_dir` to every workbook-writing path.
+default; shared `logging_setup.configure_logging()` configures both the parent
+and each spawned worker at the parent's effective root level. Worker warning
+attribution is best-effort: Orchestrator warnings carry a run label, while
+deeper-layer warnings may interleave without one. The same edge-loaded config
+supplies `output_dir` to every workbook-writing path.
 
 Console output uses two channels. `print()` is reserved for product output that
 must appear at every tier: the per-model heartbeat, Run Summary, dry-run report,

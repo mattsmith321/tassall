@@ -19,13 +19,14 @@ That is the Indicator layer's responsibility.
 from __future__ import annotations
 
 import logging
+from collections.abc import MutableMapping
 from datetime import date, timedelta
 
 import pandas as pd
 from dateutil.relativedelta import relativedelta
 
 from tassall.contracts import CoverageGap, Model, PriceData, TickerConfig
-from tassall.market_data.fetcher import Fetcher
+from tassall.market_data.fetcher import CacheKey, Fetcher, WriteLock
 from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,14 @@ class MarketData:
     def reset_batch_cache(self) -> None:
         """Discard assembled PriceData memoized for the preceding batch."""
         self._pricedata_cache.clear()
+
+    def set_write_coordination(
+        self,
+        write_lock: WriteLock | None,
+        refreshed_keys: MutableMapping[CacheKey, bool] | None,
+    ) -> None:
+        """Inject batch-runtime cache coordination into the Fetcher."""
+        self._fetcher.set_write_coordination(write_lock, refreshed_keys)
 
     def fetch(self, model: Model) -> PriceData:
         """

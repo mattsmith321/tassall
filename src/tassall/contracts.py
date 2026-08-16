@@ -84,6 +84,22 @@ class AppConfig:
     private_dir: Path
     cache_max_age_hours: int
     default_log_level: str
+    batch_workers: int | None
+
+
+@dataclass(frozen=True)
+class OrchestratorConfig:
+    """Picklable static construction inputs for a worker Orchestrator."""
+
+    cache_dir: Path
+    force_refresh: bool
+    max_cache_age_hours: int
+    config_dir: Path
+    private_dir: Path
+    pv_dir: Path
+    lzp_dir: Path
+    custom_data_dir: Path
+    today: date
 
 
 # ---------------------------------------------------------------------------
@@ -712,8 +728,10 @@ class RunContext:
     Fields
     ------
     run_id    : str
-        Unique identifier for this run. Format: "{model_name}_{timestamp}"
-        using model.timestamp_format. Used as the output filename stem.
+        Batch-local filename/log label. Format:
+        "{model_name}_Results_{timestamp}_{submission_index}". The index
+        makes same-model runs submitted in one batch produce distinct files;
+        callers must not treat this wall-clock value as a stable identifier.
     timestamp : datetime
         Wall-clock time at the start of this run (UTC). Stored as a
         datetime object; the Presentation layer formats it for display.

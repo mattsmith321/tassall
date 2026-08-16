@@ -3,9 +3,14 @@ from __future__ import annotations
 import dataclasses
 import logging
 import math
+import multiprocessing
 import os
+import pickle
 import subprocess
 import sys
+from collections.abc import MutableMapping
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -19,6 +24,7 @@ from tassall.contracts import (
     IndicatorData,
     LbpConfig,
     Model,
+    OrchestratorConfig,
     PriceData,
     RunContext,
     RunSpec,
@@ -30,8 +36,12 @@ from tassall.contracts import (
 )
 from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
+from tassall.logging_setup import configure_logging
 from tassall.market_data import (
+    BatchInfrastructureError,
+    CacheKey,
     MarketData,
+    WriteLock,
     build_fetcher,
     build_registry,
 )
@@ -59,6 +69,9 @@ if TYPE_CHECKING:
     import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+RunTask = tuple[RunSpec, Path | None, bool, bool, Path, int, int]
+RunResult = tuple[RunSummaryRecord, list[Path]]
 
 # ---------------------------------------------------------------------------
 # Sub-monthly trading frequency aliases.
@@ -102,20 +115,33 @@ class Orchestrator:
         pv_dir: Path = Path("data/custom/PV"),
         lzp_dir: Path = Path("data/custom/LZP"),
         custom_data_dir: Path = Path("custom_data"),
+        today: date | None = None,
     ) -> None:
+        self._cache_dir = Path(cache_dir)
+        self._force_refresh = force_refresh
+        self._max_cache_age_hours = max_cache_age_hours
+        self._config_dir = Path(config_dir)
+        self._private_dir = Path(private_dir)
+        self._pv_dir = Path(pv_dir)
+        self._lzp_dir = Path(lzp_dir)
+        self._custom_data_dir = Path(custom_data_dir)
+        self._today = today if today is not None else date.today()
         self.model_store = ModelStore(
-            config_dir=config_dir,
-            private_dir=private_dir,
+            config_dir=self._config_dir,
+            private_dir=self._private_dir,
+            today=self._today,
         )
 
         self._registry = build_registry(
-            pv_dir=pv_dir, lzp_dir=lzp_dir, custom_data_dir=custom_data_dir
+            pv_dir=self._pv_dir,
+            lzp_dir=self._lzp_dir,
+            custom_data_dir=self._custom_data_dir,
         )
         fetcher = build_fetcher(
             registry=self._registry,
-            cache_dir=cache_dir,
-            force_refresh=force_refresh,
-            max_cache_age_hours=max_cache_age_hours,
+            cache_dir=self._cache_dir,
+            force_refresh=self._force_refresh,
+            max_cache_age_hours=self._max_cache_age_hours,
         )
         self.market_data = MarketData(fetcher=fetcher, registry=self._registry)
         self.indicator_layer = IndicatorLayer()
@@ -125,6 +151,35 @@ class Orchestrator:
         self.simulation_layer = SimulationLayer()
         self.analytics_layer = AnalyticsLayer()
         self.excel_presenter = ExcelPresenter()
+
+    def _worker_config(self) -> OrchestratorConfig:
+        """Return the typed static configuration used to build workers."""
+        return OrchestratorConfig(
+            cache_dir=self._cache_dir,
+            force_refresh=self._force_refresh,
+            max_cache_age_hours=self._max_cache_age_hours,
+            config_dir=self._config_dir,
+            private_dir=self._private_dir,
+            pv_dir=self._pv_dir,
+            lzp_dir=self._lzp_dir,
+            custom_data_dir=self._custom_data_dir,
+            today=self._today,
+        )
+
+    @classmethod
+    def from_config(cls, config: OrchestratorConfig) -> Orchestrator:
+        """Build an Orchestrator from a picklable worker configuration."""
+        return cls(
+            cache_dir=config.cache_dir,
+            force_refresh=config.force_refresh,
+            max_cache_age_hours=config.max_cache_age_hours,
+            config_dir=config.config_dir,
+            private_dir=config.private_dir,
+            pv_dir=config.pv_dir,
+            lzp_dir=config.lzp_dir,
+            custom_data_dir=config.custom_data_dir,
+            today=config.today,
+        )
 
     def run(
         self,
@@ -170,6 +225,7 @@ class Orchestrator:
         output_dir: Path = Path("output"),
         open_per_model: bool = False,
         open_summary: bool = False,
+        workers: int = 1,
     ) -> list[RunSummaryRecord]:
         """
         Run a batch of model runs described by RunSpec objects.
@@ -192,10 +248,14 @@ class Orchestrator:
                             batch. Defaults to False for API callers.
             open_summary:   Open the written summary workbook after the batch.
                             Defaults to False for API callers.
+            workers:        Worker process count. One keeps execution serial.
 
         Returns:
             list[RunSummaryRecord] — one record per run (success or failure).
         """
+        if workers < 1:
+            raise ValueError("workers must be at least 1")
+
         self.market_data.reset_batch_cache()
 
         # Generate a single batch-level run_id for the log header.
@@ -203,76 +263,19 @@ class Orchestrator:
         batch_run_id = f"batch_Results_{batch_timestamp}"
         logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
 
-        summary_records: list[RunSummaryRecord] = []
-        written_paths: list[Path] = []
-        total_runs = len(runs)
-        counter_width = len(str(total_runs))
-
-        for run_number, spec in enumerate(runs, 1):
-            model_name = spec.model_name
-            variant = spec.variant
-            # Pre-load label — the hydrated Model.name is not available yet.
-            # Rebuilt from config.name immediately after load; this form is
-            # only ever shown if the load itself fails. summary_name follows
-            # the same rule for the failure record's Model column.
-            summary_name = spec.display_name or model_name
-            label = summary_name + (f" [{variant}]" if variant else "")
-            config: Model | None = None
-
-            try:
-                source_override = _source_override(spec.overrides)
-                config = self.model_store.load(
-                    model_name,
-                    config_dir=config_dir,
-                    source_override=source_override,
-                )
-                summary_name = spec.display_name or config.name
-
-                # Filesystem- and log-facing identifiers always come from the
-                # hydrated Model.name. spec.model_name may be a resolved
-                # "file.ini:SECTION" lookup token containing path separators
-                # and colons — it is a ModelStore lookup key only and must
-                # never reach a filename or log label.
-                label = config.name + (f" [{variant}]" if variant else "")
-                timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-                run_id = f"{config.name}_Results_{timestamp}"
-                logger.info("[%s] run_id=%s", label, run_id)
-                print(f"[{run_number:>{counter_width}}/{total_runs}] {label}")
-
-                remaining = _post_load_overrides(spec.overrides)
-                if remaining:
-                    config = _apply_overrides(
-                        config,
-                        remaining,
-                        self.model_store,
-                    )
-
-                summary_records.append(
-                    self._execute_loaded_run(
-                        spec,
-                        config,
-                        label,
-                        variant,
-                        run_id,
-                        excel_dump,
-                        excel_results,
-                        output_dir,
-                        written_paths,
-                    )
-                )
-
-            except Exception as e:
-                logger.debug("[%s] failed", label, exc_info=True)
-                print(f"ERROR [{label}]: {e}")
-                summary_records.append(
-                    _build_failure_record(
-                        config,
-                        summary_name,
-                        variant,
-                        str(e),
-                    )
-                )
-                continue
+        if workers == 1:
+            summary_records, written_paths = self._run_batch_serial(
+                runs, config_dir, excel_dump, excel_results, output_dir
+            )
+        else:
+            summary_records, written_paths = self._run_batch_parallel(
+                runs,
+                config_dir,
+                excel_dump,
+                excel_results,
+                output_dir,
+                workers,
+            )
 
         scores = compute_batch_scores(summary_records)
         for record, score in zip(summary_records, scores, strict=True):
@@ -289,6 +292,154 @@ class Orchestrator:
         )
 
         return summary_records
+
+    def _run_one_spec(
+        self,
+        spec: RunSpec,
+        config_dir: Path | None,
+        excel_dump: bool,
+        excel_results: bool,
+        output_dir: Path,
+        run_index: int,
+        total_runs: int,
+    ) -> tuple[RunSummaryRecord, list[Path]]:
+        """Execute one batch spec and isolate ordinary failures into a record."""
+        variant = spec.variant
+        summary_name = spec.display_name or spec.model_name
+        label = summary_name + (f" [{variant}]" if variant else "")
+        config: Model | None = None
+        written_paths: list[Path] = []
+        try:
+            config = self.model_store.load(
+                spec.model_name,
+                config_dir=config_dir,
+                source_override=_source_override(spec.overrides),
+            )
+            summary_name = spec.display_name or config.name
+            label = config.name + (f" [{variant}]" if variant else "")
+            timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+            width = len(str(total_runs))
+            run_id = f"{config.name}_Results_{timestamp}_{run_index:0{width}d}"
+            logger.info("[%s] run_id=%s", label, run_id)
+
+            remaining = _post_load_overrides(spec.overrides)
+            if remaining:
+                config = _apply_overrides(config, remaining, self.model_store)
+
+            record = self._execute_loaded_run(
+                spec,
+                config,
+                label,
+                variant,
+                run_id,
+                excel_dump,
+                excel_results,
+                output_dir,
+                written_paths,
+            )
+            return record, written_paths
+        except BatchInfrastructureError:
+            raise
+        except Exception as exc:
+            logger.debug("[%s] failed", label, exc_info=True)
+            return (
+                _build_failure_record(config, summary_name, variant, str(exc)),
+                written_paths,
+            )
+
+    def _run_batch_serial(
+        self,
+        runs: list[RunSpec],
+        config_dir: Path | None,
+        excel_dump: bool,
+        excel_results: bool,
+        output_dir: Path,
+    ) -> tuple[list[RunSummaryRecord], list[Path]]:
+        """Execute batch specs serially and render their ordered results."""
+        records: list[RunSummaryRecord] = []
+        written_paths: list[Path] = []
+        total_runs = len(runs)
+        for run_index, spec in enumerate(runs, 1):
+            record, paths = self._run_one_spec(
+                spec,
+                config_dir,
+                excel_dump,
+                excel_results,
+                output_dir,
+                run_index,
+                total_runs,
+            )
+            records.append(record)
+            written_paths.extend(paths)
+            _render_run_completion(run_index, total_runs, record)
+        return records, written_paths
+
+    def _run_batch_parallel(
+        self,
+        runs: list[RunSpec],
+        config_dir: Path | None,
+        excel_dump: bool,
+        excel_results: bool,
+        output_dir: Path,
+        workers: int,
+    ) -> tuple[list[RunSummaryRecord], list[Path]]:
+        """Execute batch specs in spawned workers and reassemble in order."""
+        mp_context = multiprocessing.get_context("spawn")
+        tasks: list[RunTask] = [
+            (
+                spec,
+                config_dir,
+                excel_dump,
+                excel_results,
+                output_dir,
+                run_index,
+                len(runs),
+            )
+            for run_index, spec in enumerate(runs, 1)
+        ]
+        records: list[RunSummaryRecord] = []
+        written_paths: list[Path] = []
+        log_level = logging.getLogger().getEffectiveLevel()
+        with mp_context.Manager() as manager:
+            write_lock: WriteLock = manager.Lock()
+            refreshed_keys: MutableMapping[CacheKey, bool] | None = None
+            if self._force_refresh:
+                refreshed_keys = manager.dict()
+            with ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=mp_context,
+                initializer=_init_worker,
+                initargs=(
+                    self._worker_config(),
+                    log_level,
+                    write_lock,
+                    refreshed_keys,
+                ),
+            ) as executor:
+                try:
+                    results = executor.map(
+                        _run_spec_in_worker,
+                        tasks,
+                        chunksize=_resolve_chunksize(len(tasks), workers),
+                    )
+                    for run_index, (record, paths) in enumerate(results, 1):
+                        records.append(record)
+                        written_paths.extend(paths)
+                        _render_run_completion(run_index, len(runs), record)
+                except BatchInfrastructureError as exc:
+                    raise RuntimeError(
+                        f"batch cache coordination failed: {exc}"
+                    ) from exc
+                except BrokenProcessPool as exc:
+                    raise RuntimeError(
+                        "a worker failed to start or terminated unexpectedly - "
+                        "possibly resource exhaustion; try a lower --workers"
+                    ) from exc
+                except (pickle.PicklingError, AttributeError, TypeError) as exc:
+                    raise RuntimeError(
+                        "parallel batch tasks and results must be picklable"
+                    ) from exc
+        return records, written_paths
 
     def run_verify(
         self,
@@ -591,6 +742,53 @@ class Orchestrator:
 # ---------------------------------------------------------------------------
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
+
+_WORKER_ORCHESTRATOR: Orchestrator | None = None
+
+
+def _init_worker(
+    worker_config: OrchestratorConfig,
+    log_level: int,
+    write_lock: WriteLock,
+    refreshed_keys: MutableMapping[CacheKey, bool] | None,
+) -> None:
+    """Build and configure one worker-local Orchestrator under spawn."""
+    global _WORKER_ORCHESTRATOR
+    configure_logging(log_level)
+    orchestrator = Orchestrator.from_config(worker_config)
+    orchestrator.market_data.set_write_coordination(write_lock, refreshed_keys)
+    _WORKER_ORCHESTRATOR = orchestrator
+
+
+def _run_spec_in_worker(task: RunTask) -> RunResult:
+    """Run one picklable task against the initialized worker Orchestrator."""
+    assert _WORKER_ORCHESTRATOR is not None
+    spec, config_dir, excel_dump, excel_results, output_dir, run_index, total = task
+    return _WORKER_ORCHESTRATOR._run_one_spec(
+        spec,
+        config_dir,
+        excel_dump,
+        excel_results,
+        output_dir,
+        run_index,
+        total,
+    )
+
+
+def _resolve_chunksize(total_runs: int, workers: int) -> int:
+    """Choose a locality-friendly ProcessPool map chunk size."""
+    return max(1, math.ceil(total_runs / (workers * 4)))
+
+
+def _render_run_completion(
+    run_index: int, total_runs: int, record: RunSummaryRecord
+) -> None:
+    """Render one ordered serial or parallel completion record."""
+    width = len(str(total_runs))
+    label = record.model_name + (f" [{record.variant}]" if record.variant else "")
+    print(f"[{run_index:>{width}}/{total_runs}] {label}")
+    if record.failed:
+        print(f"ERROR [{label}]: {record.error_msg}")
 
 
 def _monthly_incompatible_tickers(prices: PriceData, model: Model) -> list[str]:

@@ -26,6 +26,7 @@ _DEFAULTS = AppConfig(
     private_dir=Path("configs/private"),
     cache_max_age_hours=12,
     default_log_level="quiet",
+    batch_workers=None,
 )
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -42,6 +43,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     ),
     "cache": frozenset({"max_age_hours"}),
     "logging": frozenset({"default_level"}),
+    "batch": frozenset({"workers"}),
 }
 
 
@@ -83,6 +85,22 @@ def _warn_unknown(data: dict[str, Any], config_path: Path) -> None:
                 )
 
 
+def _batch_workers(table: dict[str, Any], config_path: Path) -> int | None:
+    """Parse optional batch workers using the app-config range convention."""
+    value = table.get("workers", _DEFAULTS.batch_workers)
+    if value is None:
+        return None
+    if type(value) is not int:
+        raise AppConfigError(f"{config_path}: batch.workers must be an integer")
+    if value <= 0:
+        logger.warning(
+            "%s: batch.workers must be positive; using automatic worker count",
+            config_path,
+        )
+        return None
+    return value
+
+
 def load_app_config(path: Path | None = None) -> AppConfig:
     """
     Load ``tassall.toml`` and overlay present keys onto loader defaults.
@@ -107,6 +125,7 @@ def load_app_config(path: Path | None = None) -> AppConfig:
     paths = _table(data, "paths", config_path)
     cache = _table(data, "cache", config_path)
     logging_config = _table(data, "logging", config_path)
+    batch = _table(data, "batch", config_path)
 
     max_age = cache.get("max_age_hours", _DEFAULTS.cache_max_age_hours)
     if type(max_age) is not int:
@@ -163,4 +182,5 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         ),
         cache_max_age_hours=max_age,
         default_log_level=default_level,
+        batch_workers=_batch_workers(batch, config_path),
     )
