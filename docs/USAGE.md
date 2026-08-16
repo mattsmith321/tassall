@@ -52,7 +52,7 @@ max_age_hours = 12
 default_level = "quiet"  # quiet | info | debug
 
 [batch]
-workers = 4  # optional; omit for CPU count - 1 (minimum 1)
+workers = 4  # optional; omit for half the CPU count (minimum 1)
 ```
 
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
@@ -517,7 +517,7 @@ resolved later against that run's effective lengths and units.
 | `--dry-run` | Resolve and print the run list without executing |
 | `--config-dir DIR` | Directory to search for model INI files |
 | `--force-refresh` | Bypass the market data cache |
-| `--workers N` | Batch worker processes; `1` forces serial; CLI overrides `[batch].workers`, then auto selects CPU count minus one; incompatible with `--verify` |
+| `--workers N` | Batch worker processes; `1` forces serial; CLI overrides `[batch].workers`, then auto selects half the CPU count; incompatible with `--verify` |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
 | `--excel-dump` | Raw layer DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |

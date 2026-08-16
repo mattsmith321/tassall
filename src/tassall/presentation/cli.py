@@ -1149,7 +1149,7 @@ def _resolve_workers(cli_workers: int | None, config_workers: int | None) -> int
     elif config_workers is not None:
         resolved = config_workers
     else:
-        resolved = max(1, (os.cpu_count() or 1) - 1)
+        resolved = max(1, (os.cpu_count() or 1) // 2)
     return min(resolved, 61) if sys.platform == "win32" else resolved
 
 
@@ -1552,7 +1552,7 @@ def main() -> None:
         default=None,
         help=(
             "Worker processes for the batch loop. 1 = serial. "
-            "Default: CPU count - 1, capped at the platform limit."
+            "Default: half the CPU count (min 1), capped at the platform limit."
         ),
     )
     parser.add_argument(

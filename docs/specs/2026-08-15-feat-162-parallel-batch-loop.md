@@ -426,12 +426,14 @@ def configure_logging(level) -> None:
 
 **`cli.py`:**
 - Add `--workers` (`type=int`, `default=None`, `dest="workers"`; help: "Worker
-  processes for the batch loop. 1 = serial. Default: CPU count - 1, capped at the
-  platform limit.").
+  processes for the batch loop. 1 = serial. Default: half the CPU count (min 1),
+  capped at the platform limit.").
 - `--workers` combined with `--verify` is rejected via `parser.error` (verify runs
   serial; the flag would have no effect). Add to `_validate_main_args`.
 - `_resolve_workers(cli_workers, cfg_workers) -> int` returns `>= 1` with
-  precedence CLI > `tassall.toml` > auto (`max(1, (os.cpu_count() or 1) - 1)`),
+  precedence CLI > `tassall.toml` > auto (`max(1, (os.cpu_count() or 1) // 2)` -
+  half the logical cores, which lands near the physical-core sweet spot for
+  CPU-bound work and leaves the machine usable; benchmarked 2026-08-16),
   then caps at the platform maximum: on Windows `ProcessPoolExecutor` allows at
   most 61 workers, so cap at `min(resolved, 61)` on Windows (an explicit request
   above the cap, or auto on a >62-CPU machine, is capped, not an error). It raises

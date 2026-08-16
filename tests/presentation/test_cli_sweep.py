@@ -1820,9 +1820,9 @@ class TestWorkerResolution:
     def test_config_precedes_auto(self):
         assert _resolve_workers(None, 4) == 4
 
-    def test_auto_uses_cpu_count_minus_one(self, monkeypatch):
+    def test_auto_uses_half_cpu_count(self, monkeypatch):
         monkeypatch.setattr(cli_module.os, "cpu_count", lambda: 8)
-        assert _resolve_workers(None, None) == 7
+        assert _resolve_workers(None, None) == 4
 
     def test_auto_floors_at_one(self, monkeypatch):
         monkeypatch.setattr(cli_module.os, "cpu_count", lambda: 1)
