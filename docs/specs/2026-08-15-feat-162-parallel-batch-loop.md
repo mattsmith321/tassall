@@ -3,7 +3,7 @@
 **Type:** feat - execute the batch run loop across worker processes instead of serially.
 **Files:** `src/tassall/orchestrator.py`, `src/tassall/config.py`, `src/tassall/contracts.py`, `src/tassall/presentation/cli.py`, `src/tassall/market_data/cache.py`, `src/tassall/market_data/fetcher.py`, `src/tassall/market_data/market_data.py`, new `src/tassall/logging_setup.py`, plus tests and docs (see Files).
 **Branch:** feat/parallel-batch-loop  (this PR closes #162)
-**Status:** draft v7 (review #6 folded - error-scope + test-seam precision; awaiting re-review)
+**Status:** draft v8 (review #7 folded - catch-set + deterministic test seam; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -36,7 +36,7 @@ precisely in Acceptance).
   safe under concurrent workers: workers run the normal fetch path, but the
   cold/stale fetch-and-save critical section is serialized and double-checked, so
   each `(source, ticker)` is populated in the cache at most once per batch (a fetch
-  whose save fails leaves no entry and may be retried).
+  whose save fails records no successful population and may be retried).
 - **Atomic cache writes** (`CacheUtil.save`) so lock-free reads never see a
   partial file.
 - Injecting a single resolved `today` into every worker so open-ended models
@@ -117,9 +117,10 @@ Three pieces:
    - **Single-flight is over successful cache *population*, not source attempts.**
      The guarantee is "at most one successful fetch-and-save per key per batch." A
      `source.fetch()` failure, **or a successful fetch whose `CacheUtil.save()`
-     then fails**, leaves no disk entry, so a later run that needs the same key
-     re-attempts (and may successfully fetch again) - exactly serial's per-run
-     retry behaviour. Source attempts, and even successful source returns whose
+     then fails**, records no successful replacement/population and no refreshed-key
+     marker (a prior stale/force-refresh file may remain on disk), so a later run
+     that needs the same key re-attempts (and may successfully fetch again) -
+     exactly serial's per-run retry behaviour. Source attempts, and even successful source returns whose
      save fails, may repeat; only a completed cache population is single-flight.
    - **Infrastructure-error wrapping is narrowly scoped.** `source.fetch()` and
      `CacheUtil.save()` run *while the lock is held*, but their exceptions must
@@ -127,10 +128,16 @@ Three pieces:
      So only the **`Manager` coordination operations** are wrapped into
      `BatchInfrastructureError`: `write_lock.acquire()` / `.release()` and the
      `refreshed_keys` proxy reads/writes. Concretely, those calls are wrapped to
-     catch the manager/proxy failure set (`EOFError`, `BrokenPipeError`,
-     `ConnectionError`, and `multiprocessing.managers.RemoteError`) and re-raise
-     `BatchInfrastructureError`; the `source.fetch()` / `save()` calls are **not**
-     inside that wrapper, so a source-raised `ConnectionError` remains a per-run
+     catch `(OSError, EOFError, multiprocessing.managers.RemoteError)` and re-raise
+     `BatchInfrastructureError`. `OSError` (not just `ConnectionError`) is required
+     because a proxy reconnecting to a dead manager can raise `FileNotFoundError`
+     (a missing Unix socket / Windows named pipe) or other `OSError` -
+     `ConnectionError`/`BrokenPipeError` are `OSError` subclasses and thus covered.
+     This also matters because an unwrapped `FileNotFoundError` bubbling up could be
+     mistaken by `MarketData.fetch` for optional-missing inflation data. Because the
+     wrapper is scoped to the coordination ops only, catching broad `OSError` there
+     is safe; the `source.fetch()` / `save()` calls are **not** inside that wrapper,
+     so a source-raised `ConnectionError`/`FileNotFoundError` remains a per-run
      failure record. `BatchInfrastructureError` is defined in the `market_data`
      package (a `fetcher.py` or sibling exceptions module) and re-exported;
      `orchestrator` imports it (cycle-free, since orchestrator already imports from
@@ -385,13 +392,15 @@ def configure_logging(level) -> None:
   - **`Manager` lock/dict proxy failures** - the manager process dying or a proxy
     connection dropping. The Fetcher wraps **only** its coordination operations
     (`write_lock` acquire/release, `refreshed_keys` proxy access) into
-    `BatchInfrastructureError` (catching `EOFError`/`BrokenPipeError`/
-    `ConnectionError`/`multiprocessing.managers.RemoteError`); `_run_one_spec`
+    `BatchInfrastructureError` (catching `(OSError, EOFError,
+    multiprocessing.managers.RemoteError)` - `OSError` covers a dead-manager
+    `FileNotFoundError`/`ConnectionError`/`BrokenPipeError`); `_run_one_spec`
     re-raises it and `_run_batch_parallel` translates it to a clear `RuntimeError`.
     A `source.fetch()`/`save()` failure under the lock is **not** wrapped and stays
-    a per-run failure record. Acceptance tests: a proxy-raised failure aborts the
-    batch (no cascade of per-run records); a source-raised `ConnectionError`
-    produces a single per-run failure record and the batch continues.
+    a per-run failure record. Acceptance tests: a proxy-raised failure (including a
+    `FileNotFoundError` from the coordination op) aborts the batch (no cascade of
+    per-run records); a source-raised `ConnectionError` produces a single per-run
+    failure record and the batch continues.
   - **Parent-side finalization / executor-construction errors** propagate as-is.
   No serial-fallback retry.
 
@@ -492,25 +501,28 @@ Per `docs/AGENTS.md` -> Testing Conventions (shared fixtures in `conftest.py`;
 - **Atomic save:** on a simulated mid-write failure, an existing destination is
   left intact, no `.tmp` artifact remains, and a successful save replaces the
   destination via `os.replace`; two concurrent-style saves use distinct temp names.
-- **Single-flight write lock (genuinely cross-process):** a real spawned pool over
-  self-contained models on an empty cache, using a **module-level test initializer**
-  (`_test_init_worker`, importable under spawn) that calls the product `_init_worker`
-  and then installs a counter-backed source spy - the source-call counter and the
-  set of worker PIDs that ran tasks are both `Manager`-backed (parent monkeypatches
-  do not survive spawn, so the seam must be module-level + Manager-shared). Asserts
-  (a) the cold `(source, ticker)` source-call count is **exactly 1** (saves
-  succeeding), and (b) **at least two distinct worker PIDs** executed tasks -
-  otherwise one worker serving everything from its own session cache could pass the
-  exactly-once check without real cross-process coordination. Also assert
-  (unit-level) a warm entry is read without acquiring the lock.
-- **`force_refresh` single-flight (genuinely cross-process):** the same spawned
-  pool + Manager counter + `>= 2` distinct-PID assertion under `--force-refresh`
+- **Single-flight write lock (genuinely cross-process, deterministic):** a real
+  spawned pool over self-contained models on an empty cache, using a **module-level
+  test initializer** (`_test_init_worker`, importable under spawn) that calls the
+  product `_init_worker` and installs a source spy (parent monkeypatches do not
+  survive spawn, so the seam must be module-level + Manager-shared). Determinism:
+  a module-level task wrapper waits on a `Barrier(2)` (from the same mp-context)
+  before the contended fetch, so **two workers are provably live and contend on the
+  cold key concurrently** - not merely detected after the fact. The source spy
+  **appends to a `Manager().list()` call log** (append is atomic; a shared int
+  `+= 1` could lose an increment and falsely report one), and records worker PIDs
+  in a `Manager().dict()` used as a set (no `Manager` set on 3.12). Asserts (a) the
+  cold key appears in the call log **exactly once** (saves succeeding), and (b) the
+  PID set has **>= 2** entries. Also assert (unit-level) a warm entry is read
+  without acquiring the lock.
+- **`force_refresh` single-flight (genuinely cross-process, deterministic):** the
+  same barrier + `Manager().list()` call log + PID-set seam under `--force-refresh`
   asserts a key (including one with a pre-existing fresh disk entry) is fetched
-  **exactly once** across workers, matching serial.
+  **exactly once** across two contending workers, matching serial.
 - **Save-failure retry:** when `source.fetch()` succeeds but `CacheUtil.save()`
-  fails, no entry or `refreshed_keys` marker is recorded, so a later run re-attempts
-  the fetch - confirming single-flight is over *successful population*, not source
-  attempts.
+  fails, no successful population and no `refreshed_keys` marker is recorded (any
+  prior file may remain), so a later run re-attempts the fetch - confirming
+  single-flight is over *successful population*, not source attempts.
 - **Backfill under parallel:** a model with a recursive backfill chain runs under
   `workers=2` and produces the same records as serial (the real fetch path handles
   the chain; no special-casing needed).
@@ -647,6 +659,8 @@ Update on close:
   is defined in the `market_data` package (where it is raised) and imported by the
   orchestrator - orchestrator already imports from `tassall.market_data`, so this
   avoids a `market_data` -> `orchestrator` import cycle.
+- `src/tassall/market_data/__init__.py` - re-export `BatchInfrastructureError`
+  (so `orchestrator` imports it from `tassall.market_data`, cycle-free).
 - `src/tassall/market_data/market_data.py` - `set_write_coordination` passthrough.
 - `src/tassall/orchestrator.py` - `today`, `OrchestratorConfig` carrier
   (`_worker_config` / `from_config`), `_run_one_spec` (re-raises
