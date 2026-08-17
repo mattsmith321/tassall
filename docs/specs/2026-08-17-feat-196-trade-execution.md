@@ -3,7 +3,7 @@
 **Type:** feat - a binary Model enum that realizes each period's return at the signal-day close (current, unachievable) or the next session's close (achievable), superseding #113's numeric `execution_offset`.
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`, `src/tassall/simulation/simulation.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/cli.py`, `src/tassall/presentation/excel.py`, `configs/defaults.ini`, `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/layers/analytics.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, `docs/layers/strategies.md`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/DECISIONS.md`, plus tests.
 **Branch:** feat/trade-execution  (this PR closes #196)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v2 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -357,3 +357,6 @@ Update on close:
   `end_date + 10` horizon + cache-key separation, native-provenance exclusions, both-endpoint
   shift + first-anchor, strict 10/11 gap boundary, data-end not waiving the pre-end minimum,
   and a no-sweep-unwrap / `num_assets`-not-sweepable regression).
+- v2 → GO (Codex review #2): all four folds confirmed resolved, no new findings. Binary
+  horizon/proof reasoning sound, sole `BacktestResult` constructor in simulation.py, gate
+  call site unchanged. Approved for implementation.
