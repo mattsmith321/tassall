@@ -699,8 +699,12 @@ class BacktestResult:
     absent from that union is invisible to Analytics and Presentation.
 
     rf_period_returns is produced by Simulation on the same period index and
-    execution basis as period_returns. It is non-NaN across the effective live
-    window because risk-free is part of the execution-required set.
+    execution basis as period_returns. Risk-free is part of the execution-required
+    set, so the trailing edge of the effective live window is clipped to where
+    risk-free executes; in normal use (a daily risk-free series) the result is
+    NaN-free. A rare internal risk-free execution gap is not clipped and remains
+    NaN — Analytics then aborts the run loudly (a data problem), rather than
+    silently continuing.
 
     annual_returns_df uses an integer-year index. A year with some valid
     periods in a column compounds over just those periods (partial-year

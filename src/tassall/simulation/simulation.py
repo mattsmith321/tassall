@@ -171,14 +171,14 @@ class SimulationLayer:
             asset_returns = _compute_asset_returns(period_prices, live_weights.index)
         else:
             period_prices = _compute_execution_period_prices(prices, model)
-            live_weights, execution_clipped = _clip_unexecutable_tail(
-                live_weights,
-                period_prices,
-                model.risk_free_ticker.ticker,
+            live_weights, execution_clipped, execution_returns = (
+                _clip_unexecutable_tail(
+                    live_weights,
+                    period_prices,
+                    model.risk_free_ticker.ticker,
+                )
             )
-            asset_returns = _compute_execution_asset_returns(
-                period_prices, live_weights.index
-            )
+            asset_returns = execution_returns.reindex(live_weights.index)
         logger.debug(
             "Period prices: %d rows after resample to %s",
             len(period_prices),
@@ -709,13 +709,16 @@ def _clip_unexecutable_tail(
     weights: pd.DataFrame,
     period_prices: pd.DataFrame,
     risk_free_ticker: str,
-) -> tuple[pd.DataFrame, bool]:
-    """Clip trailing periods lacking a required-set execution return."""
+) -> tuple[pd.DataFrame, bool, pd.DataFrame]:
+    """Clip trailing periods lacking a required-set execution return.
+
+    Returns the clipped weights, whether any trailing period was dropped, and the
+    aligned execution returns (over the pre-clip index) so the caller can reuse
+    them instead of recomputing the pct_change.
+    """
+    aligned = _compute_execution_asset_returns(period_prices, weights.index)
     if weights.empty:
-        return weights, False
-    aligned = period_prices.pct_change(1, fill_method=None).reindex(
-        weights.index, method="ffill"
-    )
+        return weights, False, aligned
     valid = pd.Series(
         [
             _execution_period_is_valid(
@@ -732,7 +735,7 @@ def _clip_unexecutable_tail(
         )
     last = int(positions[-1])
     clipped = last < len(weights) - 1
-    return weights.iloc[: last + 1], clipped
+    return weights.iloc[: last + 1], clipped, aligned
 
 
 def _compute_asset_returns(

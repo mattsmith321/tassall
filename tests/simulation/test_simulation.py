@@ -391,7 +391,7 @@ class TestNextCloseSampling:
             index=index,
         )
 
-        clipped, did_clip = _clip_unexecutable_tail(weights, period_prices, "CASH")
+        clipped, did_clip, _ = _clip_unexecutable_tail(weights, period_prices, "CASH")
 
         assert did_clip is True
         assert clipped.index.equals(index[:2])
@@ -404,7 +404,7 @@ class TestNextCloseSampling:
             index=index,
         )
 
-        clipped, did_clip = _clip_unexecutable_tail(weights, period_prices, "CASH")
+        clipped, did_clip, _ = _clip_unexecutable_tail(weights, period_prices, "CASH")
 
         assert did_clip is True
         assert clipped.index.equals(index[:2])
