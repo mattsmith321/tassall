@@ -1,9 +1,9 @@
 # `trade_execution` — realistic execution as a binary next-close switch (#196)
 
 **Type:** feat - a binary Model enum that realizes each period's return at the signal-day close (current, unachievable) or the next session's close (achievable), superseding #113's numeric `execution_offset`.
-**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`, `src/tassall/simulation/simulation.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/cli.py`, `src/tassall/presentation/excel.py`, `configs/defaults.ini`, `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/layers/analytics.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/DECISIONS.md`, plus tests.
+**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`, `src/tassall/simulation/simulation.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/cli.py`, `src/tassall/presentation/excel.py`, `configs/defaults.ini`, `docs/layers/simulation.md`, `docs/layers/market-data.md`, `docs/layers/analytics.md`, `docs/layers/model-store.md`, `docs/layers/presentation.md`, `docs/layers/strategies.md`, `docs/MODEL-CONFIG.md`, `docs/USAGE.md`, `docs/DECISIONS.md`, plus tests.
 **Branch:** feat/trade-execution  (this PR closes #196)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -117,11 +117,17 @@ Two daily price frames, as in #113:
 `signal_close` performs **no** overfetch and never materializes the execution frame.
 
 `PriceData` gains (port and keep): the execution frame, per-ticker non-NaN /
-validity-bounded native-observation provenance, and a **terminal-status proof** - here
-just the **first** genuine native observation strictly after `end_date`, or a
-none-exists marker (the #113 first-`MAX_EXECUTION_OFFSET` list collapses to first-one).
-The `PriceData` cache key includes `trade_execution` so a `signal_close` and a
-`next_close` run at the same window do not share a cached matrix.
+validity-bounded native-observation provenance, and a **terminal-status proof**.
+The proof is the **first** genuine native observation strictly after `end_date`,
+or a none-exists exhaustion marker - and, critically, it is derived from the
+**full fetched, validity-bounded history, not the bounded 10-day execution frame**
+(the #113 first-`MAX_EXECUTION_OFFSET` list collapses to first-one, but the
+full-history sourcing is retained verbatim). This is load-bearing: an observation
+at `end_date + 11` lies beyond the fixed horizon, yet the proof must still see it
+and let the gate classify a sparse tail as a fail - not misread the empty 10-day
+frame as genuine data-end and silently clip. The `PriceData` cache key includes
+`trade_execution` so a `signal_close` and a `next_close` run at the same window do
+not share a cached matrix.
 
 ### Simulation
 
@@ -171,17 +177,24 @@ single-session case:
 - **Pre-end rule:** fail if any native gap in that window is `> EXECUTION_MAX_NATIVE_GAP_DAYS`
   (10 calendar days; a gap of exactly 10 passes) or if the window holds fewer than
   `EXECUTION_MIN_NATIVE_OBS` (2) observations.
-- **Tail rule (via the first-post-end terminal proof):** no genuine observation after
-  `end_date` → data genuinely ends → pass (defer to the trailing clip); a first post-end
-  observation whose gap from the last pre-end observation is `> 10` days → sparse/monthly
-  tail → fail; within tolerance → pass.
+- **Tail rule (via the full-history first-post-end terminal proof):** no genuine
+  observation anywhere after `end_date` → data genuinely ends → pass (defer to the
+  trailing clip); a first post-end observation whose gap from the last pre-end
+  observation is `> 10` days → sparse/monthly tail → fail, **even when that
+  observation lies beyond the 10-day execution frame** (that is the point of
+  sourcing the proof from full history); within tolerance → pass.
 
 Constants live in `contracts.py`: keep `EXECUTION_MAX_NATIVE_GAP_DAYS = 10` and
-`EXECUTION_MIN_NATIVE_OBS = 2`; **drop** `MAX_EXECUTION_OFFSET`. The `ExecutionHorizonError`
-defensive invariant collapses to a trivial single-session check; keep a minimal
-Orchestrator-owned assertion (the proven first-post-end observation is within the fixed
-horizon and fetchable) or drop it if it adds no value once the offset is fixed - implementer's
-call, documented either way.
+`EXECUTION_MIN_NATIVE_OBS = 2`; **drop** `MAX_EXECUTION_OFFSET`.
+
+**`ExecutionHorizonError` is dropped entirely** (decided; not implementer latitude).
+It existed in #113 only as a defensive invariant for the arbitrary-N case. With the
+lag fixed at one session it is provably redundant: a gate-passed tail proof means the
+first post-end observation is `<= EXECUTION_MAX_NATIVE_GAP_DAYS` days after the last
+pre-end observation, and the last pre-end observation is `<= end_date`, so the observation
+is always `<= end_date + 10` - inside the fixed execution frame and fetchable. There is
+no gate-passed state in which the sampler cannot find the next session, so the error can
+never fire and is removed (do not port it, its raise site, or its unit test).
 
 ### Analytics (port from #113)
 
@@ -225,6 +238,9 @@ Tiers (each independently testable):
 
 Per `docs/AGENTS.md` -> Testing Conventions.
 
+Port the surviving #113 acceptance tests in their fixed-one-session forms (review-1 #4);
+do not silently drop them in the simplification.
+
 - **Field/validation:** default `signal_close`; INI value hydrated; an illegal value
   rejected at hydration *and* on `--set` / `--sweep`; PORTFOLIO + `next_close` rejected
   (INI and override).
@@ -232,22 +248,39 @@ Per `docs/AGENTS.md` -> Testing Conventions.
   the period-price frame and all final outputs across ME, W-*, D, and B, including labels
   differing from the last trading bar, per-column NaNs/stale fills, and the ffill-alignment
   path.
+- **Surface isolation:** `signal_close` materializes **no** execution surfaces;
+  `next_close` leaves `PriceData.prices` identical and bounded by `end_date` (no phantom
+  labels, Indicator/reporting unaffected).
+- **Fixed horizon + cache key:** the execution tail extends exactly to `end_date + 10`
+  days; the `PriceData` cache key separates `signal_close` from `next_close` at the same
+  window.
+- **Native provenance:** the sampler and gate exclude native NaN rows and observations
+  outside `valid_from` / `valid_to`.
 - **`next_close` sampling:** on a fixture where a ticker's next session price differs from
-  its period-end close, the period return uses the next-session price; a union-calendar
-  foreign row does not leak a stale price; reporting index unchanged.
+  its period-end close, the period return uses the next-session price; **both return
+  endpoints shift**, including the prior-period anchor the first live return needs; a
+  union-calendar foreign row does not leak a stale price; reporting index unchanged.
 - **Trailing clip:** a live-style window whose last boundary has no next session clips on
   the required set (held + risk-free) and sets `end_shortfall`; a non-held reference column
   just goes NaN; no fabricated ffilled return.
-- **Gate (Matt's scenario):** `next_close` on a window that includes monthly-only data
-  (spliced ticker with `start_date` in the pre-daily era) raises `FrequencyCompatibilityError`;
-  the same model with `start_date` in the daily era passes; `signal_close` never triggers the
-  gate; a leading inception/`valid_from` gap on otherwise-daily data does not raise; a
-  data-genuinely-ends tail passes and clips in Simulation while a sparse tail fails.
+- **Gate boundary + scenarios (Matt's case):** `next_close` on a window that includes
+  monthly-only data (spliced ticker with `start_date` in the pre-daily era) raises
+  `FrequencyCompatibilityError`; the same model with `start_date` in the daily era passes;
+  `signal_close` never triggers the gate; a **10-day native gap passes and an 11-day gap
+  fails** (strict boundary); a window with fewer than `EXECUTION_MIN_NATIVE_OBS` (2)
+  observations fails; a leading inception/`valid_from` gap on otherwise-daily data does not
+  raise; **genuine data-end does not waive the 2-observation pre-end minimum**; a
+  data-genuinely-ends tail passes and clips in Simulation, while a sparse tail whose first
+  post-end observation lies **beyond the 10-day frame** (e.g. `end_date + 11`) still fails
+  (full-history proof, review-1 #1).
 - **rf contract:** Analytics consumes `rf_period_returns` (no Simulation import); non-NaN
   across the effective window; `signal_close` unchanged.
 - **Benchmark trailing NaN:** a trailing benchmark execution gap does not clip the portfolio,
   keeps portfolio-only metrics on the full window, and does not corrupt benchmark /
   benchmark-relative metrics.
+- **No ported sweep-unwrap regression:** the generic scalar-int sweep unwrap is **not**
+  present, and `num_assets` is **not** sweepable (`--sweep num_assets=...` behaves as it did
+  before #113).
 - **Presentation/CLI:** workbook records the value; `--set trade_execution=next_close` sets
   the enum; `--sweep trade_execution={signal_close,next_close}` yields two variants.
 
@@ -272,6 +305,8 @@ Update on close:
   first-post-end terminal proof.
 - `docs/layers/analytics.md` - risk-free from the contract + benchmark common-span alignment.
 - `docs/layers/model-store.md` - the new validated enum + PORTFOLIO exclusion.
+- `docs/layers/strategies.md` - the family-support contract: ASSET and TAA support
+  `next_close`, PORTFOLIO rejects it (authoritative layer doc; #113 updated it too).
 - `docs/layers/presentation.md` - the workbook Parameters row.
 - `docs/MODEL-CONFIG.md` - `trade_execution` field row.
 - `docs/USAGE.md` - execution timing note + `--set` / enum-sweep example.
@@ -287,8 +322,8 @@ Update on close:
   terminal proof; `BacktestResult.rf_period_returns`; keep `EXECUTION_MAX_NATIVE_GAP_DAYS` /
   `EXECUTION_MIN_NATIVE_OBS`, drop `MAX_EXECUTION_OFFSET`.
 - `src/tassall/model_store/model_store.py` - hydrate/validate + PORTFOLIO exclusion.
-- `src/tassall/orchestrator.py` - window-aware gate; override-path validation; minimal
-  `ExecutionHorizonError` (or its removal).
+- `src/tassall/orchestrator.py` - window-aware gate; override-path validation (no
+  `ExecutionHorizonError` - dropped).
 - `src/tassall/market_data/market_data.py` - fixed one-session tail + cache key; native
   provenance + first-post-end terminal proof.
 - `src/tassall/simulation/simulation.py` - `signal_close` fast path; `next_close` sampler;
@@ -299,7 +334,7 @@ Update on close:
   int-sweep unwrap).
 - `src/tassall/presentation/excel.py` - workbook Simulation row.
 - `configs/defaults.ini` - `[DEFAULT] trade_execution: signal_close`.
-- `docs/...` as above; `tests/...` as above.
+- `docs/...` as above (including `docs/layers/strategies.md`); `tests/...` as above.
 
 ## Deferred
 
@@ -308,3 +343,17 @@ Update on close:
 - 401k asymmetric sell/buy out-of-market gap.
 - Next-session-open (OHLC) variant (a future third enum value).
 - `signal_offset` day-of-month sweep (#194).
+
+## Review history
+
+- v1 → NO-GO (Codex review #1): the binary simplification confirmed structurally sound
+  (single `BacktestResult` site, unchanged `validate_frequency_compatibility` call site,
+  bit-for-bit `signal_close` feasible). Four folds into v2 - terminal proof stated
+  explicitly as full-history (so a beyond-horizon `end_date + 11` observation fails as a
+  sparse tail, not misread as data-end) with a test; `ExecutionHorizonError` decided
+  (dropped - redundant once the offset is fixed to one session); `docs/layers/strategies.md`
+  added to scope (the ASSET-supports / PORTFOLIO-rejects family contract); and the surviving
+  #113 acceptance invariants restored in fixed-one-session form (surface isolation, exact
+  `end_date + 10` horizon + cache-key separation, native-provenance exclusions, both-endpoint
+  shift + first-anchor, strict 10/11 gap boundary, data-end not waiving the pre-end minimum,
+  and a no-sweep-unwrap / `num_assets`-not-sweepable regression).
