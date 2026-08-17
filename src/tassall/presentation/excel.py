@@ -891,6 +891,7 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _row("End Date", model.end_date)
     _row("Start Balance", model.start_balance)
     _row("Trading Frequency", model.trading_frequency)
+    _row("Trade Execution", model.trade_execution)
 
     _sec("Universe Compositions")
     if model.tickers:

@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-08-15
+**Last synced with code:** 2026-08-17
 
 ---
 
@@ -103,6 +103,9 @@ symbols when their source matches that run source. A differing source keeps its
 `SOURCE|` prefix, and optional validity dates keep the
 `:valid_from:valid_to` suffix. The traded-ticker row is present for ASSET and
 PORTFOLIO models.
+
+The Parameters sheet's Simulation section records `Trade Execution`, ensuring
+the workbook preserves the execution-timing assumption used for the run.
 
 **Hub tabs** (Model, Offensive, Defensive, each asset) share one layout:
 - Performance Summary table (strategy row + benchmark row). Start/End Date
@@ -390,6 +393,12 @@ Threshold sweeps use the numeric glob grammar, but each generated value is
 stored as a scalar integer in `RunSpec.overrides`. Multiple positional globs are
 rejected because a scalar threshold cannot consume a list. The Orchestrator
 projects both aliases onto `TaaConfig` and reuses Model Store validation.
+
+`trade_execution` uses the same strict brace-only scalar-enum sweep path:
+`trade_execution={signal_close,next_close}` stores scalar strings in two
+`RunSpec` variants. Enum and PORTFOLIO compatibility validation remain shared
+with INI hydration and `--set`. Other Model integer fields retain their legacy
+list-shaped sweep behavior; no generic scalar-integer unwrapping is performed.
 
 Ticker `--sweep` values are dispatched by field name before numeric and weight
 grammar. Ticker-list fields use brace sets in which commas separate variants

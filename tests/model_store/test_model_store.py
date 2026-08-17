@@ -726,6 +726,50 @@ def _write_minimal_asset_model(
     )
 
 
+class TestTradeExecutionHydration:
+    def test_default_is_signal_close(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+
+        assert model.trade_execution == "signal_close"
+
+    def test_ini_value_is_hydrated(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(
+            tmp_path / "model.ini", fields="trade_execution: next_close\n"
+        )
+
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+
+        assert model.trade_execution == "next_close"
+
+    def test_illegal_ini_value_is_rejected(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(
+            tmp_path / "model.ini", fields="trade_execution: someday\n"
+        )
+
+        with pytest.raises(ModelError, match="trade_execution"):
+            ModelStore(config_dir=tmp_path).load("MODEL")
+
+    def test_portfolio_next_close_ini_value_is_rejected(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_ini(
+            tmp_path / "portfolio.ini",
+            "[PORTFOLIO]\n"
+            "strategy: PORTFOLIO\n"
+            "description: portfolio\n"
+            "tickers: SPY\n"
+            "portfolio_weights: 100\n"
+            "trade_execution: next_close\n",
+        )
+
+        with pytest.raises(ModelError, match="PORTFOLIO"):
+            ModelStore(config_dir=tmp_path).load("PORTFOLIO")
+
+
 class TestEndDateDefault:
     _TODAY = date(2026, 8, 4)
 
@@ -987,6 +1031,7 @@ _CONFIGURED_DEFAULTS = (
     "[DEFAULT]\n"
     "source: FRED\n"
     "trading_frequency: ME\n"
+    "trade_execution: signal_close\n"
     "num_assets: 1\n"
     "risk_free_ticker: FRED|DTB3\n"
     "benchmark_ticker: SPY\n"

@@ -25,7 +25,14 @@ from datetime import date, timedelta
 import pandas as pd
 from dateutil.relativedelta import relativedelta
 
-from tassall.contracts import CoverageGap, Model, PriceData, TickerConfig
+from tassall.contracts import (
+    EXECUTION_MAX_NATIVE_GAP_DAYS,
+    TRADE_EXECUTION_NEXT_CLOSE,
+    CoverageGap,
+    Model,
+    PriceData,
+    TickerConfig,
+)
 from tassall.market_data.fetcher import CacheKey, Fetcher, WriteLock
 from tassall.market_data.sources.base_source import BaseSource
 
@@ -44,6 +51,7 @@ PriceDataKey = tuple[
     date,
     date,
     int,
+    str,
     str,
 ]
 
@@ -78,6 +86,7 @@ def _pricedata_key(model: Model) -> PriceDataKey:
         model.end_date,
         model.warmup_periods,
         model.trading_frequency,
+        model.trade_execution,
     )
 
 
@@ -216,6 +225,26 @@ class MarketData:
             raw_by_ticker, all_configs, window_start, window_end
         )
 
+        execution_prices: pd.DataFrame | None = None
+        native_observations: dict[str, pd.Series] = {}
+        terminal_observations: dict[str, pd.Timestamp | None] = {}
+        if model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE:
+            horizon = model.end_date + timedelta(days=EXECUTION_MAX_NATIVE_GAP_DAYS)
+            execution_prices, _, _ = self._build_price_matrix(
+                raw_by_ticker,
+                all_configs,
+                window_start,
+                horizon,
+            )
+            execution_prices = execution_prices.ffill()
+            native_observations, terminal_observations = _build_execution_provenance(
+                raw_by_ticker,
+                all_configs,
+                window_start,
+                horizon,
+                model.end_date,
+            )
+
         # Build availability mask BEFORE ffill — NaNs are meaningful here
         availability = self._build_availability_mask(prices, all_configs)
 
@@ -249,6 +278,9 @@ class MarketData:
             observation_bounds=observation_bounds,
             coverage_gaps=coverage_gaps,
             source_tickers=source_tickers,
+            execution_prices=execution_prices,
+            native_observations=native_observations,
+            terminal_observations=terminal_observations,
         )
         self._pricedata_cache[cache_key] = price_data
         return price_data
@@ -509,6 +541,49 @@ class MarketData:
 # ---------------------------------------------------------------------------
 # Module-level helpers
 # ---------------------------------------------------------------------------
+
+
+def _genuine_series(
+    frame: pd.DataFrame,
+    config: TickerConfig | None,
+) -> pd.Series:
+    """Return non-NaN native prices inside the ticker's validity bounds."""
+    if "adj_close" not in frame.columns:
+        return pd.Series(dtype=float)
+    series = frame["adj_close"].dropna()
+    if config is not None and config.valid_from is not None:
+        series = series[series.index >= pd.Timestamp(config.valid_from)]
+    if config is not None and config.valid_to is not None:
+        series = series[series.index <= pd.Timestamp(config.valid_to)]
+    return series
+
+
+def _build_execution_provenance(
+    raw_by_ticker: dict[str, pd.DataFrame],
+    configs: list[TickerConfig],
+    window_start: date,
+    horizon: date,
+    end_date: date,
+) -> tuple[dict[str, pd.Series], dict[str, pd.Timestamp | None]]:
+    """Build bounded native series and full-history terminal proof metadata."""
+    config_by_ticker = {config.ticker: config for config in configs}
+    bounded: dict[str, pd.Series] = {}
+    terminal: dict[str, pd.Timestamp | None] = {}
+    start_ts = pd.Timestamp(window_start)
+    horizon_ts = pd.Timestamp(horizon)
+    end_ts = pd.Timestamp(end_date)
+
+    for ticker, frame in raw_by_ticker.items():
+        genuine = _genuine_series(frame, config_by_ticker.get(ticker))
+        bounded[ticker] = genuine[
+            (genuine.index >= start_ts) & (genuine.index <= horizon_ts)
+        ].copy()
+        post_end = genuine[genuine.index > end_ts]
+        terminal[ticker] = (
+            pd.Timestamp(post_end.index[0]) if not post_end.empty else None
+        )
+
+    return bounded, terminal
 
 
 def _observation_bounds(

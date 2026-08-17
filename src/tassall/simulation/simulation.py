@@ -77,6 +77,7 @@ from tassall.contracts import (
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    TRADE_EXECUTION_NEXT_CLOSE,
     AllocationSeries,
     AssetLeadingShortfall,
     BacktestResult,
@@ -162,7 +163,22 @@ class SimulationLayer:
         )
 
         # Step 2 — Resample daily prices to trading_frequency (last price of period).
-        period_prices = _compute_period_prices(prices.prices, model.trading_frequency)
+        execution_clipped = False
+        if model.trade_execution != TRADE_EXECUTION_NEXT_CLOSE:
+            period_prices = _compute_period_prices(
+                prices.prices, model.trading_frequency
+            )
+            asset_returns = _compute_asset_returns(period_prices, live_weights.index)
+        else:
+            period_prices = _compute_execution_period_prices(prices, model)
+            live_weights, execution_clipped = _clip_unexecutable_tail(
+                live_weights,
+                period_prices,
+                model.risk_free_ticker.ticker,
+            )
+            asset_returns = _compute_execution_asset_returns(
+                period_prices, live_weights.index
+            )
         logger.debug(
             "Period prices: %d rows after resample to %s",
             len(period_prices),
@@ -170,7 +186,6 @@ class SimulationLayer:
         )
 
         # Step 3 — Compute asset period returns and align to the weights index.
-        asset_returns = _compute_asset_returns(period_prices, live_weights.index)
         logger.debug("Asset returns (head):\n%s", asset_returns.head())
 
         # Step 3b — Clip leading/trailing dead periods: runs at either edge of
@@ -198,6 +213,7 @@ class SimulationLayer:
         start_shortfall, end_shortfall = _window_shortfalls(
             model, effective_start, effective_end
         )
+        end_shortfall = end_shortfall or execution_clipped
         # Demoted to DEBUG: a redundant restatement of the orchestrator's
         # per-asset DATA GAP warning (the user-facing signal) and the Run
         # Summary's asterisked effective dates. See DECISIONS.md.
@@ -216,6 +232,14 @@ class SimulationLayer:
 
         # Step 4 — Dot product of weights × asset returns → portfolio period returns.
         period_returns = _compute_period_returns(live_weights, asset_returns)
+        rf_ticker = model.risk_free_ticker.ticker
+        if rf_ticker in asset_returns.columns:
+            rf_period_returns = asset_returns[rf_ticker].copy()
+        else:
+            rf_period_returns = pd.Series(
+                float("nan"), index=asset_returns.index, dtype=float
+            )
+        rf_period_returns.name = "rf_period_return"
         logger.debug("Period returns (head):\n%s", period_returns.head())
 
         # Step 5 — Compound portfolio value from start_balance.
@@ -236,6 +260,9 @@ class SimulationLayer:
             model=model,
             asset_tickers=asset_tickers,
             model_period_returns=period_returns,
+            preserve_trailing_benchmark_nan=(
+                model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE
+            ),
         )
         portfolio_vals = _compute_all_portfolio_values(
             period_ret_df, model.start_balance
@@ -254,6 +281,7 @@ class SimulationLayer:
         result = BacktestResult(
             portfolio_value=portfolio_value,
             period_returns=period_returns,
+            rf_period_returns=rf_period_returns,
             allocations=allocation,
             price_data=prices,
             indicator_data=indicators,
@@ -600,6 +628,113 @@ def _compute_period_prices(
     return prices.resample(trading_frequency).last()
 
 
+def _execution_price_for_boundary(
+    native: pd.Series,
+    signal_end: pd.Timestamp,
+    boundary: pd.Timestamp,
+    execution_prices: pd.DataFrame,
+    ticker: str,
+) -> float:
+    """Return one ticker's next genuine-session price for a period boundary."""
+    signal_native = native[native.index <= signal_end]
+    anchor_pos = signal_native.index.searchsorted(boundary, side="right") - 1
+    if anchor_pos < 0:
+        return float("nan")
+    anchor = signal_native.index[anchor_pos]
+    native_pos = native.index.get_indexer([anchor])[0]
+    execution_pos = native_pos + 1
+    if execution_pos >= len(native):
+        return float("nan")
+    execution_date = native.index[execution_pos]
+    if execution_date not in execution_prices.index:
+        return float("nan")
+    value = execution_prices.at[execution_date, ticker]
+    return float(value) if pd.notna(value) else float("nan")
+
+
+def _compute_execution_period_prices(
+    prices: PriceData,
+    model: Model,
+) -> pd.DataFrame:
+    """Sample each ticker one genuine session after signal-period anchors."""
+    if prices.execution_prices is None:
+        raise ValueError("execution price frame is required for next_close")
+
+    boundaries = _compute_period_prices(prices.prices, model.trading_frequency).index
+    sampled = pd.DataFrame(
+        float("nan"),
+        index=boundaries,
+        columns=prices.execution_prices.columns,
+        dtype=float,
+    )
+    signal_end = pd.Timestamp(prices.prices.index.max())
+    for ticker in sampled.columns:
+        native = prices.native_observations.get(ticker)
+        if native is None or native.empty:
+            continue
+        for boundary in boundaries:
+            sampled.at[boundary, ticker] = _execution_price_for_boundary(
+                native,
+                signal_end,
+                pd.Timestamp(boundary),
+                prices.execution_prices,
+                ticker,
+            )
+    return sampled
+
+
+def _compute_execution_asset_returns(
+    period_prices: pd.DataFrame,
+    weights_index: pd.DatetimeIndex,
+) -> pd.DataFrame:
+    """Compute next-close returns without filling missing endpoints."""
+    raw_returns = period_prices.pct_change(1, fill_method=None)
+    return raw_returns.reindex(weights_index, method="ffill")
+
+
+def _execution_period_is_valid(
+    weights: pd.Series,
+    returns: pd.Series,
+    risk_free_ticker: str,
+) -> bool:
+    """Return whether every held ticker plus risk-free executed this period."""
+    required = set(weights.index[weights.fillna(0.0).ne(0.0)])
+    required.add(risk_free_ticker)
+    return all(
+        ticker in returns.index and pd.notna(returns[ticker]) for ticker in required
+    )
+
+
+def _clip_unexecutable_tail(
+    weights: pd.DataFrame,
+    period_prices: pd.DataFrame,
+    risk_free_ticker: str,
+) -> tuple[pd.DataFrame, bool]:
+    """Clip trailing periods lacking a required-set execution return."""
+    if weights.empty:
+        return weights, False
+    aligned = period_prices.pct_change(1, fill_method=None).reindex(
+        weights.index, method="ffill"
+    )
+    valid = pd.Series(
+        [
+            _execution_period_is_valid(
+                weights.loc[dt], aligned.loc[dt], risk_free_ticker
+            )
+            for dt in weights.index
+        ],
+        index=weights.index,
+    )
+    positions = valid.to_numpy().nonzero()[0]
+    if not len(positions):
+        raise ValueError(
+            "No live period has executable held-ticker and risk-free prices"
+        )
+    last = int(positions[-1])
+    clipped = last < len(weights) - 1
+    return weights.iloc[: last + 1], clipped
+
+
 def _compute_asset_returns(
     period_prices: pd.DataFrame,
     weights_index: pd.DatetimeIndex,
@@ -808,6 +943,7 @@ def _compute_all_period_returns(
     model: Model,
     asset_tickers: list[str],
     model_period_returns: pd.Series,
+    preserve_trailing_benchmark_nan: bool = False,
 ) -> pd.DataFrame:
     """
     Build the full period_returns_df with all column keys.
@@ -843,7 +979,7 @@ def _compute_all_period_returns(
     pd.DataFrame — date × column key.
     """
     # Raw returns aligned to weights_index — preserve NaN (no fillna)
-    raw_returns = period_prices.pct_change(1)
+    raw_returns = _raw_period_returns(period_prices, preserve_trailing_benchmark_nan)
     aligned = raw_returns.reindex(weights_index, method="ffill")
 
     bm_ticker = model.benchmark_ticker.ticker
@@ -872,10 +1008,9 @@ def _compute_all_period_returns(
     # gap-free. Note: because the benchmark is inserted first, its per-asset
     # column shows the same filled series, not the raw NaN one.
     if bm_ticker in aligned.columns:
-        bm_rets = aligned[bm_ticker].copy()
-        if bm_rets.isna().any():
-            bm_rets = bm_rets.fillna(0.0)
-        data[bm_ticker] = bm_rets
+        data[bm_ticker] = _benchmark_period_returns(
+            aligned[bm_ticker], preserve_trailing_benchmark_nan
+        )
 
     # Per-asset tickers — raw buy-and-hold, NaN stays NaN
     for ticker in asset_tickers:
@@ -883,6 +1018,30 @@ def _compute_all_period_returns(
             data[ticker] = aligned[ticker]
 
     return pd.DataFrame(data, index=weights_index)
+
+
+def _raw_period_returns(
+    period_prices: pd.DataFrame,
+    preserve_trailing_benchmark_nan: bool,
+) -> pd.DataFrame:
+    """Compute legacy or strict-endpoint raw returns for unified outputs."""
+    if preserve_trailing_benchmark_nan:
+        return period_prices.pct_change(1, fill_method=None)
+    return period_prices.pct_change(1)
+
+
+def _benchmark_period_returns(
+    returns: pd.Series,
+    preserve_trailing_nan: bool,
+) -> pd.Series:
+    """Fill legacy/internal gaps while retaining an execution-tail gap."""
+    result = returns.copy()
+    if not preserve_trailing_nan:
+        return result.fillna(0.0)
+    valid = result.dropna()
+    if not valid.empty:
+        result.loc[: valid.index[-1]] = result.loc[: valid.index[-1]].fillna(0.0)
+    return result
 
 
 def _compute_all_portfolio_values(

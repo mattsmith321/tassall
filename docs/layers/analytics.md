@@ -7,7 +7,7 @@ produces `MetricsResult` and batch Scores
 `src/tassall/analytics/batch.py` — `compute_batch_scores()`
 **Output contracts:** `MetricsResult`; batch-scoped `RunSummaryRecord.score`
 (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-07
+**Last synced with code:** 2026-08-17
 
 ---
 
@@ -53,13 +53,14 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   `portfolio_value` / `period_returns` (live index, NaN-free model
   series); the unified frames' column keys and NaN policy (benchmark
   column read directly — this layer no longer compounds a benchmark
-  itself); `price_data.prices` for deriving risk-free and inflation period
-  returns; `price_data.observation_bounds` for genuine CPI coverage;
+  itself); required `rf_period_returns`, already sampled by Simulation on the
+  model's execution basis; `price_data.prices` for inflation period returns;
+  `price_data.observation_bounds` for genuine CPI coverage;
   `allocations.chosen_assets` / `allocations.possession` for held-period
   masking.
 - **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `trading_frequency` (annualisation), `start_balance`,
-  `risk_free_ticker`, `benchmark_ticker`, `inflation_ticker`, `name`, and the universe ticker
+  `benchmark_ticker`, `inflation_ticker`, `name`, and the universe ticker
   lists (allocation-stats ordering).
 - **`RunContext`** — execution metadata built by the Orchestrator; threaded
   onto every `MetricsResult` so Presentation can name files and stamp
@@ -104,10 +105,10 @@ Producer behavior for `allocation_stats` (held-period masking):
 
 1. **Annualisation factor** from `trading_frequency`
    (ME/MS → 12, W-* → 52, Q/QS → 4, D/B → 252; unknown → `ValueError`).
-2. **Risk-free period returns** — resample the rf ticker's daily prices to
-   trading frequency, `pct_change`, ffill-align to the portfolio index.
-   Any NaN after alignment raises `ValueError` (missing rf data is a data
-   problem, never silently filled).
+2. **Risk-free period returns** — consume `BacktestResult.rf_period_returns`
+   and align it to the portfolio index. Simulation owns execution sampling;
+   Analytics performs no risk-free resample and imports no Simulation helper.
+   Any NaN after alignment raises `ValueError`.
 3. **Monthly inflation and coverage** — normalize the first and last simulated
    period labels to CPI calendar months, preserving weekly anchors and treating Q
    and QS labels as the same represented quarter. Resample the concrete
@@ -117,7 +118,10 @@ Producer behavior for `allocation_stats` (held-period masking):
    warning. Inflation failure remains nonfatal for nominal metrics.
 4. **Benchmark series** — read straight from the unified frames
    (`portfolio_values_df[bm]`, `period_returns_df[bm]`); not recompounded
-   here.
+   here. Drop a trailing execution-gap NaN for benchmark-only metrics. For
+   benchmark-relative metrics, align model, benchmark, and risk-free returns to
+   their common non-NaN period span. This does not shorten the portfolio's own
+   metric window or convert a missing benchmark execution to zero.
 5. **Model metrics** then **benchmark metrics** via the same
    `_compute_metrics()` helper — the benchmark is compared against itself
    (`is_benchmark=True`), so its `active_return`/`beta`/`alpha` etc. are
@@ -187,6 +191,12 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   Orchestrator never calls twice. Since the 2026-04 unification the
   benchmark *series* comes from Simulation's unified frames; this layer
   computes benchmark *metrics* only.
+- **Risk-free execution belongs to Simulation** — Analytics consumes the
+  required contract series so excess-return metrics use the same endpoints as
+  the model. `signal_close` retains the legacy values.
+- **A ragged benchmark tail is reference-only** — benchmark and relative
+  metrics use their common non-NaN span, while portfolio-only metrics retain
+  the full held-plus-risk-free effective window.
 - **`RunContext` replaced the `parameters` dict** — execution metadata
   (run_id, timestamp) instead of a Model-field snapshot; Presentation
   derives filenames from `run_context.run_id`.

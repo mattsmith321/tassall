@@ -5,6 +5,32 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-17] Trade execution is an explicit binary timing choice
+
+**Decision:** `Model.trade_execution` is the validated enum `signal_close` or
+`next_close`. The default `signal_close` runs the verbatim legacy period-price
+and return path. `next_close` shifts both endpoints of each period return by one
+genuine per-ticker session while preserving signal and reporting calendars.
+Allocation's existing one-period weight shift is unchanged.
+
+Market Data keeps the signal surface bounded by `end_date` and builds a separate
+execution frame through exactly `end_date + 10` days only for `next_close`.
+Validity-bounded native provenance prevents union-calendar forward fills from
+becoming fake sessions. The first-post-end terminal proof is derived from full
+fetched history, not the bounded frame: a first observation at `end_date + 11`
+is a sparse tail and fails the unchanged post-fetch compatibility call site;
+only genuine exhaustion passes and defers to Simulation's trailing clip.
+
+Simulation owns the required `BacktestResult.rf_period_returns` series so risk-
+free metrics share the model's execution basis. Held assets plus risk-free set
+the trailing effective window; benchmark remains reference-only and its ragged
+tail is aligned away for benchmark-relative analytics. ASSET and TAA support
+both modes. PORTFOLIO requires `signal_close` because its pre-Simulation drift
+path remains based on period-end returns. The older arbitrary numeric offset,
+its generic integer sweep unwrapping, and `ExecutionHorizonError` are rejected.
+
+Spec: `docs/specs/2026-08-17-feat-196-trade-execution.md`. Supersedes #113.
+
 ## [2026-08-15] Batch parallelism uses spawned processes and coordinated atomic cache writes
 
 **Decision:** `Orchestrator.run_batch()` has a serial path for `workers=1` and

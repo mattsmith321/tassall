@@ -155,13 +155,12 @@ class AnalyticsLayer:
         )
 
         # --- Risk-free returns ---
-        rf_ticker = model.risk_free_ticker.ticker
-        rf_returns = _compute_rf_period_returns(
-            price_data=result.price_data,
-            rf_ticker=rf_ticker,
-            trading_frequency=model.trading_frequency,
-            weights_index=result.portfolio_value.index,
-        )
+        rf_returns = result.rf_period_returns.reindex(result.portfolio_value.index)
+        if rf_returns.isna().any():
+            missing = [value.date() for value in rf_returns.index[rf_returns.isna()]]
+            raise ValueError(
+                f"Risk-free execution returns contain missing periods: {missing}"
+            )
         logger.debug(
             "RF returns computed: %d periods, mean=%.6f",
             len(rf_returns),
@@ -201,8 +200,11 @@ class AnalyticsLayer:
         # analytics runs (Optional in the contract only for partial results).
         assert result.portfolio_values_df is not None
         assert result.period_returns_df is not None
-        bm_portfolio_value = result.portfolio_values_df[bm_ticker]
+        bm_portfolio_value_full = result.portfolio_values_df[bm_ticker]
         bm_period_returns = result.period_returns_df[bm_ticker]
+        bm_valid_returns = bm_period_returns.dropna()
+        bm_portfolio_value = bm_portfolio_value_full.reindex(bm_valid_returns.index)
+        bm_rf_returns = rf_returns.reindex(bm_valid_returns.index)
         logger.debug(
             "Benchmark '%s' portfolio value: start=%.2f, end=%.2f",
             bm_ticker,
@@ -240,9 +242,9 @@ class AnalyticsLayer:
         bm_name = f"{bm_source}:{bm_ticker}"
         bm_metrics = _compute_metrics(
             portfolio_value=bm_portfolio_value,
-            period_returns=bm_period_returns,
-            rf_returns=rf_returns,
-            benchmark_returns=bm_period_returns,  # benchmark vs itself — active_return/beta = 0
+            period_returns=bm_valid_returns,
+            rf_returns=bm_rf_returns,
+            benchmark_returns=bm_valid_returns,
             periods_per_year=ppy,
             start_balance=model.start_balance,
             model_name=bm_name,
@@ -329,60 +331,6 @@ def _get_periods_per_year(trading_frequency: str) -> float:
             f"Known frequencies: {sorted(_PERIODS_PER_YEAR.keys())}"
         )
     return ppy
-
-
-def _compute_rf_period_returns(
-    price_data: PriceData,
-    rf_ticker: str,
-    trading_frequency: str,
-    weights_index: pd.DatetimeIndex,
-) -> pd.Series:
-    """
-    Derive risk-free period returns from the rf asset's price series.
-
-    Resamples daily prices to trading_frequency (last price of period),
-    computes pct_change(1), then aligns to weights_index via ffill —
-    mirroring the Simulation layer's treatment of strategy prices.
-
-    NaN values in the aligned result raise ValueError — missing rf data
-    is a data problem, not a condition to fill silently.
-
-    Parameters
-    ----------
-    price_data : PriceData
-        Carries the full daily price series for all tickers including rf.
-    rf_ticker : str
-        Ticker string (bare, without source prefix).
-    trading_frequency : str
-        Pandas offset alias.
-    weights_index : pd.DatetimeIndex
-        The live portfolio_value index — authoritative date sequence.
-
-    Returns
-    -------
-    pd.Series — date → float rf period return, aligned to weights_index.
-    """
-    if rf_ticker not in price_data.prices.columns:
-        raise KeyError(
-            f"Risk-free ticker '{rf_ticker}' not found in PriceData.prices. "
-            f"Available: {list(price_data.prices.columns)}"
-        )
-
-    rf_daily = price_data.prices[[rf_ticker]]
-    rf_period = rf_daily.resample(trading_frequency).last()
-    rf_raw_returns = rf_period.pct_change(1)[rf_ticker]
-    rf_aligned = rf_raw_returns.reindex(weights_index, method="ffill")
-
-    nan_count = rf_aligned.isna().sum()
-    if nan_count > 0:
-        raise ValueError(
-            f"Risk-free ticker '{rf_ticker}' has {nan_count} NaN period return(s) "
-            f"after alignment to portfolio index. Check that rf data covers the full "
-            f"backtest period. First NaN at: {rf_aligned[rf_aligned.isna()].index[0].date()}"
-        )
-
-    rf_aligned.name = "rf_return"
-    return rf_aligned
 
 
 def _period_alias(trading_frequency: str) -> str:
@@ -1073,6 +1021,21 @@ def _benchmark_relative_metrics(
     """Compute Tier 2 benchmark-relative metrics."""
     if is_benchmark:
         return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+
+    common = pd.concat(
+        {
+            "portfolio": period_returns,
+            "benchmark": benchmark_returns,
+            "risk_free": rf_returns,
+        },
+        axis=1,
+        join="inner",
+    ).dropna()
+    if common.empty:
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    period_returns = common["portfolio"]
+    benchmark_returns = common["benchmark"]
+    rf_returns = common["risk_free"]
 
     active_ret = _compute_active_return(
         period_returns, benchmark_returns, periods_per_year

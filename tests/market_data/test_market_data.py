@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import logging
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from itertools import combinations
 from unittest.mock import MagicMock, patch
 
@@ -183,6 +183,81 @@ class TestWindowing:
         result = make_market_data(default_price_map()).fetch(basic_model)
         assert result.date_range[0] == result.prices.index.min().date()
         assert result.date_range[1] == result.prices.index.max().date()
+
+
+class TestExecutionSurfaces:
+    def test_next_close_builds_exact_fixed_horizon(self, basic_model):
+        market_data = make_market_data(default_price_map())
+        model = replace(basic_model, trade_execution="next_close")
+
+        with patch.object(
+            market_data,
+            "_build_price_matrix",
+            wraps=market_data._build_price_matrix,
+        ) as build:
+            market_data.fetch(model)
+
+        expected = basic_model.end_date + timedelta(days=10)
+        assert build.call_args_list[1].args[3] == expected
+
+    def test_tail_is_isolated_and_terminal_proof_uses_full_history(self, basic_model):
+        market_data = make_market_data(default_price_map())
+        legacy = market_data.fetch(basic_model)
+        shifted = market_data.fetch(replace(basic_model, trade_execution="next_close"))
+
+        assert shifted is not legacy
+        assert shifted.prices.equals(legacy.prices)
+        assert shifted.prices.index.max().date() <= basic_model.end_date
+        assert shifted.execution_prices is not None
+        horizon = pd.Timestamp(basic_model.end_date) + pd.Timedelta(days=10)
+        assert shifted.execution_prices.index.max() <= horizon
+        terminal = shifted.terminal_observations["SPY"]
+        assert terminal is not None
+        assert terminal > pd.Timestamp(basic_model.end_date)
+
+    def test_signal_close_has_no_execution_surface(self, basic_model):
+        result = make_market_data(default_price_map()).fetch(basic_model)
+
+        assert result.execution_prices is None
+        assert result.native_observations == {}
+        assert result.terminal_observations == {}
+
+    def test_terminal_proof_respects_valid_to(self, basic_model):
+        model = replace(
+            basic_model,
+            trade_execution="next_close",
+            offensive_tickers=[
+                replace(
+                    basic_model.offensive_tickers[0],
+                    valid_to=basic_model.end_date,
+                ),
+                *basic_model.offensive_tickers[1:],
+            ],
+        )
+        result = make_market_data(default_price_map()).fetch(model)
+
+        assert result.terminal_observations["SPY"] is None
+
+    def test_native_provenance_excludes_nan_and_pre_valid_from_rows(self, basic_model):
+        raw = default_price_map()
+        nan_date = pd.Timestamp("2018-06-01")
+        raw["SPY"].loc[nan_date, "adj_close"] = float("nan")
+        valid_from = date(2016, 1, 1)
+        model = replace(
+            basic_model,
+            trade_execution="next_close",
+            offensive_tickers=[
+                replace(basic_model.offensive_tickers[0], valid_from=valid_from),
+                *basic_model.offensive_tickers[1:],
+            ],
+        )
+
+        result = make_market_data(raw).fetch(model)
+        native = result.native_observations["SPY"]
+
+        assert native.index.min() >= pd.Timestamp(valid_from)
+        assert nan_date not in native.index
+        assert native.notna().all()
 
 
 # ---------------------------------------------------------------------------

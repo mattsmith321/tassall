@@ -33,10 +33,12 @@ from typing import Any
 
 from tassall.contracts import (
     ALLOWED_MODEL_STATUSES,
+    ALLOWED_TRADE_EXECUTION,
     LBP_WEIGHTING_PERF,
     LBP_WEIGHTING_RANK,
     POSSESSION_MODE_ABSOLUTE,
     POSSESSION_MODE_BREADTH,
+    TRADE_EXECUTION_SIGNAL_CLOSE,
     LbpConfig,
     Model,
     PortfolioConfig,
@@ -77,6 +79,31 @@ def validate_model_status(model_name: str, status: str) -> str:
             f"{valid_values}; got {normalized!r}"
         )
     return normalized
+
+
+def validate_trade_execution(model_name: str, value: str) -> str:
+    """Normalize and validate trade execution from INI or CLI overrides."""
+    normalized = value.strip().lower()
+    if normalized not in ALLOWED_TRADE_EXECUTION:
+        valid_values = ", ".join(sorted(ALLOWED_TRADE_EXECUTION))
+        raise ModelError(
+            f"Model '{model_name}': 'trade_execution' must be one of: "
+            f"{valid_values}; got {normalized!r}"
+        )
+    return normalized
+
+
+def validate_portfolio_trade_execution(
+    model_name: str,
+    value: str,
+    portfolio_config: PortfolioConfig | None,
+) -> str:
+    """Reject execution timing unsupported by the PORTFOLIO strategy."""
+    if portfolio_config is not None and value != TRADE_EXECUTION_SIGNAL_CLOSE:
+        raise ModelError(
+            f"Model '{model_name}': PORTFOLIO requires trade_execution='signal_close'."
+        )
+    return value
 
 
 # INI files that are never part of the scanned model index — they are
@@ -540,12 +567,22 @@ class ModelStore:
                 )
             )
 
+            trade_execution = validate_portfolio_trade_execution(
+                model_name,
+                validate_trade_execution(
+                    model_name,
+                    raw.get("trade_execution", TRADE_EXECUTION_SIGNAL_CLOSE),
+                ),
+                portfolio_config,
+            )
+
             return Model(
                 name=model_name,
                 description=description,
                 strategy=strategy,
                 link=raw.get("link") or None,
                 warmup_periods=warmup_periods,
+                trade_execution=trade_execution,
                 taa_config=taa_config,
                 portfolio_config=portfolio_config,
                 indicators=indicators,

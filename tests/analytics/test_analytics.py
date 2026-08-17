@@ -55,7 +55,6 @@ from tassall.analytics.analytics import (
     _compute_monthly_inflation,
     _compute_r_squared,
     _compute_real_metrics,
-    _compute_rf_period_returns,
     _compute_sharpe,
     _compute_single_allocation_stats,
     _compute_sortino,
@@ -272,9 +271,18 @@ def _make_stub_backtest_result(
         index=idx,
     )
 
+    rf_period_returns = (
+        price_data.prices[["CASH"]]
+        .resample(trading_frequency)
+        .last()
+        .pct_change()["CASH"]
+        .reindex(idx, method="ffill")
+    )
+
     return BacktestResult(
         portfolio_value=portfolio_value,
         period_returns=period_returns,
+        rf_period_returns=rf_period_returns,
         allocations=alloc,
         price_data=price_data,
         indicator_data=IndicatorData(
@@ -2485,6 +2493,38 @@ class TestBenchmark:
         metrics = AnalyticsLayer().compute(result, model)
         assert metrics.benchmark_metrics.benchmark_metrics is None
 
+    def test_trailing_benchmark_nan_keeps_portfolio_window(self):
+        idx = _monthly_index(24, start="2000-01-31")
+        returns = [0.01, 0.02] * 12
+        pv = _make_portfolio_value(returns, index=idx)
+        pr = _make_period_returns(returns, index=idx)
+        price_data = _make_price_data(
+            ["CASH", "VFINX"], n_daily=800, start="1999-01-01"
+        )
+        result = _make_stub_backtest_result(pv, pr, price_data)
+        assert result.period_returns_df is not None
+        assert result.portfolio_values_df is not None
+        result.period_returns_df.loc[idx[-1], "VFINX"] = np.nan
+        result.portfolio_values_df.loc[idx[-1], "VFINX"] = np.nan
+
+        metrics = AnalyticsLayer().compute(result, _make_model())
+
+        assert metrics.num_periods == 24
+        assert metrics.benchmark_metrics is not None
+        assert metrics.benchmark_metrics.num_periods == 23
+        assert np.isfinite(metrics.market_correlation)
+        assert np.isfinite(metrics.beta)
+        assert metrics.universe_metrics is not None
+        assert all(
+            np.isfinite(metric.market_correlation) and np.isfinite(metric.beta)
+            for metric in metrics.universe_metrics.values()
+        )
+        assert metrics.asset_metrics is not None
+        assert all(
+            np.isfinite(metric.market_correlation) and np.isfinite(metric.beta)
+            for metric in metrics.asset_metrics.values()
+        )
+
 
 # ===========================================================================
 # TestComputeMetrics
@@ -2877,20 +2917,17 @@ class TestEdgeCases:
         assert result == 0.0
 
     def test_rf_nan_raises(self):
-        """NaN rf period returns after alignment must raise ValueError.
-        The NaN here comes from pct_change's first period: the portfolio
-        index starts at the first month-end, whose rf return has no prior
-        price — ffill cannot backfill it."""
-        price_data = _make_price_data(["CASH"], n_daily=50, start="2000-01-01")
         idx = _monthly_index(12, start="2000-01-31")
-        with pytest.raises(ValueError, match="NaN period return"):
-            _compute_rf_period_returns(price_data, "CASH", "ME", idx)
+        pv = _make_portfolio_value([0.01] * 12, index=idx)
+        pr = _make_period_returns([0.01] * 12, index=idx)
+        price_data = _make_price_data(
+            ["CASH", "VFINX"], n_daily=800, start="1999-01-01"
+        )
+        result = _make_stub_backtest_result(pv, pr, price_data=price_data)
+        result.rf_period_returns.loc[idx[-1]] = np.nan
 
-    def test_rf_ticker_missing_raises(self):
-        price_data = _make_price_data(["VFINX"], n_daily=400, start="1999-01-01")
-        idx = _monthly_index(24, start="2000-01-31")
-        with pytest.raises(KeyError, match="CASH"):
-            _compute_rf_period_returns(price_data, "CASH", "ME", idx)
+        with pytest.raises(ValueError, match="missing periods"):
+            AnalyticsLayer().compute(result, _make_model(), _make_run_context())
 
 
 # ===========================================================================
@@ -3144,6 +3181,7 @@ class TestComputeAllocationStats:
         result = BacktestResult(
             portfolio_value=pv,
             period_returns=pr,
+            rf_period_returns=pd.Series(0.0, index=pr.index),
             allocations=alloc,
             price_data=price_data,
             indicator_data=IndicatorData(by_universe={}, trading_frequency="ME"),
@@ -3370,28 +3408,21 @@ class TestAllocationStatsIntegration:
 
 
 class TestRfHappyPath:
-    def test_known_monthly_rf_returns(self):
-        """Flat-per-month prices → exact monthly rf returns after alignment."""
-        daily_idx = pd.date_range("2000-01-03", "2000-03-31", freq="B")
-        levels = []
-        for d in daily_idx:
-            levels.append({1: 100.0, 2: 110.0, 3: 121.0}[d.month])
-        prices_df = pd.DataFrame({"CASH": levels}, index=daily_idx)
-        price_data = PriceData(
-            prices=prices_df,
-            returns=prices_df.pct_change(),
-            availability=pd.DataFrame(True, index=daily_idx, columns=["CASH"]),
-            date_range=(daily_idx[0].date(), daily_idx[-1].date()),
-            tickers=["CASH"],
-            source_frequencies={"CASH": "D"},
+    def test_analytics_consumes_contract_rf_returns(self):
+        idx = _monthly_index(24, start="2000-01-31")
+        pv = _make_portfolio_value([0.01, 0.02] * 12, index=idx)
+        pr = _make_period_returns([0.01, 0.02] * 12, index=idx)
+        price_data = _make_price_data(
+            ["CASH", "VFINX"], n_daily=800, start="1999-01-01"
         )
-        # Portfolio index starts at Feb ME (Jan's return is the pct_change NaN)
-        idx = pd.DatetimeIndex(["2000-02-29", "2000-03-31"])
-        rf = _compute_rf_period_returns(price_data, "CASH", "ME", idx)
+        result = _make_stub_backtest_result(pv, pr, price_data=price_data)
+        supplied_rf = pd.Series(0.005, index=idx, name="rf_period_return")
+        result.rf_period_returns = supplied_rf
 
-        assert np.isclose(rf.loc["2000-02-29"], 0.10, rtol=1e-10)
-        assert np.isclose(rf.loc["2000-03-31"], 0.10, rtol=1e-10)
-        assert rf.name == "rf_return"
+        metrics = AnalyticsLayer().compute(result, _make_model(), _make_run_context())
+
+        expected = _compute_sharpe(pr, supplied_rf, 12.0)
+        assert np.isclose(metrics.sharpe, expected)
 
 
 # ===========================================================================
@@ -3536,6 +3567,7 @@ class TestAllocationStatsMultiSlot:
         result = BacktestResult(
             portfolio_value=_make_portfolio_value([0.01] * n, index=idx),
             period_returns=_make_period_returns([0.01] * n, index=idx),
+            rf_period_returns=pd.Series(0.0, index=idx),
             allocations=alloc,
             price_data=_make_price_data(["CASH", "VFINX"], n_daily=400),
             indicator_data=IndicatorData(by_universe={}, trading_frequency="ME"),

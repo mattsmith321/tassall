@@ -54,13 +54,16 @@ _LBP_WEIGHTING_FIELDS = frozenset(
         "defensive_lbp_weighting",
     }
 )
-_SCALAR_ENUM_FIELDS = frozenset({"source", "possession_mode", *_LBP_WEIGHTING_FIELDS})
+_SCALAR_ENUM_FIELDS = frozenset(
+    {"source", "possession_mode", "trade_execution", *_LBP_WEIGHTING_FIELDS}
+)
 _CASE_NORMALIZED_ENUM_FIELDS = frozenset({"possession_mode", *_LBP_WEIGHTING_FIELDS})
 # Concrete brace-set examples per scalar-enum field, for the "requires a brace
 # set" diagnostic. Falls back to a generic placeholder for any unlisted field.
 _SCALAR_ENUM_EXAMPLES: dict[str, str] = {
     "source": "TIINGO,PV",
     "possession_mode": "ABSOLUTE,BREADTH",
+    "trade_execution": "signal_close,next_close",
     "lbp_weighting": "PERF,RANK",
     "possession_lbp_weighting": "PERF,RANK",
     "offensive_lbp_weighting": "PERF,RANK",

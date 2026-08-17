@@ -30,6 +30,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from tassall.contracts import RunSpec, TickerConfig, VerifyResult
+from tassall.model_store.model_store import ModelError
 from tassall.orchestrator import _apply_overrides
 from tassall.presentation import cli as cli_module
 from tassall.presentation.cli import (
@@ -1524,6 +1525,36 @@ class TestExistingSweepsUnaffected:
     def test_weight_symbol_set(self):
         specs = _expand_sweeps("TDM", ["lbp_weights={EX,-EX}"])
         assert [spec.overrides["lbp_weights"] for spec in specs] == ["EX", "-EX"]
+
+
+class TestTradeExecutionSweeps:
+    def test_binary_enum_sweep_yields_two_string_variants(self):
+        specs = _expand_sweeps("TDM", ["trade_execution={signal_close,next_close}"])
+
+        assert [spec.overrides["trade_execution"] for spec in specs] == [
+            "signal_close",
+            "next_close",
+        ]
+
+    def test_set_value_reaches_shared_override_validation(self):
+        result = _apply_overrides(
+            TDM_TEST,
+            {"trade_execution": "next_close"},
+            cli_module.ModelStore(),
+        )
+
+        assert result.trade_execution == "next_close"
+
+    def test_illegal_sweep_value_is_rejected_by_shared_validation(self):
+        spec = _expand_sweeps("TDM", ["trade_execution={later_close}"])[0]
+
+        with pytest.raises(ModelError, match="trade_execution"):
+            _apply_overrides(TDM_TEST, spec.overrides, cli_module.ModelStore())
+
+    def test_num_assets_sweep_keeps_legacy_list_shape(self):
+        specs = _expand_sweeps("TDM", ["num_assets=[1-2]"])
+
+        assert [spec.overrides["num_assets"] for spec in specs] == [[1], [2]]
 
 
 class TestPreflightSource:
