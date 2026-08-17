@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/model_store/model_store.py` — `ModelStore` class
 **Output contract:** `Model` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-15
+**Last synced with code:** 2026-08-17
 
 ---
 
@@ -152,11 +152,11 @@ in Windows filenames).
    intentionally shadows an inherited global value and selects this fallback.
    Existing market-data coverage, effective-window, and CPI warnings remain
    unchanged for open-ended runs.
-3. **Core fields:** ticker lists, `trading_frequency`, `num_assets`,
+3. **Core fields:** ticker lists, `trading_frequency`, `trade_execution`, `num_assets`,
    `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
    `inflation_ticker`, `source`, `status`, `notes`, `verify`, and output/timestamp
    settings. The current global baseline supplies `source: Tiingo`,
-   `trading_frequency: ME`, `num_assets: 1`, `start_balance: 1000`,
+   `trading_frequency: ME`, `trade_execution: signal_close`, `num_assets: 1`,
    `risk_free_ticker: RISKFREE`, `benchmark_ticker: SPY`,
    `inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS`, and
    `timestamp_format: %Y%m%d_%H%M%S`.
@@ -372,6 +372,10 @@ Configuration and ticker failures raise `ModelError` with actionable context:
   per-universe overrides present with neither a default LBP nor complete
   per-universe coverage; a no-default universe field set without lengths
 - PORTFOLIO: missing weights; weight/ticker count mismatch; sum ≠ 100
+- execution timing: `trade_execution` must be `signal_close` or `next_close`.
+  `next_close` is rejected for PORTFOLIO after its `PortfolioConfig` is hydrated;
+  ASSET and TAA strategies support it. The Orchestrator repeats both enum and
+  PORTFOLIO validation after CLI overrides, which bypass hydration.
 - possession: mode not `ABSOLUTE`/`BREADTH`; breadth threshold < 1;
   `BREADTH` combined with `RANK` weighting on the possession universe
   (rank scores are always positive — the breadth count would always pass)

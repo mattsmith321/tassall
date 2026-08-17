@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Any, cast
 from tassall.allocation.allocation import AllocationLayer
 from tassall.analytics import AnalyticsLayer, compute_batch_scores
 from tassall.contracts import (
+    EXECUTION_MAX_NATIVE_GAP_DAYS,
+    EXECUTION_MIN_NATIVE_OBS,
+    TRADE_EXECUTION_NEXT_CLOSE,
     AllocationSeries,
     BacktestResult,
     DecisionData,
@@ -31,6 +34,7 @@ from tassall.contracts import (
     RunSummaryRecord,
     SignalData,
     TaaConfig,
+    Universe,
     VerifyBaseline,
     VerifyResult,
 )
@@ -51,6 +55,8 @@ from tassall.model_store.model_store import (
     ModelError,
     ModelStore,
     validate_model_status,
+    validate_portfolio_trade_execution,
+    validate_trade_execution,
 )
 from tassall.presentation.excel import (
     ExcelPresenter,
@@ -715,10 +721,7 @@ class Orchestrator:
         """
         monthly_tickers = _monthly_incompatible_tickers(prices, model)
 
-        if not monthly_tickers:
-            return
-
-        if model.trading_frequency in _SUB_MONTHLY_FREQUENCIES:
+        if monthly_tickers and model.trading_frequency in _SUB_MONTHLY_FREQUENCIES:
             raise FrequencyCompatibilityError(
                 f"Model '{model.name}' uses trading_frequency='{model.trading_frequency}' "
                 f"but the following tickers are from monthly-native sources and cannot "
@@ -726,21 +729,17 @@ class Orchestrator:
                 f"Set trading_frequency to 'ME' or switch to a daily data source."
             )
 
-        from tassall.contracts import Universe
-
-        all_lbp_units: set[str] = set()
-        if model.taa_config is not None:
-            for universe in Universe:
-                all_lbp_units.update(model.taa_config.lbp(universe).units)
-
-        bad_units = all_lbp_units & _SUB_MONTHLY_LBP_UNITS
-        if bad_units:
+        bad_units = _monthly_incompatible_lbp_units(model)
+        if monthly_tickers and bad_units:
             raise FrequencyCompatibilityError(
                 f"Model '{model.name}' uses LBP unit(s) {sorted(bad_units)} "
                 f"which require sub-monthly data resolution, but the following "
                 f"tickers are from monthly-native sources: {sorted(monthly_tickers)}. "
                 f"Use only 'M' (monthly) LBP units with monthly-native sources."
             )
+
+        if model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE:
+            _validate_execution_cadence(prices, model)
 
 
 # ---------------------------------------------------------------------------
@@ -833,6 +832,90 @@ def _monthly_incompatible_tickers(prices: PriceData, model: Model) -> list[str]:
     return monthly_tickers
 
 
+def _monthly_incompatible_lbp_units(model: Model) -> set[str]:
+    """Return sub-monthly LBP units configured by a TAA model."""
+    units: set[str] = set()
+    if model.taa_config is not None:
+        for universe in Universe:
+            units.update(model.taa_config.lbp(universe).units)
+    return units & _SUB_MONTHLY_LBP_UNITS
+
+
+def _execution_tickers(model: Model) -> set[str]:
+    """Return tickers whose realized outputs require execution cadence."""
+    return {
+        config.ticker
+        for config in (
+            model.tickers
+            + model.possession_tickers
+            + model.offensive_tickers
+            + model.defensive_tickers
+            + [model.risk_free_ticker, model.benchmark_ticker]
+        )
+    }
+
+
+def _execution_window_start(model: Model) -> "pd.Timestamp":
+    """Return one trading period before the requested model start."""
+    import pandas as pd
+
+    offset = pd.tseries.frequencies.to_offset(model.trading_frequency)
+    return pd.Timestamp(model.start_date) - offset
+
+
+def _has_excessive_gap(index: "pd.DatetimeIndex") -> bool:
+    """Return whether consecutive observations exceed the cadence limit."""
+    if len(index) < 2:
+        return False
+    return bool(
+        (
+            index.to_series().diff().dt.days.iloc[1:] > EXECUTION_MAX_NATIVE_GAP_DAYS
+        ).any()
+    )
+
+
+def _validate_ticker_execution_cadence(
+    prices: PriceData,
+    model: Model,
+    ticker: str,
+) -> None:
+    """Validate pre-end cadence and the full-history post-end proof."""
+    import pandas as pd
+
+    native = prices.native_observations.get(ticker, pd.Series(dtype=float))
+    pre_end = native[
+        (native.index >= _execution_window_start(model))
+        & (native.index <= pd.Timestamp(model.end_date))
+    ]
+    if len(pre_end) < EXECUTION_MIN_NATIVE_OBS:
+        raise FrequencyCompatibilityError(
+            f"Model '{model.name}': ticker '{ticker}' has {len(pre_end)} genuine "
+            f"pre-end observations; at least {EXECUTION_MIN_NATIVE_OBS} are required "
+            "to establish daily execution cadence."
+        )
+    if _has_excessive_gap(pd.DatetimeIndex(pre_end.index)):
+        raise FrequencyCompatibilityError(
+            f"Model '{model.name}': ticker '{ticker}' has a pre-end native gap "
+            f"greater than {EXECUTION_MAX_NATIVE_GAP_DAYS} calendar days."
+        )
+
+    proof = prices.terminal_observations.get(ticker)
+    if proof is None:
+        return
+    sequence = pd.DatetimeIndex([pre_end.index[-1], proof])
+    if _has_excessive_gap(sequence):
+        raise FrequencyCompatibilityError(
+            f"Model '{model.name}': ticker '{ticker}' has a sparse execution tail "
+            f"with a native gap greater than {EXECUTION_MAX_NATIVE_GAP_DAYS} days."
+        )
+
+
+def _validate_execution_cadence(prices: PriceData, model: Model) -> None:
+    """Fail loud when any execution ticker lacks daily native cadence."""
+    for ticker in sorted(_execution_tickers(model)):
+        _validate_ticker_execution_cadence(prices, model, ticker)
+
+
 _TICKER_LIST_FIELDS = frozenset(
     {"tickers", "offensive_tickers", "defensive_tickers", "possession_tickers"}
 )
@@ -891,6 +974,7 @@ def _resolve_override_value(
     model_store: ModelStore,
 ) -> Any:
     """Resolve one model override value to its contract-level type."""
+    value = _resolve_trade_execution_value(model, key, value)
     if (
         key in _TICKER_LIST_FIELDS
         and isinstance(value, list)
@@ -905,6 +989,27 @@ def _resolve_override_value(
     elif key == "status" and isinstance(value, str):
         return validate_model_status(model.name, value)
     return value
+
+
+def _resolve_trade_execution_value(model: Model, key: str, value: Any) -> Any:
+    """Validate the execution enum when the current override targets it."""
+    if key != "trade_execution":
+        return value
+    if not isinstance(value, str):
+        raise ModelError(
+            f"Model '{model.name}': 'trade_execution' must be a string; got {value!r}"
+        )
+    return validate_trade_execution(model.name, value)
+
+
+def _validate_trade_execution_override(model: Model) -> Model:
+    """Reject execution timing unsupported by the PORTFOLIO strategy."""
+    validate_portfolio_trade_execution(
+        model.name,
+        model.trade_execution,
+        model.portfolio_config,
+    )
+    return model
 
 
 def _group_lbp_overrides(
@@ -1147,7 +1252,9 @@ def _apply_overrides(
     }
 
     if not lbp_overrides and not taa_overrides:
-        return dataclasses.replace(model, **resolved_flat_overrides)
+        return _validate_trade_execution_override(
+            dataclasses.replace(model, **resolved_flat_overrides)
+        )
 
     if model.taa_config is None:
         raise ValueError(f"Model '{model.name}' has no TAA/LBP config to override.")
@@ -1171,18 +1278,22 @@ def _apply_overrides(
     )
 
     if not lbp_overrides:
-        return dataclasses.replace(
-            model,
-            taa_config=new_taa,
-            **resolved_flat_overrides,
+        return _validate_trade_execution_override(
+            dataclasses.replace(
+                model,
+                taa_config=new_taa,
+                **resolved_flat_overrides,
+            )
         )
 
     warmup = model_store._derive_warmup(new_taa)
-    return dataclasses.replace(
-        model,
-        taa_config=new_taa,
-        warmup_periods=warmup,
-        **resolved_flat_overrides,
+    return _validate_trade_execution_override(
+        dataclasses.replace(
+            model,
+            taa_config=new_taa,
+            warmup_periods=warmup,
+            **resolved_flat_overrides,
+        )
     )
 
 

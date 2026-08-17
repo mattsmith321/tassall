@@ -7,7 +7,7 @@ pipeline slice below it)
 **Status:** Built ✓ (XDM, BAA, ASSET, PORTFOLIO)
 **Entry point:** `src/tassall/strategies/` — `STRATEGY_REGISTRY` in `__init__.py`
 **Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-08-17
 
 ---
 
@@ -133,6 +133,8 @@ Shared conventions:
 100% weight in `model.tickers[0]` on every period of the trading-frequency
 index. No rebalancing concept. ModelStore enforces exactly one ticker
 (INI accepts `ticker:` singular as an ASSET-only alias — 2026-07-19).
+ASSET supports `trade_execution = next_close` because its realized return is
+computed through Simulation's standard execution sampler.
 
 ### PORTFOLIO — fixed-weight portfolio with rebalancing
 
@@ -140,6 +142,12 @@ Config: `tickers` + `portfolio_weights` (integers summing to 100, divided
 by 100 at use) + `rebalance_frequency` — all carried on
 `Model.portfolio_config`. `rebalance_frequency` (default `"ME"`) is used
 only by this family; TAA strategies rebalance at `trading_frequency`.
+
+PORTFOLIO requires `trade_execution = signal_close`. Its weight-drift path is
+calculated from legacy period-end returns before Simulation, so shifting only
+Simulation's realized return would make drift and execution disagree. Model
+Store rejects `next_close` in INI hydration and the Orchestrator repeats the
+rule after overrides.
 
 Weight mechanics (PV-verified):
 

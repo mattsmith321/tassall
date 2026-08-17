@@ -39,6 +39,15 @@ POSSESSION_MODE_BREADTH = "BREADTH"
 LBP_WEIGHTING_PERF = "PERF"
 LBP_WEIGHTING_RANK = "RANK"
 
+TRADE_EXECUTION_SIGNAL_CLOSE = "signal_close"
+TRADE_EXECUTION_NEXT_CLOSE = "next_close"
+ALLOWED_TRADE_EXECUTION = frozenset(
+    {TRADE_EXECUTION_SIGNAL_CLOSE, TRADE_EXECUTION_NEXT_CLOSE}
+)
+
+EXECUTION_MAX_NATIVE_GAP_DAYS = 10
+EXECUTION_MIN_NATIVE_OBS = 2
+
 ALLOWED_MODEL_STATUSES = frozenset({"excluded", "benchmark"})
 
 
@@ -296,6 +305,14 @@ class PriceData:
     ffilled afterward and returns are pct_change of the ffilled prices.
     observation_bounds captures genuine native first/last observations before
     those fills and after valid_from/valid_to filtering.
+
+    For next-close execution, execution_prices is a separate frame extending
+    through the fixed execution horizon. native_observations contains each
+    ticker's non-NaN, validity-bounded native prices through that horizon.
+    terminal_observations contains the first genuine date after Model.end_date,
+    sourced from full fetched history; None proves that no such date exists.
+    These execution surfaces never extend prices or its signal calendar. For
+    signal-close execution they remain empty.
     """
 
     prices: pd.DataFrame  # date × ticker, daily adj_close
@@ -322,6 +339,14 @@ class PriceData:
     # ticker per row. Same index and columns as prices.
     # None when no backfill chains contributed rows with a
     # different ticker symbol (the common case).
+
+    # next_close-only surfaces. The signal frame above always ends at
+    # Model.end_date; these fields never feed Indicator or reporting labels.
+    execution_prices: pd.DataFrame | None = None
+    native_observations: dict[str, pd.Series] = field(default_factory=dict)
+    terminal_observations: dict[str, pd.Timestamp | None] = field(default_factory=dict)
+    # First genuine observation after Model.end_date from full fetched history;
+    # None is the explicit exhaustion marker.
 
 
 # ---------------------------------------------------------------------------
@@ -430,6 +455,7 @@ class Model:
 
     # Execution — all strategies
     trading_frequency: str = "ME"
+    trade_execution: str = TRADE_EXECUTION_SIGNAL_CLOSE
     num_assets: int = 1
     warmup_periods: int = 0  # derived from max indicator lookback
     start_date: date = field(default_factory=lambda: date(1998, 1, 1))
@@ -660,7 +686,9 @@ class BacktestResult:
         COL_KEY_MODEL          "model"                        never NaN
         COL_KEY_OFFENSIVE /    constants                      NaN when the shifted
         COL_KEY_DEFENSIVE                                     universe pick is NaN
-        benchmark              model.benchmark_ticker.ticker  NaN filled 0.0
+        benchmark              model.benchmark_ticker.ticker  internal NaN filled
+                                                              0.0; next-close trailing
+                                                              execution gap stays NaN
         per-asset              bare ticker strings            NaN stays NaN
 
     The offensive/defensive columns are always-invested hypotheticals of
@@ -670,6 +698,14 @@ class BacktestResult:
     union (Model.tickers + universe lists + rf + benchmark); a ticker
     absent from that union is invisible to Analytics and Presentation.
 
+    rf_period_returns is produced by Simulation on the same period index and
+    execution basis as period_returns. Risk-free is part of the execution-required
+    set, so the trailing edge of the effective live window is clipped to where
+    risk-free executes; in normal use (a daily risk-free series) the result is
+    NaN-free. A rare internal risk-free execution gap is not clipped and remains
+    NaN — Analytics then aborts the run loudly (a data problem), rather than
+    silently continuing.
+
     annual_returns_df uses an integer-year index. A year with some valid
     periods in a column compounds over just those periods (partial-year
     return); a year with no valid periods is NaN, never a fabricated 0.0.
@@ -678,6 +714,7 @@ class BacktestResult:
     # Strategy — named fields, load-bearing, touched by every layer
     portfolio_value: pd.Series  # date → float, model compounded value
     period_returns: pd.Series  # date → float, model period returns
+    rf_period_returns: pd.Series  # matched execution-basis risk-free returns
 
     # Carried-forward layer outputs (unchanged)
     allocations: AllocationSeries

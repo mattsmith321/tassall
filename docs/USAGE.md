@@ -314,6 +314,7 @@ by all four weight aliases.
 date        start_date=1872-01-01
 float       start_balance=50000
 int         num_assets=2
+str         trade_execution=next_close
 str         trading_frequency=ME
 list[int]   lbp_lengths=3,6,12
 list[str]   lbp_units=M,M,M
@@ -326,6 +327,7 @@ int         possession_breadth_threshold=2
 
 ```powershell
 tassall TDM --set start_date=1872-01-01 --set start_balance=50000
+tassall TDM --set trade_execution=next_close
 tassall TDM --set lbp_lengths=3,6,12 --set lbp_units=M,M,M --set lbp_weights=50,30,20
 tassall TDM --set lbp_weights=-KW
 tassall TDM --set lbp_weighting=RANK
@@ -375,6 +377,11 @@ Both reuse the same validation as INI hydration, including rejection of
 BREADTH possession when the effective possession LBP weighting is `RANK`.
 Scalar possession overrides do not change or rederive `warmup_periods`.
 
+`trade_execution` selects when period returns are realized while retaining the
+existing period-calendar labels. `signal_close` is the default and exact legacy
+path; `next_close` uses the next genuine close for each ticker. ASSET and TAA
+strategies support both values; PORTFOLIO requires `signal_close`.
+
 ---
 
 ## Parameter Sweeps — `--sweep`
@@ -393,6 +400,7 @@ Glob formats:
 {t1, t2, ...} explicit lbp_lengths tuple-set; spaces within, commas between
 source={A,B}  one run per source key; braces are required
 possession_mode={ABSOLUTE,BREADTH} one run per possession mode
+trade_execution={signal_close,next_close} one run per execution timing
 lbp_weighting={PERF,RANK} one run per LBP weighting mode
 {EQ,-EX,...}  one run per LBP weight symbol
 FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe
@@ -410,6 +418,7 @@ they remain consistent.
 
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
+tassall TDM --sweep "trade_execution={signal_close,next_close}"
 tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"
 tassall TDM --sweep "lbp_lengths={1 3 6,3 6 9}" --sweep lbp_weights=EV(25)
 tassall TDM --sweep lbp_lengths=[1-12] --set start_date=1872-01-01

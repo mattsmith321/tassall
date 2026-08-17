@@ -33,6 +33,7 @@ from tassall.contracts import (
     LbpConfig,
     Model,
     OrchestratorConfig,
+    PortfolioConfig,
     PriceData,
     RunSpec,
     RunSummaryRecord,
@@ -179,6 +180,46 @@ def make_model(
     )
 
 
+def make_execution_gate_prices(
+    model: Model,
+    observations: dict[str, list[str]],
+    terminal: dict[str, str | None],
+) -> PriceData:
+    """Build native-provenance surfaces for execution-cadence tests."""
+    signal_dates = sorted(
+        {
+            pd.Timestamp(value)
+            for values in observations.values()
+            for value in values
+            if pd.Timestamp(value) <= pd.Timestamp(model.end_date)
+        }
+    )
+    signal_index = pd.DatetimeIndex(signal_dates)
+    tickers = sorted(observations)
+    prices = pd.DataFrame(100.0, index=signal_index, columns=tickers)
+    native = {
+        ticker: pd.Series(
+            100.0,
+            index=pd.DatetimeIndex([pd.Timestamp(value) for value in values]),
+        )
+        for ticker, values in observations.items()
+    }
+    return PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=prices.notna(),
+        date_range=(signal_index.min().date(), signal_index.max().date()),
+        tickers=tickers,
+        source_frequencies={ticker: "D" for ticker in tickers},
+        execution_prices=pd.DataFrame(100.0, index=signal_index, columns=tickers),
+        native_observations=native,
+        terminal_observations={
+            ticker: pd.Timestamp(value) if value is not None else None
+            for ticker, value in terminal.items()
+        },
+    )
+
+
 # ---------------------------------------------------------------------------
 # All-daily sources: no restrictions apply
 # ---------------------------------------------------------------------------
@@ -215,13 +256,135 @@ class TestAllDailyCompatibility:
 # ---------------------------------------------------------------------------
 
 
-class TestMonthlySourceRestrictions:
+class TestMonthlyInflationExclusion:
     @pytest.mark.parametrize("frequency", ["D", "W-FRI"])
     def test_monthly_inflation_does_not_restrict_submonthly_model(self, frequency):
         prices = make_price_data({"SPY": "D", "CPIAUCSL": "ME"})
         model = make_model(trading_frequency=frequency, lbp_units=["D"])
         Orchestrator.validate_frequency_compatibility(prices, model)
 
+
+class TestExecutionCadenceCompatibility:
+    @staticmethod
+    def _model(
+        *, start_date: date = date(2024, 1, 1), end_date: date = date(2024, 1, 31)
+    ) -> Model:
+        return replace(
+            make_model(),
+            start_date=start_date,
+            end_date=end_date,
+            trade_execution="next_close",
+        )
+
+    @staticmethod
+    def _prices(
+        model: Model,
+        *,
+        spy_pre: list[str] | None = None,
+        spy_tail: str | None = "2024-02-01",
+    ) -> PriceData:
+        spy_pre = spy_pre or ["2024-01-29", "2024-01-30", "2024-01-31"]
+        cash_pre = ["2024-01-29", "2024-01-30", "2024-01-31"]
+        observations = {
+            "SPY": [*spy_pre, *([spy_tail] if spy_tail is not None else [])],
+            "CASH": [*cash_pre, "2024-02-01"],
+        }
+        return make_execution_gate_prices(
+            model,
+            observations=observations,
+            terminal={"SPY": spy_tail, "CASH": "2024-02-01"},
+        )
+
+    def test_daily_tail_passes(self):
+        model = self._model()
+        Orchestrator.validate_frequency_compatibility(self._prices(model), model)
+
+    @pytest.mark.parametrize(
+        ("tail_date", "should_raise"),
+        [("2024-02-10", False), ("2024-02-11", True)],
+    )
+    def test_max_gap_boundary_is_strictly_greater_than_ten(
+        self, tail_date, should_raise
+    ):
+        model = self._model()
+        prices = self._prices(model, spy_tail=tail_date)
+
+        if should_raise:
+            with pytest.raises(FrequencyCompatibilityError, match="sparse"):
+                Orchestrator.validate_frequency_compatibility(prices, model)
+        else:
+            Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_beyond_horizon_first_observation_fails_from_full_history_proof(self):
+        model = self._model()
+        prices = self._prices(model, spy_tail="2024-02-11")
+        assert prices.execution_prices is not None
+        prices.execution_prices = prices.execution_prices.loc[:"2024-02-10"]
+
+        with pytest.raises(FrequencyCompatibilityError, match="sparse"):
+            Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_genuine_data_end_passes(self):
+        model = self._model()
+        prices = self._prices(model, spy_tail=None)
+
+        Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_genuine_data_end_does_not_waive_pre_end_minimum(self):
+        model = self._model()
+        prices = self._prices(model, spy_pre=["2024-01-31"], spy_tail=None)
+
+        with pytest.raises(FrequencyCompatibilityError, match="at least 2"):
+            Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_pre_end_gap_over_ten_days_fails(self):
+        model = self._model()
+        prices = self._prices(
+            model,
+            spy_pre=["2023-12-31", "2024-01-31"],
+        )
+
+        with pytest.raises(FrequencyCompatibilityError, match="pre-end native gap"):
+            Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_leading_inception_gap_is_exempt(self):
+        model = self._model()
+        prices = self._prices(model, spy_pre=["2024-01-30", "2024-01-31"])
+
+        Orchestrator.validate_frequency_compatibility(prices, model)
+
+    def test_spliced_monthly_era_fails_but_daily_era_passes(self):
+        old_model = self._model(
+            start_date=date(2023, 10, 1), end_date=date(2024, 2, 29)
+        )
+        monthly = ["2023-09-30", "2023-10-31", "2023-11-30", "2023-12-31"]
+        daily = [
+            str(value.date())
+            for value in pd.date_range("2024-01-29", "2024-03-01", freq="B")
+        ]
+        observations = {"SPY": [*monthly, *daily], "CASH": [*monthly, *daily]}
+        old_prices = make_execution_gate_prices(
+            old_model,
+            observations,
+            terminal={"SPY": "2024-03-01", "CASH": "2024-03-01"},
+        )
+
+        with pytest.raises(FrequencyCompatibilityError, match="pre-end native gap"):
+            Orchestrator.validate_frequency_compatibility(old_prices, old_model)
+
+        daily_model = self._model(
+            start_date=date(2024, 2, 1), end_date=date(2024, 2, 29)
+        )
+        Orchestrator.validate_frequency_compatibility(old_prices, daily_model)
+
+    def test_signal_close_never_triggers_execution_gate(self):
+        model = replace(self._model(), trade_execution="signal_close")
+        prices = self._prices(model, spy_pre=["2024-01-31"], spy_tail="2024-02-11")
+
+        Orchestrator.validate_frequency_compatibility(prices, model)
+
+
+class TestMonthlySourceRestrictions:
     def test_monthly_inflation_symbol_used_by_execution_still_raises(self):
         prices = make_price_data({"SPY": "D", "CPIAUCSL": "ME"})
         model = replace(
@@ -469,6 +632,35 @@ class TestApplyOverrides:
         assert result.start_balance == 50_000.0
         assert result.num_assets == 2
         assert model.start_balance != 50_000.0  # original untouched
+
+    def test_trade_execution_override_accepts_enum(self):
+        result = _apply_overrides(
+            make_model(), {"trade_execution": "next_close"}, self._store()
+        )
+
+        assert result.trade_execution == "next_close"
+
+    def test_trade_execution_override_rejects_illegal_value(self):
+        with pytest.raises(ModelError, match="trade_execution"):
+            _apply_overrides(
+                make_model(), {"trade_execution": "someday"}, self._store()
+            )
+
+    def test_trade_execution_override_rejects_non_string_value(self):
+        with pytest.raises(ModelError, match="must be a string"):
+            _apply_overrides(
+                make_model(), {"trade_execution": ["next_close"]}, self._store()
+            )
+
+    def test_portfolio_next_close_override_is_rejected(self):
+        model = replace(
+            make_model(),
+            strategy="PORTFOLIO",
+            portfolio_config=PortfolioConfig(weights=[100]),
+        )
+
+        with pytest.raises(ModelError, match="PORTFOLIO"):
+            _apply_overrides(model, {"trade_execution": "next_close"}, self._store())
 
     def test_status_override_applied(self):
         model = make_model()

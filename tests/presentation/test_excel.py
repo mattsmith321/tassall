@@ -401,6 +401,7 @@ def _make_backtest_result(
     return BacktestResult(
         portfolio_value=pv,
         period_returns=rets,
+        rf_period_returns=pd.Series(0.0, index=rets.index),
         allocations=alloc,
         price_data=prices,
         indicator_data=_make_indicator_data(
@@ -870,6 +871,14 @@ class TestBuildParametersTable:
         rows = build_parameters_table(_make_model())
         data_rows = {key: value for key, value, is_sec in rows if not is_sec}
         assert data_rows["Inflation Ticker"] == "FRED|CPIAUCSL"
+
+    def test_trade_execution_row_records_model_value(self):
+        rows = build_parameters_table(
+            replace(_make_model(), trade_execution="next_close")
+        )
+        data_rows = {key: value for key, value, is_sec in rows if not is_sec}
+
+        assert data_rows["Trade Execution"] == "next_close"
 
     def test_no_empty_section_headers(self):
         rows = build_parameters_table(_make_model())

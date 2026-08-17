@@ -5,15 +5,16 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-15
+**Last synced with code:** 2026-08-17
 
 ---
 
 ## Responsibility
 
 Fetch, cache, splice, window, and validate price data for every ticker a model
-touches. Produces a single clean `PriceData` covering the warmup window through
-`end_date`. All backfill chains are resolved here — downstream layers see one
+touches. Produces a clean signal-price surface covering the warmup window
+through `end_date`, plus an isolated fixed one-session execution tail for
+`next_close`. All backfill chains are resolved here — downstream layers see one
 spliced series per ticker and never know a splice happened.
 
 `MarketData` is the only class other layers interact with. Nothing above this
@@ -62,8 +63,8 @@ Fields this layer reads:
   recursive chain. Token grammar and parsing live in `model-store.md`
   § "Ticker Token Grammar".
 - **Window fields** — `start_date`, `end_date`, `warmup_periods`,
-  `trading_frequency` (bar→calendar conversion for the warmup window and the
-  coverage-gap thresholds).
+  `trading_frequency` and `trade_execution` (bar→calendar conversion for the
+  warmup window, coverage thresholds, and fixed execution horizon).
 - `name` — logging only.
 
 ### Output
@@ -74,7 +75,8 @@ docstring in `src/tassall/contracts.py`. Supporting type: `CoverageGap`
 (same file).
 
 Downstream touchpoints: the Indicator layer applies `availability`; the
-Orchestrator validates `source_frequencies`; Presentation renders
+Orchestrator validates `source_frequencies` and native execution cadence;
+Simulation alone reads the execution frame and provenance; Presentation renders
 `source_tickers` (splice provenance) and `coverage_gaps` (date flags);
 Analytics reads `observation_bounds` for CPI coverage.
 
@@ -114,8 +116,17 @@ Analytics reads `observation_bounds` for CPI coverage.
    Also runs **before** the general ffill — genuine NaN runs are the signal
    (the 2026-07-17 ordering bugfix; ffill-then-check made internal-gap
    detection unreachable).
-8. **General ffill + daily returns** (`pct_change` of ffilled prices).
-9. Assemble and return `PriceData`.
+8. **General ffill + daily returns** (`pct_change` of ffilled signal prices).
+9. **Build execution surfaces only for `next_close`.** The separate execution
+   frame extends exactly through `end_date + 10` calendar days. Before
+   foreign-calendar ffill, retain validity-bounded, non-NaN native observations.
+   Derive each ticker's terminal-status proof from the full fetched,
+   validity-bounded history: the first genuine observation after `end_date`, or
+   `None` only when that history is genuinely exhausted. Thus an observation at
+   `end_date + 11` remains a sparse-tail proof even though it is outside the
+   execution frame. `signal_close` materializes none of these surfaces.
+10. Assemble and return `PriceData`. `prices`, `availability`, and `returns`
+    always stop at `end_date`, so tail bars cannot affect signals or reporting.
 
 A missing file-backed `CUSTOM` inflation ticker is caught narrowly and logged so
 nominal execution can continue. If the same `(ticker, source)` is independently
@@ -243,7 +254,8 @@ Three levels:
   call. The structural key preserves the ordered `tickers`, possession,
   offensive, and defensive roles separately; recursively includes every
   `TickerConfig` field and backfill link; and includes risk-free, benchmark,
-  inflation, start/end dates, warmup periods, and trading frequency.
+  inflation, start/end dates, warmup periods, trading frequency, and
+  `trade_execution`.
   `Orchestrator.run_batch()` clears this memo before any run, including empty
   and failing batches, so no assembled object crosses a batch boundary.
   Entries are stored only after successful assembly; coverage and required-file
@@ -324,6 +336,13 @@ forward before the two series are spliced.
   `FrequencyCompatibilityError` (caught per-model; batch continues).
   The inflation ticker is excluded only when its bare symbol is not
   independently used by a traded/universe/rf/benchmark role.
+- For `next_close`, the same unchanged call site checks genuine per-ticker
+  observations from one period before `start_date` through `end_date`. Fewer
+  than two pre-end observations or a native gap strictly greater than 10
+  calendar days raises `FrequencyCompatibilityError`. The full-history first
+  post-end proof must also be within 10 days of the last pre-end observation.
+  Genuine data exhaustion waives only that tail proof and defers to Simulation's
+  trailing clip; it does not waive the two-observation pre-end minimum.
 
 ---
 

@@ -5,7 +5,7 @@ contracts) + `Model`, produces `BacktestResult`
 **Status:** Built ✓ — PV-verified
 **Entry point:** `src/tassall/simulation/simulation.py` — `SimulationLayer` class
 **Output contract:** `BacktestResult` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-14
+**Last synced with code:** 2026-08-17
 
 ---
 
@@ -52,8 +52,10 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   **authoritative** rebalance date sequence. TAA allocations also carry
   shifted offensive and defensive picks in `chosen_universe_assets`; empty
   buy-and-hold dictionaries omit those sleeve columns.
-- **`PriceData`** (behavior: `market-data.md`). Only `prices` (daily
-  ffilled adj_close) is computed on; the object is carried into
+- **`PriceData`** (behavior: `market-data.md`). `signal_close` reads only
+  `prices`. `next_close` derives reporting boundaries and each period's anchor
+  from `prices`, then reads the next genuine observation from
+  `execution_prices` using `native_observations`. The object is carried into
   `BacktestResult` unchanged.
 - **`IndicatorData` / `SignalData` / `DecisionData`** — carried into
   `BacktestResult` unchanged for Analytics/Presentation. Indicator scores are
@@ -61,6 +63,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   sleeve returns.
 - **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `start_date` (truncation point), `start_balance`, `trading_frequency`,
+  `trade_execution`, `risk_free_ticker`,
   `benchmark_ticker`, and every ticker-list field (via
   `_resolve_asset_tickers` — the union that decides which per-asset
   columns exist, including `Model.tickers` for ASSET/PORTFOLIO models).
@@ -85,12 +88,24 @@ missing-GSG-tab bug).
    The only truncation in the pipeline; everything downstream aligns to the
    surviving "live" index. This pre-clip index, without a separate end-date
    filter, is the authoritative grid for leading asset shortfalls.
-2. **Period prices** — `prices.resample(trading_frequency).last()`.
-   Prices are resampled, never returns (daily-return resampling loses
-   compounding).
-3. **Asset returns** — `pct_change(1)` on period prices, reindexed to the
-   live weights index via ffill (absorbs source calendar mismatches, e.g.
-   PV vs YF month-end labels; each ffilled date logs at DEBUG).
+2. **Execution prices.** `signal_close` is an explicit legacy fast path and
+   runs the existing `prices.resample(trading_frequency).last()` operation
+   unchanged. For `next_close`, reporting boundaries and the in-period anchor
+   come only from the signal frame. For each ticker independently, the sampler
+   advances one position along that ticker's genuine native-observation index
+   and reads that value from the isolated execution frame. Sampled values keep
+   the period-boundary reporting labels.
+3. **Asset returns** — `pct_change(1)` on sampled period prices, reindexed to
+   the live weights index via ffill on the legacy path. `next_close` disables
+   endpoint filling so a missing execution price cannot fabricate a return.
+   Both return endpoints shift: period t earns the return from the next genuine
+   close after R(t-1) through the next genuine close after R(t).
+
+   **3a. Clip an unexecutable `next_close` tail.** A period is executable only
+   when every nonzero-weight ticker for that row plus the risk-free ticker has a
+   valid execution return. Clip after the last such period and set
+   `end_shortfall` explicitly. Benchmark and non-held reference columns do not
+   resize the grid; a missing trailing benchmark execution remains NaN.
 
    **3b. Clip dead zones** (2026-07-19) — leading/trailing runs of live
    periods where the ENTIRE traded universe is dark are dropped: a period
@@ -112,6 +127,9 @@ missing-GSG-tab bug).
    `sum(weights[t] × asset_return[t])`. NaN asset returns in live periods
    are treated as 0.0 ("hold at prior value"), logged at DEBUG per affected
    period — the model series itself is guaranteed NaN-free.
+   Simulation exposes the risk-free column as required
+   `BacktestResult.rf_period_returns` on the same execution basis and effective
+   period index.
 5. **Compound** — `portfolio_value = start_balance × cumprod(1 + r)`.
 6. **Unified derived DataFrames** — one column universe shared by all four
    frames (see Contracts → Output): per-column period returns → compounded
@@ -153,6 +171,10 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 - **Resample prices, not returns** — period returns come from
   `pct_change` on period-end prices; resampling daily returns would
   discard intra-period compounding.
+- **`signal_close` is the bit-for-bit compatibility path** — it uses the
+  legacy signal frame, resample, `pct_change`, and weights-index ffill
+  operations verbatim. `next_close` is isolated and never changes signals or
+  reporting labels.
 - **Weights index is authoritative** — asset returns are reindexed to it
   (ffill) rather than the other way around; calendar authority lives with
   the rebalance schedule, not any one data source.
@@ -162,8 +184,9 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   WARNING, so the Simulation-layer restatement stays at DEBUG (2026-07-22).
 - **NaN stays NaN in per-asset/universe columns (Decision 7)** — the
   unified frames preserve gaps so Analytics/Presentation see honest
-  history; only the model (never-NaN by construction) and benchmark
-  (0.0-filled) columns differ.
+  history; only the model (never-NaN by construction) and benchmark differ.
+  Benchmark internal gaps remain 0.0-filled, but a `next_close` trailing
+  execution gap stays NaN for Analytics to align explicitly.
 - **Universe columns are always-invested hypotheticals** — the offensive/
   defensive columns hold the prior period's #1 universe pick regardless of
   actual possession stance (Option A decision). The shifted picks come from

@@ -29,6 +29,7 @@ Mirrors the structure of tests/allocation/test_allocation.py.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date
 
 import numpy as np
@@ -55,11 +56,15 @@ from tassall.contracts import (
 from tassall.simulation.simulation import (
     SimulationLayer,
     _clip_dead_periods,
+    _clip_unexecutable_tail,
     _compute_all_annual_returns,
     _compute_all_drawdowns,
     _compute_all_period_returns,
+    _compute_all_portfolio_values,
     _compute_asset_returns,
     _compute_drawdown_series,
+    _compute_execution_asset_returns,
+    _compute_execution_period_prices,
     _compute_period_prices,
     _compute_period_returns,
     _compute_portfolio_value,
@@ -156,6 +161,343 @@ def _make_weights(
         else:
             data.append(row)
     return pd.DataFrame(data, index=index, columns=tickers, dtype=float)
+
+
+def _make_execution_prices() -> tuple[PriceData, Model]:
+    native_index = pd.date_range("1997-12-01", "1998-02-10", freq="B")
+    signal_index = native_index[native_index <= pd.Timestamp("1998-01-31")]
+    values = {
+        "SPY": pd.Series(range(100, 100 + len(native_index)), index=native_index),
+        "CASH": pd.Series(range(10, 10 + len(native_index)), index=native_index),
+        "BM": pd.Series(range(200, 200 + len(native_index)), index=native_index),
+    }
+    execution = pd.DataFrame(values)
+    signal = execution.reindex(signal_index)
+    price_data = PriceData(
+        prices=signal,
+        returns=signal.pct_change(),
+        availability=signal.notna(),
+        date_range=(signal_index[0].date(), signal_index[-1].date()),
+        tickers=list(signal.columns),
+        source_frequencies={ticker: "D" for ticker in signal.columns},
+        execution_prices=execution,
+        native_observations={ticker: series for ticker, series in values.items()},
+    )
+    model = _make_model(
+        start_date=date(1998, 1, 1),
+        end_date=date(1998, 1, 31),
+        offensive=["SPY"],
+        defensive=[],
+        benchmark="BM",
+    )
+    return price_data, replace(model, trade_execution="next_close")
+
+
+class TestSignalCloseLegacyFastPath:
+    @pytest.mark.parametrize("frequency", ["ME", "W-FRI", "D", "B"])
+    def test_period_prices_and_alignment_are_exact_legacy_operations(self, frequency):
+        daily_index = pd.DatetimeIndex(
+            ["2024-01-02", "2024-01-05", "2024-01-08", "2024-01-31"]
+        )
+        daily_prices = pd.DataFrame(
+            {
+                "SPY": [100.0, 103.0, float("nan"), 110.0],
+                "CASH": [10.0, 10.1, 10.2, 10.3],
+            },
+            index=daily_index,
+        )
+        legacy_period_prices = daily_prices.resample(frequency).last()
+        weights_index = legacy_period_prices.index.union(
+            pd.DatetimeIndex([pd.Timestamp("2024-02-01")])
+        )
+        legacy_returns = legacy_period_prices.pct_change(1).reindex(
+            weights_index, method="ffill"
+        )
+
+        actual_period_prices = _compute_period_prices(daily_prices, frequency)
+        actual_returns = _compute_asset_returns(actual_period_prices, weights_index)
+
+        pd.testing.assert_frame_equal(
+            actual_period_prices, legacy_period_prices, check_exact=True
+        )
+        pd.testing.assert_frame_equal(actual_returns, legacy_returns, check_exact=True)
+
+    @pytest.mark.parametrize("frequency", ["ME", "W-FRI", "D", "B"])
+    def test_all_numeric_outputs_equal_legacy_pipeline(self, frequency):
+        daily_index = pd.DatetimeIndex(
+            [
+                "2023-12-29",
+                "2024-01-02",
+                "2024-01-05",
+                "2024-01-31",
+                "2024-02-01",
+                "2024-02-29",
+            ]
+        )
+        prices = _make_prices(
+            ["SPY", "CASH"],
+            daily_index,
+            {
+                "SPY": [95.0, 100.0, 103.0, 110.0, 111.0, 120.0],
+                "CASH": [9.9, 10.0, 10.1, 10.2, 10.21, 10.3],
+            },
+        )
+        model = _make_model(
+            start_date=date(2024, 1, 1),
+            end_date=date(2024, 2, 29),
+            trading_frequency=frequency,
+            offensive=["SPY"],
+            defensive=["CASH"],
+            benchmark="SPY",
+        )
+        period_index = prices.prices.resample(frequency).last().index
+        allocation = _make_allocation(
+            period_index,
+            ["SPY", "CASH"],
+            [[1.0, 0.0]] * len(period_index),
+        )
+
+        live_weights = _truncate_weights(allocation.weights, model.start_date)
+        period_prices = prices.prices.resample(frequency).last()
+        asset_returns = period_prices.pct_change(1).reindex(
+            live_weights.index, method="ffill"
+        )
+        live_weights, asset_returns = _clip_dead_periods(
+            live_weights, asset_returns, prices.availability, frequency
+        )
+        period_returns = _compute_period_returns(live_weights, asset_returns)
+        portfolio_value = _compute_portfolio_value(period_returns, model.start_balance)
+        period_returns_df = _compute_all_period_returns(
+            period_prices,
+            live_weights.index,
+            allocation,
+            model,
+            _resolve_asset_tickers(model),
+            period_returns,
+        )
+        portfolio_values_df = _compute_all_portfolio_values(
+            period_returns_df, model.start_balance
+        )
+        drawdown_df = _compute_all_drawdowns(portfolio_values_df)
+        annual_returns_df = _compute_all_annual_returns(period_returns_df)
+
+        result = SimulationLayer().run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(period_index, ["SPY", "CASH"]),
+            _make_passthrough_signals(period_index),
+            _make_passthrough_decisions(period_index),
+            model,
+        )
+
+        pd.testing.assert_series_equal(
+            result.period_returns, period_returns, check_exact=True
+        )
+        pd.testing.assert_series_equal(
+            result.portfolio_value, portfolio_value, check_exact=True
+        )
+        pd.testing.assert_series_equal(
+            result.rf_period_returns,
+            asset_returns["CASH"].rename("rf_period_return"),
+            check_exact=True,
+        )
+        pd.testing.assert_frame_equal(
+            result.period_returns_df, period_returns_df, check_exact=True
+        )
+        pd.testing.assert_frame_equal(
+            result.portfolio_values_df, portfolio_values_df, check_exact=True
+        )
+        pd.testing.assert_frame_equal(result.drawdown_df, drawdown_df, check_exact=True)
+        pd.testing.assert_frame_equal(
+            result.annual_returns_df, annual_returns_df, check_exact=True
+        )
+
+
+class TestNextCloseSampling:
+    def test_sampler_advances_both_endpoints_by_native_session(self):
+        prices, model = _make_execution_prices()
+
+        sampled = _compute_execution_period_prices(prices, model)
+        returns = _compute_execution_asset_returns(sampled, sampled.index)
+
+        native = prices.native_observations["SPY"]
+        december_anchor = native.index[native.index <= pd.Timestamp("1997-12-31")][-1]
+        january_anchor = native.index[native.index <= pd.Timestamp("1998-01-31")][-1]
+        december_execution = native.index[native.index.get_loc(december_anchor) + 1]
+        january_execution = native.index[native.index.get_loc(january_anchor) + 1]
+        assert prices.execution_prices is not None
+        expected = (
+            prices.execution_prices.at[january_execution, "SPY"]
+            / prices.execution_prices.at[december_execution, "SPY"]
+            - 1.0
+        )
+
+        assert np.isclose(returns.loc[pd.Timestamp("1998-01-31"), "SPY"], expected)
+        assert sampled.index.equals(prices.prices.resample("ME").last().index)
+
+    def test_foreign_union_row_cannot_supply_stale_execution_price(self):
+        signal_index = pd.DatetimeIndex(["2024-01-19", "2024-01-22", "2024-01-26"])
+        execution_index = pd.DatetimeIndex(
+            ["2024-01-19", "2024-01-22", "2024-01-26", "2024-01-29", "2024-01-30"]
+        )
+        execution = pd.DataFrame(
+            {
+                "SPY": [100.0, 101.0, 110.0, 110.0, 130.0],
+                "CASH": [10.0, 10.1, 10.2, 10.3, 10.4],
+                "BM": [200.0, 201.0, 202.0, 203.0, 204.0],
+            },
+            index=execution_index,
+        )
+        signal = execution.reindex(signal_index)
+        prices = PriceData(
+            prices=signal,
+            returns=signal.pct_change(),
+            availability=signal.notna(),
+            date_range=(signal_index[0].date(), signal_index[-1].date()),
+            tickers=list(signal.columns),
+            source_frequencies={ticker: "D" for ticker in signal.columns},
+            execution_prices=execution,
+            native_observations={
+                "SPY": execution["SPY"].drop(index=pd.Timestamp("2024-01-29")),
+                "CASH": execution["CASH"],
+                "BM": execution["BM"],
+            },
+        )
+        model = replace(
+            _make_model(
+                start_date=date(2024, 1, 1),
+                end_date=date(2024, 1, 26),
+                trading_frequency="W-FRI",
+                offensive=["SPY"],
+                defensive=[],
+                benchmark="BM",
+            ),
+            trade_execution="next_close",
+        )
+
+        sampled = _compute_execution_period_prices(prices, model)
+
+        assert sampled.loc[pd.Timestamp("2024-01-26"), "SPY"] == 130.0
+        assert (
+            sampled.loc[pd.Timestamp("2024-01-26"), "SPY"]
+            != execution.loc[pd.Timestamp("2024-01-29"), "SPY"]
+        )
+
+    def test_required_set_clips_before_return_alignment(self):
+        index = pd.date_range("1998-01-31", periods=3, freq="ME")
+        weights = pd.DataFrame({"SPY": [1.0] * 3}, index=index)
+        period_prices = pd.DataFrame(
+            {"SPY": [100.0, 110.0, float("nan")], "CASH": [10.0, 10.1, 10.2]},
+            index=index,
+        )
+
+        clipped, did_clip, _ = _clip_unexecutable_tail(weights, period_prices, "CASH")
+
+        assert did_clip is True
+        assert clipped.index.equals(index[:2])
+
+    def test_risk_free_is_required_for_tail(self):
+        index = pd.date_range("1998-01-31", periods=3, freq="ME")
+        weights = pd.DataFrame({"SPY": [1.0] * 3}, index=index)
+        period_prices = pd.DataFrame(
+            {"SPY": [100.0, 110.0, 120.0], "CASH": [10.0, 10.1, float("nan")]},
+            index=index,
+        )
+
+        clipped, did_clip, _ = _clip_unexecutable_tail(weights, period_prices, "CASH")
+
+        assert did_clip is True
+        assert clipped.index.equals(index[:2])
+
+    def test_run_exposes_shifted_non_nan_risk_free_contract(self):
+        prices, model = _make_execution_prices()
+        period_index = prices.prices.resample("ME").last().index
+        allocation = _make_allocation(
+            period_index,
+            ["SPY"],
+            [[1.0]] * len(period_index),
+        )
+
+        result = SimulationLayer().run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(period_index),
+            _make_passthrough_signals(period_index),
+            _make_passthrough_decisions(period_index),
+            model,
+        )
+        sampled = _compute_execution_period_prices(prices, model)
+        expected = _compute_execution_asset_returns(sampled, period_index)
+        expected = expected.reindex(result.period_returns.index)["CASH"]
+
+        pd.testing.assert_series_equal(
+            result.rf_period_returns,
+            expected.rename("rf_period_return"),
+            check_exact=True,
+        )
+        assert not result.rf_period_returns.isna().any()
+
+    def test_genuine_data_end_clips_run_and_sets_end_shortfall(self):
+        spy_index = pd.date_range("2023-09-01", "2023-12-29", freq="B")
+        reference_index = pd.date_range("2023-09-01", "2024-01-02", freq="B")
+        execution = pd.DataFrame(
+            {
+                "SPY": pd.Series(range(len(spy_index)), index=spy_index) + 100.0,
+                "CASH": pd.Series(range(len(reference_index)), index=reference_index)
+                + 10.0,
+                "BM": pd.Series(range(len(reference_index)), index=reference_index)
+                + 200.0,
+            }
+        )
+        signal = execution.loc[:"2023-12-31"]
+        prices = PriceData(
+            prices=signal,
+            returns=signal.pct_change(),
+            availability=signal.notna(),
+            date_range=(signal.index[0].date(), signal.index[-1].date()),
+            tickers=list(signal.columns),
+            source_frequencies={ticker: "D" for ticker in signal.columns},
+            execution_prices=execution.ffill(),
+            native_observations={
+                "SPY": execution["SPY"].dropna(),
+                "CASH": execution["CASH"].dropna(),
+                "BM": execution["BM"].dropna(),
+            },
+            terminal_observations={
+                "SPY": None,
+                "CASH": pd.Timestamp("2024-01-01"),
+                "BM": pd.Timestamp("2024-01-01"),
+            },
+        )
+        model = replace(
+            _make_model(
+                start_date=date(2023, 10, 1),
+                end_date=date(2023, 12, 31),
+                offensive=["SPY"],
+                defensive=[],
+                benchmark="BM",
+            ),
+            trade_execution="next_close",
+        )
+        period_index = signal.resample("ME").last().index
+        allocation = _make_allocation(
+            period_index,
+            ["SPY"],
+            [[1.0]] * len(period_index),
+        )
+
+        result = SimulationLayer().run(
+            allocation,
+            prices,
+            _make_passthrough_indicators(period_index),
+            _make_passthrough_signals(period_index),
+            _make_passthrough_decisions(period_index),
+            model,
+        )
+
+        assert result.end_shortfall is True
+        assert result.period_returns.index[-1] == pd.Timestamp("2023-11-30")
+        assert not result.period_returns.isna().any()
 
 
 def _make_allocation(
@@ -1336,6 +1678,40 @@ class TestUnifiedNaNBehavior:
         )
         assert np.isclose(df["SPY"].iloc[0], 0.02)
         assert np.isclose(df["SPY"].iloc[1], 0.0)  # the filled gap
+
+    def test_next_close_benchmark_trailing_nan_is_not_filled(self):
+        idx = pd.date_range("1997-12-31", periods=4, freq="ME")
+        period_prices = pd.DataFrame(
+            {
+                "SPY": [100.0, 102.0, 104.0, float("nan")],
+                "AGG": [100.0, 101.0, 102.0, 103.0],
+            },
+            index=idx,
+        )
+        weights_index = idx[1:]
+        model = replace(
+            _make_model(benchmark="SPY", offensive=["SPY"], defensive=["AGG"]),
+            trade_execution="next_close",
+        )
+        allocation = _make_allocation(
+            weights_index,
+            ["SPY", "AGG"],
+            [[0.0, 1.0]] * len(weights_index),
+        )
+        model_returns = pd.Series(0.0, index=weights_index)
+
+        result = _compute_all_period_returns(
+            period_prices=period_prices,
+            weights_index=weights_index,
+            allocation=allocation,
+            model=model,
+            asset_tickers=_resolve_asset_tickers(model),
+            model_period_returns=model_returns,
+            preserve_trailing_benchmark_nan=True,
+        )
+
+        assert pd.isna(result.loc[idx[-1], "SPY"])
+        assert result.loc[idx[-2], "SPY"] == 104.0 / 102.0 - 1.0
 
     def test_empty_allocation_universes_omit_hypothetical_columns(self):
         """Buy-and-hold allocation (no next_asset_1 columns) → the
