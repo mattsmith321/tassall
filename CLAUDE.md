@@ -66,6 +66,12 @@ addendum (never silently edit old entries).
 - **`validate_frequency_compatibility(prices, model)`** is called
   immediately after `market_data.fetch()` in the Orchestrator — never move
   or remove it.
+- **`trade_execution` execution basis** — the signal frame `PriceData.prices`
+  stays bounded by `end_date`; the `next_close` execution tail is a *separate*
+  Market Data surface and must never feed the Indicator or reporting (extending
+  `prices` past `end_date` leaks future data into signals). Execution-price
+  sampling lives in the Simulation layer; `signal_close` runs the verbatim
+  legacy path.
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
