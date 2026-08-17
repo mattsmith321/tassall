@@ -4,7 +4,7 @@
 **Files:** `src/tassall/indicators/lbp.py`, `tests/indicators/test_lbp.py`, `docs/layers/indicators.md`, `docs/DECISIONS.md`
 **Prerequisite:** none
 **Branch:** fix/in-flight-lbp-score  (this PR closes #202)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -35,19 +35,24 @@ Current Model Signal view) depends on this score being faithful.
 ## Scope
 
 **In scope**
-- Fix the in-flight (incomplete final month) score in the D/M/ME branch of
-  `src/tassall/indicators/lbp.py` so it reflects the latest available price.
-- Tests: positive (in-flight score is the fresh partial value, not a duplicate),
-  regression (completed-month scores and all backtest metrics unchanged),
-  frequency-matrix coverage, PERF and RANK weighting, #198 non-interaction.
-- Doc updates: `docs/layers/indicators.md`, a `docs/DECISIONS.md` addendum, and
-  the `_compute_period_perf` comment block.
+- Fix the **terminal** (final / in-flight) bucket score in the monthly-unit
+  branch of `src/tassall/indicators/lbp.py` so it reflects the latest available
+  price.
+- Tests: terminal-freshness (PERF and RANK), completed-history bit-identity,
+  frequency guards, edge cases, and a deterministic dual-execution
+  metric-neutrality test.
+- Doc updates: `docs/layers/indicators.md`, a `docs/DECISIONS.md` addendum, and a
+  correction to the `_compute_period_perf` comment block.
 
 **Out of scope**
 - Any presentation change. The Possession tab renders the corrected data with no
   code change; the as-of / month-to-date labeling note and the three-data-types
   Model Trades surface are #112.
 - The Model Trades / Current Model Signal view itself (#112).
+- **Interior** completed months whose month-end is a weekday exchange holiday
+  (stale under the current code and NOT metric-neutral to fix) - that is **#203**,
+  which generalizes this fix to every bucket. This spec touches only the terminal
+  bucket.
 - Basis-point parity with PV's Model Signals start anchor (deferred validation
   aid, see Deferred).
 
@@ -57,9 +62,10 @@ Current Model Signal view) depends on this score being faithful.
 
 `compute_lbp` (`lbp.py:150`) accumulates per-lookback performance on the daily
 price index, then at `lbp.py:206` does `scores.resample(trading_frequency).last()`
-to land one score per month. Each monthly-unit lookback is produced by
-`_compute_period_perf`. Its D/M/ME branch (daily source, monthly unit, monthly
-trading; `lbp.py:302`) does:
+to land one score per trading period. Each monthly-unit lookback is produced by
+`_compute_period_perf`. The branch reached for a **daily source, monthly unit,
+and any trading frequency not recognized as sub-monthly** (`lbp.py:302`, the
+`else` after the `is_sub_monthly_trading` guard) does:
 
 ```python
 monthly_prices = prices.resample("BME").last()      # one price per business month-end
@@ -67,118 +73,151 @@ monthly_perf   = monthly_prices.pct_change(periods=length)
 return monthly_perf.reindex(prices.index, method="ffill")
 ```
 
-For the **incomplete current month**, `resample("BME").last()` correctly takes
-the last available price (08/14) as that month's value, and `pct_change`
-correctly produces the fresh partial-month return - **but it is labeled at the
-business-month-end anchor (08/31), a date later than the last daily row (08/14)**.
-`reindex(prices.index, method="ffill")` cannot place an 08/31-labeled value onto
-a daily index that ends 08/14, so 08/14 inherits the prior month's (07/31)
-ffilled value, and the caller's `resample("ME").last()` reads 08/14 and emits
-July's number as the 08/31 score. The fresh partial value is silently dropped.
+`resample("BME").last()` labels each month's value at the last business *weekday*
+of the month. That anchor is absent from the daily trading-day index whenever the
+month-end is not a trading day. The `BME` change (comment at `lbp.py:268-301`)
+closed the **weekend** case, but its claim that every anchor "is guaranteed to
+exist in prices.index" is **inaccurate**: it does not hold for a weekday exchange
+holiday (that broader, history-changing case is #203), and it does not hold for
+the **incomplete current month**, whose anchor is a *future* date.
 
-The `BME` choice (documented at `lbp.py:268-301`) was introduced to fix a
-*different* staleness case - complete months whose calendar month-end is not a
-trading day. That fix does not cover the incomplete current month, whose anchor
-is a *future* date relative to the available data.
+For the incomplete current month the value is right (the partial-month
+`pct_change` off the last available price) but its label (e.g. 08/31) is later
+than the last daily row (08/14), so `reindex(prices.index, method="ffill")`
+cannot place it; 08/14 inherits the prior month's ffilled value, and
+`resample(...).last()` emits the prior month's number as the terminal score.
 
-### The fix: relabel the incomplete final month to the last available date
+### The fix: relabel the terminal bucket to the last available date
 
-In the D/M/ME branch only, after computing `monthly_perf`, detect an incomplete
-final month (its BME anchor is strictly later than the last available price
-date) and relabel that single final index entry to the last available date so
-its fresh partial value survives the reindex:
+In this branch, after computing `monthly_perf`, when the final bucket's anchor is
+later than the last available price date, relabel that single final entry to the
+last available date so its value survives the reindex. Guard the index access so
+empty input stays empty:
 
 ```python
 monthly_prices = prices.resample("BME").last()
 monthly_perf   = monthly_prices.pct_change(periods=length)
-# The final month is INCOMPLETE when its business-month-end anchor is later than
-# the last available price date (e.g. data through 08/14 but the August anchor is
-# 08/31). Its pct_change value is already a correct partial-month reading, but
-# reindex(..., ffill) cannot place a future-dated label onto the daily index, so
-# the fresh value would be dropped and the month would inherit the prior complete
-# month's score. Relabel the final entry to the last available date so the
-# partial value survives the reindex and the caller's resample("ME").last()
-# selects it.
-last_date = prices.index[-1]
-if len(monthly_perf.index) and monthly_perf.index[-1] > last_date:
-    monthly_perf = monthly_perf.rename(index={monthly_perf.index[-1]: last_date})
+# The final resampled bucket is anchored at the last business WEEKDAY of the month
+# (BME), which is absent from the daily trading-day index when the month-end is not
+# a trading day. For the terminal bucket that means the incomplete current month
+# (anchor in the future, e.g. data through 08/14 but the August anchor is 08/31),
+# or a complete final month whose month-end is a weekend or weekday exchange
+# holiday. In every such case the pct_change value is already correct (partial, or
+# the month's true close) but reindex(..., ffill) cannot place a non-trading-day
+# label, so the month would inherit the prior month's score. Relabel the terminal
+# entry to the last available price date so the value survives the reindex and the
+# caller's resample(...).last() selects it. Only the terminal bucket is relabeled;
+# interior holiday-month-end staleness is #203.
+if len(prices.index) and len(monthly_perf.index):
+    last_date = prices.index[-1]
+    if monthly_perf.index[-1] > last_date:
+        monthly_perf = monthly_perf.rename(index={monthly_perf.index[-1]: last_date})
 return monthly_perf.reindex(prices.index, method="ffill")
 ```
 
 Codex may adjust the exact expression, but the behavior above (relabel only the
-final incomplete entry; touch nothing else) is the contract.
+final entry, guarded against empty input, nothing else touched) is the contract.
 
 ### Why this is correct and safe
 
-- **Completed months are untouched.** The relabel fires only when the final
-  anchor is strictly after the last data date. A complete month whose anchor is
-  a trading day (or equals the last data date) never triggers it, so every
-  completed-month score is bit-for-bit identical to today.
-- **No index collision.** The last available date of an incomplete month is not
-  itself a business month-end, so the relabeled entry cannot collide with an
-  existing `monthly_perf` index entry; the index stays monotonic.
-- **Weighting-agnostic.** The fix lives upstream of `_select_scores`, so it is
-  correct for both PERF and RANK (each monthly-unit component becomes fresh at
-  the last available date before selection and resampling).
-- **Metric-neutral (the key acceptance bar).** The in-flight score feeds only
-  the *next* period's allocation via `shift(1)` (`alloc_signal_period` shows the
-  August row driven by the July-31 signal). That next period is beyond
-  `end_date`, and the final partial-month *return* is the held asset's price path
-  independent of the score. So no realized trade, and therefore **no Run Summary
-  metric, changes for any model**. This holds under both `signal_close` and
-  `next_close` (#198): the in-flight signal always decides an out-of-range
-  period.
+- **Interior completed months are untouched.** The relabel only ever moves
+  `monthly_perf.index[-1]`, the final bucket. Every prior row is bit-for-bit
+  identical to today, including any interior weekday-holiday month (which stays
+  stale here by design - that is #203).
+- **The terminal bucket is corrected, not corrupted.** For an incomplete current
+  month the terminal score becomes the fresh partial reading; for a complete
+  final month whose month-end is a non-trading day it becomes the month's true
+  close instead of the prior month's stale value. Both are the correct value; the
+  relabel only changes the *label* so the value is not dropped.
+- **No index collision / monotonic.** The last available date of such a bucket is
+  a trading day strictly after the previous month-end and is not itself a
+  business-month-end anchor, so it cannot collide with another `monthly_perf`
+  entry; the index stays sorted and unique for sorted-unique `PriceData`.
+- **Weighting-agnostic.** The fix is upstream of `_select_scores`, accumulation,
+  and row-local tie-breaking, so ordinary completed rows cannot change under PERF
+  or RANK; only the terminal row's value is corrected.
+- **Trading-frequency-agnostic.** The relabel operates on the daily reindex
+  upstream of the `lbp.py:206` `resample(trading_frequency).last()`, so the fresh
+  terminal value is picked up for whatever frequency reaches this branch (ME and
+  any other non-sub-monthly alias). Supported trading frequencies remain governed
+  by the documented matrix; this fix neither expands nor constrains that set.
+- **Metric-neutral (the key acceptance bar).** Changing only the *terminal*
+  signal cannot alter any in-range weight, model return, sleeve return, portfolio
+  value, allocation statistic, or `RunSummaryRecord` field, because Allocation
+  shifts signals/possession/asset/sleeve picks by one period
+  (`allocation.py:101`), so the terminal decision maps to an out-of-range period
+  under both `signal_close` and `next_close` (`next_close` changes return
+  sampling, not that shift). The terminal score does remain visible in carried
+  indicator/signal frames (that is the point of the fix) and could in principle
+  move a non-metric diagnostic such as `leading_asset_shortfalls` on an
+  exactly-at-warmup-boundary series; that is not a Run Summary metric.
 
 ### Frequency-matrix scope (verified)
 
-- **D/M/ME (daily source, monthly unit, monthly trading):** the only affected
-  path. Fixed here.
-- **ME/M/ME (monthly source, e.g. PV):** returns at `lbp.py:251` before the BME
-  code; a monthly source has no incomplete-month bucket (its series ends at the
-  last complete month-end). Unaffected - must stay unaffected.
-- **D/D/ME (daily unit) and the sub-monthly W paths:** compute `pct_change`
-  directly on daily prices, so the last available date already carries a fresh
-  value. Unaffected - must stay unaffected.
+- **Daily source, monthly unit, non-sub-monthly trading (the BME branch):** the
+  affected path. Fixed here. The internal `resample("BME")` is monthly; the fix
+  is correct for whatever trading frequency the caller resamples to.
+- **Monthly source (ME/M/ME):** returns at `lbp.py:251` before the BME code; a
+  monthly source has no incomplete-month bucket (its series ends at the last
+  complete month-end). Unaffected - must stay unaffected.
+- **Daily-unit (D/D/ME) and sub-monthly W paths:** the D/M/W path takes the
+  `is_sub_monthly_trading` branch (`lbp.py:253`), and daily-unit lookbacks compute
+  `pct_change` directly on daily prices, so the last available date already
+  carries a fresh value. Unaffected - must stay unaffected.
 
 ## Implementation
 
-Single tier - one localized change in `_compute_period_perf`'s D/M/ME branch
-plus its comment, then tests and docs. No sequencing.
+Single tier - one localized change in the monthly-unit BME branch of
+`_compute_period_perf` plus its comment, then tests and docs. No sequencing.
 
 ## Tests
 
 Add to `tests/indicators/test_lbp.py`. Prefer synthetic in-memory fixtures (no
-network) with a known partial final month.
+network) with a known partial or holiday final month. Use **exact** frame
+comparison for completed-history identity, not tolerance.
 
-1. **In-flight freshness (positive), PERF.** Daily price fixture where the final
-   month is incomplete and the partial move is known. Assert the final in-flight
-   score reflects the latest available price and is **not** equal to the prior
-   complete month's score; assert its value matches the independently computed
+1. **Terminal freshness (positive), PERF.** Daily fixture whose final month is
+   incomplete with a known partial move. Assert the terminal score reflects the
+   latest available price, is **not** equal to the prior complete month's score,
+   and equals the independently computed
    `price(last_available) / price(anchor `length` months back) - 1`.
-2. **In-flight freshness, RANK.** Same fixture with `weighting="RANK"` (construct
-   the `LbpConfig` directly); assert the final-month ranking reflects the partial
-   prices, not a duplicate of the prior month.
-3. **Completed months bit-identical.** Assert every score row before the final
-   incomplete month is unchanged versus the pre-fix expectation (guard against
-   any perturbation of history).
-4. **Complete-month-end no-op.** A fixture whose last date IS a business
-   month-end: assert the relabel does not fire and output is unchanged.
-5. **Frequency-matrix guards.** ME-source fixture: assert the series ends at the
-   last complete month with no fabricated partial row and is unchanged by the
-   fix. D/D/ME daily-unit fixture: assert the last available date already carries
-   a fresh value and is unchanged by the fix.
-6. **Metric-neutrality (integration).** Confirm backtest Run Summary metrics are
-   identical with and without the fix for a mid-month `end_date` run - via the
-   existing TDM `verify:` baseline remaining unchanged, or an equivalent
-   sim-level assertion. If any metric moves, the fix is wrong.
+2. **Terminal freshness, RANK.** Same fixture with `weighting="RANK"` (construct
+   `LbpConfig` directly). Assert the **exact** final ranks, and include a fixture
+   that forces a **terminal tie-breaker** so a wrong tie-break cannot pass.
+3. **Completed-history bit-identity.** Assert every score row before the terminal
+   bucket is exactly equal (frame equality) to the pre-fix expectation, under both
+   PERF and RANK.
+4. **Complete final month, non-trading month-end.** A fixture whose final month is
+   complete but whose month-end is a weekend or a weekday holiday (last data on
+   the prior trading day). Assert the terminal score is the month's true close
+   value, not the prior month's stale value.
+5. **Interior holiday month stays stale (scope fence).** A fixture with an
+   interior weekday-holiday month-end (e.g. May 2021 pattern) inside a longer
+   series. Assert this fix does **not** change that interior month (it is #203);
+   documents the deliberate scope boundary.
+6. **Frequency guards.** ME-source fixture: series ends at the last complete
+   month with no fabricated partial row, unchanged by the fix. D/M/W fixture:
+   takes the sub-monthly branch, unchanged by the fix. Daily-unit (D/D/ME)
+   fixture: last available date already fresh, unchanged by the fix.
+7. **Edge cases.** Empty input returns empty (no `IndexError`); non-empty series
+   with fewer than `length + 1` buckets safely retains a relabeled all-NaN tail;
+   exact first-valid partial tail; index uniqueness/monotonicity preserved;
+   timezone-normalized `DatetimeIndex` compares correctly.
+8. **Metric-neutrality (deterministic, network-free, dual-execution).** A
+   pipeline test on a synthetic fixture, **parameterized over `signal_close` and
+   `next_close`**, asserting exact equality of model period returns, sleeve
+   returns, portfolio values, allocation statistics, and every
+   `RunSummaryRecord` field with vs without the fix (i.e. changing only the
+   terminal signal changes no metric). If any field moves, the fix is wrong.
 
 Full suite must stay green (`python -m pytest tests/ -v`).
 
 ## Constraints
 
-- Xenon complexity gate: `xenon --max-absolute B --max-modules A --max-average A`
-  (cyclomatic complexity <= 10). `_compute_period_perf` is already comment-dense;
-  keep the added branch minimal so the function stays within budget.
+- Xenon complexity gate, matching CI (`.github/workflows/complexity.yml`):
+  `xenon --max-absolute B --max-modules B --max-average A src/` (cyclomatic
+  complexity <= 10). `_compute_period_perf` is radon A today; one guarded
+  conditional keeps it well under budget.
 - No em-dashes anywhere (code, comments, logs, docs) - plain hyphens.
 - Layer boundary: resampling stays owned by the Indicator layer; this change does
   not move any shift/truncation responsibility.
@@ -186,24 +225,31 @@ Full suite must stay green (`python -m pytest tests/ -v`).
 
 ## Docs
 
-- `docs/layers/indicators.md` - document the incomplete-final-month handling
-  (fresh partial endpoint) as part of the resampling contract; bump "Last synced
-  with code".
-- `docs/DECISIONS.md` - add a dated, newest-first addendum recording the
-  decision (fresh partial in-flight endpoint, metric-neutral, rejected
-  omit/blank). No Status field; do not edit older entries.
-- The `_compute_period_perf` comment block (`lbp.py:268-301`) - extend to cover
-  the incomplete current month alongside the existing BME rationale.
+- `docs/layers/indicators.md` - document the terminal-bucket relabel (fresh
+  partial / true-close endpoint) as part of the resampling contract, and note the
+  interior weekday-holiday case is tracked in #203; bump "Last synced with code".
+- `docs/DECISIONS.md` - add a dated, newest-first addendum recording the decision
+  (fresh terminal endpoint, metric-neutral, rejected omit/blank, interior
+  holiday-month staleness split to #203). No Status field; do not edit older
+  entries.
+- The `_compute_period_perf` comment block (`lbp.py:268-301`) - correct the
+  inaccurate "guaranteed to exist in prices.index" claim and document the
+  terminal-bucket relabel alongside the existing BME rationale.
 
 ## Files
 
-- `src/tassall/indicators/lbp.py` - the relabel in the D/M/ME branch + comment.
+- `src/tassall/indicators/lbp.py` - the terminal relabel in the BME branch + comment.
 - `tests/indicators/test_lbp.py` - the tests above.
 - `docs/layers/indicators.md` - resampling contract update.
 - `docs/DECISIONS.md` - decision addendum.
 
 ## Deferred
 
+- **#203** - interior completed months whose month-end is a weekday exchange
+  holiday are stale under the current BME handling; generalizing this relabel to
+  every bucket changes historical scores/decisions/metrics (not metric-neutral)
+  and requires regenerating `verify:` baselines. Best sequenced after this fix,
+  reusing its relabel mechanism.
 - PV Model Signals start-anchor parity (validate a TASSALL in-flight score to the
   basis point against a known PV figure) - a validation aid, not a correctness
   requirement of this fix.
