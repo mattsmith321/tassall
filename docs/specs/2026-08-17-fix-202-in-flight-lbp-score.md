@@ -4,7 +4,7 @@
 **Files:** `src/tassall/indicators/lbp.py`, `tests/indicators/test_lbp.py`, `docs/layers/indicators.md`, `docs/DECISIONS.md`
 **Prerequisite:** none
 **Branch:** fix/in-flight-lbp-score  (this PR closes #202)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** draft v5 (review #4 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -105,8 +105,12 @@ on such a spurious next-month bucket and corrupt a completed-month score.
 
 In this branch, after computing `monthly_perf`, relabel the single final entry to
 the last available date so its value survives the reindex - but **only when the
-terminal bucket belongs to the same calendar month as the last available price
-date**. Guard the index access so empty input stays empty:
+terminal bucket's anchor is later than the last available price date AND belongs
+to the same calendar month** as it. Both conditions are required: the later-anchor
+test excludes ordinary complete months (whose BME anchor equals the last trading
+day, so nothing needs relabeling and weekends do not trip it), and the
+same-calendar-month test excludes spurious next-month buckets from foreign rows.
+Guard the index access so empty input stays empty:
 
 ```python
 monthly_prices = prices.resample("BME").last()
@@ -120,23 +124,27 @@ monthly_perf   = monthly_prices.pct_change(periods=length)
 # exchange holiday (same month, later than the last trade). In both cases the
 # pct_change value is already correct; the label just cannot be placed by
 # reindex(..., ffill), so the month would inherit the prior month's score.
-# The same-calendar-month guard is REQUIRED because prices.index is the outer-joined
-# multi-source index (market_data.py:424) and can contain foreign calendar month-end
-# rows (e.g. a FRED month-end that equity omits): a weekend month-end row lands in
-# the NEXT month's BME bucket, and a bare "anchor > last_date" test would fire on
-# that spurious bucket and corrupt a completed month. Only the terminal bucket is
-# touched; the same staleness on INTERIOR buckets is #203.
+# BOTH conditions are required. The later-anchor test (anchor > last_date) excludes
+# ordinary complete months whose BME anchor equals the last trading day (a self-
+# rename no-op we must not perform) and weekend month-ends (BME already stepped back
+# to the last trading weekday). The same-calendar-month test is REQUIRED because
+# prices.index is the outer-joined multi-source index (market_data.py:424) and can
+# contain foreign calendar month-end rows (e.g. a FRED month-end that equity omits):
+# a weekend month-end row lands in the NEXT month's BME bucket, so anchor > last_date
+# alone would fire on that spurious bucket and corrupt a completed month. Only the
+# terminal bucket is touched; the same staleness on INTERIOR buckets is #203.
 if len(prices.index) and len(monthly_perf.index):
     last_date = prices.index[-1]
     anchor = monthly_perf.index[-1]
-    if (anchor.year, anchor.month) == (last_date.year, last_date.month):
+    same_month = (anchor.year, anchor.month) == (last_date.year, last_date.month)
+    if anchor > last_date and same_month:
         monthly_perf = monthly_perf.rename(index={anchor: last_date})
 return monthly_perf.reindex(prices.index, method="ffill")
 ```
 
 Codex may adjust the exact expression, but the behavior above (relabel only the
-final entry, only when it is the same calendar month as `last_date`, guarded
-against empty input, nothing else touched) is the contract.
+final entry, only when its anchor is later than and in the same calendar month as
+`last_date`, guarded against empty input, nothing else touched) is the contract.
 
 ### Why this is correct and safe
 
@@ -156,8 +164,9 @@ against empty input, nothing else touched) is the contract.
   (verified: 102 in the TDM 1998-2026 window, injected by FRED). A weekend calendar
   month-end row lands in the NEXT month's BME bucket, so a bare `anchor > last_date`
   test would fire on that spurious bucket and corrupt a completed month. The
-  **same-calendar-month** guard prevents that - it fires only when the terminal
-  bucket's anchor shares `last_date`'s year and month. The relabel target
+  **same-calendar-month** guard (together with the later-anchor test) prevents
+  that - it fires only when the terminal bucket's anchor is later than `last_date`
+  and shares its year and month. The relabel target
   (`last_date`) is by construction the terminal row, so it already exists in the
   index; no collision, and monotonicity is preserved for sorted-unique `PriceData`.
 - **Weighting-agnostic.** The fix is upstream of `_select_scores`, accumulation,
