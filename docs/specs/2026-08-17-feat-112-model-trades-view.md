@@ -13,7 +13,7 @@ both absolute and decoupled/breadth TAA shapes.
 LBP score is now refreshed to the latest available prices, making the current
 signal scores truthful. No open code dependency remains.
 **Branch:** feat/model-trades-view  (this PR closes #112)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
