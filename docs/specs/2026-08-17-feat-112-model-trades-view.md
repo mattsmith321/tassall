@@ -13,7 +13,7 @@ both absolute and decoupled/breadth TAA shapes.
 LBP score is now refreshed to the latest available prices, making the current
 signal scores truthful. No open code dependency remains.
 **Branch:** feat/model-trades-view  (this PR closes #112)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -119,17 +119,21 @@ class ModelTrade:
     model_return / benchmark_return compound their series over the episode's
     periods (prod(1+r) - 1). benchmark_return and excess_return are NaN when any
     episode period lacks benchmark coverage (never fabricated to 0). is_open marks
-    the final, currently held episode; is_partial marks that its terminal period
-    is genuinely in-flight (returns are month-to-date), with as_of naming the
-    backing close. A final episode whose terminal period is a completed boundary
-    is is_open=True, is_partial=False, as_of=None — a normal closed log row.
+    the final, currently held episode; is_partial marks that its terminal ME
+    period is genuinely in-flight (end_date falls before the period's calendar
+    month-end; returns are month-to-date), with as_of naming the backing close. A
+    final episode whose terminal ME period is complete (end_date >= its calendar
+    month-end) is is_open=True, is_partial=False, as_of=None — a normal closed log
+    row. See Design -> Open / partial for the exact predicate.
     """
     number: int              # 1-based sequence in hold order
     start_date: date         # first period label of the episode (period-end)
     end_date: date           # last period label; == start_date for one period
     duration: int            # count of live ME periods held
     possession: str          # "offensive" | "defensive" | "cash"
-    asset: str               # held ticker (e.g. "SPY", "CASH")
+    asset: str               # held ticker; a cash/TIMEOUT episode carries the
+                             # allocation's held symbol (the configured risk-free
+                             # ticker), not a hardcoded "CASH"
     model_return: float      # compounded model return over the episode
     benchmark_return: float  # compounded benchmark return, or NaN (see above)
     excess_return: float     # model_return - benchmark_return, or NaN
@@ -177,10 +181,16 @@ class CurrentModelSignal:
     "what you'd hold next" after Allocation's shift(1). context_tables carry
     per-universe terminal lbp_scores with the pick marked on the table matching
     the stance. signal_date is the latest available close (<= Model.end_date).
+
+    selected_asset is None when the terminal active-universe selection slot is
+    itself NaN (Signal emitted an empty slot even though the stance is non-NaN,
+    e.g. no eligible offensive asset that period). current_signal stays populated
+    in that case — the stance and context tables are still informative — and
+    Presentation renders "no eligible asset".
     """
     signal_date: date
-    stance: str              # "offensive" | "defensive" | "cash"
-    selected_asset: str
+    stance: str                    # "offensive" | "defensive" | "cash"
+    selected_asset: str | None
     context_tables: list[SignalContextTable]
 
 
@@ -234,7 +244,9 @@ returns, and current-signal building.
    NaN (a 0.0-filled live gap with no signal) is a **gap period**: it does not
    belong to any episode and is not logged as a trade; it breaks continuity (the
    prior episode ends before it, a new one starts after). Cash/TIMEOUT is a
-   *valid* key (`possession == "cash"`, `asset == "CASH"`), logged normally.
+   *valid* key (`possession == "cash"`, `asset ==` the allocation's held symbol,
+   i.e. the configured risk-free ticker, not a hardcoded `"CASH"`), logged
+   normally.
 3. Start a new episode when the key changes between adjacent non-gap periods (any
    gap period between them also forces a break).
 4. Per episode: `start_date`/`end_date` = first/last period labels,
@@ -246,20 +258,35 @@ returns, and current-signal building.
    benchmark_return`. Never compound over a shortened subset.
 5. Number episodes 1..K in hold order.
 
-**Open / partial** — the final episode is `is_open=True`. It is `is_partial=True`
-iff its terminal period label is strictly after the last available close
-(`live_index[-1] > prices.index[-1]`), i.e. the terminal month is in-flight; then
-`as_of = prices.index[-1].date()`. When `end_date` is a completed boundary
-(`live_index[-1] == prices.index[-1]`, e.g. `end_date = 2026-07-31`), the final
-episode is a normal closed row: `is_partial=False`, `as_of=None`. Prices never
-extend past `end_date`, so a completed-cutoff model shows no in-flight row.
+**Open / partial** — the final episode is `is_open=True`. Do **not** compare the
+terminal ME label against the last daily close: `prices.index` is daily while the
+live ME index carries **calendar** month-end labels, so a completed month ending
+on a weekend or exchange holiday (e.g. `2021-05-31`, last close `2021-05-28`)
+would falsely test as partial. Instead compare at ME calendar granularity against
+the requested boundary:
+
+```python
+terminal_month_end = live_index[-1]        # the ME period label = calendar month-end
+is_partial = model.end_date < terminal_month_end.date()
+as_of = prices.index[-1].date() if is_partial else None
+```
+
+The terminal month is in-flight exactly when `end_date` falls before that month's
+calendar month-end (`end_date = 2026-08-14` < `2026-08-31` → partial). A completed
+boundary — including a weekend/holiday month-end where `end_date == 2021-05-31 ==
+terminal_month_end` — tests `False`, so the final episode is a normal closed row
+(`is_partial=False`, `as_of=None`). Prices never extend past `end_date`, so a
+completed-cutoff model shows no in-flight row.
 
 **Current Model Signal** — driven by terminal `DecisionData`, not by re-ranking
 `lbp_score` (the review's finding #1):
 - `signal_date = prices.index[-1].date()` (<= `end_date`).
 - `stance = final_possession.iloc[-1]`; `selected_asset =
   final_assets["final_asset_1"].iloc[-1]`. If `stance` is NaN, return
-  `current_signal = None`.
+  `current_signal = None`. If `stance` is non-NaN but `selected_asset` is NaN
+  (Signal emitted an empty active-universe slot — a valid degenerate state,
+  confirmed in `decisions._build_final_assets`), keep `current_signal` populated
+  and set `selected_asset = None` (Presentation renders "no eligible asset").
 - `context_tables`: for each universe `u` in `("possession", "offensive",
   "defensive")` present in `by_universe` with a non-empty terminal score row,
   build a `SignalContextTable`:
@@ -272,12 +299,17 @@ extend past `end_date`, so a completed-cutoff model shows no in-flight row.
     ticker). `cash` stance marks nothing.
   - Possession table: `title = "Possession Gate"` when
     `possession_mode == "BREADTH"`, else `"Possession (Absolute Momentum)"`. In
-    BREADTH, set `breadth_count` = count of possession-asset tickers (the
-    `possession_tickers` list, or `offensive_tickers` when it is empty; risk-free
-    excluded) with terminal `score > 0` (NaN excluded), and `breadth_threshold =
-    possession_breadth_threshold`. This reuses the Signal layer's exact breadth
-    basis (`_possession_breadth_comparison`), so `(breadth_count >= threshold) ==
-    (stance == "offensive")`.
+    BREADTH, set `breadth_count` = count of the **possession-asset** columns with
+    terminal `score > 0` (NaN excluded), and `breadth_threshold =
+    possession_breadth_threshold`. The possession-asset set is exactly the one the
+    Signal layer counts in `_possession_breadth_comparison`: the
+    `possession_tickers` list, or `offensive_tickers` when `possession_tickers` is
+    empty (derived possession). This is **not** an unconditional "exclude
+    risk-free": only the risk-free *context* column that `_resolve_ticker_scope`
+    auto-adds to the possession output is outside the count; a risk-free ticker
+    that is *explicitly* a member of the configured gate asset list is counted,
+    exactly as Signal counts it (role overlap is not prohibited). Reusing this
+    basis guarantees `(breadth_count >= threshold) == (stance == "offensive")`.
 
 This is arithmetic and terminal reads over frames already produced upstream — no
 look-ahead (`shift(1)` was applied in Allocation), no resampling (owned by
@@ -312,7 +344,8 @@ Trades sheet layout, top to bottom:
    Returns, e.g. `"partial - includes returns through {as_of}"`.
 3. **Current Model Signal** — a heading `"Current Model Signal - as of
    {signal_date}"`, then a headline line stating the stance and selected asset
-   (e.g. `"Next: offensive - SPY"` or `"Next: defensive - BND"`). Then each
+   (e.g. `"Next: offensive - SPY"` or `"Next: defensive - BND"`; when
+   `selected_asset is None`, `"Next: offensive - no eligible asset"`). Then each
    `SignalContextTable`: its `title` as a sub-heading (for a BREADTH gate append
    the count, e.g. `"Possession Gate (3 of 4 positive, threshold 1 ->
    offensive)"`), and a small `Asset · Score` table (rows already sorted
@@ -352,13 +385,18 @@ that extend past the live window, to exercise the reindex).
   then defensive splits into two rows with the correct `possession`.
 - **NaN gap period:** a live period with NaN possession/asset is excluded from the
   log and breaks continuity (no fabricated trade).
-- **Cash/TIMEOUT:** a `("cash", "CASH")` run logs as a normal episode.
+- **Cash/TIMEOUT:** a `("cash", model.risk_free_ticker.ticker)` run (a non-literal
+  ticker, not a hardcoded `"CASH"`) logs as a normal episode with that symbol as
+  `asset`.
 - **Per-trade returns:** `model_return`/`benchmark_return` = `prod(1+r)-1`;
   `excess = model - benchmark`; an episode containing any benchmark NaN yields
   `benchmark_return` and `excess_return` NaN (replaces any drop-NaN behavior).
-- **Open/partial:** mid-month `end_date` → final episode `is_open` + `is_partial`
-  + correct `as_of`; month-end `end_date` → `is_open` but `is_partial=False`,
-  `as_of=None`, and it appears in the closed log.
+- **Open/partial (frequency-correct):** mid-month `end_date` → final episode
+  `is_open` + `is_partial` + correct `as_of`; a clean month-end `end_date` →
+  `is_open` but `is_partial=False`; and a **weekend/holiday month-end** completed
+  boundary (`end_date = 2021-05-31`, last close `2021-05-28`) → `is_partial=False`,
+  `as_of=None`, appearing in the closed log (the daily-vs-ME-label regression from
+  review #2).
 - **Current signal from Decision, not re-rank (key regression):** a constructed
   absolute case where risk-free tops the possession scores → `stance ==
   "defensive"` and `selected_asset ==` the defensive ticker (e.g. BND), even
@@ -366,9 +404,16 @@ that extend past the live window, to exercise the reindex).
 - **Absolute context tables:** possession + offensive + defensive tables present;
   `is_selected` marked only on the stance-matching table; NaN-score tickers
   excluded.
+- **Terminal selection slot NaN:** a non-NaN stance whose active-universe
+  `final_asset_1` is NaN → `current_signal` populated, `selected_asset is None`
+  (not a crash, not a whole-signal None).
 - **Breadth (BAA-shaped) gate:** possession table carries `breadth_count` /
   `breadth_threshold` with `(count >= threshold) == (stance == "offensive")`;
   offensive/defensive selection tables present; `is_selected` on the stance table.
+- **Breadth basis edge cases:** derived possession (empty `possession_tickers`,
+  count taken over `offensive_tickers`) and a risk-free ticker explicitly listed
+  in the gate asset set (counted, per Signal) both match
+  `_possession_breadth_comparison`.
 - **Gating:** `num_assets > 1` → `trades_report is None`; `trading_frequency !=
   "ME"` → None; ASSET/PORTFOLIO / no-signal → None.
 - **Neutrality:** `TestPVVerification` goldens and every existing `MetricsResult`
