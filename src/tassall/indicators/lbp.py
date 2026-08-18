@@ -307,7 +307,7 @@ def _compute_period_perf(
             # absent anchors on interior buckets are tracked separately in #203.
             monthly_prices = prices.resample("BME").last()
             monthly_perf = monthly_prices.pct_change(periods=length)
-            if len(prices.index) and len(monthly_perf.index):
+            if len(prices.index):
                 last_date = prices.index[-1]
                 anchor = monthly_perf.index[-1]
                 same_month = (anchor.year, anchor.month) == (

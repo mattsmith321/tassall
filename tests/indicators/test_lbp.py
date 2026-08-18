@@ -1173,6 +1173,14 @@ class TestTerminalBucketRelabel:
 
         pd.testing.assert_frame_equal(result, old)
 
+        # The spurious next-month bucket from the foreign 2024-06-30 row is dropped,
+        # but the complete June month is served by its own BME bucket (06-28), so
+        # its score is the TRUE June return, not the prior month's stale value.
+        june_ltd = prices.loc["2024-06-28", "SPY"]
+        may_end = prices.loc["2024-05-31", "SPY"]
+        expected_june = june_ltd / may_end - 1
+        assert np.isclose(result.loc["2024-06-30", "SPY"], expected_june)
+
     def test_interior_absent_anchor_remains_stale(self):
         holiday = pd.Timestamp("2021-05-31")
         idx = pd.bdate_range("2021-01-04", "2021-06-30").difference([holiday])
