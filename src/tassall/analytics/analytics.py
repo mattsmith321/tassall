@@ -341,7 +341,13 @@ def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesR
     hold_asset = result.allocations.chosen_assets["final_asset_1"].reindex(live_index)
     episodes = _segment_holding_episodes(live_index, hold_possession, hold_asset)
     trades = _build_model_trades(episodes, result, model)
-    if trades:
+    # Mark the final episode open only when it actually covers the terminal live
+    # period. A NaN-key gap in the terminal period (possession/asset NaN, which is
+    # possible even though period_returns is NaN-free) leaves the last real episode
+    # genuinely closed — and _build_current_model_signal returns None for the same
+    # terminal NaN — so the two surfaces stay consistent instead of showing a phantom
+    # open/partial row for an episode that already ended.
+    if trades and episodes[-1][2][-1] == live_index[-1]:
         is_partial = model.end_date < live_index[-1].date()
         trades[-1].is_open = True
         trades[-1].is_partial = is_partial

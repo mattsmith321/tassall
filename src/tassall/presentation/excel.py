@@ -2505,27 +2505,33 @@ def _write_trade_log(
     styles: dict[str, Any],
 ) -> int:
     """Write closed episodes and return the next available row."""
-    ws.write(_TRADES_LOG_TITLE_ROW, 0, "Trade Log", styles["heading2"])
-    _write_trade_headers(ws, _TRADES_LOG_HDR_ROW, styles)
     closed_trades = [
         trade for trade in trades if not (trade.is_open and trade.is_partial)
     ]
+    if not closed_trades:
+        # Only an in-flight partial episode exists; the Open Trade section renders
+        # it. Skip the otherwise-dangling empty Trade Log heading/header.
+        return _TRADES_LOG_TITLE_ROW
+    ws.write(_TRADES_LOG_TITLE_ROW, 0, "Trade Log", styles["heading2"])
+    _write_trade_headers(ws, _TRADES_LOG_HDR_ROW, styles)
     for offset, trade in enumerate(closed_trades, start=1):
         _write_trade_row(ws, _TRADES_LOG_HDR_ROW + offset, trade, styles)
 
-    if closed_trades:
-        last_row = _TRADES_LOG_HDR_ROW + len(closed_trades)
-        _add_table(
-            ws,
-            _TRADES_LOG_HDR_ROW,
-            0,
-            last_row,
-            len(_TRADES_HEADERS) - 1,
-            _TRADES_HEADERS,
-            name="tbl_trades",
-        )
-        _apply_sign_cf(ws, f"G5:I{last_row + 1}", styles)
-    return _TRADES_LOG_HDR_ROW + len(closed_trades) + 2
+    last_row = _TRADES_LOG_HDR_ROW + len(closed_trades)
+    _add_table(
+        ws,
+        _TRADES_LOG_HDR_ROW,
+        0,
+        last_row,
+        len(_TRADES_HEADERS) - 1,
+        _TRADES_HEADERS,
+        name="tbl_trades",
+    )
+    # Sign-CF the three return columns (G:I) over the data rows only. The start
+    # row is derived from the header-row constant, not hardcoded, so it tracks any
+    # layout change (Excel is 1-based: first data row = _TRADES_LOG_HDR_ROW + 2).
+    _apply_sign_cf(ws, f"G{_TRADES_LOG_HDR_ROW + 2}:I{last_row + 1}", styles)
+    return last_row + 2
 
 
 def _write_open_trade(

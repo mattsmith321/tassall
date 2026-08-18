@@ -487,6 +487,32 @@ class TestModelTradesReport:
         ]
         assert [trade.duration for trade in report.trades] == [1, 1, 2]
 
+    def test_terminal_gap_leaves_last_episode_closed_and_signal_none(self):
+        # A NaN-key gap in the FINAL live period must not relabel the prior,
+        # already-closed episode as the current open/partial holding. The current
+        # signal is None for the same terminal NaN, so the two surfaces agree.
+        live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive", "offensive", "offensive", "offensive", np.nan],
+            ["SPY", "SPY", "SPY", "SPY", np.nan],
+            [0.01] * 5,
+            [0.005] * 5,
+            last_close="2021-05-28",
+            decision_stance=np.nan,
+            decision_asset=np.nan,
+        )
+        report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
+
+        assert [(t.possession, t.asset) for t in report.trades] == [
+            ("offensive", "SPY")
+        ]
+        assert report.trades[-1].end_date == date(2021, 4, 30)
+        assert not report.trades[-1].is_open
+        assert not report.trades[-1].is_partial
+        assert report.trades[-1].as_of is None
+        assert report.current_signal is None
+
     def test_missing_benchmark_period_invalidates_episode_excess(self):
         live_index = pd.date_range("2021-01-31", periods=2, freq="ME")
         result = _make_trades_result(
