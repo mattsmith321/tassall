@@ -4,7 +4,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/indicators/indicators.py` — `IndicatorLayer` class
 **Output contract:** `IndicatorData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-07-17
+**Last synced with code:** 2026-08-17
 
 ---
 
@@ -133,13 +133,20 @@ row-by-row without misalignment.
 | D  | D | ME/W | `pct_change(N)` on daily prices |
 
 - **Why BME, not ME, for the internal D/M/ME resample:** `ME` anchors output
-  at calendar month-ends, which aren't always trading days. Reindexing such a
+  at calendar month-ends, which are not always trading days. Reindexing such a
   result back to the daily index via ffill silently propagates the *previous*
-  month's return through the whole month — a stale-score off-by-one affecting
-  ~29% of months (every month whose calendar end falls on a non-trading day).
-  `BME` (last business day) anchors on dates guaranteed to exist in the daily
-  index; the captured price value is identical either way. The caller's final
-  `resample("ME").last()` still emits calendar month-end labels.
+  month's return through an ordinary weekend month-end. `BME` steps that anchor
+  back to the preceding business weekday. It does not use an exchange calendar,
+  so its anchor can still be absent when that weekday is an exchange holiday.
+- **Terminal bucket endpoint:** for daily-source, monthly-unit, non-sub-monthly
+  trading, an incomplete terminal month has a future BME anchor; a complete
+  terminal month can have an absent BME holiday anchor. The already-correct
+  partial or true-close value is relabeled to the last input date only when the
+  anchor is later than that date and shares its year and month. Both conditions
+  are required because `PriceData.prices` has a multi-source outer-joined index:
+  a foreign weekend calendar-month-end row is assigned to the following month's
+  BME bucket and must not be relabeled. Interior absent-anchor buckets remain
+  unchanged here and are tracked by #203.
 - **The ×21 approximation** (D/M/W — monthly-unit lookbacks under sub-monthly
   trading) is intended behavior, not a fallback — confirmed with the
   PortfolioVisualizer author (2019).
@@ -183,8 +190,10 @@ so far live only in code comments:
 - **`_compute_period_perf` returns the input index, always** — the
   same-index rule is what makes mixed-unit accumulation safe; the single
   final resample lives in `compute_lbp()`.
-- **BME internal resample for D/M/ME** — fixes the ~29%-of-months stale-score
-  off-by-one described above (documented in a long comment in `lbp.py`).
+- **BME internal resample and terminal endpoint relabel** - BME fixes ordinary
+  weekend month-ends. The guarded relabel preserves a correct terminal partial
+  or holiday-close value without changing interior history; see #203 for the
+  interior absent-anchor generalization.
 - **Single `lbp_score` column for both modes** — Signal doesn't branch on
   mode internals, it just sorts in the direction `LbpConfig.weighting` says.
 - **Tie-breaking is an Indicator concern (RANK mode)** — producing the

@@ -22,18 +22,33 @@ test_indicators.py.)
 
 from __future__ import annotations
 
+from dataclasses import fields, replace
+from datetime import date, datetime
+
 import numpy as np
 import pandas as pd
 import pytest
 
+import tassall.indicators.lbp as lbp_module
+from tassall.allocation.allocation import AllocationLayer
+from tassall.analytics.analytics import AnalyticsLayer
 from tassall.contracts import (
+    COL_KEY_DEFENSIVE,
+    COL_KEY_OFFENSIVE,
+    AllocationSeries,
+    BacktestResult,
+    IndicatorData,
     LbpConfig,
+    MetricsResult,
     Model,
     PriceData,
+    RunContext,
+    RunSummaryRecord,
     TaaConfig,
     TickerConfig,
     Universe,
 )
+from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.indicators.lbp import (
     _break_ranking_ties,
@@ -41,6 +56,11 @@ from tassall.indicators.lbp import (
     _resolve_ticker_scope,
     compute_lbp,
 )
+from tassall.orchestrator import _build_summary_record
+from tassall.signals.signals import SignalLayer
+from tassall.simulation.simulation import SimulationLayer
+
+_REAL_COMPUTE_PERIOD_PERF = _compute_period_perf
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -147,6 +167,180 @@ def _lbp(prices, model: Model, universe: Universe, source_frequency: str):
         source_frequency=source_frequency,
         trading_frequency=model.trading_frequency,
     )
+
+
+def _compute_period_perf_without_terminal_relabel(
+    prices: pd.DataFrame,
+    length: int,
+    unit: str,
+    source_frequency: str,
+    trading_frequency: str,
+) -> pd.DataFrame:
+    """Return the pre-#202 D/M/ME result for exact regression comparisons."""
+    if unit == "M" and source_frequency == "D" and trading_frequency == "ME":
+        monthly_prices = prices.resample("BME").last()
+        monthly_perf = monthly_prices.pct_change(periods=length)
+        return monthly_perf.reindex(prices.index, method="ffill")
+    return _REAL_COMPUTE_PERIOD_PERF(
+        prices,
+        length,
+        unit,
+        source_frequency,
+        trading_frequency,
+    )
+
+
+def _interpolated_series(
+    index: pd.DatetimeIndex,
+    anchors: dict[str, float],
+) -> pd.Series:
+    """Build deterministic daily prices through the supplied anchor values."""
+    series = pd.Series(float("nan"), index=index, dtype=float)
+    for anchor, value in anchors.items():
+        series.loc[pd.Timestamp(anchor)] = value
+    return series.interpolate(method="time").bfill().ffill()
+
+
+def _make_metric_neutrality_case(
+    trade_execution: str,
+) -> tuple[PriceData, Model]:
+    native_index = pd.bdate_range("2019-12-02", "2020-04-20")
+    signal_end = pd.Timestamp("2020-04-17")
+    anchors = {
+        "A": [100.0, 110.0, 121.0, 133.1, 119.79, 120.0],
+        "B": [100.0, 105.0, 107.1, 109.242, 131.0904, 132.0],
+        "D": [100.0, 102.0, 104.0, 106.0, 108.0, 109.0],
+        "RF": [100.0, 101.0, 102.0, 103.0, 104.0, 104.1],
+        "BM": [100.0, 103.0, 106.0, 109.0, 111.0, 112.0],
+        "CPI": [100.0, 100.2, 100.4, 100.6, 100.8, 100.81],
+    }
+    anchor_dates = [
+        "2019-12-31",
+        "2020-01-31",
+        "2020-02-28",
+        "2020-03-31",
+        "2020-04-17",
+        "2020-04-20",
+    ]
+    native_prices = pd.DataFrame(
+        {
+            ticker: _interpolated_series(
+                native_index, dict(zip(anchor_dates, values, strict=True))
+            )
+            for ticker, values in anchors.items()
+        },
+        index=native_index,
+    )
+    signal_prices = native_prices.loc[:signal_end].copy()
+    tickers = list(native_prices.columns)
+    is_next_close = trade_execution == "next_close"
+    prices = PriceData(
+        prices=signal_prices,
+        returns=signal_prices.pct_change(),
+        availability=pd.DataFrame(
+            True, index=signal_prices.index, columns=signal_prices.columns
+        ),
+        date_range=(signal_prices.index[0].date(), signal_prices.index[-1].date()),
+        tickers=tickers,
+        source_frequencies={ticker: "D" for ticker in tickers},
+        observation_bounds={
+            ticker: (signal_prices.index[0], signal_prices.index[-1])
+            for ticker in tickers
+        },
+        execution_prices=native_prices if is_next_close else None,
+        native_observations=(
+            {ticker: native_prices[ticker].copy() for ticker in tickers}
+            if is_next_close
+            else {}
+        ),
+    )
+    model = replace(
+        make_model(
+            offensive=["A", "B"],
+            defensive=["D"],
+            risk_free="RF",
+            lbp_lengths=[1],
+            lbp_units=["M"],
+            lbp_weights=[100],
+            lbp_weighting="PERF",
+        ),
+        source="SYNTHETIC",
+        trade_execution=trade_execution,
+        start_date=date(2020, 2, 1),
+        end_date=date(2020, 4, 17),
+        benchmark_ticker=TickerConfig(ticker="BM", source="SYNTHETIC"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="SYNTHETIC"),
+    )
+    return prices, model
+
+
+def _run_pipeline_from_indicators(
+    prices: PriceData,
+    model: Model,
+    indicators: IndicatorData,
+) -> tuple[BacktestResult, MetricsResult, RunSummaryRecord]:
+    signals = SignalLayer().compute(indicators, model)
+    decisions = DecisionLayer().compute(signals, model)
+    allocation = AllocationLayer().compute(decisions, model)
+    result = SimulationLayer().run(
+        allocation,
+        prices,
+        indicators,
+        signals,
+        decisions,
+        model,
+    )
+    metrics = AnalyticsLayer().compute(
+        result,
+        model,
+        RunContext(run_id="terminal-neutrality", timestamp=datetime(2020, 1, 1)),
+    )
+    summary = _build_summary_record(model, result, metrics, variant="")
+    return result, metrics, summary
+
+
+def _assert_nan_aware_record_equal(
+    left: RunSummaryRecord,
+    right: RunSummaryRecord,
+) -> None:
+    for record_field in fields(RunSummaryRecord):
+        left_value = getattr(left, record_field.name)
+        right_value = getattr(right, record_field.name)
+        if pd.isna(left_value) and pd.isna(right_value):
+            continue
+        assert left_value == right_value, record_field.name
+
+
+def _assert_allocations_equal(
+    left: AllocationSeries,
+    right: AllocationSeries,
+) -> None:
+    pd.testing.assert_frame_equal(left.weights, right.weights)
+    pd.testing.assert_frame_equal(left.chosen_assets, right.chosen_assets)
+    pd.testing.assert_series_equal(left.possession, right.possession)
+    pd.testing.assert_series_equal(left.signal_period, right.signal_period)
+    assert left.chosen_universe_assets.keys() == right.chosen_universe_assets.keys()
+    for universe in left.chosen_universe_assets:
+        pd.testing.assert_frame_equal(
+            left.chosen_universe_assets[universe],
+            right.chosen_universe_assets[universe],
+        )
+
+
+def _assert_allocation_stats_equal(
+    left: MetricsResult,
+    right: MetricsResult,
+) -> None:
+    assert left.allocation_stats.keys() == right.allocation_stats.keys()
+    for key in left.allocation_stats:
+        left_stats = left.allocation_stats[key]
+        right_stats = right.allocation_stats[key]
+        for stats_field in fields(left_stats):
+            left_value = getattr(left_stats, stats_field.name)
+            right_value = getattr(right_stats, stats_field.name)
+            if pd.isna(left_value) and pd.isna(right_value):
+                continue
+            assert left_value == right_value, f"{key}.{stats_field.name}"
 
 
 # ---------------------------------------------------------------------------
@@ -818,6 +1012,321 @@ class TestComputePeriodPerf:
             "return — a stale September value means the ME/BME bug is back"
         )
         assert actual != pytest.approx(stale_sep)
+
+
+class TestTerminalBucketRelabel:
+    def test_incomplete_terminal_month_uses_latest_price(self):
+        idx = pd.bdate_range("2020-01-02", "2020-04-17")
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 140.0, len(idx))},
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+        old = _compute_period_perf_without_terminal_relabel(prices, 1, "M", "D", "ME")
+        terminal_month = idx[-1].to_period("M")
+        prior_month_prices = prices.loc[idx.to_period("M") == terminal_month - 1]
+        expected = prices.iloc[-1, 0] / prior_month_prices.iloc[-1, 0] - 1
+
+        assert result.loc[idx[-1], "SPY"] == expected
+        assert result.loc[idx[-1], "SPY"] != old.loc[idx[-1], "SPY"]
+
+    def test_incomplete_terminal_month_has_exact_fresh_ranks(self, monkeypatch):
+        idx = pd.DatetimeIndex(["2020-01-31", "2020-02-28", "2020-03-17"])
+        prices = pd.DataFrame(
+            {
+                "A": [100.0, 110.0, 132.0],
+                "B": [100.0, 120.0, 126.0],
+                "RF": [100.0, 100.1, 100.2],
+            },
+            index=idx,
+        )
+        config = LbpConfig(lengths=[1], units=["M"], weights=[100], weighting="RANK")
+        model = make_model(offensive=["A", "B"], risk_free="RF")
+
+        corrected = compute_lbp(
+            prices,
+            config,
+            Universe.OFFENSIVE,
+            model,
+            source_frequency="D",
+            trading_frequency="ME",
+        )
+        with monkeypatch.context() as context:
+            context.setattr(
+                lbp_module,
+                "_compute_period_perf",
+                _compute_period_perf_without_terminal_relabel,
+            )
+            old = compute_lbp(
+                prices,
+                config,
+                Universe.OFFENSIVE,
+                model,
+                source_frequency="D",
+                trading_frequency="ME",
+            )
+
+        assert corrected.iloc[-1].to_dict() == {"A": 1.0, "B": 2.0}
+        assert old.iloc[-1].to_dict() == {"A": 2.0, "B": 1.0}
+
+    @pytest.mark.parametrize("weighting", ["PERF", "RANK"])
+    def test_completed_history_is_exactly_unchanged(self, monkeypatch, weighting):
+        idx = pd.bdate_range("2019-01-02", "2020-04-17")
+        prices = pd.DataFrame(
+            {
+                "A": np.linspace(100.0, 180.0, len(idx)),
+                "B": np.linspace(120.0, 150.0, len(idx)),
+                "RF": np.linspace(100.0, 104.0, len(idx)),
+            },
+            index=idx,
+        )
+        model = make_model(
+            offensive=["A", "B"],
+            risk_free="RF",
+            lbp_lengths=[3],
+            lbp_units=["M"],
+            lbp_weights=[100],
+            lbp_weighting=weighting,
+        )
+
+        corrected = _lbp(prices, model, Universe.OFFENSIVE, "D")
+        with monkeypatch.context() as context:
+            context.setattr(
+                lbp_module,
+                "_compute_period_perf",
+                _compute_period_perf_without_terminal_relabel,
+            )
+            old = _lbp(prices, model, Universe.OFFENSIVE, "D")
+
+        pd.testing.assert_frame_equal(corrected.iloc[:-1], old.iloc[:-1])
+
+    def test_terminal_rank_tie_breaker_uses_partial_prices(self):
+        idx = pd.DatetimeIndex(["2015-01-30", "2015-02-27", "2015-03-17"])
+        prices = pd.DataFrame(
+            {
+                "A": [100.0, 100.0, 110.0],
+                "B": [100.0, 110.0, 115.5],
+                "RF": [100.0, 100.05, 100.15],
+            },
+            index=idx,
+        )
+        model = make_model(
+            offensive=["A", "B"],
+            risk_free="RF",
+            lbp_lengths=[1, 2],
+            lbp_units=["M", "M"],
+            lbp_weights=[50, 50],
+            lbp_weighting="RANK",
+        )
+
+        result = _lbp(prices, model, Universe.OFFENSIVE, "D")
+
+        assert result.iloc[-1, result.columns.get_loc("A")] == 0.5
+        assert result.iloc[-1, result.columns.get_loc("B")] == 1.0
+
+    def test_complete_weekend_month_end_is_exact_no_op(self):
+        idx = pd.bdate_range("2021-01-04", "2021-07-30")
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 160.0, len(idx))},
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+        old = _compute_period_perf_without_terminal_relabel(prices, 1, "M", "D", "ME")
+
+        pd.testing.assert_frame_equal(result, old)
+
+    def test_complete_holiday_bme_anchor_uses_true_close(self):
+        holiday = pd.Timestamp("2021-05-31")
+        idx = pd.bdate_range("2021-01-04", holiday).difference([holiday])
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 150.0, len(idx))},
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+        old = _compute_period_perf_without_terminal_relabel(prices, 1, "M", "D", "ME")
+        apr_end = pd.Timestamp("2021-04-30")
+        expected = prices.loc[idx[-1], "SPY"] / prices.loc[apr_end, "SPY"] - 1
+
+        assert result.loc[idx[-1], "SPY"] == expected
+        assert result.loc[idx[-1], "SPY"] != old.loc[idx[-1], "SPY"]
+
+    @pytest.mark.parametrize("foreign_row_is_terminal", [False, True])
+    def test_foreign_weekend_calendar_row_does_not_relabel_next_bucket(
+        self, foreign_row_is_terminal
+    ):
+        june_business = pd.bdate_range("2024-01-02", "2024-06-28")
+        june_weekend = pd.DatetimeIndex(["2024-06-30"])
+        idx = june_business.union(june_weekend)
+        if not foreign_row_is_terminal:
+            idx = idx.union(pd.bdate_range("2024-07-01", "2024-07-31"))
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 170.0, len(idx))},
+            index=idx,
+        )
+        prices.loc[june_weekend, "SPY"] = prices.loc["2024-06-28", "SPY"]
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+        old = _compute_period_perf_without_terminal_relabel(prices, 1, "M", "D", "ME")
+
+        pd.testing.assert_frame_equal(result, old)
+
+    def test_interior_absent_anchor_remains_stale(self):
+        holiday = pd.Timestamp("2021-05-31")
+        idx = pd.bdate_range("2021-01-04", "2021-06-30").difference([holiday])
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 160.0, len(idx))},
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+        old = _compute_period_perf_without_terminal_relabel(prices, 1, "M", "D", "ME")
+
+        pd.testing.assert_frame_equal(result, old)
+        apr_end = pd.Timestamp("2021-04-30")
+        mar_end = pd.Timestamp("2021-03-31")
+        stale_april = prices.loc[apr_end, "SPY"] / prices.loc[mar_end, "SPY"] - 1
+        assert result.loc["2021-05-28", "SPY"] == stale_april
+
+    def test_empty_input_stays_empty(self):
+        prices = pd.DataFrame(index=pd.DatetimeIndex([]), columns=["SPY"])
+
+        result = _compute_period_perf(prices, 3, "M", "D", "ME")
+
+        pd.testing.assert_frame_equal(result, prices)
+
+    def test_sub_length_partial_tail_remains_all_nan(self):
+        idx = pd.bdate_range("2020-08-03", "2020-08-14")
+        prices = pd.DataFrame({"SPY": range(len(idx))}, index=idx, dtype=float)
+
+        result = _compute_period_perf(prices, 3, "M", "D", "ME")
+
+        assert result.isna().all().all()
+
+    def test_first_valid_value_can_be_partial_terminal_bucket(self):
+        idx = pd.DatetimeIndex(["2020-01-31", "2020-02-28", "2020-03-17"])
+        prices = pd.DataFrame({"SPY": [100.0, 110.0, 121.0]}, index=idx)
+
+        result = _compute_period_perf(prices, 2, "M", "D", "ME")
+
+        expected = prices.loc[idx[-1], "SPY"] / prices.loc[idx[0], "SPY"] - 1
+        assert result.loc[idx[-1], "SPY"] == expected
+        assert result.iloc[:-1].isna().all().all()
+
+    def test_relabel_preserves_unique_monotonic_index(self):
+        idx = pd.bdate_range("2020-01-02", "2020-04-17")
+        prices = pd.DataFrame({"SPY": range(len(idx))}, index=idx, dtype=float)
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+
+        assert result.index.is_unique
+        assert result.index.is_monotonic_increasing
+        assert result.index.equals(prices.index)
+
+    def test_timezone_aware_index_compares_in_same_timezone(self):
+        idx = pd.bdate_range("2020-01-02", "2020-04-17", tz="America/Chicago")
+        prices = pd.DataFrame({"SPY": range(len(idx))}, index=idx, dtype=float)
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+
+        assert result.index.equals(prices.index)
+        assert result.index.tz == idx.tz
+        assert result.iloc[-1].notna().all()
+
+    @pytest.mark.parametrize("trade_execution", ["signal_close", "next_close"])
+    def test_terminal_decision_flip_is_metric_neutral(
+        self,
+        monkeypatch,
+        trade_execution,
+    ):
+        prices, model = _make_metric_neutrality_case(trade_execution)
+        corrected_indicators = IndicatorLayer().compute(prices, model)
+        with monkeypatch.context() as context:
+            context.setattr(
+                lbp_module,
+                "_compute_period_perf",
+                _compute_period_perf_without_terminal_relabel,
+            )
+            old_indicators = IndicatorLayer().compute(prices, model)
+
+        corrected_result, corrected_metrics, corrected_summary = (
+            _run_pipeline_from_indicators(prices, model, corrected_indicators)
+        )
+        old_result, old_metrics, old_summary = _run_pipeline_from_indicators(
+            prices, model, old_indicators
+        )
+
+        corrected_scores = corrected_indicators.by_universe["offensive"].xs(
+            "lbp_score", axis=1, level="indicator"
+        )
+        old_scores = old_indicators.by_universe["offensive"].xs(
+            "lbp_score", axis=1, level="indicator"
+        )
+        pd.testing.assert_frame_equal(corrected_scores.iloc[:-1], old_scores.iloc[:-1])
+        assert corrected_scores.iloc[-1]["B"] > corrected_scores.iloc[-1]["A"]
+        assert old_scores.iloc[-1]["A"] > old_scores.iloc[-1]["B"]
+
+        corrected_signals = corrected_result.signal_data.by_universe["offensive"]
+        old_signals = old_result.signal_data.by_universe["offensive"]
+        pd.testing.assert_frame_equal(
+            corrected_signals.iloc[:-1], old_signals.iloc[:-1]
+        )
+        assert corrected_signals.iloc[-1]["next_asset_1"] == "B"
+        assert old_signals.iloc[-1]["next_asset_1"] == "A"
+        assert (
+            corrected_result.decision_data.final_assets.iloc[-1]["final_asset_1"] == "B"
+        )
+        assert old_result.decision_data.final_assets.iloc[-1]["final_asset_1"] == "A"
+        assert (
+            corrected_result.decision_data.universe_assets["offensive"].iloc[-1][
+                "next_asset_1"
+            ]
+            == "B"
+        )
+        assert (
+            old_result.decision_data.universe_assets["offensive"].iloc[-1][
+                "next_asset_1"
+            ]
+            == "A"
+        )
+
+        _assert_allocations_equal(corrected_result.allocations, old_result.allocations)
+        pd.testing.assert_series_equal(
+            corrected_result.period_returns,
+            old_result.period_returns,
+        )
+        pd.testing.assert_series_equal(
+            corrected_result.portfolio_value,
+            old_result.portfolio_value,
+        )
+        pd.testing.assert_frame_equal(
+            corrected_result.period_returns_df,
+            old_result.period_returns_df,
+        )
+        pd.testing.assert_frame_equal(
+            corrected_result.portfolio_values_df,
+            old_result.portfolio_values_df,
+        )
+        pd.testing.assert_series_equal(
+            corrected_result.period_returns_df[COL_KEY_OFFENSIVE],
+            old_result.period_returns_df[COL_KEY_OFFENSIVE],
+        )
+        pd.testing.assert_series_equal(
+            corrected_result.period_returns_df[COL_KEY_DEFENSIVE],
+            old_result.period_returns_df[COL_KEY_DEFENSIVE],
+        )
+        _assert_allocation_stats_equal(corrected_metrics, old_metrics)
+        _assert_nan_aware_record_equal(corrected_summary, old_summary)
+
+        if trade_execution == "next_close":
+            assert corrected_result.period_returns.index[-1] == pd.Timestamp(
+                "2020-04-30"
+            )
+            assert old_result.period_returns.index[-1] == pd.Timestamp("2020-04-30")
+            assert not corrected_result.end_shortfall
+            assert not old_result.end_shortfall
 
 
 # ---------------------------------------------------------------------------

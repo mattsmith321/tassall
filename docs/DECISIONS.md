@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-17] Terminal monthly LBP buckets use the latest available endpoint
+
+**Decision:** In the daily-source, monthly-unit, non-sub-monthly LBP path, only
+the terminal BME bucket may be relabeled to the last input date. The relabel
+requires both a BME anchor later than the last input date and a matching year and
+month. This preserves an incomplete month's fresh partial score and a complete
+final month's true-close score when its BME weekday is an exchange holiday.
+
+Both predicate conditions are load-bearing. The later-anchor check leaves an
+ordinary complete BME row untouched. The calendar-month check rejects a
+spurious next-month BME bucket created when the multi-source price index contains
+a foreign weekend calendar-month-end row after the preceding BME weekday. Only
+the terminal bucket changes; interior absent-anchor buckets remain unchanged and
+are tracked by #203.
+
+Allocation's single `shift(1)` maps the corrected terminal decision outside the
+realized window, so model and sleeve returns, portfolio values, allocation
+statistics, and Run Summary metrics remain unchanged under both `signal_close`
+and `next_close`. Keeping the stale duplicate, omitting the terminal row, and
+blanking the score were rejected because the carried current-signal surface must
+show the latest available reading.
+
+Spec: `docs/specs/2026-08-17-fix-202-in-flight-lbp-score.md`. Closes #202.
+
 ## [2026-08-17] Trade execution is an explicit binary timing choice
 
 **Decision:** `Model.trade_execution` is the validated enum `signal_close` or

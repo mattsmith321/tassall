@@ -265,11 +265,12 @@ def _compute_period_perf(
             # so the output of THIS function is always ultimately indexed at calendar
             # month-ends regardless of what intermediate dates we use here.
             #
-            # WHY "BME" (last business day of month) NOT "ME" (last calendar day):
+            # WHY "BME" (last business weekday of month) NOT "ME" (last calendar
+            # day):
             #
-            # prices.index contains only trading days. When a calendar month-end
-            # falls on a weekend or holiday — e.g. 2009-10-31 (Saturday) — that
-            # date does not exist in prices.index.
+            # Trading tickers do not have rows for weekends. When a calendar
+            # month-end falls on a weekend - e.g. 2009-10-31 (Saturday) - that
+            # date is not a trading date.
             #
             # resample("ME").last() produces output indexed at calendar month-ends,
             # correctly capturing the last trading day's PRICE VALUE (resample
@@ -285,27 +286,37 @@ def _compute_period_perf(
             # then reads October's last trading day (Oct 30) — which still holds
             # September's return. The LBP score for October is one month stale.
             #
-            # This silent off-by-one affects every month whose calendar month-end
-            # is not a trading day, which is roughly 29% of all months. The wrong
-            # Gate 1 decisions that result can cause large performance divergence
-            # between daily-source and monthly-source models running identical logic.
+            # This silent off-by-one affects weekend month-ends. The wrong Gate 1
+            # decisions that result can cause large performance divergence between
+            # daily-source and monthly-source models running identical logic.
             #
-            # resample("BME").last() fixes this by anchoring output dates to the
-            # last BUSINESS day of each month — dates that are guaranteed to exist
-            # in prices.index. The PRICE VALUE captured is identical to the ME
-            # approach (it's the same last trading day's price either way). Only
-            # the index label differs: Oct 30 instead of Oct 31. Because Oct 30
-            # is in prices.index, reindex places the October return precisely on
-            # Oct 30, ffill carries it through... nothing (Oct 30 is the last
-            # trading day, so there are no subsequent days in October to fill).
-            # The caller's resample("ME").last() still produces output at Oct 31.
+            # resample("BME").last() fixes the ordinary weekend case by anchoring
+            # at the preceding business weekday. It does not use an exchange
+            # calendar, so a BME anchor can still be absent when that weekday is
+            # an exchange holiday. It is also in the future for an incomplete
+            # terminal month. In either terminal case, pct_change already contains
+            # the correct partial or true-close value, but the future/absent label
+            # cannot survive the reindex back to the input dates.
+            #
+            # prices.index is an outer-joined, multi-source index and can also
+            # contain foreign calendar month-end rows after the month's BME
+            # weekday. Pandas assigns such a row to the NEXT BME bucket. Therefore
+            # the terminal relabel requires BOTH a later anchor and the same year
+            # and month as the last input date. The month guard rejects that
+            # spurious next-month bucket. Only the terminal bucket is corrected;
+            # absent anchors on interior buckets are tracked separately in #203.
             monthly_prices = prices.resample("BME").last()
             monthly_perf = monthly_prices.pct_change(periods=length)
+            if len(prices.index) and len(monthly_perf.index):
+                last_date = prices.index[-1]
+                anchor = monthly_perf.index[-1]
+                same_month = (anchor.year, anchor.month) == (
+                    last_date.year,
+                    last_date.month,
+                )
+                if anchor > last_date and same_month:
+                    monthly_perf = monthly_perf.rename(index={anchor: last_date})
             # Reindex to original index, forward-filling monthly values to daily dates.
-            # Every date in monthly_perf.index is a business day that exists in
-            # prices.index, so ffill carries each month's return value only through
-            # the remaining trading days of that same month — never bleeding into
-            # the next month.
             return monthly_perf.reindex(prices.index, method="ffill")
 
     elif unit == "D":
