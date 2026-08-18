@@ -6,6 +6,18 @@
       "Bash(tassall:*)",
       "Bash(.venv/Scripts/tassall:*)",
       "Bash(bash .claude/skills/pv-refresh/save_and_pace.sh:*)",
+      "Bash(ruff format:*)",
+      "Bash(ruff check:*)",
+      "Bash(python -m ruff:*)",
+      "Bash(.venv/Scripts/python.exe -m ruff:*)",
+      "Bash(mypy:*)",
+      "Bash(python -m mypy:*)",
+      "Bash(.venv/Scripts/python.exe -m mypy:*)",
+      "Bash(xenon:*)",
+      "Bash(python -m xenon:*)",
+      "Bash(.venv/Scripts/python.exe -m xenon:*)",
+      "Bash(pip-audit:*)",
+      "Bash(gh label list:*)",
       "Skill(code-review)"
     ]
   }

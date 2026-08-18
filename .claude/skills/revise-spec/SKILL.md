@@ -1,11 +1,12 @@
 ---
 name: revise-spec
 description: >
-  Fold Codex's spec-review findings back into a tassall spec on its feature
-  branch, adjudicating each finding with the user, bump the spec Status line,
-  commit the revision, and produce the next hand-off: a re-review prompt when the
-  round made material changes, or the implement hand-off once the spec is GO. Use
-  when the user pastes Codex's spec review back and wants it incorporated.
+  Fold Codex's spec-review findings (read from the issue folder's hand-off.md)
+  back into a tassall spec on its feature branch, adjudicating each finding with
+  the user, bump the spec Status line, commit the revision, and append the next
+  request to hand-off.md: a re-review request when the round made material
+  changes, or the implement request once the spec is GO. Use when the user says
+  Codex's spec review is in and wants it incorporated.
 ---
 
 # revise-spec
@@ -14,17 +15,21 @@ The fourth stage of the issue-lifecycle workflow (full-spec path), after
 `/write-spec` and a Codex spec review. It incorporates the review, decides
 whether another review round is needed, and produces the matching hand-off. It
 may run several times, once per review round. See `docs/WORKFLOW.md` for how this
-stage sits in the pipeline and the hand-off templates it draws on.
+stage sits in the pipeline, the per-issue artifact folder rules, and the request
+templates it draws on.
 
-State-machine note: during the spec-review loop the working artifact is the spec
-on the branch, and its `**Status:**` line tracks the review state. Read the issue
-for the `Spec:` and `Branch:` pointers `/write-spec` recorded.
+State-machine note: during the spec-review loop the working artifacts are the
+spec and hand-off log on the branch, and the spec's `**Status:**` line tracks
+the review state. Read the issue for the `Folder:` and `Branch:` pointers
+`/write-spec` recorded.
 
 ## Guardrails
 
 - **Full-spec path only.** There is no spec to revise on the fast-track path.
-- **Findings come from the user.** The user pastes Codex's review back into the
-  session; work from those findings, do not invent them.
+- **Findings come from hand-off.md.** Read Codex's review from the latest
+  spec-review entry in the issue folder's `hand-off.md`; work from those
+  findings, do not invent them. If the latest entry is not a Codex review, stop
+  and say so - the review has not landed yet.
 - **Adjudicate, do not rubber-stamp.** For each finding, decide accept / reject /
   needs-clarification. Fold accepted ones; reject with a reason; for anything
   ambiguous or substantive, ask the user, one at a time, in plain prose with a
@@ -36,19 +41,20 @@ for the `Spec:` and `Branch:` pointers `/write-spec` recorded.
 - **Claude owns git.** Commit the revision on the existing branch, spec file
   only, no push. Push / PR / merge happen later at `/close-issue`.
 
-## Step 1: Locate the spec and branch
+## Step 1: Locate the folder and branch
 
-Read the issue for the `Spec:` and `Branch:` pointers, then make sure the working
-tree is on that branch:
+Read the issue for the `Folder:` and `Branch:` pointers, then make sure the
+working tree is on that branch:
 
 ```bash
 cd /c/Users/matts/Projects/tassall
-gh issue view <n> --json body -q '.body'          # find Spec: and Branch:
+gh issue view <n> --json body -q '.body'          # find Folder: and Branch:
 git branch --show-current                          # should be the recorded branch
 git checkout <branch>                              # if not already on it
 ```
 
-Open the spec and read it alongside Codex's pasted findings.
+Open `issues/<folder>/spec.md` and read it alongside Codex's findings, which are
+the latest entry in `issues/<folder>/hand-off.md`.
 
 ## Step 2: Adjudicate the findings
 
@@ -76,10 +82,11 @@ approved, then `GO`):
 
 ## Step 4: Commit the revision
 
-Stage only the spec file and commit on the branch; do not push.
+Stage only the issue folder (the spec revision plus any hand-off entries not yet
+committed) and commit on the branch; do not push.
 
 ```bash
-git add docs/specs/<spec-file>.md
+git add issues/<folder>/
 git commit -m "<token>: revise spec for #<n> (review #k)
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
@@ -98,13 +105,14 @@ Codex's verdict drives this:
 - **Implement** when the spec is **GO** with no material changes outstanding:
   either the review came back GO and clean, or a re-review confirmed the fold.
 
-## Step 6: Produce the hand-off
+## Step 6: Append the next request to hand-off.md
 
-Proactively output the paste-ready prompt for the chosen fork, using the
-templates in `docs/WORKFLOW.md` -> "The Codex hand-off template". Reproduce each
-template's header and footer verbatim; fill only the `<...>` middle. Follow the
-presentation rule: only the prompt inside the `---` block, label above, notes
-below.
+Append the request for the chosen fork as a new entry at the end of
+`issues/<folder>/hand-off.md`, using the templates in `docs/WORKFLOW.md` ->
+"The Codex hand-off". Reproduce each template's header and footer verbatim; fill
+only the `<...>` middle. Entry headings per the WORKFLOW.md convention, e.g.
+`## Spec-review request #<k+1> (Claude, YYYY-MM-DD)` or
+`## Implement request (Claude, YYYY-MM-DD)`.
 
 - **Re-review:** the read-only spec-review template, dynamic middle noting this is
   a re-review to confirm review #k folded cleanly and naming what changed. It
@@ -113,11 +121,15 @@ below.
   in. It carries the verification bar and the git/GH boundary (Codex commits on
   the branch; no push / PR / merge) and asks for no verdict.
 
+Commit the appended request with the Step 4 commit if convenient, or amend the
+staging to include it; either way it is committed before the Codex kick.
+
 ## Step 7: Hand off
 
-State the next step:
+Tell the user the request is ready and give the one-line Codex kick
+(`issue <n>`). Then state the next step:
 
-- Re-review path: `/revise-spec <n>` again once the re-review is back.
+- Re-review path: `/revise-spec <n>` again once the re-review is in.
 - Implement path: `/review-implementation <n>` once Codex reports the
   implementation done.
 

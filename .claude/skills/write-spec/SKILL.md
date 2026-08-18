@@ -1,25 +1,26 @@
 ---
 name: write-spec
 description: >
-  Turn a reviewed, full-spec-path tassall issue into a dated spec doc in
-  docs/specs/, cut the feature branch with the spec as its first commit, and
-  produce the Codex spec-review hand-off. Resolves the issue's remaining open
-  questions with the user first. Use when the user wants to write, draft, or
-  kick off the spec for an issue number that /review-issue routed to the full
-  spec path.
+  Turn a reviewed, full-spec-path tassall issue into a spec at
+  issues/<num>-<label>-<slug>/spec.md, cut the feature branch with the issue
+  folder as its first commit, and write the Codex spec-review request into the
+  folder's hand-off.md. Resolves the issue's remaining open questions with the
+  user first. Use when the user wants to write, draft, or kick off the spec for
+  an issue number that /review-issue routed to the full spec path.
 ---
 
 # write-spec
 
 The third stage of the issue-lifecycle workflow (full-spec path only), after
 `/review-issue`. It converts the agreed direction into a standalone spec doc,
-starts the feature branch, and hands the spec to Codex for review. See
-`docs/WORKFLOW.md` for how this stage sits in the pipeline and the hand-off
-templates it draws on.
+starts the feature branch, and hands the spec to Codex for review via the
+issue folder's `hand-off.md`. See `docs/WORKFLOW.md` for how this stage sits in
+the pipeline, the per-issue artifact folder rules, and the request templates it
+draws on.
 
 State-machine note: read the issue body for the agreed direction, the open
-questions, and the `## Plan`. After writing the spec, record the spec path and
-branch back on the issue so later stages can find them.
+questions, and the `## Plan`. After writing the spec, record the issue folder
+and branch back on the issue so later stages can find them.
 
 ## Guardrails
 
@@ -34,11 +35,12 @@ branch back on the issue so later stages can find them.
 - **The spec is the source of truth.** Write it so a fresh agent or Codex can
   execute or audit it without this session's context. No "verify against current
   code, may have moved" hedging; verify while writing.
-- **Claude owns the branch.** Cut it off pushed `main`, commit ONLY the spec
-  file, do not push. Codex shares the working tree and reads the spec from the
-  branch directly. Push / PR / merge happen later, at `/close-issue`.
-- **Stage only the spec.** Never sweep unrelated dirty working-tree files into
-  the spec commit; add the spec file by path.
+- **Claude owns the branch.** Cut it off pushed `main`, commit ONLY the issue
+  folder, do not push. Codex shares the working tree and reads the spec and
+  hand-off log from the branch directly. Push / PR / merge happen later, at
+  `/close-issue`.
+- **Stage only the issue folder.** Never sweep unrelated dirty working-tree
+  files into the first commit; add `issues/<folder>/` by path.
 
 ## Step 1: Read the issue and confirm the path
 
@@ -49,7 +51,7 @@ gh issue view <n> --json number,title,labels,body -q '"#\(.number) \(.title)\nLA
 
 Confirm the `## Plan` routes to the full spec path. If fast-track, stop per the
 guardrail. Note the issue's primary type label (the token) for the branch and
-filename.
+folder name.
 
 ## Step 2: Resolve the open questions
 
@@ -73,10 +75,10 @@ Do not branch off an unpushed or diverged `main`.
 
 ## Step 4: Write the spec
 
-Write to `docs/specs/YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` (today's date;
-lowercase kebab-case; filename convention in `docs/AGENTS.md` -> "Type Vocabulary
-& Naming"). Use the house spec shape, which is richer than WORKFLOW.md's minimum
-list; omit sections a given change does not need:
+Write to `issues/<issue#>-<token>-<descriptor>/spec.md` (lowercase kebab-case;
+folder convention in `docs/AGENTS.md` -> "Type Vocabulary & Naming"). Use the
+house spec shape, which is richer than WORKFLOW.md's minimum list; omit sections
+a given change does not need:
 
 ```markdown
 # <Descriptive title> (#<n>)
@@ -125,14 +127,27 @@ Explicitly out of scope / deferred items.
 The `**Status:**` line is the header note `/revise-spec` bumps as review rounds
 land.
 
-## Step 5: Commit the spec as the branch's first commit
+## Step 5: Write the spec-review request into hand-off.md
 
-Stage only the spec file and commit. The prefix mirrors the issue token so the
-branch speaks one word; the squash-merge at `/close-issue` collapses branch
+Create `issues/<issue#>-<token>-<descriptor>/hand-off.md` and append the
+spec-review request as its first entry, using the read-only template in
+`docs/WORKFLOW.md` -> "The Codex hand-off". Reproduce the template's header and
+footer verbatim; fill only the `<...>` middle with the spec path, branch, and
+the pointed change-specific risks Codex should scrutinize. The template asks
+Codex for an explicit **GO / NO-GO** verdict alongside the findings and tells it
+to append both to this same file.
+
+Entry heading per the WORKFLOW.md convention:
+`## Spec-review request #1 (Claude, YYYY-MM-DD)`.
+
+## Step 6: Commit the issue folder as the branch's first commit
+
+Stage only the issue folder and commit. The prefix mirrors the issue token so
+the branch speaks one word; the squash-merge at `/close-issue` collapses branch
 commits, so this message is not load-bearing.
 
 ```bash
-git add docs/specs/YYYY-MM-DD-<token>-<issue#>-<descriptor>.md
+git add issues/<issue#>-<token>-<descriptor>/
 git commit -m "<token>: add spec for #<n> <descriptor>
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
@@ -140,13 +155,13 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 Do NOT push.
 
-## Step 6: Record the spec and branch on the issue
+## Step 7: Record the folder and branch on the issue
 
 So `/revise-spec` and later stages can find the artifacts, add a pointer to the
 issue body (a line under `## Plan`), then update the issue:
 
 ```
-- Spec: docs/specs/YYYY-MM-DD-<token>-<issue#>-<descriptor>.md
+- Folder: issues/<issue#>-<token>-<descriptor>/
 - Branch: <token>/<descriptor>
 ```
 
@@ -154,18 +169,12 @@ issue body (a line under `## Plan`), then update the issue:
 gh issue edit <n> --body-file "<scratchpad>/issue-body.md"
 ```
 
-## Step 7: Produce the Codex spec-review hand-off
+## Step 8: Hand off
 
-Proactively output the paste-ready spec-review prompt using the read-only
-template in `docs/WORKFLOW.md` -> "The Codex hand-off template". Reproduce its
-header and footer verbatim; fill only the `<...>` middle with the spec path,
-branch, and the pointed change-specific risks Codex should scrutinize. The
-template asks Codex for an explicit **GO / NO-GO** verdict alongside the findings.
+Tell the user the request is ready and give the exact one-line kick to type into
+Codex (`gpt-5.6-sol`), e.g. `issue <n>` - the root `AGENTS.md` protocol routes
+Codex to the folder's `hand-off.md`. Codex appends its findings and verdict to
+the same file.
 
-Follow the presentation rule: put only the prompt inside the `---` delimited
-block so it can be copied whole; the label goes above the opening delimiter and
-any notes to the user below the closing delimiter, never inside.
-
-The user pastes it into Codex (`gpt-5.6-sol`) and pastes the findings and verdict
-back. Then state the next step: `/revise-spec <n>` once Codex's review is back. Do
-not start it automatically.
+Then state the next step: `/revise-spec <n>` once the user says the review is
+in. Do not start it automatically.

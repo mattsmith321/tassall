@@ -5,6 +5,28 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-18] Per-issue artifact folders with file-based agent hand-offs
+
+**Decision:** Full-spec-path artifacts move from dated spec files in
+`docs/specs/` to a per-issue folder `issues/<issue#>-<token>-<descriptor>/`
+holding `spec.md` and `hand-off.md`, an append-only inter-agent log. Hand-offs
+between Claude and Codex become file-based: the requesting skill appends the
+request (same fixed-frame templates as before) to `hand-off.md`, Matt kicks the
+other agent with a one-liner, and the result is appended to the same file. A
+root `AGENTS.md` (auto-read by Codex CLI) carries the protocol. Folders are
+committed on the feature branch and kept permanently after close; the GitHub
+issue body remains the workflow state machine, with `hand-off.md` as stage-level
+working notes only.
+
+Rationale: the copy-paste hand-off transferred content through the human; the
+shared file reduces it to a notification, while the committed log doubles as the
+review audit trail. Existing `docs/specs/` files are frozen in place; the folder
+scheme applies from #206 onward. Deferred: Claude driving Codex reviews
+non-interactively via `codex exec` (revisit after the protocol has run a few
+issues).
+
+Issue: #206.
+
 ## [2026-08-18] Model Trades uses held episodes and terminal decisions
 
 **Decision:** The per-run workbook gains a Trades sheet for TAA models only when
