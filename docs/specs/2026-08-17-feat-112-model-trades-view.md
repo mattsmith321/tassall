@@ -13,7 +13,7 @@ both absolute and decoupled/breadth TAA shapes.
 LBP score is now refreshed to the latest available prices, making the current
 signal scores truthful. No open code dependency remains.
 **Branch:** feat/model-trades-view  (this PR closes #112)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -120,11 +120,11 @@ class ModelTrade:
     periods (prod(1+r) - 1). benchmark_return and excess_return are NaN when any
     episode period lacks benchmark coverage (never fabricated to 0). is_open marks
     the final, currently held episode; is_partial marks that its terminal ME
-    period is genuinely in-flight (end_date falls before the period's calendar
-    month-end; returns are month-to-date), with as_of naming the backing close. A
-    final episode whose terminal ME period is complete (end_date >= its calendar
-    month-end) is is_open=True, is_partial=False, as_of=None — a normal closed log
-    row. See Design -> Open / partial for the exact predicate.
+    period is genuinely in-flight (Model.end_date falls before the period's
+    calendar month-end; returns are month-to-date), with as_of naming the backing
+    close. A final episode whose terminal ME period is complete (Model.end_date >=
+    its calendar month-end) is is_open=True, is_partial=False, as_of=None — a
+    normal closed log row. See Design -> Open / partial for the exact predicate.
     """
     number: int              # 1-based sequence in hold order
     start_date: date         # first period label of the episode (period-end)
@@ -160,9 +160,15 @@ class SignalContextTable:
     A per-universe context table of terminal lbp_scores, for display color around
     the authoritative stance/selected_asset. weighting ("PERF" | "RANK") drives
     the score number format and the best-first sort. NaN-score (ineligible)
-    tickers are excluded. For the BREADTH possession gate, breadth_count (count of
-    possession assets with terminal score > 0, excluding risk-free, NaN excluded)
-    and breadth_threshold are populated; both are None otherwise.
+    tickers are excluded. For the BREADTH possession gate, breadth_count and
+    breadth_threshold are populated (both None otherwise). breadth_count is the
+    count of the possession-ASSET columns with terminal score > 0 (NaN excluded) —
+    exactly the columns Signal counts in _possession_breadth_comparison
+    (possession_tickers, or offensive_tickers when derived). This is NOT an
+    unconditional "exclude risk-free": only the risk-free CONTEXT column that
+    _resolve_ticker_scope auto-adds to the possession output is outside the count;
+    a risk-free ticker explicitly listed in the gate asset set is counted (role
+    overlap is allowed).
     """
     title: str               # display title, e.g. "Possession Gate"
     universe: str            # "possession" | "offensive" | "defensive"
@@ -429,6 +435,9 @@ that extend past the live window, to exercise the reindex).
 - the Current Model Signal renders the stance/selected-asset headline, the context
   tables, a BREADTH gate sub-heading with the count, and the 'Good'-styled
   selected row;
+- **selected_asset is None:** the headline renders "no eligible asset" and no
+  score row carries the 'Good' selected style (regression for the terminal
+  empty-slot state);
 - a `num_assets > 1`, non-ME, or ASSET/PORTFOLIO model produces no Trades sheet.
 
 **Contracts (`tests/test_contracts.py`):** the five dataclasses instantiate with
