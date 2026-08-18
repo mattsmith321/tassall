@@ -1,9 +1,16 @@
+from datetime import date
+
 import pytest
 
 from tassall.contracts import (
+    CurrentModelSignal,
     DecisionReason,
     LbpConfig,
     Model,
+    ModelTrade,
+    ModelTradesReport,
+    SignalContextTable,
+    SignalScoreRow,
     TaaConfig,
     TickerConfig,
     Universe,
@@ -79,3 +86,38 @@ def test_indicator_config_returns_none_for_unknown_indicator():
     taa = TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100]))
     model = Model(name="T", description="", strategy="XDM", taa_config=taa)
     assert model.indicator_config(Universe.OFFENSIVE, "MACD") is None
+
+
+def test_model_trades_contracts_instantiate_with_documented_defaults():
+    score_row = SignalScoreRow(ticker="SPY", score=0.12, is_selected=True)
+    context = SignalContextTable(
+        title="Offensive Selection",
+        universe="offensive",
+        weighting="PERF",
+        rows=[score_row],
+    )
+    signal = CurrentModelSignal(
+        signal_date=date(2026, 8, 14),
+        stance="offensive",
+        selected_asset="SPY",
+        context_tables=[context],
+    )
+    trade = ModelTrade(
+        number=1,
+        start_date=date(2026, 7, 31),
+        end_date=date(2026, 8, 31),
+        duration=2,
+        possession="offensive",
+        asset="SPY",
+        model_return=0.05,
+        benchmark_return=0.04,
+        excess_return=0.01,
+    )
+    report = ModelTradesReport(trades=[trade], current_signal=signal)
+
+    assert trade.is_open is False
+    assert trade.is_partial is False
+    assert trade.as_of is None
+    assert context.breadth_count is None
+    assert context.breadth_threshold is None
+    assert report.current_signal is signal

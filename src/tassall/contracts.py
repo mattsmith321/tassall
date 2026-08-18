@@ -816,6 +816,104 @@ class AllocationStats:
 
 
 @dataclass
+class ModelTrade:
+    """
+    One holding episode in a model's trade log - a maximal run of consecutive
+    live-window ME periods with the same held (possession, asset). A new episode
+    starts when the held asset changes or possession flips. The possession-flip
+    rule makes the same ticker under offensive and defensive sleeves two rows.
+
+    Dates are period-end labels and duration is the period count. Returns are
+    compounded over the episode. Missing benchmark coverage makes both
+    benchmark_return and excess_return NaN. is_open marks the final currently
+    held episode. is_partial means Model.end_date falls before the terminal
+    period's calendar month-end; as_of names the backing close for that
+    month-to-date return. A completed final ME episode remains is_open=True but
+    has is_partial=False and as_of=None, so Presentation logs it as closed.
+    """
+
+    number: int
+    start_date: date
+    end_date: date
+    duration: int
+    possession: str
+    asset: str
+    model_return: float
+    benchmark_return: float
+    excess_return: float
+    is_open: bool = False
+    is_partial: bool = False
+    as_of: date | None = None
+
+
+@dataclass
+class SignalScoreRow:
+    """
+    One eligible terminal LBP score in a current-signal context table.
+
+    is_selected is copied from terminal DecisionData, not inferred by re-ranking
+    the score. Analytics pre-sorts rows according to the table weighting.
+    """
+
+    ticker: str
+    score: float
+    is_selected: bool
+
+
+@dataclass
+class SignalContextTable:
+    """
+    Terminal LBP scores for one universe, sorted for display.
+
+    weighting records PERF or RANK for score formatting and best-first sorting;
+    NaN-score tickers are excluded. For a BREADTH possession gate,
+    breadth_count and breadth_threshold are populated. breadth_count counts
+    exactly the possession-asset columns consumed by Signal: configured
+    possession_tickers, or offensive_tickers when derived. The auto-added
+    risk-free context column is outside that set, while a risk-free ticker
+    explicitly listed as a gate asset is counted.
+    """
+
+    title: str
+    universe: str
+    weighting: str
+    rows: list[SignalScoreRow]
+    breadth_count: int | None = None
+    breadth_threshold: int | None = None
+
+
+@dataclass
+class CurrentModelSignal:
+    """
+    Forward-looking terminal DecisionData stance and selected asset.
+
+    stance and selected_asset come from final_possession and final_asset_1 on the
+    terminal DecisionData row. The score tables are display context only.
+    selected_asset is None when the terminal stance exists but its
+    active-universe selection slot is empty; the signal remains available so
+    Presentation can render the stance and "no eligible asset".
+    """
+
+    signal_date: date
+    stance: str
+    selected_asset: str | None
+    context_tables: list[SignalContextTable]
+
+
+@dataclass
+class ModelTradesReport:
+    """
+    Trade episodes plus the forward-looking terminal model signal.
+
+    trades contains the final currently held episode marked is_open. The current
+    signal is None when the terminal decision stance is unavailable.
+    """
+
+    trades: list[ModelTrade]
+    current_signal: CurrentModelSignal | None
+
+
+@dataclass
 class MetricsResult:
     """
     Performance metrics for a single portfolio (strategy or benchmark).
@@ -908,6 +1006,10 @@ class MetricsResult:
     # Keys: bare ticker strings for assets, COL_KEY_OFFENSIVE/COL_KEY_DEFENSIVE for universes.
     # Ordered: possession tickers → offensive tickers → defensive tickers → universe keys.
     allocation_stats: dict[str, AllocationStats] | None = None
+
+    # Model Trades surface, populated only on the top-level TAA model result
+    # when num_assets == 1 and trading_frequency == "ME".
+    trades_report: ModelTradesReport | None = None
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)
     benchmark_metrics: MetricsResult | None = None

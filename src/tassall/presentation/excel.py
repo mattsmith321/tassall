@@ -2,7 +2,7 @@
 excel.py — Presentation layer Excel output (xlsxwriter implementation).
 
 Hub-and-spoke layout:
-  Model | Parameters | Metrics | Possession | Offensive | Defensive | [asset tabs]
+  Model | Parameters | Metrics | Trades | Possession | Offensive | Defensive | [asset tabs]
 
 Each hub tab has three zones:
   - Performance Summary table (top, row 0), preceded by a Heading 1 title
@@ -74,9 +74,12 @@ from tassall.contracts import (
     POSSESSION_MODE_ABSOLUTE,
     BacktestResult,
     CoverageGap,
+    CurrentModelSignal,
     MetricsResult,
     Model,
+    ModelTrade,
     RunSummaryRecord,
+    SignalContextTable,
     TickerConfig,
     Universe,
 )
@@ -327,6 +330,22 @@ _POSS_COL_ASSET = 2
 # Used in cross-sheet CF formulas on hub tabs.
 _POSS_CF_POSSESSION_COL = "B"  # Excel column letter for Possession (col index 1)
 
+# Trades tab layout constants (0-based row indices).
+_TRADES_TITLE_ROW = 0
+_TRADES_LOG_TITLE_ROW = 2
+_TRADES_LOG_HDR_ROW = 3
+_TRADES_HEADERS = [
+    "#",
+    "Start Date",
+    "End Date",
+    "Duration",
+    "Possession",
+    "Asset",
+    "Model Return",
+    "Benchmark Return",
+    "Excess Return",
+]
+
 
 # ===========================================================================
 # Public entry point
@@ -376,7 +395,8 @@ class ExcelPresenter:
             _SHEET_DEFENSIVE,
         } | asset_sheet_names
 
-        # Tab order: Model | Parameters | Metrics | Possession | Offensive | Defensive | assets
+        # Tab order: Model | Parameters | Metrics | Trades | Possession |
+        # Offensive | Defensive | assets
         coverage_gaps = result.price_data.coverage_gaps if result.price_data else []
         write_hub_sheet(
             wb,
@@ -393,6 +413,7 @@ class ExcelPresenter:
         )
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, result, styles)
+        write_trades_sheet(wb, metrics, model, styles)
         write_possession_sheet(wb, result, model, styles)
 
         off_metrics = (metrics.universe_metrics or {}).get(COL_KEY_OFFENSIVE)
@@ -516,6 +537,20 @@ def _make_styles(wb: Any) -> dict[str, Any]:
     # cells when that tab was the selected possession/asset for that period.
     s["cf_winner"] = wb.add_format(
         {"bg_color": _CLR_GOOD_BG, "font_color": _CLR_GOOD_TEXT, "bold": True}
+    )
+    s["good_percent"] = _fmt(
+        num_format="0.00%",
+        align="right",
+        bg_color=_CLR_GOOD_BG,
+        font_color=_CLR_GOOD_TEXT,
+        bold=True,
+    )
+    s["good_ratio"] = _fmt(
+        num_format="0.00",
+        align="right",
+        bg_color=_CLR_GOOD_BG,
+        font_color=_CLR_GOOD_TEXT,
+        bold=True,
     )
 
     s["section"] = wb.add_format(
@@ -2416,6 +2451,202 @@ def _resolve_possession_lbp_mode(
     if poss_cfg is None:
         return False, False
     return True, poss_cfg.weighting == LBP_WEIGHTING_RANK
+
+
+def _write_trade_headers(ws: Any, row: int, styles: dict[str, Any]) -> None:
+    """Write the nine Model Trades columns."""
+    for col, header in enumerate(_TRADES_HEADERS):
+        ws.write(row, col, header, styles["header"])
+
+
+def _trade_possession_style(trade: ModelTrade, styles: dict[str, Any]) -> Any:
+    """Return the existing possession fill for one trade row."""
+    if trade.possession == "offensive":
+        return styles["cf_off_bg"]
+    if trade.possession == "defensive":
+        return styles["cf_def_bg"]
+    return styles["default"]
+
+
+def _write_trade_row(
+    ws: Any,
+    row: int,
+    trade: ModelTrade,
+    styles: dict[str, Any],
+    open_end: bool = False,
+) -> None:
+    """Write one precomputed ModelTrade row."""
+    ws.write_number(row, 0, trade.number, styles["integer"])
+    ws.write_datetime(
+        row, 1, pd.Timestamp(trade.start_date).to_pydatetime(), styles["date_fmt"]
+    )
+    if open_end:
+        ws.write_string(row, 2, "open", styles["default"])
+    else:
+        ws.write_datetime(
+            row, 2, pd.Timestamp(trade.end_date).to_pydatetime(), styles["date_fmt"]
+        )
+    ws.write_number(row, 3, trade.duration, styles["integer"])
+    ws.write(
+        row,
+        4,
+        trade.possession,
+        _trade_possession_style(trade, styles),
+    )
+    ws.write_string(row, 5, trade.asset, styles["default"])
+    _write_num_or_blank(ws, row, 6, trade.model_return, styles["percent"])
+    _write_num_or_blank(ws, row, 7, trade.benchmark_return, styles["percent"])
+    _write_num_or_blank(ws, row, 8, trade.excess_return, styles["percent"])
+
+
+def _write_trade_log(
+    ws: Any,
+    trades: list[ModelTrade],
+    styles: dict[str, Any],
+) -> int:
+    """Write closed episodes and return the next available row."""
+    ws.write(_TRADES_LOG_TITLE_ROW, 0, "Trade Log", styles["heading2"])
+    _write_trade_headers(ws, _TRADES_LOG_HDR_ROW, styles)
+    closed_trades = [
+        trade for trade in trades if not (trade.is_open and trade.is_partial)
+    ]
+    for offset, trade in enumerate(closed_trades, start=1):
+        _write_trade_row(ws, _TRADES_LOG_HDR_ROW + offset, trade, styles)
+
+    if closed_trades:
+        last_row = _TRADES_LOG_HDR_ROW + len(closed_trades)
+        _add_table(
+            ws,
+            _TRADES_LOG_HDR_ROW,
+            0,
+            last_row,
+            len(_TRADES_HEADERS) - 1,
+            _TRADES_HEADERS,
+            name="tbl_trades",
+        )
+        _apply_sign_cf(ws, f"G5:I{last_row + 1}", styles)
+    return _TRADES_LOG_HDR_ROW + len(closed_trades) + 2
+
+
+def _write_open_trade(
+    ws: Any,
+    row: int,
+    trades: list[ModelTrade],
+    styles: dict[str, Any],
+) -> int:
+    """Write the partial final episode, when present, and return the next row."""
+    open_trade = next(
+        (trade for trade in trades if trade.is_open and trade.is_partial), None
+    )
+    if open_trade is None:
+        return row
+
+    ws.write(row, 0, "Open Trade", styles["heading2"])
+    header_row = row + 1
+    data_row = row + 2
+    _write_trade_headers(ws, header_row, styles)
+    _write_trade_row(ws, data_row, open_trade, styles, open_end=True)
+    _apply_sign_cf(ws, f"G{data_row + 1}:I{data_row + 1}", styles)
+    note = f"partial - includes returns through {open_trade.as_of}"
+    ws.write(data_row + 1, 0, note, styles["default"])
+    return data_row + 3
+
+
+def _signal_context_heading(
+    table: SignalContextTable, signal: CurrentModelSignal
+) -> str:
+    """Compose a context heading from precomputed contract fields."""
+    if table.breadth_count is None or table.breadth_threshold is None:
+        return table.title
+    return (
+        f"{table.title} ({table.breadth_count} positive, threshold "
+        f"{table.breadth_threshold} -> {signal.stance})"
+    )
+
+
+def _write_signal_context(
+    ws: Any,
+    row: int,
+    table: SignalContextTable,
+    signal: CurrentModelSignal,
+    styles: dict[str, Any],
+) -> int:
+    """Write one terminal score context table and return the next row."""
+    ws.write(row, 0, _signal_context_heading(table, signal), styles["heading2"])
+    ws.write(row + 1, 0, "Asset", styles["header"])
+    ws.write(row + 1, 1, "Score", styles["header"])
+    score_style = (
+        styles["ratio"] if table.weighting == LBP_WEIGHTING_RANK else styles["percent"]
+    )
+    selected_score_style = (
+        styles["good_ratio"]
+        if table.weighting == LBP_WEIGHTING_RANK
+        else styles["good_percent"]
+    )
+    for offset, score_row in enumerate(table.rows, start=2):
+        data_row = row + offset
+        ticker_style = (
+            styles["cf_winner"] if score_row.is_selected else styles["default"]
+        )
+        value_style = selected_score_style if score_row.is_selected else score_style
+        ws.write_string(data_row, 0, score_row.ticker, ticker_style)
+        ws.write_number(data_row, 1, score_row.score, value_style)
+
+    if table.rows and table.weighting != LBP_WEIGHTING_RANK:
+        first_row = row + 3
+        last_row = row + 2 + len(table.rows)
+        _apply_sign_cf(ws, f"B{first_row}:B{last_row}", styles)
+    return row + len(table.rows) + 3
+
+
+def _write_current_model_signal(
+    ws: Any,
+    row: int,
+    signal: CurrentModelSignal | None,
+    styles: dict[str, Any],
+) -> None:
+    """Write the terminal DecisionData signal and its score context."""
+    if signal is None:
+        ws.write(row, 0, "Current Model Signal - unavailable", styles["heading1"])
+        return
+
+    ws.write(
+        row,
+        0,
+        f"Current Model Signal - as of {signal.signal_date}",
+        styles["heading1"],
+    )
+    selected = signal.selected_asset or "no eligible asset"
+    ws.write(row + 1, 0, f"Next: {signal.stance} - {selected}", styles["bold"])
+    next_row = row + 3
+    for table in signal.context_tables:
+        next_row = _write_signal_context(ws, next_row, table, signal, styles) + 1
+
+
+def write_trades_sheet(
+    wb: Any,
+    metrics: MetricsResult,
+    model: Model,
+    styles: dict[str, Any],
+) -> None:
+    """Render the precomputed TAA-only Model Trades report."""
+    del model  # the v1 gate and every displayed value are precomputed by Analytics
+    report = metrics.trades_report
+    if report is None:
+        return
+
+    ws = wb.add_worksheet("Trades")
+    ws.write(_TRADES_TITLE_ROW, 0, "Model Trades", styles["heading1"])
+    next_row = _write_trade_log(ws, report.trades, styles)
+    next_row = _write_open_trade(ws, next_row, report.trades, styles)
+    _write_current_model_signal(ws, next_row, report.current_signal, styles)
+
+    ws.set_column(0, 0, 12)
+    ws.set_column(1, 2, 14)
+    ws.set_column(3, 3, 10)
+    ws.set_column(4, 5, 14)
+    ws.set_column(6, 8, 18)
+    ws.freeze_panes(_TRADES_LOG_HDR_ROW + 1, 0)
 
 
 def write_possession_sheet(

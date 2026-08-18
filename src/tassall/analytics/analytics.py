@@ -62,12 +62,20 @@ from tassall.contracts import (
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    LBP_WEIGHTING_PERF,
+    POSSESSION_MODE_BREADTH,
     AllocationStats,
     BacktestResult,
+    CurrentModelSignal,
     MetricsResult,
     Model,
+    ModelTrade,
+    ModelTradesReport,
     PriceData,
     RunContext,
+    SignalContextTable,
+    SignalScoreRow,
+    Universe,
 )
 
 logger = logging.getLogger("tassall.analytics")
@@ -287,6 +295,9 @@ class AnalyticsLayer:
             num_periods=metrics.num_periods,
         )
 
+        # --- Model Trades surface (single-asset monthly TAA only) ---
+        metrics.trades_report = _compute_gated_trades_report(result, model)
+
         logger.debug(
             "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f, "
             "universe_metrics=%s, asset_metrics=%s, allocation_stats=%s",
@@ -303,6 +314,237 @@ class AnalyticsLayer:
 # ===========================================================================
 # Internal helpers — module-level functions for testability
 # ===========================================================================
+
+
+_HoldingEpisode = tuple[str, str, pd.DatetimeIndex]
+
+
+def _compute_gated_trades_report(
+    result: BacktestResult, model: Model
+) -> ModelTradesReport | None:
+    """Return the report only for a single-asset monthly TAA pipeline."""
+    if (
+        model.taa_config is None
+        or result.indicator_data is None
+        or not result.indicator_data.by_universe
+        or model.num_assets != 1
+        or model.trading_frequency != "ME"
+    ):
+        return None
+    return _compute_trades_report(result, model)
+
+
+def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesReport:
+    """Build the v1 single-asset monthly Model Trades surface."""
+    live_index = pd.DatetimeIndex(result.period_returns.index)
+    hold_possession = result.allocations.possession.reindex(live_index)
+    hold_asset = result.allocations.chosen_assets["final_asset_1"].reindex(live_index)
+    episodes = _segment_holding_episodes(live_index, hold_possession, hold_asset)
+    trades = _build_model_trades(episodes, result, model)
+    if trades:
+        is_partial = model.end_date < live_index[-1].date()
+        trades[-1].is_open = True
+        trades[-1].is_partial = is_partial
+        trades[-1].as_of = (
+            result.price_data.prices.index[-1].date() if is_partial else None
+        )
+    return ModelTradesReport(
+        trades=trades,
+        current_signal=_build_current_model_signal(result, model),
+    )
+
+
+def _segment_holding_episodes(
+    live_index: pd.DatetimeIndex,
+    hold_possession: pd.Series,
+    hold_asset: pd.Series,
+) -> list[_HoldingEpisode]:
+    """Group adjacent non-gap periods by the held (possession, asset) key."""
+    episodes: list[_HoldingEpisode] = []
+    current_key: tuple[str, str] | None = None
+    current_dates: list[pd.Timestamp] = []
+
+    for period, possession, asset in zip(
+        live_index, hold_possession, hold_asset, strict=True
+    ):
+        if pd.isna(possession) or pd.isna(asset):
+            if current_key is not None:
+                episodes.append(
+                    (current_key[0], current_key[1], pd.DatetimeIndex(current_dates))
+                )
+            current_key = None
+            current_dates = []
+            continue
+
+        key = (str(possession), str(asset))
+        if current_key != key:
+            if current_key is not None:
+                episodes.append(
+                    (current_key[0], current_key[1], pd.DatetimeIndex(current_dates))
+                )
+            current_key = key
+            current_dates = [pd.Timestamp(period)]
+        else:
+            current_dates.append(pd.Timestamp(period))
+
+    if current_key is not None:
+        episodes.append(
+            (current_key[0], current_key[1], pd.DatetimeIndex(current_dates))
+        )
+    return episodes
+
+
+def _build_model_trades(
+    episodes: list[_HoldingEpisode],
+    result: BacktestResult,
+    model: Model,
+) -> list[ModelTrade]:
+    """Compound model and benchmark returns for each holding episode."""
+    assert result.period_returns_df is not None
+    benchmark = result.period_returns_df[model.benchmark_ticker.ticker]
+    trades: list[ModelTrade] = []
+    for number, (possession, asset, episode_index) in enumerate(episodes, start=1):
+        model_return, benchmark_return, excess_return = _episode_returns(
+            result.period_returns, benchmark, episode_index
+        )
+        trades.append(
+            ModelTrade(
+                number=number,
+                start_date=episode_index[0].date(),
+                end_date=episode_index[-1].date(),
+                duration=len(episode_index),
+                possession=possession,
+                asset=asset,
+                model_return=model_return,
+                benchmark_return=benchmark_return,
+                excess_return=excess_return,
+            )
+        )
+    return trades
+
+
+def _episode_returns(
+    model_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    episode_index: pd.DatetimeIndex,
+) -> tuple[float, float, float]:
+    """Return compounded model, benchmark, and excess returns for one episode."""
+    model_return = float((1.0 + model_returns.reindex(episode_index)).prod() - 1.0)
+    benchmark = benchmark_returns.reindex(episode_index)
+    if benchmark.isna().any():
+        return model_return, float("nan"), float("nan")
+    benchmark_return = float((1.0 + benchmark).prod() - 1.0)
+    return model_return, benchmark_return, model_return - benchmark_return
+
+
+def _build_current_model_signal(
+    result: BacktestResult, model: Model
+) -> CurrentModelSignal | None:
+    """Build the current signal from terminal DecisionData, with score context."""
+    final_possession = result.decision_data.final_possession
+    if final_possession.empty:
+        return None
+    stance_value = final_possession.iloc[-1]
+    if pd.isna(stance_value):
+        return None
+
+    final_asset = result.decision_data.final_assets["final_asset_1"]
+    asset_value = final_asset.iloc[-1]
+    selected_asset = None if pd.isna(asset_value) else str(asset_value)
+    stance = str(stance_value)
+    return CurrentModelSignal(
+        signal_date=result.price_data.prices.index[-1].date(),
+        stance=stance,
+        selected_asset=selected_asset,
+        context_tables=_build_signal_context_tables(
+            result, model, stance, selected_asset
+        ),
+    )
+
+
+def _build_signal_context_tables(
+    result: BacktestResult,
+    model: Model,
+    stance: str,
+    selected_asset: str | None,
+) -> list[SignalContextTable]:
+    """Build terminal score context in possession/offensive/defensive order."""
+    tables: list[SignalContextTable] = []
+    for universe in Universe:
+        frame = result.indicator_data.by_universe.get(universe.value)
+        if frame is None or frame.empty:
+            continue
+        scores = frame.xs("lbp_score", axis=1, level="indicator").iloc[-1]
+        tables.append(
+            _build_signal_context_table(scores, universe, model, stance, selected_asset)
+        )
+    return tables
+
+
+def _build_signal_context_table(
+    terminal_scores: pd.Series,
+    universe: Universe,
+    model: Model,
+    stance: str,
+    selected_asset: str | None,
+) -> SignalContextTable:
+    """Build one pre-sorted score context table."""
+    assert model.taa_config is not None
+    weighting = model.taa_config.lbp(universe).weighting
+    eligible_scores = terminal_scores.dropna().sort_values(
+        ascending=weighting != LBP_WEIGHTING_PERF,
+        kind="stable",
+    )
+    selected_universe = universe.value == stance
+    rows = [
+        SignalScoreRow(
+            ticker=str(ticker),
+            score=float(score),
+            is_selected=(selected_universe and ticker == selected_asset),
+        )
+        for ticker, score in eligible_scores.items()
+    ]
+    title = _signal_context_title(universe, model.taa_config.possession_mode)
+    breadth_count, breadth_threshold = _breadth_context_values(
+        terminal_scores, universe, model
+    )
+    return SignalContextTable(
+        title=title,
+        universe=universe.value,
+        weighting=weighting,
+        rows=rows,
+        breadth_count=breadth_count,
+        breadth_threshold=breadth_threshold,
+    )
+
+
+def _signal_context_title(universe: Universe, possession_mode: str) -> str:
+    """Return the display title for one signal context universe."""
+    if universe == Universe.POSSESSION:
+        return (
+            "Possession Gate"
+            if possession_mode == POSSESSION_MODE_BREADTH
+            else "Possession (Absolute Momentum)"
+        )
+    return cast(str, universe.value).capitalize() + " Selection"
+
+
+def _breadth_context_values(
+    terminal_scores: pd.Series,
+    universe: Universe,
+    model: Model,
+) -> tuple[int | None, int | None]:
+    """Return the exact Signal-layer BREADTH count and threshold."""
+    assert model.taa_config is not None
+    if (
+        universe != Universe.POSSESSION
+        or model.taa_config.possession_mode != POSSESSION_MODE_BREADTH
+    ):
+        return None, None
+    ticker_configs = model.possession_tickers or model.offensive_tickers
+    asset_tickers = [config.ticker for config in ticker_configs]
+    breadth_count = int((terminal_scores.reindex(asset_tickers).dropna() > 0).sum())
+    return breadth_count, model.taa_config.possession_breadth_threshold
 
 
 def _get_periods_per_year(trading_frequency: str) -> float:

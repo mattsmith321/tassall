@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-08-17
+**Last synced with code:** 2026-08-18
 
 ---
 
@@ -59,9 +59,9 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   per-row Ticker column when backfill provenance exists.
 - **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys
   decide which per-asset tabs exist; `allocation_stats` fills the Metrics
-  sheet's allocation table; `annual_inflation` fills every hub's annual table;
-  the real pair fills the Metrics and summary products; `run_context.run_id`
-  names the output file.
+  sheet's allocation table; `trades_report` gates and fills the Trades sheet;
+  `annual_inflation` fills every hub's annual table; the real pair fills the
+  Metrics and summary products; `run_context.run_id` names the output file.
 - **`Model`** (hydration behavior: `model-store.md`). Read for the
   Parameters tab, `benchmark_ticker`, and risk-free tab gating
   (`taa_config.possession_mode`, ticker-list membership).
@@ -94,8 +94,9 @@ bare names still write workbooks but suppress opening and print the number
 written. `--excel-dump` follows the same opening rule. Programmatic
 Orchestrator callers opt in separately and default to no GUI launch.
 
-**Tab order:** `Model | Parameters | Metrics | Possession | Offensive |
-Defensive | <asset tabs, sorted>`
+**Tab order:** `Model | Parameters | Metrics | Trades | Possession | Offensive |
+Defensive | <asset tabs, sorted>`. Trades is omitted when `trades_report` is
+`None`, so out-of-scope runs retain the prior order.
 
 **Parameters ticker rendering:** Model Identity includes the effective model
 source. Traded, universe, benchmark, risk-free, and inflation tickers render as bare
@@ -106,6 +107,23 @@ PORTFOLIO models.
 
 The Parameters sheet's Simulation section records `Trade Execution`, ensuring
 the workbook preserves the execution-timing assumption used for the run.
+
+**Trades tab:** rendered only when Analytics supplies a non-None
+`MetricsResult.trades_report`, which is the TAA, single-asset, ME-only v1 gate.
+It contains three vertically stacked sections:
+- Trade Log: one row per completed holding episode, with period-end dates,
+  duration, possession, asset, and precomputed model/benchmark/excess returns;
+  missing benchmark and excess values render blank;
+- Open Trade: present only for a genuinely partial terminal ME episode, with an
+  open end marker and the precomputed last-close as-of note;
+- Current Model Signal: terminal DecisionData stance and selected asset followed
+  by pre-sorted terminal LBP context tables. An empty terminal selection renders
+  "no eligible asset". The authoritative selected row alone receives the Excel
+  Good style. PERF score columns use sign formatting; RANK scores do not.
+
+Presentation does not regroup holdings, compound returns, classify partial
+periods, rank a winner, or calculate BREADTH counts. Those values and decisions
+arrive in the Analytics contract.
 
 **Hub tabs** (Model, Offensive, Defensive, each asset) share one layout:
 - Performance Summary table (strategy row + benchmark row). Start/End Date

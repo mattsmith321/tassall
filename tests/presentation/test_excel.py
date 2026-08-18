@@ -51,16 +51,21 @@ from tassall.contracts import (
     AllocationStats,
     AssetLeadingShortfall,
     BacktestResult,
+    CurrentModelSignal,
     DecisionData,
     IndicatorData,
     LbpConfig,
     MetricsResult,
     Model,
+    ModelTrade,
+    ModelTradesReport,
     PortfolioConfig,
     PriceData,
     RunContext,
     RunSummaryRecord,
+    SignalContextTable,
     SignalData,
+    SignalScoreRow,
     TaaConfig,
     TickerConfig,
     Universe,
@@ -353,6 +358,73 @@ def _make_metrics(
         ),
     }
     return m
+
+
+def _make_trades_report(
+    *,
+    partial: bool,
+    selected_asset: str | None = "SPY",
+    breadth: bool = True,
+) -> ModelTradesReport:
+    trades = [
+        ModelTrade(
+            number=1,
+            start_date=date(2026, 6, 30),
+            end_date=date(2026, 6, 30),
+            duration=1,
+            possession="defensive",
+            asset="BND",
+            model_return=-0.01,
+            benchmark_return=float("nan"),
+            excess_return=float("nan"),
+        ),
+        ModelTrade(
+            number=2,
+            start_date=date(2026, 7, 31),
+            end_date=date(2026, 8, 31),
+            duration=2,
+            possession="offensive",
+            asset="SPY",
+            model_return=0.03,
+            benchmark_return=0.02,
+            excess_return=0.01,
+            is_open=True,
+            is_partial=partial,
+            as_of=date(2026, 8, 14) if partial else None,
+        ),
+    ]
+    possession = SignalContextTable(
+        title="Possession Gate" if breadth else "Possession (Absolute Momentum)",
+        universe="possession",
+        weighting="PERF",
+        rows=[
+            SignalScoreRow(ticker="TBIL", score=-0.01, is_selected=False),
+            SignalScoreRow(ticker="SPY", score=0.10, is_selected=False),
+        ],
+        breadth_count=1 if breadth else None,
+        breadth_threshold=1 if breadth else None,
+    )
+    offensive = SignalContextTable(
+        title="Offensive Selection",
+        universe="offensive",
+        weighting="PERF",
+        rows=[
+            SignalScoreRow(
+                ticker="SPY",
+                score=0.10,
+                is_selected=selected_asset == "SPY",
+            )
+        ],
+    )
+    return ModelTradesReport(
+        trades=trades,
+        current_signal=CurrentModelSignal(
+            signal_date=date(2026, 8, 14),
+            stance="offensive",
+            selected_asset=selected_asset,
+            context_tables=[possession, offensive],
+        ),
+    )
 
 
 def _make_backtest_result(
@@ -1748,6 +1820,105 @@ class TestBuildPossessionTable:
 # ===========================================================================
 # TestWritePossessionSheet
 # ===========================================================================
+
+
+class TestWriteTradesSheet:
+    @staticmethod
+    def _render(tmp_path: Path, report: ModelTradesReport | None):
+        openpyxl = pytest.importorskip("openpyxl")
+        metrics = _make_metrics()
+        metrics.trades_report = report
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=24), metrics, _make_model(), output_dir=tmp_path
+        )
+        return openpyxl.load_workbook(path)
+
+    def test_trades_sheet_order_log_and_signal_context(self, tmp_path):
+        wb = self._render(tmp_path, _make_trades_report(partial=True))
+
+        assert wb.sheetnames[2:5] == ["Metrics", "Trades", "Possession"]
+        ws = wb["Trades"]
+        assert [ws.cell(4, col).value for col in range(1, 10)] == [
+            "#",
+            "Start Date",
+            "End Date",
+            "Duration",
+            "Possession",
+            "Asset",
+            "Model Return",
+            "Benchmark Return",
+            "Excess Return",
+        ]
+        assert ws["A5"].value == 1
+        assert ws["H5"].value is None
+        assert ws["I5"].value is None
+        values = [cell.value for row in ws.iter_rows() for cell in row]
+        assert "Current Model Signal - as of 2026-08-14" in values
+        assert "Next: offensive - SPY" in values
+        assert "Possession Gate (1 positive, threshold 1 -> offensive)" in values
+        assert any(
+            cell.value == "SPY" and cell.fill.fgColor.rgb == "FFC6EFCE"
+            for row in ws.iter_rows()
+            for cell in row
+        )
+
+    def test_open_trade_only_for_partial_final_episode(self, tmp_path):
+        partial_ws = self._render(
+            tmp_path / "partial", _make_trades_report(partial=True)
+        )["Trades"]
+        partial_values = [cell.value for row in partial_ws.iter_rows() for cell in row]
+        assert "Open Trade" in partial_values
+        assert "partial - includes returns through 2026-08-14" in partial_values
+        assert partial_ws["A5"].value == 1
+        assert partial_ws["A6"].value is None
+
+        completed_ws = self._render(
+            tmp_path / "completed", _make_trades_report(partial=False)
+        )["Trades"]
+        completed_values = [
+            cell.value for row in completed_ws.iter_rows() for cell in row
+        ]
+        assert "Open Trade" not in completed_values
+        assert completed_ws["A5"].value == 1
+        assert completed_ws["A6"].value == 2
+
+    def test_empty_terminal_selection_renders_without_good_row(self, tmp_path):
+        ws = self._render(
+            tmp_path, _make_trades_report(partial=False, selected_asset=None)
+        )["Trades"]
+        values = [cell.value for row in ws.iter_rows() for cell in row]
+
+        assert "Next: offensive - no eligible asset" in values
+        assert not any(
+            cell.fill.fgColor.rgb == "FFC6EFCE"
+            for row in ws.iter_rows()
+            for cell in row
+        )
+
+    @pytest.mark.parametrize(
+        ("strategy", "num_assets", "frequency"),
+        [
+            ("XDM", 2, "ME"),
+            ("XDM", 1, "W-FRI"),
+            ("ASSET", 1, "ME"),
+            ("PORTFOLIO", 1, "ME"),
+        ],
+    )
+    def test_out_of_scope_model_has_no_trades_sheet(
+        self, tmp_path, strategy, num_assets, frequency
+    ):
+        model = _make_model()
+        model.strategy = strategy
+        model.num_assets = num_assets
+        model.trading_frequency = frequency
+        metrics = _make_metrics()
+        metrics.trades_report = None
+        openpyxl = pytest.importorskip("openpyxl")
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=24), metrics, model, output_dir=tmp_path
+        )
+
+        assert "Trades" not in openpyxl.load_workbook(path, read_only=True).sheetnames
 
 
 class TestWritePossessionSheet:
