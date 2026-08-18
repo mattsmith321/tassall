@@ -2,18 +2,18 @@
 
 **Type:** feat - a new Excel "Trades" tab that reads a model's holdings as a
 trade-by-trade log, shows the currently open (partial) position, and renders the
-forward-looking selection ranking ("what will I be in next?"), for both absolute
-and decoupled/breadth TAA shapes.
+forward-looking terminal stance + selected asset ("what will I be in next?"), for
+both absolute and decoupled/breadth TAA shapes.
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, `docs/layers/analytics.md`,
 `docs/layers/presentation.md`, `docs/DECISIONS.md`, plus tests
 (`tests/analytics/test_analytics.py`, `tests/presentation/test_excel.py`,
 `tests/test_contracts.py`).
 **Prerequisite:** #202 (LANDED, PR #204, `main 37a5266`) — the terminal in-flight
-LBP score is now refreshed to the latest available prices, making the Current
-Model Signal block truthful. No open code dependency remains.
+LBP score is now refreshed to the latest available prices, making the current
+signal scores truthful. No open code dependency remains.
 **Branch:** feat/model-trades-view  (this PR closes #112)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -28,57 +28,77 @@ that gap by carrying three distinct kinds of row, each handled on its own terms:
 1. **Trade log** — one row per holding *episode* (a maximal run of consecutive
    periods with the same held asset and possession), so returns read
    trade-by-trade rather than period-by-period. Anchored on PortfolioVisualizer's
-   (PV) "Model trades" export.
-2. **Open Trade row** — the currently held episode, shown open-ended and, when
-   the terminal period is in-flight, as a *partial* (month-to-date) row with an
+   (PV) "Model trades" export, with disclosed deviations (see Design → Dates).
+2. **Open Trade row** — the currently held episode when its terminal period is
+   genuinely in-flight, shown open-ended and *partial* (month-to-date) with an
    as-of note. This is what you hold right now.
-3. **Current Model Signal block(s)** — the forward-looking selection ranking
-   (composite score + rank + winner) as of the latest available close, replicating
-   PV's "Model Signals" UI section. Answers "what will I be in next?".
+3. **Current Model Signal** — the forward-looking *terminal stance* and *selected
+   asset* (from the terminal decision), plus per-universe score context tables,
+   replicating the intent of PV's "Model Signals" UI section. Answers "what will
+   I be in next?".
 
-The computation (episode collapsing, per-trade compounding, excess return, signal
-ranking) lives in **Analytics** and produces new contract type(s) in
+The computation lives in **Analytics** and produces new contract type(s) in
 `contracts.py`; **Presentation** renders them with zero computation, per the hard
 rules.
+
+### v1 scope gate (decided in review #1)
+
+The report is built (and the tab rendered) only for a model that is **all** of:
+- a **TAA** strategy with a signal pipeline that ran
+  (`result.indicator_data is not None and result.indicator_data.by_universe`),
+- **`num_assets == 1`**, and
+- **`trading_frequency == "ME"`**.
+
+Any other model yields `trades_report = None` and no Trades tab. `num_assets > 1`
+(e.g. BAA top-N), non-ME frequencies, ASSET/PORTFOLIO, and buy-and-hold are
+deferred (see Deferred). This gate keeps v1 to exactly the single-asset monthly
+Dual-Momentum models being live-traded, and sidesteps the multi-asset,
+frequency-boundary, and top-N-winner edge cases the review surfaced.
 
 ## Scope
 
 **In:**
-- New contract types in `contracts.py`: `ModelTrade`, `SignalRankRow`,
-  `SignalBlock`, `CurrentModelSignal`, `ModelTradesReport`; a new optional
+- New contract types in `contracts.py`: `ModelTrade`, `SignalScoreRow`,
+  `SignalContextTable`, `CurrentModelSignal`, `ModelTradesReport`; a new optional
   `trades_report` field on `MetricsResult`.
 - Analytics: build `ModelTradesReport` (trade log + open position + current
-  signal ranking) on the top-level model `MetricsResult`, for TAA models only.
+  signal) on the top-level model `MetricsResult`, under the v1 gate above.
 - Presentation: a new **Trades** worksheet, placed **between Metrics and
-  Possession**, rendering the trade log, the Open Trade row, and the Current
-  Model Signal block(s), including the two-block decoupled/breadth shape.
-- Both strategy shapes: **absolute** (single ranked table from the possession
-  universe) and **decoupled/breadth** (possession-gate block + offensive-selection
-  block).
+  Possession**, rendering the trade log, the Open Trade row, and the Current Model
+  Signal (headline stance + selected asset, then the context tables).
+- Both strategy shapes: **absolute** (possession comparison vs risk-free) and
+  **decoupled/breadth** (canary gate + offensive/defensive selection), driven by
+  terminal `DecisionData`, not by re-ranking scores.
 - Docs: `analytics.md`, `presentation.md`, a `DECISIONS.md` addendum.
 
-**Out (deferred / non-goals):**
-- **Min/Max P&L column** — deferred (see Deferred; definition recorded there for a
-  clean later pass).
-- **Per-lookback score grid** in the signal block — deferred. TASSALL retains only
-  the composite `lbp_score` per ticker (`lbp.py` discards per-length components);
-  the full PV per-lookback grid would reopen the Indicator contract and is a
-  separately scoped change. This spec renders composite score + rank + winner
-  (**Option A**).
-- Transaction costs / turnover / Cost Adjusted Return (deferred upstream,
-  `simulation.py:38`; nothing computes them).
-- Trade Type and Asset Performance columns (dropped per the issue).
-- #203 interior-month LBP staleness (not a dependency: the signal block reads only
-  the terminal bucket, and the trade log keys off holdings/allocations, not raw
-  historical LBP scores).
-- ASSET / PORTFOLIO trade logs (no rotation to log); CLI/web surfaces beyond the
-  Excel workbook; TestFol.io / BestFolio parity.
+**Out (deferred / non-goals):** see Deferred.
 
 ## Design
 
+### Data sources (all already on `BacktestResult`)
+
+- `result.allocations.possession` — full-index (incl. warmup) Series, shifted /
+  held-this-period, "offensive"/"defensive"/"cash"/NaN.
+- `result.allocations.chosen_assets["final_asset_1"]` — full-index, shifted, held
+  ticker.
+- `result.period_returns` — model return per **live** period (NaN-free); its index
+  is the authoritative live window (Simulation truncates warmup and clips
+  leading/trailing dead/unexecutable periods).
+- `result.period_returns_df[bm_ticker]` — benchmark return per period (may carry a
+  trailing execution-gap NaN, or internal NaN).
+- `result.decision_data.final_possession` / `.final_assets["final_asset_1"]` —
+  **terminal-row** stance and selected asset (authoritative "what you'd hold
+  next"; drives the current signal — see below).
+- `result.indicator_data.by_universe["possession"|"offensive"|"defensive"]` —
+  terminal-row `lbp_score` per ticker (context tables only).
+- `result.price_data.prices.index[-1]` — last available close (bounded by
+  `end_date`), the as-of / signal date.
+- `model.taa_config` — `possession_mode`, `possession_breadth_threshold`,
+  per-universe `lbp(...).weighting`; `model.num_assets`, `model.trading_frequency`.
+
 ### New contract types (`contracts.py`, Analytics section)
 
-All in `contracts.py` (hard rule — nowhere else). Return fields are decimal floats
+All in `contracts.py` (hard rule). Return fields are decimal floats
 (0.10 = 10%), consistent with `MetricsResult`.
 
 ```python
@@ -86,80 +106,91 @@ All in `contracts.py` (hard rule — nowhere else). Return fields are decimal fl
 class ModelTrade:
     """
     One holding episode in a model's trade log — a maximal run of consecutive
-    trading-frequency periods with the same held (possession, asset). A new
-    episode starts when the held asset changes OR possession flips
-    (offensive<->defensive); on classic single-universe models a flip always
-    coincides with an asset change, so output matches PV row-for-row, and the
-    rule only splits the decoupled edge case (same ticker held under both
-    sleeves) into two unambiguous rows.
+    live-window ME periods with the same held (possession, asset). A new episode
+    starts when the held asset changes OR possession flips
+    (offensive<->defensive); the possession-flip clause only diverges from PV on
+    the decoupled edge case (same ticker held under both sleeves), splitting it
+    into two rows each with an unambiguous possession.
 
-    Returns compound the model's / benchmark's period returns over the episode's
-    periods (prod(1+r) - 1). is_open marks the final, currently held episode;
-    is_partial marks that its terminal period is in-flight (returns are
-    month-to-date), with as_of naming the backing data date. Closed episodes have
-    is_open=is_partial=False and as_of=None.
+    Dates are period-END labels (month-end), consistent with every other TASSALL
+    tab (Possession, Monthly Returns) and a deliberate, disclosed deviation from
+    PV's period-start convention. duration is the period count.
+
+    model_return / benchmark_return compound their series over the episode's
+    periods (prod(1+r) - 1). benchmark_return and excess_return are NaN when any
+    episode period lacks benchmark coverage (never fabricated to 0). is_open marks
+    the final, currently held episode; is_partial marks that its terminal period
+    is genuinely in-flight (returns are month-to-date), with as_of naming the
+    backing close. A final episode whose terminal period is a completed boundary
+    is is_open=True, is_partial=False, as_of=None — a normal closed log row.
     """
     number: int              # 1-based sequence in hold order
-    start_date: date         # first period of the episode
-    end_date: date           # last period; == start_date for a one-period episode
-    duration: int            # count of trading-frequency periods held
+    start_date: date         # first period label of the episode (period-end)
+    end_date: date           # last period label; == start_date for one period
+    duration: int            # count of live ME periods held
     possession: str          # "offensive" | "defensive" | "cash"
     asset: str               # held ticker (e.g. "SPY", "CASH")
     model_return: float      # compounded model return over the episode
-    benchmark_return: float  # compounded benchmark return over the same periods
-    excess_return: float     # model_return - benchmark_return
+    benchmark_return: float  # compounded benchmark return, or NaN (see above)
+    excess_return: float     # model_return - benchmark_return, or NaN
     is_open: bool = False
     is_partial: bool = False
     as_of: date | None = None
 
 
 @dataclass
-class SignalRankRow:
+class SignalScoreRow:
     """
-    One candidate asset in a Current Model Signal ranking block. score is the
-    composite lbp_score of the block's universe at the terminal (as-of) period;
-    rank is 1-based best-first (PERF: higher score better; RANK: lower better);
-    is_winner marks the selected asset (rank == 1 among eligible candidates).
+    One ticker's terminal lbp_score in a Current Model Signal context table.
+    is_selected is marked from terminal DecisionData (the actual pick), NOT by
+    re-ranking the score. Rows are pre-sorted best-first by the table's weighting.
     """
     ticker: str
     score: float
-    rank: int
-    is_winner: bool
+    is_selected: bool
 
 
 @dataclass
-class SignalBlock:
+class SignalContextTable:
     """
-    One ranked selection table in the Current Model Signal section. weighting
-    ("PERF" | "RANK") drives the score number format and rank direction. rows are
-    ordered best-first. title names the block ("Selection" for absolute;
-    "Possession Gate" / "Offensive Selection" for decoupled/breadth).
+    A per-universe context table of terminal lbp_scores, for display color around
+    the authoritative stance/selected_asset. weighting ("PERF" | "RANK") drives
+    the score number format and the best-first sort. NaN-score (ineligible)
+    tickers are excluded. For the BREADTH possession gate, breadth_count (count of
+    possession assets with terminal score > 0, excluding risk-free, NaN excluded)
+    and breadth_threshold are populated; both are None otherwise.
     """
-    title: str
-    weighting: str
-    rows: list[SignalRankRow]
+    title: str               # display title, e.g. "Possession Gate"
+    universe: str            # "possession" | "offensive" | "defensive"
+    weighting: str           # "PERF" | "RANK"
+    rows: list[SignalScoreRow]
+    breadth_count: int | None = None
+    breadth_threshold: int | None = None
 
 
 @dataclass
 class CurrentModelSignal:
     """
-    The forward-looking selection ranking as of the terminal signal date. blocks
-    has one entry for absolute-momentum models (the possession universe, which by
-    construction contains offensive + risk-free), or two for decoupled/breadth
-    models (possession gate, then offensive selection). signal_date is the latest
-    available close (<= Model.end_date), matching PV's Signal Date.
+    The forward-looking selection as of the terminal signal date. stance and
+    selected_asset come from the TERMINAL DecisionData row
+    (final_possession / final_assets["final_asset_1"]) — the authoritative
+    "what you'd hold next" after Allocation's shift(1). context_tables carry
+    per-universe terminal lbp_scores with the pick marked on the table matching
+    the stance. signal_date is the latest available close (<= Model.end_date).
     """
     signal_date: date
-    blocks: list[SignalBlock]
+    stance: str              # "offensive" | "defensive" | "cash"
+    selected_asset: str
+    context_tables: list[SignalContextTable]
 
 
 @dataclass
 class ModelTradesReport:
     """
     The complete Model Trades surface for one model run. trades is the closed
-    trade log with the currently open episode appended last (is_open=True).
-    current_signal is the forward-looking ranking, or None for strategies with no
-    signal pipeline.
+    trade log with the currently held episode last (is_open=True). current_signal
+    is the forward-looking terminal selection, or None if the terminal decision is
+    unavailable (NaN).
     """
     trades: list[ModelTrade]
     current_signal: CurrentModelSignal | None
@@ -168,77 +199,89 @@ class ModelTradesReport:
 Add one optional field to `MetricsResult` (alongside `allocation_stats`):
 
 ```python
-    # Model Trades surface (trade log + open position + current signal),
-    # populated by AnalyticsLayer.compute() on the top-level model result only.
-    # None for the benchmark/universe/asset nested results and for strategies
-    # with no signal pipeline (ASSET/PORTFOLIO).
+    # Model Trades surface, populated by AnalyticsLayer.compute() on the top-level
+    # model result only and only under the v1 gate (TAA, num_assets==1,
+    # trading_frequency=="ME"). None on the benchmark/universe/asset nested
+    # results and for any model outside the gate.
     trades_report: "ModelTradesReport | None" = None
 ```
 
 ### Analytics computation (`analytics.py`)
 
 Add `_compute_trades_report(result, model)` and call it in `compute()` after
-`allocation_stats`, gated on the signal pipeline having run:
+`allocation_stats`, under the v1 gate:
 
 ```python
-    if result.indicator_data is not None and result.indicator_data.by_universe:
+    if (
+        result.indicator_data is not None
+        and result.indicator_data.by_universe
+        and model.num_assets == 1
+        and model.trading_frequency == "ME"
+    ):
         metrics.trades_report = _compute_trades_report(result, model)
 ```
 
-**Inputs (all already on `BacktestResult`, all shift-corrected / live-window):**
-- `result.allocations.possession` — date → "offensive"/"defensive"/"cash"/NaN
-  (held this period).
-- `result.allocations.chosen_assets["final_asset_1"]` — date → held ticker.
-- `result.period_returns` — model return per period (live, NaN-free).
-- `result.period_returns_df[bm_ticker]` — benchmark return per period (may carry a
-  trailing execution-gap NaN).
-- `result.indicator_data.by_universe[...]` — terminal-row `lbp_score` per ticker.
-- `result.price_data.prices.index[-1]` — last available close (bounded by
-  `end_date`), the as-of / signal date.
-- `model.taa_config` — `possession_mode`, per-universe `lbp(...).weighting`.
+Factor into helpers to stay under the xenon budget: segmentation, per-episode
+returns, and current-signal building.
 
-**Trade-log segmentation** over the live index (order-preserving):
-1. Build the per-period key `(possession, asset)`; a live-window period always has
-   both (post-warmup). Treat a "cash"/TIMEOUT period as its own key.
-2. Start a new episode whenever the key changes from the previous period.
-3. For each episode: `start_date` = first period, `end_date` = last period,
+**Trade-log segmentation** (live-window scoped — the review's finding #4):
+1. `live_index = result.period_returns.index`. Reindex both holding series to it:
+   `hold_poss = allocations.possession.reindex(live_index)`,
+   `hold_asset = allocations.chosen_assets["final_asset_1"].reindex(live_index)`.
+   This drops warmup and clipped periods that the full-index `AllocationSeries`
+   still carries.
+2. Per-period key `(possession, asset)`. A period whose possession **or** asset is
+   NaN (a 0.0-filled live gap with no signal) is a **gap period**: it does not
+   belong to any episode and is not logged as a trade; it breaks continuity (the
+   prior episode ends before it, a new one starts after). Cash/TIMEOUT is a
+   *valid* key (`possession == "cash"`, `asset == "CASH"`), logged normally.
+3. Start a new episode when the key changes between adjacent non-gap periods (any
+   gap period between them also forces a break).
+4. Per episode: `start_date`/`end_date` = first/last period labels,
    `duration` = period count, `possession`/`asset` from the key,
-   `model_return = prod(1 + period_returns[episode]) - 1`,
-   `benchmark_return = prod(1 + bm[episode].dropna()) - 1`,
-   `excess_return = model_return - benchmark_return`.
-4. Number episodes 1..K in hold order.
+   `model_return = prod(1 + period_returns[episode]) - 1`.
+   Benchmark: let `bm = period_returns_df[bm_ticker].reindex(episode_index)`; if
+   `bm.isna().any()`, `benchmark_return = excess_return = NaN`; else
+   `benchmark_return = prod(1 + bm) - 1`, `excess_return = model_return -
+   benchmark_return`. Never compound over a shortened subset.
+5. Number episodes 1..K in hold order.
 
-**Open Trade / partial determination:** the final episode is `is_open=True`. It is
-`is_partial=True` iff its terminal period label is strictly after the last
-available close (`period_returns.index[-1] > prices.index[-1]`), i.e. the terminal
-month is in-flight; then `as_of = prices.index[-1].date()`. When `end_date` is a
-completed period boundary (e.g. `end_date = 2026-07-31`, last close `2026-07-31`),
-the final episode is fully closed: `is_open=True`, `is_partial=False`,
-`as_of=None`. This makes the partial row appear only when genuinely in-flight and
-respects `end_date` automatically (prices never extend past it).
+**Open / partial** — the final episode is `is_open=True`. It is `is_partial=True`
+iff its terminal period label is strictly after the last available close
+(`live_index[-1] > prices.index[-1]`), i.e. the terminal month is in-flight; then
+`as_of = prices.index[-1].date()`. When `end_date` is a completed boundary
+(`live_index[-1] == prices.index[-1]`, e.g. `end_date = 2026-07-31`), the final
+episode is a normal closed row: `is_partial=False`, `as_of=None`. Prices never
+extend past `end_date`, so a completed-cutoff model shows no in-flight row.
 
-**Current Model Signal ranking** — read the terminal (as-of) row of the relevant
-`indicator_data.by_universe[universe]` frame's `lbp_score`, per ticker:
-- `signal_date = prices.index[-1].date()` (<= `end_date` by construction).
-- Rank direction by that universe's `LbpConfig.weighting`: PERF → higher score is
-  rank 1 (`ascending=False`); RANK → lower score is rank 1 (`ascending=True`).
-  Reuse the same direction the Signal layer selects with, so the block's rank-1
-  ticker equals the actual signal winner. NaN scores (ineligible tickers) are
-  excluded from ranking and ordered last (not winners).
-- **Absolute** (`possession_mode == ABSOLUTE`): one `SignalBlock` titled
-  "Selection" from the possession universe (which contains offensive + rf), using
-  `taa_config.lbp(Universe.POSSESSION).weighting`.
-- **Decoupled/breadth** (`possession_mode == BREADTH`): two `SignalBlock`s —
-  "Possession Gate" from the possession universe (canary inputs, its own
-  weighting) and "Offensive Selection" from the offensive universe (offensive
-  weighting). This is additive to #185 (the Possession tab still shows only the
-  gate inputs), not a redo.
+**Current Model Signal** — driven by terminal `DecisionData`, not by re-ranking
+`lbp_score` (the review's finding #1):
+- `signal_date = prices.index[-1].date()` (<= `end_date`).
+- `stance = final_possession.iloc[-1]`; `selected_asset =
+  final_assets["final_asset_1"].iloc[-1]`. If `stance` is NaN, return
+  `current_signal = None`.
+- `context_tables`: for each universe `u` in `("possession", "offensive",
+  "defensive")` present in `by_universe` with a non-empty terminal score row,
+  build a `SignalContextTable`:
+  - `rows` from the terminal `lbp_score` row, excluding NaN-score tickers, sorted
+    best-first by `taa_config.lbp(Universe(u)).weighting` (PERF desc, RANK asc);
+    `weighting` recorded on the table.
+  - `is_selected`: mark `selected_asset` only on the table whose `universe`
+    matches the stance (`offensive` → offensive table; `defensive` → defensive
+    table). The possession/gate table marks nothing (it decides the stance, not a
+    ticker). `cash` stance marks nothing.
+  - Possession table: `title = "Possession Gate"` when
+    `possession_mode == "BREADTH"`, else `"Possession (Absolute Momentum)"`. In
+    BREADTH, set `breadth_count` = count of possession-asset tickers (the
+    `possession_tickers` list, or `offensive_tickers` when it is empty; risk-free
+    excluded) with terminal `score > 0` (NaN excluded), and `breadth_threshold =
+    possession_breadth_threshold`. This reuses the Signal layer's exact breadth
+    basis (`_possession_breadth_comparison`), so `(breadth_count >= threshold) ==
+    (stance == "offensive")`.
 
-`current_signal` is None only when no signal pipeline ran (already gated out).
-
-This is arithmetic over series already produced upstream — no look-ahead
-(`shift(1)` was applied in Allocation), no resampling (owned by Indicator), no
-warmup handling (Simulation): Analytics reads the finished live-window frames.
+This is arithmetic and terminal reads over frames already produced upstream — no
+look-ahead (`shift(1)` was applied in Allocation), no resampling (owned by
+Indicator), no warmup handling (Simulation).
 
 ### Presentation (`excel.py`)
 
@@ -250,121 +293,134 @@ order becomes:
 Model | Parameters | Metrics | Trades | Possession | Offensive | Defensive | assets
 ```
 
-Gate: render the sheet only when `metrics.trades_report is not None` (mirrors the
-possession-pipeline gate; ASSET/PORTFOLIO get no Trades tab). Zero computation —
-every value comes from `ModelTradesReport`.
+Gate: render the sheet only when `metrics.trades_report is not None`. State this
+directly as the TAA-only / nonempty-report gate — do **not** describe it as
+mirroring the Possession sheet, which is always created (including a blank one for
+buy-and-hold). Zero computation — every value comes from `ModelTradesReport`.
 
-Trades sheet layout (top to bottom, following PV's single Model Trades page):
-1. **Trade log table** — heading, then one row per closed `ModelTrade` with
-   columns: `# · Start Date · End Date · Duration · Possession · Asset · Model
-   Return · Benchmark Return · Excess Return`. Reuse existing number/percent/date
-   formats and the sign CF used elsewhere on return columns. Possession cell uses
-   the existing orange (offensive) / blue (defensive) fills from the Possession
-   tab's palette (`_CLR_*`); a "cash" possession uses no fill.
-2. **Open Trade row** — the final `is_open` `ModelTrade`, visually separated
-   (e.g. a labeled sub-heading "Open Trade"), End Date shown open (blank or an
-   "open" marker). When `is_partial`, append an as-of note in the spirit of PV's
-   Monthly/Annual Returns, e.g. `"partial — includes returns through {as_of}"`.
-3. **Current Model Signal block(s)** — a "Current Model Signal" heading, then each
-   `SignalBlock`: a sub-heading (its `title`) and a small table with columns
-   `Rank · Asset · Score` ordered best-first, the winner row highlighted with the
-   existing Excel 'Good' winner style (`_CLR_GOOD_*`). Score number format follows
-   `weighting`: PERF → `0.00%` with green/red sign CF; RANK → `0.00`, no sign CF
-   (matching the Possession tab's score conventions). Include the `signal_date` in
-   the heading (e.g. `"Current Model Signal — as of {signal_date}"`).
+Trades sheet layout, top to bottom:
+1. **Trade log table** — heading, then one row per episode that is not the
+   in-flight open row (i.e. all episodes except a final `is_open and is_partial`
+   one). Columns: `# · Start Date · End Date · Duration · Possession · Asset ·
+   Model Return · Benchmark Return · Excess Return`. Reuse existing
+   number/percent/date formats and the sign CF on the three return columns. A NaN
+   benchmark/excess renders blank (`_write_num_or_blank`). Possession cell uses
+   the existing orange (offensive) / blue (defensive) fills; `cash` uses no fill.
+2. **Open Trade row** — rendered only when the final episode is
+   `is_open and is_partial`: a labeled "Open Trade" sub-heading, End Date shown
+   open (blank / "open" marker), and an as-of note in the spirit of PV's Monthly
+   Returns, e.g. `"partial - includes returns through {as_of}"`.
+3. **Current Model Signal** — a heading `"Current Model Signal - as of
+   {signal_date}"`, then a headline line stating the stance and selected asset
+   (e.g. `"Next: offensive - SPY"` or `"Next: defensive - BND"`). Then each
+   `SignalContextTable`: its `title` as a sub-heading (for a BREADTH gate append
+   the count, e.g. `"Possession Gate (3 of 4 positive, threshold 1 ->
+   offensive)"`), and a small `Asset · Score` table (rows already sorted
+   best-first), the `is_selected` row highlighted with the existing Excel 'Good'
+   style. Score format follows `weighting`: PERF → `0.00%` with green/red sign CF;
+   RANK → `0.00`, no sign CF (matching the Possession tab conventions).
 
-Keep all hex in the existing `_CLR_*` palette block; add none inline. Add sheet/
-column layout constants near the existing Possession-tab constant block. Follow
-the em-dash-free house style in all headings/notes (plain hyphens).
+Keep all hex in the existing `_CLR_*` palette; add none inline. Add sheet/column
+constants near the existing Possession-tab constant block. Plain hyphens only (no
+em-dashes) in every heading/note.
 
 ### No behavior change to existing surfaces
 
-The trade log and signal ranking are read-only derivations. No metric, no existing
-tab, and no Run Summary field changes. This is purely additive.
+The report is a read-only derivation. No metric, existing tab, or Run Summary
+field changes; this is purely additive.
 
 ## Implementation
 
 Single PR, in dependency order:
-1. `contracts.py` — add the five dataclasses and the `MetricsResult.trades_report`
-   field.
-2. `analytics.py` — `_compute_trades_report` + helpers (segmentation, per-episode
-   compounding, signal-block ranking); wire into `compute()`.
-3. `excel.py` — `write_trades_sheet` + table/block builders + tab placement +
-   layout constants.
+1. `contracts.py` — the five dataclasses + `MetricsResult.trades_report`.
+2. `analytics.py` — `_compute_trades_report` + segmentation / per-episode /
+   current-signal helpers; wire into `compute()` under the v1 gate.
+3. `excel.py` — `write_trades_sheet` + table builders + tab placement + constants.
 4. Docs + tests.
-
-Keep each new function within the xenon budget (see Constraints); factor
-segmentation, per-episode metrics, and signal-block building into separate helpers
-rather than one large function.
 
 ## Tests
 
-Per `docs/AGENTS.md` testing conventions. Add unit coverage:
+Per `docs/AGENTS.md`. Use synthetic `BacktestResult`s (with full-index allocations
+that extend past the live window, to exercise the reindex).
 
 **Analytics (`tests/analytics/test_analytics.py`):**
-- **Segmentation:** a synthetic `BacktestResult` whose holdings rotate
-  (e.g. SPY → SPY → VEU → BND) collapses to the correct episodes with right
-  `start_date`/`end_date`/`duration`.
-- **Boundary rule — possession flip on same ticker:** a decoupled case holding the
-  same ticker under offensive then defensive splits into two rows, each with the
-  correct unambiguous `possession`.
-- **Per-trade returns:** `model_return`/`benchmark_return` equal
-  `prod(1+r)-1` over the episode; `excess_return` is their difference; a trailing
-  benchmark NaN is dropped, not propagated.
-- **Open/partial:** end_date mid-period → final episode `is_open` and `is_partial`
-  with correct `as_of`; end_date on a period boundary → `is_open` but
-  `is_partial=False`, `as_of=None`.
-- **Absolute signal block:** one block, winner == the Signal layer's actual pick,
-  PERF vs RANK rank direction correct, NaN-score ticker excluded and never winner.
-- **Decoupled/breadth signal blocks:** two blocks (gate + offensive selection)
-  with the offensive block ranked in the offensive universe; each block's weighting
-  taken from its own universe.
-- **Gating:** ASSET/PORTFOLIO (no signal pipeline) → `trades_report is None`;
-  `current_signal is None` never crashes the log build.
-- **Neutrality:** adding the report leaves every existing `MetricsResult` field and
-  the `TestPVVerification` goldens unchanged.
+- **Live-window scoping:** allocations carrying warmup/clipped rows beyond
+  `period_returns.index` are reindexed away; episodes cover only live periods.
+- **Segmentation & dates:** a SPY→SPY→VEU→BND rotation collapses to the right
+  episodes with period-**end** `start_date`/`end_date` and correct `duration`.
+- **Possession flip, same ticker (num_assets==1):** same ticker held offensive
+  then defensive splits into two rows with the correct `possession`.
+- **NaN gap period:** a live period with NaN possession/asset is excluded from the
+  log and breaks continuity (no fabricated trade).
+- **Cash/TIMEOUT:** a `("cash", "CASH")` run logs as a normal episode.
+- **Per-trade returns:** `model_return`/`benchmark_return` = `prod(1+r)-1`;
+  `excess = model - benchmark`; an episode containing any benchmark NaN yields
+  `benchmark_return` and `excess_return` NaN (replaces any drop-NaN behavior).
+- **Open/partial:** mid-month `end_date` → final episode `is_open` + `is_partial`
+  + correct `as_of`; month-end `end_date` → `is_open` but `is_partial=False`,
+  `as_of=None`, and it appears in the closed log.
+- **Current signal from Decision, not re-rank (key regression):** a constructed
+  absolute case where risk-free tops the possession scores → `stance ==
+  "defensive"` and `selected_asset ==` the defensive ticker (e.g. BND), even
+  though BND is not the possession-universe score winner.
+- **Absolute context tables:** possession + offensive + defensive tables present;
+  `is_selected` marked only on the stance-matching table; NaN-score tickers
+  excluded.
+- **Breadth (BAA-shaped) gate:** possession table carries `breadth_count` /
+  `breadth_threshold` with `(count >= threshold) == (stance == "offensive")`;
+  offensive/defensive selection tables present; `is_selected` on the stance table.
+- **Gating:** `num_assets > 1` → `trades_report is None`; `trading_frequency !=
+  "ME"` → None; ASSET/PORTFOLIO / no-signal → None.
+- **Neutrality:** `TestPVVerification` goldens and every existing `MetricsResult`
+  field unchanged; benchmark, every `universe_metrics`, and every `asset_metrics`
+  result retains `trades_report is None`.
 
-**Presentation (`tests/presentation/test_excel.py`):** round-trip with openpyxl —
-- the Trades sheet exists and sits between Metrics and Possession in tab order;
-- the log table has the nine decided columns and one row per closed trade;
-- the Open Trade row renders with the as-of note when partial;
-- an absolute model renders one signal block, a breadth model renders two, and the
-  winner cell carries the 'Good' style;
-- ASSET/PORTFOLIO models produce no Trades sheet.
+**Presentation (`tests/presentation/test_excel.py`):** openpyxl round-trip —
+- the Trades sheet exists and sits between Metrics and Possession;
+- the log table has the nine columns and one row per closed episode; NaN
+  benchmark/excess cells are blank;
+- the Open Trade section renders (with as-of note) only for an in-flight partial
+  final episode, and not for a completed-boundary final episode;
+- the Current Model Signal renders the stance/selected-asset headline, the context
+  tables, a BREADTH gate sub-heading with the count, and the 'Good'-styled
+  selected row;
+- a `num_assets > 1`, non-ME, or ASSET/PORTFOLIO model produces no Trades sheet.
 
-**Contracts (`tests/test_contracts.py`):** the new dataclasses instantiate with the
-documented field types/defaults.
+**Contracts (`tests/test_contracts.py`):** the five dataclasses instantiate with
+the documented field types/defaults.
 
-Acceptance: full suite green; a real CLI run (`tassall TDM --excel-results` for the
-absolute shape and a decoupled/breadth model for the two-block shape) opens a
-workbook whose Trades tab matches PV row-for-row on the trade log and shows the
-correct as-of signal ranking; completed-run metrics and Run Summary unchanged.
+Acceptance: full suite green; real CLI runs — `tassall TDM --excel-results`
+(absolute; verify the defensive months hold BND and the current signal names the
+correct stance) and a BREADTH model (`baa.ini`, if `num_assets == 1`; else note it
+is gated out) — open workbooks whose Trades tab shows a correct period-end trade
+log, an as-of open row only when in-flight, and a current signal whose stance and
+selected asset match the terminal `Possession`/`Asset Signal` on the Possession
+tab; completed-run metrics and Run Summary unchanged.
 
 ## Constraints
 
 - **Layer boundaries:** all computation in Analytics; Presentation does zero
-  computation (annual-resample-style grouping is the only sanctioned exception and
-  is not needed here). No `shift`, no resample, no warmup logic in the new code.
-- **contracts.py** holds every new dataclass; do not define them in a layer
-  package.
-- **xlsxwriter only** in `src` (openpyxl only in tests for round-trip).
+  computation. No `shift`, resample, or warmup logic in the new code.
+- **contracts.py** holds every new dataclass.
+- **xlsxwriter only** in `src` (openpyxl only in tests).
 - **xenon complexity gate:** max-absolute **B**, cyclomatic complexity **<= 10**;
   factor helpers to stay under budget.
-- **No em-dashes** in code, comments, headings, or notes — plain hyphens.
-- Registry keys, existing contracts, and existing tabs are untouched.
+- **No em-dashes** anywhere — plain hyphens.
+- Registry keys, existing contracts, and existing tabs untouched.
 
 ## Docs
 
 Update in the same PR:
-- `docs/layers/analytics.md` — new "Model Trades surface" producer note
-  (trade-log segmentation, per-episode compounding, signal-ranking direction,
-  TAA-only gating) and `trades_report` on the output contract.
-- `docs/layers/presentation.md` — the Trades tab (placement between Metrics and
-  Possession, the three sections, gating, CF conventions), and the tab-order line.
+- `docs/layers/analytics.md` — a "Model Trades surface" producer note (v1 gate,
+  live-window segmentation, per-episode compounding with NaN-benchmark policy,
+  current signal from terminal DecisionData with score context, breadth-count
+  basis) and `trades_report` on the output contract.
+- `docs/layers/presentation.md` — the Trades tab (placement, three sections,
+  gate, CF conventions) and the tab-order line.
 - `docs/DECISIONS.md` — a dated addendum: the Model Trades view, the trade-boundary
-  rule (asset change OR possession flip), Option A composite-only signal block, and
-  the Min/Max P&L / per-lookback-grid deferrals. Newest-first; do not edit prior
-  entries.
+  rule (asset change OR possession flip), the v1 gate (num_assets==1, ME-only),
+  the period-end date convention (deviation from PV), the current-signal-from-
+  Decision design, and the deferrals. Newest-first; do not edit prior entries.
 
 ## Files
 
@@ -380,16 +436,24 @@ Update in the same PR:
 
 ## Deferred
 
+- **`num_assets > 1` / multi-asset (top-N) trade logs** — the trade key/asset use
+  `final_asset_1` and the signal marks a single selection; multi-asset (e.g. BAA
+  top-N) needs a full holding-set key and top-N selection marking. Gated out of
+  v1.
+- **Non-ME trading frequencies** — weekly-anchored, D/B, and Q/QS need
+  frequency-aware period-boundary and partial semantics. Gated out of v1.
 - **Min/Max P&L column.** Definition for the later pass (from PV): the intra-trade
-  extremes of unrealized P&L over the holding period — the deepest drawdown (Min)
-  and highest run-up (Max) reached between entry and exit, as a percentage range
-  relative to portfolio value at the start of the trade. Compute over the model's
-  compounded return path within the episode (running `cumprod(1+period_returns)`);
-  Min = `min(path) - 1`, Max = `max(path) - 1`. Reduces to the held asset's path in
-  the single-asset case; generalizes to blended sleeves.
-- **Per-lookback score grid** in the signal block (full PV Model Signals parity).
-  Requires the Indicator layer to retain per-length `perf` components (new
-  field/contract); reopens a layer contract, so separately scoped.
+  extremes of unrealized P&L over the holding period — deepest drawdown (Min) and
+  highest run-up (Max), as a percentage range relative to portfolio value at trade
+  start. Compute over the model's compounded return path within the episode
+  (running `cumprod(1+period_returns)`); Min = `min(path) - 1`, Max =
+  `max(path) - 1`.
+- **Per-lookback score grid** in the context tables (full PV Model Signals
+  parity). The Indicator layer retains only the composite `lbp_score`
+  (`lbp.py` discards per-length components); the grid would reopen the Indicator
+  contract. This spec renders the composite score only (**Option A**).
+- **PV period-start dates** — v1 uses period-end labels (consistent with the rest
+  of TASSALL); a PV-style period-start rendering is a later display option.
 - Transaction costs / turnover / Cost Adjusted Return; Trade Type; Asset
   Performance; ASSET/PORTFOLIO trade logs; #203 interior-month generalization;
   CLI/web surfaces; TestFol.io / BestFolio parity.
