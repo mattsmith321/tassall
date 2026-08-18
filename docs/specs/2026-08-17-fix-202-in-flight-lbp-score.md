@@ -4,7 +4,7 @@
 **Files:** `src/tassall/indicators/lbp.py`, `tests/indicators/test_lbp.py`, `docs/layers/indicators.md`, `docs/DECISIONS.md`
 **Prerequisite:** none
 **Branch:** fix/in-flight-lbp-score  (this PR closes #202)
-**Status:** draft v5 (review #4 folded; awaiting re-review)
+**Status:** GO v6 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -275,8 +275,8 @@ Full suite must stay green (`python -m pytest tests/ -v`).
 
 - Xenon complexity gate, matching CI (`.github/workflows/complexity.yml`):
   `xenon --max-absolute B --max-modules B --max-average A src/` (cyclomatic
-  complexity <= 10). The added guarded conditional measures at CC 8, within
-  budget.
+  complexity <= 10). The added guarded conditional measures at CC 9 (Radon counts
+  both boolean conjunctions), Xenon rank B, within the CC <= 10 budget.
 - No em-dashes anywhere (code, comments, logs, docs) - plain hyphens.
 - Layer boundary: resampling stays owned by the Indicator layer; this change does
   not move any shift/truncation responsibility.
