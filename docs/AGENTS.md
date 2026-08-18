@@ -38,8 +38,10 @@ commands are in `docs/CHEATSHEET.md`. The loop in brief:
    current docs and code, so specs need no "may have moved" hedging.
 2. **Refine + route** the tracking issue (`/review-issue`): agree the plan and
    whether it needs a full spec + Codex review or can be fast-tracked.
-3. **Spec** (`/write-spec` -> `/revise-spec`) on the full path: a dated spec doc
-   in `docs/specs/` is the source of truth handed to Codex.
+3. **Spec** (`/write-spec` -> `/revise-spec`) on the full path: the spec at
+   `issues/<num>-<label>-<slug>/spec.md` is the source of truth handed to Codex,
+   and the folder's `hand-off.md` carries the requests and reviews between the
+   agents.
 4. **Implement** against the spec (Codex for non-trivial work, direct in-session
    for small changes).
 5. **Verify + review** (`/review-implementation`): full suite green, a real CLI
@@ -50,8 +52,10 @@ commands are in `docs/CHEATSHEET.md`. The loop in brief:
    PR, and merge are outward steps that wait for Matt's go.
 
 Codex runs interactively in a separate terminal (`gpt-5.6-sol`, pinned in
-`~/.codex/config.toml`) to spread usage across quotas; the hand-off is manual
-copy-paste and Claude produces every hand-off prompt proactively. Session
+`~/.codex/config.toml`) to spread usage across quotas; the hand-off is
+file-based through the issue folder's `hand-off.md` (protocol in the root
+`AGENTS.md`, which Codex auto-reads; templates in `docs/WORKFLOW.md`), so each
+kick is a one-liner, not a copy-paste. Session
 mechanics: `claude --continue` / `claude --resume` resume a prior session;
 `/code-review` reviews the working diff before committing; typing `! <command>`
 runs a shell command in-session.
@@ -74,18 +78,20 @@ same word everywhere:
 | `chore` | deps, tooling, config — no behavior change |
 
 This is Conventional Commits plus one local token, `mod`. Examples: branch
-`feat/model-status`, commit `feat: add status tags`, label `feat`, spec
-`2026-07-19-feat-model-status.md`.
+`feat/model-status`, commit `feat: add status tags`, label `feat`, issue folder
+`issues/210-feat-model-status/`.
 
-- **Spec filenames:** `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` —
-  lowercase kebab-case, token as a prefix right after the sortable date (so it
-  leads the way it does on branches and commits), followed by the tracking GH
-  issue number so each spec maps one-to-one to its issue
-  (`2026-07-28-refactor-87-rename-excel-flags.md`). Drop the `<issue#>` segment
-  only for a spec that has no tracking issue. Specs dated before this
-  convention (2026-07-28) predate the issue-number segment and are left as-is.
+- **Issue folders:** `issues/<issue#>-<token>-<descriptor>/` - lowercase
+  kebab-case, issue number first (so folders sort by issue), then the token,
+  then a short descriptor slug. Each folder holds `spec.md` (the spec document)
+  and `hand-off.md` (the append-only inter-agent log); rules in
+  `docs/WORKFLOW.md` -> "The per-issue artifact folder". Folders are committed
+  and kept permanently after close. The prior scheme - dated spec files
+  `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` in `docs/specs/` - is frozen
+  as-is (through 2026-08); the folder scheme applies from #206 onward.
 - **Doc filename casing:** content docs (`docs/layers/`, `docs/specs/`,
-  `utilities/specs/`) are lowercase **kebab-case**; UPPERCASE is reserved for
+  `issues/`, `utilities/specs/`) are lowercase **kebab-case**; UPPERCASE is
+  reserved for
   root metadata files (`README`, `AGENTS`, `ARCHITECTURE`, `DECISIONS`,
   `USAGE`, `CHEATSHEET`, `LICENSE`). The separator marks the boundary: a
   **dash** means a doc/concept (`market-data.md`), an **underscore** means

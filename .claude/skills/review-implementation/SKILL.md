@@ -18,8 +18,10 @@ complete, reviews it, and owns the ready-vs-fix fork. The fast-track path does
 not pass through here; `/fast-track` self-verifies. See `docs/WORKFLOW.md` for
 how this stage sits in the pipeline.
 
-State-machine note: read the issue for the `Branch:` and `Spec:` pointers. The
-branch is the artifact under review; leave it ready to merge for `/close-issue`.
+State-machine note: read the issue for the `Branch:` and `Folder:` pointers
+(the spec is `issues/<folder>/spec.md`; Codex's implementation report is the
+latest entry in `issues/<folder>/hand-off.md`). The branch is the artifact under
+review; leave it ready to merge for `/close-issue`.
 
 ## Guardrails
 
@@ -38,7 +40,7 @@ branch is the artifact under review; leave it ready to merge for `/close-issue`.
 
 ```bash
 cd /c/Users/matts/Projects/tassall
-gh issue view <n> --json body -q '.body'     # find Branch: and Spec:
+gh issue view <n> --json body -q '.body'     # find Branch: and Folder:
 git checkout <branch>
 git log --oneline main..HEAD                  # the implementation commits
 git diff --stat main...HEAD                    # what changed
@@ -88,11 +90,12 @@ change warrants it.
   ```
 
 - **Substantial miss** - the change broadly diverges from the spec/direction:
-  produce a fix hand-off for Codex using the implement frame in `docs/WORKFLOW.md`
-  -> "The Codex hand-off template" (header/footer verbatim; the `<...>` middle
-  names the specific gaps to fix), and re-review when it is back. Follow the
-  presentation rule: only the prompt inside the `---` block, label above, notes
-  below. Do not hand-patch large gaps.
+  append a **fix request** to `issues/<folder>/hand-off.md` using the implement
+  frame in `docs/WORKFLOW.md` -> "The Codex hand-off" (header/footer verbatim;
+  the `<...>` middle names the specific gaps to fix), heading
+  `## Fix request #k (Claude, YYYY-MM-DD)`, commit it on the branch, and give
+  the user the one-line Codex kick (`issue <n>`). Re-review when the fix report
+  is in. Do not hand-patch large gaps.
 
 ## Step 5: Hand off
 
