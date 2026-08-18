@@ -276,14 +276,14 @@ def _compute_period_perf(
             # correctly capturing the last trading day's PRICE VALUE (resample
             # includes all days up to and including the anchor, so Oct 30 Friday
             # is the last row in the Oct bucket, and its price is taken). However,
-            # the INDEX DATE is 2009-10-31 — a date that does not exist in
+            # the INDEX DATE is 2009-10-31 - a date that does not exist in
             # prices.index.
             #
             # When pct_change() is applied and the result is reindexed back to
             # prices.index via ffill, Oct 31 cannot be matched, so the ffill
             # propagates the PREVIOUS month's (September's) return value across
             # every trading day in October. The caller's final resample("ME").last()
-            # then reads October's last trading day (Oct 30) — which still holds
+            # then reads October's last trading day (Oct 30) - which still holds
             # September's return. The LBP score for October is one month stale.
             #
             # This silent off-by-one affects weekend month-ends. The wrong Gate 1
