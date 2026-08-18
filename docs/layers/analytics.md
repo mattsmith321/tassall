@@ -7,7 +7,7 @@ produces `MetricsResult` and batch Scores
 `src/tassall/analytics/batch.py` — `compute_batch_scores()`
 **Output contracts:** `MetricsResult`; batch-scoped `RunSummaryRecord.score`
 (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-17
+**Last synced with code:** 2026-08-18
 
 ---
 
@@ -76,7 +76,8 @@ definitions, full field lists, and semantics live in their docstrings in
 
 - **`MetricsResult`** — the complete metrics set, including the nested
   `universe_metrics` / `asset_metrics` / `allocation_stats` /
-  `benchmark_metrics` results. All return metrics are decimal floats
+  `benchmark_metrics` results and the optional top-level `trades_report`.
+  All return metrics are decimal floats
   (0.10 = 10%); `max_drawdown` is stored negative.
   `real_end_balance` and `real_cagr` are Fisher-equivalent reference metrics
   computed from nominal and CPI endpoint growth; `annual_inflation` is the
@@ -98,6 +99,24 @@ Producer behavior for `allocation_stats` (held-period masking):
 - dict ordering: possession → offensive → defensive tickers, then universe
   keys, deduplicated at first occurrence. Feeds the Metrics sheet's
   allocation table.
+
+Producer behavior for `trades_report`:
+- populated only for TAA runs whose signal pipeline ran, with
+  `num_assets == 1` and `trading_frequency == "ME"`; all nested benchmark,
+  universe, and asset `MetricsResult` objects keep the default `None`;
+- holding episodes are maximal runs of the same shifted
+  `(allocations.possession, allocations.chosen_assets["final_asset_1"])` key,
+  reindexed to `period_returns.index`; a NaN key is excluded and breaks
+  continuity, while cash uses the configured risk-free holding symbol;
+- model and benchmark returns compound over the complete episode. Any missing
+  benchmark period makes both benchmark and excess return NaN;
+- the terminal episode is partial only when `Model.end_date` precedes the
+  terminal ME calendar label. This intentionally does not compare a calendar
+  month-end label with the last daily close;
+- the forward-looking stance and selected asset come from terminal
+  `DecisionData`. Terminal LBP scores are display context only. In BREADTH mode,
+  the positive count uses exactly Signal's configured possession-asset set,
+  including an explicitly listed risk-free ticker.
 
 ---
 
@@ -140,6 +159,9 @@ Producer behavior for `allocation_stats` (held-period masking):
    `period_returns_df` (everything except the model/offensive/defensive
    keys). These keys drive the Excel per-asset tabs.
 9. **`allocation_stats`** — held-period stats (see Contracts → Output).
+10. **`trades_report`** - the gated single-asset monthly trade log and current
+    signal surface described above. This is populated only on the top-level
+    model result after nested metrics have been built.
 
 ---
 
@@ -218,6 +240,9 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   use the endpoint growth ratio and remain finite only through a bounded two-CPI-
   month publication lag. Q/QS and weekly labels are normalized to their represented
   calendar months before coverage is classified.
+- **Model Trades is a top-level Analytics product** - held episode boundaries,
+  compounding, partial status, and signal context are computed here so
+  Presentation only renders contract values.
 
 ---
 

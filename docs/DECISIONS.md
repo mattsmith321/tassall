@@ -5,6 +5,30 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-18] Model Trades uses held episodes and terminal decisions
+
+**Decision:** The per-run workbook gains a Trades sheet for TAA models only when
+the signal pipeline ran, `num_assets == 1`, and `trading_frequency == "ME"`.
+Multi-asset and non-monthly trade logs remain deferred because they require a
+holding-set key and frequency-aware boundary semantics.
+
+Analytics segments the live return window by the shifted held
+`(possession, final_asset_1)` key. Either component changing starts a new episode,
+so the same ticker under offensive and defensive sleeves remains two distinct
+trades. NaN holding keys are excluded and break continuity. Episode dates use
+TASSALL's period-end labels rather than PortfolioVisualizer's period-start
+convention. A terminal episode is partial only when `Model.end_date` is earlier
+than its calendar ME label; the last daily close is only its as-of date.
+
+The forward-looking stance and selected asset come from the terminal
+`DecisionData` row. LBP scores are display context and never re-ranked to infer
+the real pick. A non-NaN stance may carry no eligible selected asset. BREADTH
+context counts exactly Signal's configured possession-asset columns, including a
+risk-free ticker when it is explicitly listed as a gate asset. Presentation
+renders this contract without business computation.
+
+Spec: `docs/specs/2026-08-17-feat-112-model-trades-view.md`. Closes #112.
+
 ## [2026-08-17] Terminal monthly LBP buckets use the latest available endpoint
 
 **Decision:** In the daily-source, monthly-unit, non-sub-monthly LBP path, only

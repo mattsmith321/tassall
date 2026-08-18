@@ -59,6 +59,7 @@ from tassall.analytics.analytics import (
     _compute_single_allocation_stats,
     _compute_sortino,
     _compute_tracking_error,
+    _compute_trades_report,
     _compute_ulcer_index,
     _compute_universe_metrics,
     _compute_yearly_returns,
@@ -73,11 +74,13 @@ from tassall.contracts import (
     BacktestResult,
     DecisionData,
     IndicatorData,
+    LbpConfig,
     MetricsResult,
     Model,
     PriceData,
     RunContext,
     SignalData,
+    TaaConfig,
     TickerConfig,
 )
 
@@ -307,6 +310,430 @@ def _make_stub_backtest_result(
 # (archived in docs/reference/ alongside the PV PDF export).
 # Do not edit these constants — they are the immutable verification baseline.
 # ===========================================================================
+
+
+def _trades_score_frame(
+    index: pd.DatetimeIndex, scores: dict[str, float]
+) -> pd.DataFrame:
+    columns = pd.MultiIndex.from_product(
+        [list(scores), ["lbp_score"]], names=["ticker", "indicator"]
+    )
+    return pd.DataFrame(
+        [[scores[ticker] for ticker in scores]] * len(index),
+        index=index,
+        columns=columns,
+    )
+
+
+def _make_trades_model(
+    end_date: date,
+    *,
+    possession_mode: str = "ABSOLUTE",
+    possession_tickers: list[str] | None = None,
+    offensive_tickers: list[str] | None = None,
+    threshold: int = 1,
+) -> Model:
+    lbp = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
+    return Model(
+        name="TRADES",
+        description="trades test",
+        strategy="XDM",
+        start_date=date(2021, 1, 1),
+        end_date=end_date,
+        offensive_tickers=[
+            TickerConfig(ticker=ticker, source="YF")
+            for ticker in (offensive_tickers or ["SPY", "VEU"])
+        ],
+        defensive_tickers=[TickerConfig(ticker="BND", source="YF")],
+        possession_tickers=[
+            TickerConfig(ticker=ticker, source="YF")
+            for ticker in (possession_tickers or [])
+        ],
+        risk_free_ticker=TickerConfig(ticker="TBIL", source="YF"),
+        benchmark_ticker=TickerConfig(ticker="BM", source="YF"),
+        taa_config=TaaConfig(
+            possession_mode=possession_mode,
+            possession_breadth_threshold=threshold,
+            default_lbp=lbp,
+        ),
+    )
+
+
+def _make_trades_result(
+    live_index: pd.DatetimeIndex,
+    possessions: list[object],
+    assets: list[object],
+    model_returns: list[float],
+    benchmark_returns: list[float],
+    *,
+    last_close: str,
+    decision_stance: object = "offensive",
+    decision_asset: object = "SPY",
+    possession_scores: dict[str, float] | None = None,
+    offensive_scores: dict[str, float] | None = None,
+    defensive_scores: dict[str, float] | None = None,
+) -> BacktestResult:
+    full_index = live_index.insert(0, live_index[0] - pd.offsets.MonthEnd())
+    full_index = full_index.append(
+        pd.DatetimeIndex([live_index[-1] + pd.offsets.MonthEnd()])
+    )
+    allocation = AllocationSeries(
+        weights=pd.DataFrame({"SPY": 1.0}, index=full_index),
+        possession=pd.Series(
+            ["offensive", *possessions, "defensive"], index=full_index
+        ),
+        chosen_assets=pd.DataFrame(
+            {"final_asset_1": ["OUTSIDE", *assets, "OUTSIDE"]}, index=full_index
+        ),
+        chosen_universe_assets={},
+        signal_period=pd.Series(full_index, index=full_index),
+    )
+    score_frames = {
+        "possession": _trades_score_frame(
+            live_index,
+            possession_scores or {"TBIL": 0.01, "SPY": 0.10, "VEU": 0.05},
+        ),
+        "offensive": _trades_score_frame(
+            live_index, offensive_scores or {"SPY": 0.10, "VEU": 0.05}
+        ),
+        "defensive": _trades_score_frame(live_index, defensive_scores or {"BND": 0.02}),
+    }
+    decision = DecisionData(
+        decisions=pd.DataFrame(index=live_index),
+        final_assets=pd.DataFrame(
+            {"final_asset_1": [decision_asset] * len(live_index)}, index=live_index
+        ),
+        universe_assets={},
+        final_possession=pd.Series(
+            [decision_stance] * len(live_index), index=live_index
+        ),
+        trading_frequency="ME",
+    )
+    last_close_timestamp = pd.Timestamp(last_close)
+    price_index = pd.date_range(end=last_close_timestamp, periods=10, freq="B")
+    prices = pd.DataFrame(
+        {
+            ticker: np.linspace(100.0, 101.0, len(price_index))
+            for ticker in ["SPY", "VEU", "BND", "TBIL", "BM"]
+        },
+        index=price_index,
+    )
+    price_data = PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=prices.notna(),
+        date_range=(price_index[0].date(), price_index[-1].date()),
+        tickers=list(prices.columns),
+        source_frequencies={ticker: "D" for ticker in prices},
+    )
+    returns = pd.Series(model_returns, index=live_index, name="period_return")
+    return BacktestResult(
+        portfolio_value=10_000.0 * (1.0 + returns).cumprod(),
+        period_returns=returns,
+        rf_period_returns=pd.Series(0.0, index=live_index),
+        allocations=allocation,
+        price_data=price_data,
+        indicator_data=IndicatorData(by_universe=score_frames, trading_frequency="ME"),
+        signal_data=SignalData(by_universe={}, trading_frequency="ME"),
+        decision_data=decision,
+        period_returns_df=pd.DataFrame(
+            {"model": model_returns, "BM": benchmark_returns}, index=live_index
+        ),
+    )
+
+
+class TestModelTradesReport:
+    def test_live_window_segmentation_dates_and_returns(self):
+        live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive", "offensive", "offensive", "defensive", "defensive"],
+            ["SPY", "SPY", "VEU", "BND", "BND"],
+            [0.10, -0.05, 0.02, 0.03, 0.01],
+            [0.04, 0.01, -0.02, 0.02, 0.01],
+            last_close="2021-05-28",
+        )
+        report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
+
+        assert [(trade.possession, trade.asset) for trade in report.trades] == [
+            ("offensive", "SPY"),
+            ("offensive", "VEU"),
+            ("defensive", "BND"),
+        ]
+        assert [trade.duration for trade in report.trades] == [2, 1, 2]
+        assert report.trades[0].start_date == date(2021, 1, 31)
+        assert report.trades[0].end_date == date(2021, 2, 28)
+        assert np.isclose(report.trades[0].model_return, 1.10 * 0.95 - 1.0)
+        assert np.isclose(report.trades[0].benchmark_return, 1.04 * 1.01 - 1.0)
+        assert report.trades[-1].is_open
+        assert not report.trades[-1].is_partial
+
+    def test_possession_flip_gap_and_configured_cash_symbol(self):
+        live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive", "defensive", np.nan, "cash", "cash"],
+            ["SPY", "SPY", np.nan, "TBIL", "TBIL"],
+            [0.01] * 5,
+            [0.005] * 5,
+            last_close="2021-05-28",
+        )
+        report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
+
+        assert [(trade.possession, trade.asset) for trade in report.trades] == [
+            ("offensive", "SPY"),
+            ("defensive", "SPY"),
+            ("cash", "TBIL"),
+        ]
+        assert [trade.duration for trade in report.trades] == [1, 1, 2]
+
+    def test_terminal_gap_leaves_last_episode_closed_and_signal_none(self):
+        # A NaN-key gap in the FINAL live period must not relabel the prior,
+        # already-closed episode as the current open/partial holding. The current
+        # signal is None for the same terminal NaN, so the two surfaces agree.
+        live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive", "offensive", "offensive", "offensive", np.nan],
+            ["SPY", "SPY", "SPY", "SPY", np.nan],
+            [0.01] * 5,
+            [0.005] * 5,
+            last_close="2021-05-28",
+            decision_stance=np.nan,
+            decision_asset=np.nan,
+        )
+        report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
+
+        assert [(t.possession, t.asset) for t in report.trades] == [
+            ("offensive", "SPY")
+        ]
+        assert report.trades[-1].end_date == date(2021, 4, 30)
+        assert not report.trades[-1].is_open
+        assert not report.trades[-1].is_partial
+        assert report.trades[-1].as_of is None
+        assert report.current_signal is None
+
+    def test_missing_benchmark_period_invalidates_episode_excess(self):
+        live_index = pd.date_range("2021-01-31", periods=2, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive", "offensive"],
+            ["SPY", "SPY"],
+            [0.01, 0.02],
+            [0.005, np.nan],
+            last_close="2021-02-26",
+        )
+        trade = _compute_trades_report(
+            result, _make_trades_model(date(2021, 2, 28))
+        ).trades[0]
+
+        assert np.isclose(trade.model_return, 1.01 * 1.02 - 1.0)
+        assert np.isnan(trade.benchmark_return)
+        assert np.isnan(trade.excess_return)
+
+    def test_partial_uses_model_end_date_not_last_daily_close(self):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        completed = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-28",
+        )
+        completed_trade = _compute_trades_report(
+            completed, _make_trades_model(date(2021, 5, 31))
+        ).trades[0]
+        assert not completed_trade.is_partial
+        assert completed_trade.as_of is None
+
+        partial = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-14",
+        )
+        partial_trade = _compute_trades_report(
+            partial, _make_trades_model(date(2021, 5, 14))
+        ).trades[0]
+        assert partial_trade.is_partial
+        assert partial_trade.as_of == date(2021, 5, 14)
+
+    def test_current_signal_uses_decision_and_score_tables_are_context_only(self):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["defensive"],
+            ["BND"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-28",
+            decision_stance="defensive",
+            decision_asset="BND",
+            possession_scores={"TBIL": 0.50, "SPY": 0.10, "VEU": np.nan},
+            defensive_scores={"BND": 0.02},
+        )
+        signal = _compute_trades_report(
+            result, _make_trades_model(date(2021, 5, 31))
+        ).current_signal
+
+        assert signal is not None
+        assert signal.stance == "defensive"
+        assert signal.selected_asset == "BND"
+        tables = {table.universe: table for table in signal.context_tables}
+        assert set(tables) == {"possession", "offensive", "defensive"}
+        assert [row.ticker for row in tables["possession"].rows] == ["TBIL", "SPY"]
+        assert not any(row.is_selected for row in tables["possession"].rows)
+        assert tables["defensive"].rows[0].is_selected
+
+    def test_rank_context_sort_does_not_choose_the_display_winner(self):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-28",
+            decision_stance="offensive",
+            decision_asset="SPY",
+            offensive_scores={"SPY": 2.0, "VEU": 1.0},
+        )
+        model = _make_trades_model(date(2021, 5, 31))
+        assert model.taa_config is not None
+        assert model.taa_config.default_lbp is not None
+        model.taa_config.default_lbp.weighting = "RANK"
+
+        signal = _compute_trades_report(result, model).current_signal
+
+        assert signal is not None
+        offensive = next(
+            table for table in signal.context_tables if table.universe == "offensive"
+        )
+        assert [row.ticker for row in offensive.rows] == ["VEU", "SPY"]
+        assert [row.is_selected for row in offensive.rows] == [False, True]
+
+    def test_non_nan_stance_with_empty_asset_keeps_current_signal(self):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-28",
+            decision_asset=np.nan,
+            offensive_scores={"SPY": np.nan, "VEU": np.nan},
+        )
+        signal = _compute_trades_report(
+            result, _make_trades_model(date(2021, 5, 31))
+        ).current_signal
+
+        assert signal is not None
+        assert signal.stance == "offensive"
+        assert signal.selected_asset is None
+        assert not any(
+            row.is_selected for table in signal.context_tables for row in table.rows
+        )
+
+    @pytest.mark.parametrize(
+        ("possession_tickers", "offensive_tickers", "scores", "expected"),
+        [
+            ([], ["SPY", "VEU"], {"TBIL": 0.9, "SPY": 0.2, "VEU": -0.1}, 1),
+            (["TBIL", "SPY"], ["SPY"], {"TBIL": 0.2, "SPY": -0.1}, 1),
+        ],
+    )
+    def test_breadth_count_matches_signal_asset_basis(
+        self,
+        possession_tickers,
+        offensive_tickers,
+        scores,
+        expected,
+    ):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-28",
+            possession_scores=scores,
+        )
+        model = _make_trades_model(
+            date(2021, 5, 31),
+            possession_mode="BREADTH",
+            possession_tickers=possession_tickers,
+            offensive_tickers=offensive_tickers,
+        )
+        signal = _compute_trades_report(result, model).current_signal
+
+        assert signal is not None
+        possession = next(
+            table for table in signal.context_tables if table.universe == "possession"
+        )
+        assert possession.breadth_count == expected
+        assert possession.breadth_threshold == 1
+        assert (possession.breadth_count >= possession.breadth_threshold) == (
+            signal.stance == "offensive"
+        )
+        offensive = next(
+            table for table in signal.context_tables if table.universe == "offensive"
+        )
+        assert any(row.is_selected for row in offensive.rows)
+
+    def test_compute_gate_and_nested_metrics_neutrality(self):
+        index = _monthly_index(3)
+        result = _make_stub_backtest_result(
+            _make_portfolio_value([0.01, 0.02, 0.01], index=index),
+            _make_period_returns([0.01, 0.02, 0.01], index=index),
+        )
+        result.indicator_data = IndicatorData(
+            by_universe={
+                "possession": _trades_score_frame(index, {"CASH": 0.01, "SPY": 0.10}),
+                "offensive": _trades_score_frame(index, {"SPY": 0.10}),
+                "defensive": _trades_score_frame(index, {"AGG": 0.02}),
+            },
+            trading_frequency="ME",
+        )
+        result.decision_data.final_assets = pd.DataFrame(
+            {"final_asset_1": ["SPY"] * len(index)}, index=index
+        )
+        model = _make_model(end_date=date(2000, 3, 31))
+
+        metrics = AnalyticsLayer().compute(result, model)
+
+        assert metrics.trades_report is not None
+        assert metrics.benchmark_metrics is not None
+        assert metrics.benchmark_metrics.trades_report is None
+        assert all(
+            nested.trades_report is None
+            for nested in (metrics.universe_metrics or {}).values()
+        )
+        assert all(
+            nested.trades_report is None
+            for nested in (metrics.asset_metrics or {}).values()
+        )
+
+        model.num_assets = 2
+        assert AnalyticsLayer().compute(result, model).trades_report is None
+        model.num_assets = 1
+        model.trading_frequency = "D"
+        assert AnalyticsLayer().compute(result, model).trades_report is None
+        model.trading_frequency = "ME"
+        model.taa_config = None
+        for strategy in ("ASSET", "PORTFOLIO"):
+            model.strategy = strategy
+            assert AnalyticsLayer().compute(result, model).trades_report is None
+        model.taa_config = TaaConfig(
+            default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])
+        )
+        model.strategy = "XDM"
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        assert AnalyticsLayer().compute(result, model).trades_report is None
+
 
 _TDM_START_DATE = "1998-01-31"
 _TDM_N = 338
