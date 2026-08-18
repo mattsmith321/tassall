@@ -4,7 +4,7 @@
 **Files:** `src/tassall/indicators/lbp.py`, `tests/indicators/test_lbp.py`, `docs/layers/indicators.md`, `docs/DECISIONS.md`
 **Prerequisite:** none
 **Branch:** fix/in-flight-lbp-score  (this PR closes #202)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -92,37 +92,51 @@ closed the weekend case, but its claim that every anchor "is guaranteed to exist
 in prices.index" is inaccurate for these two cases: the holiday case for interior
 buckets is #203; the incomplete-current-month case is this fix.
 
+**The index is multi-source.** `prices.index` is the outer join across all
+tickers (`market_data.py:424`), so it can contain foreign-source calendar
+month-end / holiday rows that equity sources omit - verified: 102 such rows in the
+TDM 1998-2026 window (FRED month-ends like 1997-05-31 Sat, 1997-08-31 Sun). A
+weekend calendar month-end row sits AFTER that month's BME weekday and pandas
+assigns it to the NEXT month's BME bucket. The terminal predicate must therefore
+be month-aware (below), not a bare "anchor later than last date", which would fire
+on such a spurious next-month bucket and corrupt a completed-month score.
+
 ### The fix: relabel the terminal bucket to the last available date
 
-In this branch, after computing `monthly_perf`, when the final bucket's anchor is
-later than the last available price date, relabel that single final entry to the
-last available date so its value survives the reindex. Guard the index access so
-empty input stays empty:
+In this branch, after computing `monthly_perf`, relabel the single final entry to
+the last available date so its value survives the reindex - but **only when the
+terminal bucket belongs to the same calendar month as the last available price
+date**. Guard the index access so empty input stays empty:
 
 ```python
 monthly_prices = prices.resample("BME").last()
 monthly_perf   = monthly_prices.pct_change(periods=length)
-# The final resampled bucket is anchored at the last business WEEKDAY of the month
-# (BME). BME already steps a weekend month-end back to the preceding trading
-# weekday, so weekends do not trip this branch. The anchor is absent from the
-# daily trading-day index only when (a) the month is incomplete, so the anchor is
-# a FUTURE date (data through 08/14 but the August anchor is 08/31), or (b) the
-# BME weekday anchor is itself an exchange holiday. In either case the pct_change
-# value is already correct (partial reading, or the month's true close) but
-# reindex(..., ffill) cannot place a non-trading-day label, so the month would
-# inherit the prior month's score. Relabel the terminal entry to the last
-# available price date so the value survives the reindex and the caller's
-# resample(...).last() selects it. Only the terminal bucket is relabeled; the same
-# staleness on INTERIOR buckets is #203.
+# Relabel the TERMINAL bucket to the last available date so its value survives the
+# reindex, but ONLY when that bucket belongs to the same calendar month as the last
+# input date. Rationale: BME already steps a weekend month-end back to the preceding
+# trading weekday, so the anchor is absent from the index only when (a) the month is
+# incomplete - the anchor is a FUTURE weekday in the same month (data through 08/14
+# but the August anchor is 08/31), or (b) the BME weekday anchor is itself an
+# exchange holiday (same month, later than the last trade). In both cases the
+# pct_change value is already correct; the label just cannot be placed by
+# reindex(..., ffill), so the month would inherit the prior month's score.
+# The same-calendar-month guard is REQUIRED because prices.index is the outer-joined
+# multi-source index (market_data.py:424) and can contain foreign calendar month-end
+# rows (e.g. a FRED month-end that equity omits): a weekend month-end row lands in
+# the NEXT month's BME bucket, and a bare "anchor > last_date" test would fire on
+# that spurious bucket and corrupt a completed month. Only the terminal bucket is
+# touched; the same staleness on INTERIOR buckets is #203.
 if len(prices.index) and len(monthly_perf.index):
     last_date = prices.index[-1]
-    if monthly_perf.index[-1] > last_date:
-        monthly_perf = monthly_perf.rename(index={monthly_perf.index[-1]: last_date})
+    anchor = monthly_perf.index[-1]
+    if (anchor.year, anchor.month) == (last_date.year, last_date.month):
+        monthly_perf = monthly_perf.rename(index={anchor: last_date})
 return monthly_perf.reindex(prices.index, method="ffill")
 ```
 
 Codex may adjust the exact expression, but the behavior above (relabel only the
-final entry, guarded against empty input, nothing else touched) is the contract.
+final entry, only when it is the same calendar month as `last_date`, guarded
+against empty input, nothing else touched) is the contract.
 
 ### Why this is correct and safe
 
@@ -137,10 +151,15 @@ final entry, guarded against empty input, nothing else touched) is the contract.
   month-end does not trip the relabel (BME already stepped back to the preceding
   trading weekday). In every triggering case the value was already correct; the
   relabel only changes the *label* so the value is not dropped by the reindex.
-- **No index collision / monotonic.** The last available date is a trading day
-  strictly after the previous month-end and is not itself a business-month-end
-  anchor, so it cannot collide with another `monthly_perf` entry; the index stays
-  sorted and unique for sorted-unique `PriceData`.
+- **Safe on the real multi-source index.** `prices.index` is the outer join across
+  all tickers and can include foreign-source calendar month-end / holiday rows
+  (verified: 102 in the TDM 1998-2026 window, injected by FRED). A weekend calendar
+  month-end row lands in the NEXT month's BME bucket, so a bare `anchor > last_date`
+  test would fire on that spurious bucket and corrupt a completed month. The
+  **same-calendar-month** guard prevents that - it fires only when the terminal
+  bucket's anchor shares `last_date`'s year and month. The relabel target
+  (`last_date`) is by construction the terminal row, so it already exists in the
+  index; no collision, and monotonicity is preserved for sorted-unique `PriceData`.
 - **Weighting-agnostic.** The fix is upstream of `_select_scores`, accumulation,
   and row-local tie-breaking, so ordinary completed rows cannot change under PERF
   or RANK; only the terminal row's value is corrected.
@@ -205,6 +224,14 @@ tolerance.
    final complete month's BME weekday anchor is an exchange holiday (last data on
    the prior trading day). Assert the relabel fires and the terminal score is the
    month's true close, not the prior month's stale value.
+4c. **Foreign calendar month-end row present (no spurious relabel).** A fixture in
+   the real multi-source shape: a normal BME trading Friday followed by a weekend
+   calendar month-end row introduced by another source (e.g. a FRED month-end),
+   with the computation tickers ffilled onto that row. Cover both (i) the foreign
+   row as an interior month-end and (ii) the foreign row as the **terminal** row -
+   whose bucket is the spurious next-month bucket. Assert the relabel does NOT fire
+   and every completed-month score is exactly unchanged. This is the guard against
+   corrupting production `PriceData`.
 5. **Interior absent-anchor bucket stays stale (scope fence).** A fixture with an
    interior bucket whose BME anchor is absent from the trading index (e.g. the
    May 2021 Memorial Day pattern) inside a longer series. Assert this fix does
