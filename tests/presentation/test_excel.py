@@ -37,7 +37,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import numpy as np
@@ -368,21 +368,26 @@ def _make_trades_report(
     partial: bool,
     selected_asset: str | None = "SPY",
     breadth: bool = True,
+    open_only: bool = False,
 ) -> ModelTradesReport:
-    trades = [
+    trades = []
+    if not open_only:
+        trades.append(
+            ModelTrade(
+                number=1,
+                start_date=date(2026, 6, 30),
+                end_date=date(2026, 6, 30),
+                duration=1,
+                possession="defensive",
+                asset="BND",
+                model_return=-0.01,
+                benchmark_return=float("nan"),
+                excess_return=float("nan"),
+            )
+        )
+    trades.append(
         ModelTrade(
-            number=1,
-            start_date=date(2026, 6, 30),
-            end_date=date(2026, 6, 30),
-            duration=1,
-            possession="defensive",
-            asset="BND",
-            model_return=-0.01,
-            benchmark_return=float("nan"),
-            excess_return=float("nan"),
-        ),
-        ModelTrade(
-            number=2,
+            number=1 if open_only else 2,
             start_date=date(2026, 7, 31),
             end_date=date(2026, 8, 31),
             duration=2,
@@ -394,8 +399,8 @@ def _make_trades_report(
             is_open=True,
             is_partial=partial,
             as_of=date(2026, 8, 14) if partial else None,
-        ),
-    ]
+        )
+    )
     possession = SignalContextTable(
         title="Possession Gate" if breadth else "Possession (Absolute Momentum)",
         universe="possession",
@@ -1892,8 +1897,14 @@ class TestWriteTradesSheet:
             "Excess Return",
         ]
         assert ws["A5"].value == 1
+        assert ws["A6"].value == 2
         assert ws["H5"].value is None
         assert ws["I5"].value is None
+        assert ws["A9"].value == "Current Model Signal - as of 2026-08-14"
+        assert ws["A10"].value == "Next: offensive - SPY"
+        assert ws["A12"].value == (
+            "Possession Gate (1 positive, threshold 1 -> offensive)"
+        )
         values = [cell.value for row in ws.iter_rows() for cell in row]
         assert "Current Model Signal - as of 2026-08-14" in values
         assert "Next: offensive - SPY" in values
@@ -1909,10 +1920,21 @@ class TestWriteTradesSheet:
             tmp_path / "partial", _make_trades_report(partial=True)
         )["Trades"]
         partial_values = [cell.value for row in partial_ws.iter_rows() for cell in row]
-        assert "Open Trade" in partial_values
-        assert "partial - includes returns through 2026-08-14" in partial_values
+        assert "Open Trade" not in partial_values
         assert partial_ws["A5"].value == 1
-        assert partial_ws["A6"].value is None
+        assert partial_ws["A6"].value == 2
+        assert partial_ws["C6"].value == "open"
+        assert partial_ws["D6"].value == 2
+        assert partial_ws["A7"].value == (
+            "partial - includes returns through 2026-08-14"
+        )
+        assert partial_ws["A8"].value is None
+        assert partial_ws["A9"].value == ("Current Model Signal - as of 2026-08-14")
+        assert partial_ws.tables["tbl_trades"].ref == "A4:I6"
+        cf_ranges = {
+            str(formatting.sqref) for formatting in partial_ws.conditional_formatting
+        }
+        assert "G5:I6" in cf_ranges
 
         completed_ws = self._render(
             tmp_path / "completed", _make_trades_report(partial=False)
@@ -1921,8 +1943,36 @@ class TestWriteTradesSheet:
             cell.value for row in completed_ws.iter_rows() for cell in row
         ]
         assert "Open Trade" not in completed_values
+        assert "partial - includes returns through 2026-08-14" not in completed_values
         assert completed_ws["A5"].value == 1
         assert completed_ws["A6"].value == 2
+        assert completed_ws["C6"].value == datetime(2026, 8, 31)
+        assert completed_ws["A7"].value is None
+        assert completed_ws["A8"].value == ("Current Model Signal - as of 2026-08-14")
+
+    def test_open_only_trade_renders_trade_log_table(self, tmp_path):
+        ws = self._render(tmp_path, _make_trades_report(partial=True, open_only=True))[
+            "Trades"
+        ]
+
+        assert ws["A3"].value == "Trade Log"
+        assert [ws.cell(4, col).value for col in range(1, 10)] == [
+            "#",
+            "Start Date",
+            "End Date",
+            "Duration",
+            "Possession",
+            "Asset",
+            "Model Return",
+            "Benchmark Return",
+            "Excess Return",
+        ]
+        assert ws["A5"].value == 1
+        assert ws["C5"].value == "open"
+        assert ws["A6"].value == "partial - includes returns through 2026-08-14"
+        assert ws["A7"].value is None
+        assert ws["A8"].value == "Current Model Signal - as of 2026-08-14"
+        assert ws.tables["tbl_trades"].ref == "A4:I5"
 
     def test_empty_terminal_selection_renders_without_good_row(self, tmp_path):
         ws = self._render(
