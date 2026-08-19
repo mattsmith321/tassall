@@ -5,6 +5,23 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-19] Model Trades start dates use the first day of the holding period
+
+**Decision:** `ModelTrade.start_date` is the inclusive first calendar day of the
+first held monthly period, while `end_date` remains the last held period-end.
+This narrowly supersedes the episode-date choice in the 2026-08-18 "Model Trades
+uses held episodes and terminal decisions" entry for `start_date` only. Episode
+segmentation, partial detection, `end_date`, duration, and compounded returns are
+unchanged.
+
+The start date is a period label rather than a literal execution date and remains
+independent of `trade_execution`; under `next_close`, it can precede the actual
+fill by a day or two. Using the first calendar day prevents a single-period trade
+from displaying identical start and end dates and gives consecutive monthly
+episodes non-overlapping displayed boundaries.
+
+Spec: `issues/211-fix-trades-start-date-first-of-period/spec.md`. Issue: #211.
+
 ## [2026-08-18] Per-issue artifact folders with file-based agent hand-offs
 
 **Decision:** Full-spec-path artifacts move from dated spec files in

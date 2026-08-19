@@ -111,11 +111,12 @@ the workbook preserves the execution-timing assumption used for the run.
 **Trades tab:** rendered only when Analytics supplies a non-None
 `MetricsResult.trades_report`, which is the TAA, single-asset, ME-only v1 gate.
 It contains two vertically stacked sections:
-- Trade Log: one row per holding episode, with period-end dates, duration,
-  possession, asset, and precomputed model/benchmark/excess returns. A genuinely
-  partial in-flight terminal episode is the last row, with an open end marker
-  and the precomputed last-close as-of note directly beneath the table. Missing
-  benchmark and excess values render blank;
+- Trade Log: one row per holding episode, with `start_date` as the inclusive first
+  calendar day of the first held period, `end_date` as the last held period-end,
+  duration, possession, asset, and precomputed model/benchmark/excess returns. A
+  genuinely partial in-flight terminal episode is the last row, with an open end
+  marker and the precomputed last-close as-of note directly beneath the table.
+  Missing benchmark and excess values render blank;
 - Current Model Signal: terminal DecisionData stance and selected asset followed
   by pre-sorted terminal LBP context tables. An empty terminal selection renders
   "no eligible asset". The authoritative selected row alone receives the Excel

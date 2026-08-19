@@ -823,13 +823,16 @@ class ModelTrade:
     starts when the held asset changes or possession flips. The possession-flip
     rule makes the same ticker under offensive and defensive sleeves two rows.
 
-    Dates are period-end labels and duration is the period count. Returns are
-    compounded over the episode. Missing benchmark coverage makes both
-    benchmark_return and excess_return NaN. is_open marks the final currently
-    held episode. is_partial means Model.end_date falls before the terminal
-    period's calendar month-end; as_of names the backing close for that
-    month-to-date return. A completed final ME episode remains is_open=True but
-    has is_partial=False and as_of=None, so Presentation logs it as closed.
+    start_date is the inclusive first calendar day of the first held period;
+    end_date is the last held period-end, and duration is the period count. These
+    are period labels rather than literal execution dates, so under next_close
+    start_date can precede the actual fill by a day or two. Returns are compounded
+    over the episode. Missing benchmark coverage makes both benchmark_return and
+    excess_return NaN. is_open marks the final currently held episode. is_partial
+    means Model.end_date falls before the terminal period's calendar month-end;
+    as_of names the backing close for that month-to-date return. A completed final
+    ME episode remains is_open=True but has is_partial=False and as_of=None, so
+    Presentation logs it as closed.
     """
 
     number: int
