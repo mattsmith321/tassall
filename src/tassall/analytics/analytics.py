@@ -416,7 +416,7 @@ def _build_model_trades(
         trades.append(
             ModelTrade(
                 number=number,
-                start_date=episode_index[0].date(),
+                start_date=episode_index[0].date().replace(day=1),
                 end_date=episode_index[-1].date(),
                 duration=len(episode_index),
                 possession=possession,

@@ -244,3 +244,38 @@ Git / GH boundary - Claude owns all of this, not you:
   with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-19)
+
+Implemented issue 211 on `fix/trades-start-date-first-of-period`:
+
+- Analytics now derives each monthly `ModelTrade.start_date` as the first
+  calendar day of its first held period. `end_date`, duration, episode
+  segmentation, partial detection, execution handling, and return calculations
+  are unchanged.
+- The `ModelTrade` contract docstring now distinguishes the first-of-period start
+  label from the period-end end label and documents the accepted `next_close`
+  limitation.
+- The Analytics regression test now covers both a multi-period episode and the
+  single-period VEU defect, including unchanged duration and return values.
+- Added the newest-first `docs/DECISIONS.md` supersession entry and updated the
+  Presentation layer doc. Presentation code remains unchanged.
+
+Verification:
+
+- Focused regression: `1 passed`.
+- Ruff format: clean (`87 files already formatted` on final check).
+- Ruff check: clean.
+- Strict mypy: clean (`50 source files`).
+- Xenon: clean (`--max-absolute B --max-modules B --max-average A`).
+- Full suite: `2062 passed, 1 skipped`.
+- pip-audit: `No known vulnerabilities found`.
+- Real runtime surface: `.venv\\Scripts\\tassall.exe TDM --excel-results`
+  completed successfully and generated
+  `output/TDM_Results_20260819T100324_1.xlsx`. Read-back of its Trades sheet found
+  68 numbered trades, all 68 start dates on day 1, and all 18 single-period
+  trades with distinct start/end dates; the first row renders
+  `1971-01-01 -> 1971-01-31`.
+- Scoped `git diff --check` for all issue files: clean. A repository-wide check
+  still reports pre-existing trailing whitespace in unrelated, user-modified
+  config files; those files were not touched or staged.

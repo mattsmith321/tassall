@@ -461,10 +461,16 @@ class TestModelTradesReport:
             ("defensive", "BND"),
         ]
         assert [trade.duration for trade in report.trades] == [2, 1, 2]
-        assert report.trades[0].start_date == date(2021, 1, 31)
+        assert report.trades[0].start_date == date(2021, 1, 1)
         assert report.trades[0].end_date == date(2021, 2, 28)
         assert np.isclose(report.trades[0].model_return, 1.10 * 0.95 - 1.0)
         assert np.isclose(report.trades[0].benchmark_return, 1.04 * 1.01 - 1.0)
+        assert report.trades[1].start_date == date(2021, 3, 1)
+        assert report.trades[1].end_date == date(2021, 3, 31)
+        assert report.trades[1].duration == 1
+        assert np.isclose(report.trades[1].model_return, 0.02)
+        assert np.isclose(report.trades[1].benchmark_return, -0.02)
+        assert np.isclose(report.trades[1].excess_return, 0.04)
         assert report.trades[-1].is_open
         assert not report.trades[-1].is_partial
 
