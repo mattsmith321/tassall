@@ -227,3 +227,38 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-19)
+
+Implemented the approved v3 spec on `mod/merge-open-trade`:
+
+- Merged the partial open episode into the single `tbl_trades` writer in report
+  order, using the existing `open_end=True` rendering for exactly
+  `is_open and is_partial`; removed the standalone Open Trade writer/section.
+- Preserved the pinned empty, all-closed, and partial next-section row rules,
+  and extended the table and contiguous `G:I` sign-CF range through the open
+  row.
+- Reworked the Trades-sheet tests for the merged layout and exact row anchors;
+  added direct End Date/Duration, table-ref, CF-range, and realistic open-only
+  coverage with the sole episode numbered 1.
+- Updated `docs/layers/presentation.md` to describe the two-section Trades tab.
+
+Verification:
+
+- Focused Trades-sheet tests: `7 passed, 167 deselected`.
+- Full suite: `2062 passed, 1 skipped`.
+- `ruff format --check .`: 87 files already formatted.
+- `ruff check .`: clean.
+- `mypy src/`: clean (50 source files).
+- `xenon --max-absolute B --max-modules B --max-average A src/`: clean;
+  `_write_trade_log` is B (8), within the required ceiling.
+- `pip-audit -r requirements.txt --desc`: no known vulnerabilities.
+- Real partial-terminal CLI run:
+  `.venv\Scripts\tassall.exe configs/test/tdm-test.ini --set source=YF
+  --set start_date=2024-01-01 --set end_date=2025-12-15 --excel-results`.
+  The generated Trades sheet round-tripped with `tbl_trades` = `A4:I12`, CF =
+  `G5:I12`, final End Date `C12` = `"open"`, note at `A13`, no Open Trade
+  heading, and Current Model Signal at `A15` after the spacer.
+
+No push, PR, merge, or `main` operation was performed. Pre-existing unrelated
+worktree changes were left unstaged and unchanged.

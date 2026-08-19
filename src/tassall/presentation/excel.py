@@ -2504,20 +2504,25 @@ def _write_trade_log(
     trades: list[ModelTrade],
     styles: dict[str, Any],
 ) -> int:
-    """Write closed episodes and return the next available row."""
-    closed_trades = [
-        trade for trade in trades if not (trade.is_open and trade.is_partial)
-    ]
-    if not closed_trades:
-        # Only an in-flight partial episode exists; the Open Trade section renders
-        # it. Skip the otherwise-dangling empty Trade Log heading/header.
+    """Write all holding episodes and return the next section's start row."""
+    if not trades:
         return _TRADES_LOG_TITLE_ROW
+
+    open_trade = next(
+        (trade for trade in trades if trade.is_open and trade.is_partial), None
+    )
     ws.write(_TRADES_LOG_TITLE_ROW, 0, "Trade Log", styles["heading2"])
     _write_trade_headers(ws, _TRADES_LOG_HDR_ROW, styles)
-    for offset, trade in enumerate(closed_trades, start=1):
-        _write_trade_row(ws, _TRADES_LOG_HDR_ROW + offset, trade, styles)
+    for offset, trade in enumerate(trades, start=1):
+        _write_trade_row(
+            ws,
+            _TRADES_LOG_HDR_ROW + offset,
+            trade,
+            styles,
+            open_end=trade.is_open and trade.is_partial,
+        )
 
-    last_row = _TRADES_LOG_HDR_ROW + len(closed_trades)
+    last_row = _TRADES_LOG_HDR_ROW + len(trades)
     _add_table(
         ws,
         _TRADES_LOG_HDR_ROW,
@@ -2531,31 +2536,12 @@ def _write_trade_log(
     # row is derived from the header-row constant, not hardcoded, so it tracks any
     # layout change (Excel is 1-based: first data row = _TRADES_LOG_HDR_ROW + 2).
     _apply_sign_cf(ws, f"G{_TRADES_LOG_HDR_ROW + 2}:I{last_row + 1}", styles)
-    return last_row + 2
-
-
-def _write_open_trade(
-    ws: Any,
-    row: int,
-    trades: list[ModelTrade],
-    styles: dict[str, Any],
-) -> int:
-    """Write the partial final episode, when present, and return the next row."""
-    open_trade = next(
-        (trade for trade in trades if trade.is_open and trade.is_partial), None
-    )
     if open_trade is None:
-        return row
+        return last_row + 2
 
-    ws.write(row, 0, "Open Trade", styles["heading2"])
-    header_row = row + 1
-    data_row = row + 2
-    _write_trade_headers(ws, header_row, styles)
-    _write_trade_row(ws, data_row, open_trade, styles, open_end=True)
-    _apply_sign_cf(ws, f"G{data_row + 1}:I{data_row + 1}", styles)
     note = f"partial - includes returns through {open_trade.as_of}"
-    ws.write(data_row + 1, 0, note, styles["default"])
-    return data_row + 3
+    ws.write(last_row + 1, 0, note, styles["default"])
+    return last_row + 3
 
 
 def _signal_context_heading(
@@ -2644,7 +2630,6 @@ def write_trades_sheet(
     ws = wb.add_worksheet("Trades")
     ws.write(_TRADES_TITLE_ROW, 0, "Model Trades", styles["heading1"])
     next_row = _write_trade_log(ws, report.trades, styles)
-    next_row = _write_open_trade(ws, next_row, report.trades, styles)
     _write_current_model_signal(ws, next_row, report.current_signal, styles)
 
     ws.set_column(0, 0, 12)
