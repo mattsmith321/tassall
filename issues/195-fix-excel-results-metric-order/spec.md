@@ -3,7 +3,7 @@
 **Type:** fix - the `--excel-results` per-model Performance Summary table still uses the old PV-style metric order, disagreeing with the two sinks #125 already reordered.
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`
 **Branch:** fix/excel-results-metric-order  (this PR closes #195)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -180,7 +180,10 @@ Add (mirroring the `_BATCH_SUMMARY_COLS == expected` order test at line ~2621):
   `ws.column_dimensions`. Cover a Model-tab (no ticker, `ticker_shift == 0`) and
   an Asset-tab (with ticker, `ticker_shift == 1`) surface, or call
   `_set_hub_column_widths` directly against a real worksheet for each shift value
-  if that is the cleaner unit boundary.
+  if that is the cleaner unit boundary. Compare widths the way that existing test
+  does - a normalized comparison (`> 14` / threshold), not literal float
+  equality: XlsxWriter's requested width 14 can round-trip through openpyxl as a
+  slightly larger stored value. (Non-blocking note from review #3.)
 
 Acceptance criteria:
 - `_SUMMARY_COLS` equals the canonical list; metric block leads CAGR, Max

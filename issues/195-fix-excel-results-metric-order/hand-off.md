@@ -227,3 +227,78 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-18)
+
+- No blocking findings.
+- Confirmed: `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)` targets exactly the
+  fixed Performance Summary metric indices 5..14 for both `ticker_shift` paths.
+  It cannot widen blank index 15, and `len(_SUMMARY_COLS) - 1` keeps the endpoint
+  coupled to the summary definition rather than to the monthly-table shift.
+- Confirmed: the fixed span does not regress annual or monthly widths. Annual
+  ends at index 5; monthly ends at index 5 without a ticker and index 6 with a
+  ticker. Those overlapping physical columns already receive width 14 from the
+  existing low-column calls, so the final fixed-span call preserves their
+  effective widths while extending uniform summary widths only through index 14.
+- Confirmed: the specified width test covers both shift values and distinguishes
+  this fix from the rejected shifted endpoint by checking the first out-of-range
+  physical column (0-based index 15 / openpyxl column 16) is not explicitly
+  widened. Implementation should follow the existing openpyxl pattern's
+  normalized width comparisons (XlsxWriter's requested width 14 may round-trip
+  as a slightly larger stored value) rather than require literal float equality.
+  This is an implementation detail, not a spec blocker; the source-level
+  acceptance criterion precisely pins the `set_column(..., 14)` call.
+- Confirmed: replacing `test_expected_keys` with
+  `list(build_summary_row(...).keys()) == _SUMMARY_COLS` loses no coverage. The
+  exact ordered comparison is strictly stronger: it covers every expected key,
+  rejects extras and omissions, and pins the specified dict order.
+- Confirmed: there is no remaining 0-based/1-based ambiguity affecting the
+  implementation. Source indices 5..14 correspond to openpyxl columns 6..15;
+  the first column beyond the summary is source index 15 / openpyxl column 16.
+- The canonical metric order, name-based rendering, classification sets, scope,
+  docs treatment, and verification bar remain correct and implementation-ready.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-18)
+
+Repo access assumed. The spec at issues/195-fix-excel-results-metric-order/spec.md
+is the source of truth. It is GO (v4, approved for implementation) after three
+review rounds.
+
+Three concrete changes, all in src/tassall/presentation/excel.py plus their tests:
+- Reorder `_SUMMARY_COLS` to the canonical order in the spec (CAGR, Max Drawdown,
+  Sortino, UPI, Std Dev, Best Year, Worst Year, Sharpe, Market Correlation, Ulcer
+  Index), and reorder the `build_summary_row` return dict to match (cosmetic).
+- In `_set_hub_column_widths`, replace the trailing `6 + ticker_shift ..
+  12 + ticker_shift` band line with the FIXED-index summary span
+  `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)` and update its now-stale comment.
+  Do NOT reintroduce a `+ ticker_shift` endpoint on the summary metric span - the
+  summary never shifts; that was the review #2 blocker.
+- Tests: replace the weak `test_expected_keys` with the exact ordered key-set
+  assertion; add the `_SUMMARY_COLS` header-order test; add the column-width test
+  covering both ticker_shift 0 and 1 (summary cols 5..14 widened, nothing beyond
+  the summary widened on the shifted path), using normalized width comparisons per
+  the review #3 note.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/excel-results-metric-order (already created; the
+  issue folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
