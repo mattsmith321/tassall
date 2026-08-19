@@ -5,6 +5,7 @@ test_excel.py — Presentation layer Excel test suite.
 
   TestSummaryDateFmt            — date decoration precedence
   TestBuildSummaryRow           — correct fields, benchmark handling
+  TestHubColumnWidths           — fixed summary metric widths for both ticker paths
   TestBuildMetricsTable         — all fields present, section markers, N/A for benchmark
   TestBuildAnnualHubTable       — year range, columns, compound correctness, no Drawdown
   TestBuildMonthlyHubTable      — long format, column set, cumulative/compound correctness
@@ -77,6 +78,7 @@ from tassall.presentation.excel import (
     _BATCH_PCT_COLS,
     _BATCH_RATIO_COLS,
     _BATCH_SUMMARY_COLS,
+    _SUMMARY_COLS,
     ExcelPresenter,
     _apply_batch_3color_scale,
     _hub_chart_series_specs,
@@ -84,6 +86,7 @@ from tassall.presentation.excel import (
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
     _resolve_ticker_series,
+    _set_hub_column_widths,
     _summary_date_fmt,
     build_annual_hub_table,
     build_metrics_table,
@@ -578,10 +581,13 @@ class TestSummaryDateFmt:
 
 
 class TestBuildSummaryRow:
-    def test_expected_keys(self):
-        """build_summary_row returns a dict with all required display keys."""
+    def test_keys_exactly_match_summary_columns(self):
+        """build_summary_row keys exactly match the display columns and order."""
         metrics = _make_metrics()
         row = build_summary_row(metrics, _make_model())
+        assert list(row) == _SUMMARY_COLS
+
+    def test_summary_columns_match_canonical_order(self):
         expected = [
             "Name",
             "Start Date",
@@ -589,16 +595,26 @@ class TestBuildSummaryRow:
             "Initial Balance",
             "Final Balance",
             "CAGR",
+            "Max Drawdown",
+            "Sortino",
+            "UPI",
             "Std Dev",
             "Best Year",
             "Worst Year",
-            "Max Drawdown",
             "Sharpe",
-            "Sortino",
             "Market Correlation",
+            "Ulcer Index",
         ]
-        for key in expected:
-            assert key in row, f"Missing key: {key}"
+        assert _SUMMARY_COLS == expected
+
+        cagr_idx = _SUMMARY_COLS.index("CAGR")
+        upi_idx = _SUMMARY_COLS.index("UPI")
+        assert _SUMMARY_COLS[cagr_idx : upi_idx + 1] == [
+            "CAGR",
+            "Max Drawdown",
+            "Sortino",
+            "UPI",
+        ]
 
     def test_cagr_value(self):
         metrics = _make_metrics()
@@ -637,6 +653,32 @@ class TestBuildSummaryRow:
         strat_row = build_summary_row(metrics, _make_model())
         bm_row = build_summary_row(metrics.benchmark_metrics, _make_model())
         assert not np.isclose(strat_row["CAGR"], bm_row["CAGR"])
+
+
+class TestHubColumnWidths:
+    @pytest.mark.parametrize("ticker_shift", [0, 1])
+    def test_summary_metric_widths_are_fixed_for_both_ticker_paths(
+        self, tmp_path, ticker_shift
+    ):
+        openpyxl = pytest.importorskip("openpyxl")
+        import xlsxwriter
+
+        path = tmp_path / f"hub-widths-{ticker_shift}.xlsx"
+        workbook = xlsxwriter.Workbook(path)
+        worksheet = workbook.add_worksheet("Hub")
+        _set_hub_column_widths(worksheet, ticker_shift)
+        workbook.close()
+
+        loaded = openpyxl.load_workbook(path)
+        dimensions = list(loaded["Hub"].column_dimensions.values())
+
+        for column in range(6, 16):
+            matching = [dim for dim in dimensions if dim.min <= column <= dim.max]
+            assert len(matching) == 1
+            assert matching[0].width > 14
+
+        assert not any(dim.min <= 16 <= dim.max for dim in dimensions)
+        loaded.close()
 
 
 # ===========================================================================

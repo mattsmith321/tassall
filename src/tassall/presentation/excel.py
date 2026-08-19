@@ -152,15 +152,15 @@ _SUMMARY_COLS = [
     "Initial Balance",
     "Final Balance",
     "CAGR",
+    "Max Drawdown",
+    "Sortino",
+    "UPI",
     "Std Dev",
     "Best Year",
     "Worst Year",
-    "Max Drawdown",
     "Sharpe",
-    "Sortino",
     "Market Correlation",
     "Ulcer Index",
-    "UPI",
 ]
 _SUMMARY_PCT_COLS = frozenset(
     {"CAGR", "Std Dev", "Best Year", "Worst Year", "Max Drawdown", "Market Correlation"}
@@ -872,15 +872,15 @@ def build_summary_row(
         "Initial Balance": start_bal,
         "Final Balance": start_bal * (1 + m.total_return),
         "CAGR": m.cagr,
+        "Max Drawdown": m.max_drawdown,
+        "Sortino": m.sortino,
+        "UPI": m.ulcer_performance_index,
         "Std Dev": m.annualised_volatility,
         "Best Year": m.best_year_return,
         "Worst Year": m.worst_year_return,
-        "Max Drawdown": m.max_drawdown,
         "Sharpe": m.sharpe,
-        "Sortino": m.sortino,
         "Market Correlation": m.market_correlation,
         "Ulcer Index": m.ulcer_index,
-        "UPI": m.ulcer_performance_index,
     }
 
 
@@ -2127,9 +2127,9 @@ def _set_hub_column_widths(ws: Any, ticker_shift: int) -> None:
     ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)  # Cumulative / Compound
     ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)  # Compound / Balance
     ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)  # Balance / Drawdown
-    ws.set_column(
-        6 + ticker_shift, 12 + ticker_shift, 14
-    )  # Std Dev .. Market Correlation
+    # Performance Summary metrics remain at fixed indices 5..14 regardless of
+    # ticker_shift; keep their widths uniform and independent of metric order.
+    ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)
 
 
 def _write_hub_charts_if_available(

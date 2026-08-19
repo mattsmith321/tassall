@@ -302,3 +302,41 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-18)
+
+Implemented issue #195 as specified:
+
+- Reordered the per-model Performance Summary `_SUMMARY_COLS` metric block to
+  CAGR, Max Drawdown, Sortino, UPI, Std Dev, Best Year, Worst Year, Sharpe,
+  Market Correlation, Ulcer Index.
+- Reordered `build_summary_row` to the same exact key order; metric values and
+  number-format classification sets are unchanged.
+- Replaced the shifted trailing width band with the fixed summary metric span
+  `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)`, leaving no widened column past
+  the summary endpoint.
+- Replaced the incomplete key-membership test with an exact ordered key guard,
+  added the canonical header-order/lead-block guard, and added an XlsxWriter to
+  openpyxl width round-trip test for both `ticker_shift` paths. The width test
+  verifies openpyxl columns 6..15 are widened and column 16 is not explicitly
+  widened.
+- `docs/layers/presentation.md` does not pin the per-model Performance Summary
+  order, so no documentation change was required. No architectural decision was
+  introduced.
+
+Verification:
+
+- Focused presentation suite: `173 passed`.
+- Ruff format: `87 files already formatted` on final check.
+- Ruff check: clean.
+- Strict mypy: clean (`50 source files`).
+- Full suite: `2061 passed, 1 skipped`.
+- Xenon: clean at max-absolute B, max-modules B, max-average A.
+- pip-audit: no known vulnerabilities.
+- Real runtime surface: `.venv\\Scripts\\tassall.exe
+  configs\\test\\tdm-test.ini --excel-results` completed successfully and wrote
+  `output/TDM-Test_Results_20260818T220732_1.xlsx` without auto-opening it.
+
+Git/GH boundary observed: implementation committed locally on
+`fix/excel-results-metric-order`; nothing pushed, no PR opened or updated, no
+merge performed, and `main` was not touched.
