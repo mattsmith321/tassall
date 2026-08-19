@@ -1,9 +1,9 @@
 # Trades tab Start Date reads as first-of-period, not a duplicate period-end (#211)
 
 **Type:** fix - the Trades tab `Start Date` no longer equals `End Date` for a single-period hold.
-**Files:** `src/tassall/analytics/analytics.py`, `src/tassall/contracts.py`, `tests/analytics/test_analytics.py`
+**Files:** `src/tassall/analytics/analytics.py`, `src/tassall/contracts.py`, `tests/analytics/test_analytics.py`, `docs/DECISIONS.md`, `docs/layers/presentation.md`
 **Branch:** fix/trades-start-date-first-of-period  (this PR closes #211)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -20,6 +20,8 @@ holding period so a single-period monthly trade reads `1971-01-01 -> 1971-01-31`
 In scope:
 - How Analytics derives `ModelTrade.start_date` in `_build_model_trades`.
 - The `ModelTrade` docstring in `contracts.py` (semantics of `start_date`).
+- The `docs/DECISIONS.md` addendum and the `docs/layers/presentation.md` (and, if
+  applicable, `docs/layers/analytics.md`) date-semantics wording.
 - The Analytics tests covering trade dates.
 
 Out of scope:
@@ -85,17 +87,34 @@ labels and duration is the period count" is now half-wrong and must be reworded 
 distinguish `start_date` (first calendar day of the period) from `end_date` (last
 held period-end).
 
-No `docs/DECISIONS.md` entry is superseded; this is a presentation-semantics fix,
-not an architectural change.
+**Superseded decision.** The 2026-08-18 `docs/DECISIONS.md` entry "Model Trades
+uses held episodes and terminal decisions" records: "Episode dates use TASSALL's
+period-end labels rather than PortfolioVisualizer's period-start convention." This
+change narrowly reverses that for `start_date` only - it now renders the inclusive
+first calendar day of the holding period (a period-start-style label), while
+`end_date` keeps its period-end label. This is a genuine (if small) supersession of
+a recorded date-semantics choice, so it requires a new `docs/DECISIONS.md` addendum
+(appended newest-first; the old entry is never edited), narrowly scoped to the
+`start_date` semantics and stating that `end_date`, episode segmentation, partial
+detection, and returns are unchanged.
 
 ## Implementation
-Single tier, one change plus its contract doc and tests:
+Single tier, one code change plus its contract doc, layer/decision docs, and tests:
 
 1. `analytics.py` `_build_model_trades`: set
    `start_date=episode_index[0].date().replace(day=1)`.
 2. `contracts.py`: reword the `ModelTrade` docstring for the new `start_date`
    semantics and the accepted `next_close` limitation.
-3. `tests/analytics/test_analytics.py`: update the affected assertions (see Tests).
+3. `docs/DECISIONS.md`: append a new addendum (newest-first, do not edit the
+   2026-08-18 "Model Trades" entry) recording the narrow `start_date` supersession
+   (see Design -> Superseded decision).
+4. `docs/layers/presentation.md`: update the Trade Log bullet (currently "one row
+   per holding episode, with period-end dates", line ~114) to state the exact
+   distinction - `start_date` renders the inclusive first calendar day of the
+   holding period, `end_date` the last held period-end. Presentation code is
+   unchanged (still a pure write-through); only the doc's description of rendered
+   behavior changes.
+5. `tests/analytics/test_analytics.py`: update the affected assertions (see Tests).
 
 ## Tests
 Per `docs/AGENTS.md` -> Testing Conventions.
@@ -106,16 +125,28 @@ Per `docs/AGENTS.md` -> Testing Conventions.
   - `assert report.trades[0].start_date == date(2021, 1, 31)` (line 464) to
     `assert report.trades[0].start_date == date(2021, 1, 1)`.
   - `end_date` assertion (line 465, `date(2021, 2, 28)`) stays unchanged.
-- **Add a single-period assertion.** In the same fixture the second episode
-  (`VEU`, duration 1, first held period `2021-03-31`) is the regression case.
-  Add assertions that it reads `start_date == date(2021, 3, 1)` and
-  `end_date == date(2021, 3, 31)` - i.e. `start_date != end_date` for a
-  one-period hold. This is the specific defect the fix closes.
+- **Add a single-period regression case.** In the same fixture the second episode
+  (`VEU`, duration 1, first held period `2021-03-31`) is the regression case - it
+  is the trade that previously showed `start_date == end_date`. Add explicit
+  assertions that pin both its new date span and that its unchanged fields did not
+  move:
+  - `report.trades[1].start_date == date(2021, 3, 1)`
+  - `report.trades[1].end_date == date(2021, 3, 31)` (so `start_date != end_date`)
+  - `report.trades[1].duration == 1`
+  - `report.trades[1].model_return` ≈ `0.02` (the sole period return)
+  - `report.trades[1].benchmark_return` ≈ `-0.02`
+  - `report.trades[1].excess_return` ≈ `0.04` (`model_return - benchmark_return`)
+  Use `np.isclose` for the return assertions, matching the existing test style.
 - **Acceptance criteria:**
-  - Every `ModelTrade.start_date` equals the first day of the month of its first
-    held period.
-  - No single-period trade has `start_date == end_date`.
-  - `end_date`, `duration`, and returns are byte-for-byte unchanged from before.
+  - `start_date` equals the first day of the month of its first held period for
+    every trade (trade 0 `2021-01-01`, trade 1 `2021-03-01`).
+  - No single-period trade has `start_date == end_date` (the VEU regression case).
+  - The fields this change must not touch are pinned unchanged by the assertions
+    above and the existing ones: trade 0's `end_date` (`2021-02-28`), all three
+    `duration` values (`[2, 1, 2]`), trade 0's model and benchmark returns, and the
+    VEU episode's model, benchmark, and excess returns. (Scope the "unchanged"
+    claim to these explicitly asserted fields rather than an unverifiable
+    byte-for-byte guarantee.)
 
 The Presentation fixtures in `tests/presentation/test_excel.py` (the hand-built
 `ModelTrade` objects at lines 376-402) need no change: Presentation writes the
@@ -132,17 +163,24 @@ that is not required for correctness and is not part of this change.
   `trade_execution` execution basis.
 
 ## Docs
+- `docs/DECISIONS.md`: new newest-first addendum recording the narrow `start_date`
+  supersession of the 2026-08-18 "Model Trades" entry (see Design). The old entry
+  is left intact.
+- `docs/layers/presentation.md`: update the Trade Log bullet (line ~114) from
+  "period-end dates" to the `start_date` first-calendar-day / `end_date`
+  period-end distinction. Presentation behavior is unchanged; only the doc's
+  description of the rendered dates changes.
 - `docs/layers/analytics.md`: if it documents `ModelTrade.start_date` as a
   period-end label, update it to the first-calendar-day-of-period semantics. If it
   does not mention the field, no change.
-- `docs/layers/presentation.md`: no change (Presentation behavior is unchanged).
 - `contracts.py` `ModelTrade` docstring: updated as part of the code change (above).
-- No `docs/DECISIONS.md` addendum (not an architectural change).
 
 ## Files
 - `src/tassall/analytics/analytics.py` - `_build_model_trades` start_date derivation.
 - `src/tassall/contracts.py` - `ModelTrade` docstring.
 - `tests/analytics/test_analytics.py` - updated + added trade-date assertions.
+- `docs/DECISIONS.md` - narrow-supersession addendum (newest-first).
+- `docs/layers/presentation.md` - Trade Log date-semantics bullet.
 - `docs/layers/analytics.md` - only if it currently states the old start_date
   semantics.
 
