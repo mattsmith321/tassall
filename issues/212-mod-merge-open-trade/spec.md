@@ -3,7 +3,7 @@
 **Type:** mod - fold the single in-flight open trade into the Trade Log table as its last row and remove the separate Open Trade section.
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** mod/merge-open-trade  (this PR closes #212)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -94,10 +94,21 @@ Concretely:
      `G{_TRADES_LOG_HDR_ROW + 2}:I{last_row + 1}` where `last_row` is the last
      rendered data row (Excel 1-based, unchanged formula shape, extent grows to
      include the open row).
-   - If a `is_open AND is_partial` trade is present, writes the note
-     `partial - includes returns through {as_of}` one row below the table, then
-     returns the next free row after the note; otherwise returns the next free row
-     after the table.
+   - Returns the next section's start row, **preserving the current one-blank-row
+     spacer discipline** (review #1). Let `last_row` be the 0-based last data row
+     (`_TRADES_LOG_HDR_ROW + len(trades)`):
+     - **No partial trade** (all-closed / completed): no note; return
+       `last_row + 2` - identical to today's `_write_trade_log`, so Current Model
+       Signal lands at the exact same row as before. This is what keeps the
+       all-closed output unchanged.
+     - **Partial trade present**: write the note at `last_row + 1`; return
+       `last_row + 3` (note row, then one blank spacer at `last_row + 2`, then the
+       next section) - mirroring today's `_write_open_trade` (`data_row + 3` after
+       a note at `data_row + 1`). The partial layout necessarily moves Current
+       Model Signal up relative to today, because the separate section is gone;
+       that is the intended change.
+     - **Empty `trades`** (defensive; a non-None report does not produce it): skip
+       the table and return `_TRADES_LOG_TITLE_ROW`, a no-op.
 2. `write_trades_sheet` calls the merged writer then `_write_current_model_signal`
    at the returned row. `freeze_panes(_TRADES_LOG_HDR_ROW + 1, 0)` and the
    `set_column` widths are unchanged.
@@ -105,11 +116,19 @@ Concretely:
 ### Resolved mechanical questions (decided into the spec)
 
 - **Sign-CF range**: single contiguous `G:I` range over all data rows, extended to
-  include the open row. No per-row CF call remains.
+  include the open row: `G{_TRADES_LOG_HDR_ROW + 2}:I{last_row + 1}`. For the
+  standard partial fixture (two trades) this is `G5:I6`. No per-row CF call
+  remains.
 - **Table extent**: one `tbl_trades` table spanning the header through the last
-  row (closed rows plus the open row). The `End Date` column is mixed-type (dates
-  plus one "open" string), which Excel Tables tolerate and which the current Open
-  Trade section already does.
+  row (closed rows plus the open row). For the standard partial fixture the table
+  ref is `A4:I6`.
+- **Mixed-type End Date column** (review #4 correction): after the merge the open
+  row's `End Date` = "open" string sits inside the `tbl_trades` Excel Table
+  alongside date cells. XlsxWriter / Excel Tables do not enforce a homogeneous
+  column type, so this is fine. (Note: today's separate Open Trade section writes
+  the same "open" string but is *not* an Excel Table, so it does not by itself
+  prove in-table behavior - a `tbl_trades` round-trip test plus the "open" cell
+  covers it.)
 
 No `docs/DECISIONS.md` entry is superseded; this is a display refinement of the
 #112 model trades view, not an architectural change.
@@ -124,23 +143,35 @@ toggled by `partial=`):
   merged layout.
   - `partial=True`: assert there is **no** "Open Trade" heading anywhere; the open
     episode is the last table row - `A5 == 1` (BND closed) and `A6 == 2` (SPY),
-    with SPY's End Date cell rendering the string `"open"`; the note
-    `partial - includes returns through 2026-08-14` is still present, beneath the
-    table.
+    with SPY's End Date cell (`C6`) rendering the string `"open"` and its Duration
+    (`D6`) the in-progress count (fixture: 2); the note
+    `partial - includes returns through 2026-08-14` is present directly beneath the
+    table at row 7 (0-based `last_row + 1`); and Current Model Signal starts at the
+    exact expected row (0-based `last_row + 3` = row 8).
   - `partial=False`: unchanged - trade #2 logs as a normal closed row
-    (`A5 == 1`, `A6 == 2`), no "Open Trade" heading, no partial note.
+    (`A5 == 1`, `A6 == 2`), no "Open Trade" heading, no partial note, and
+    **Current Model Signal at the exact same row as before this change** (the
+    all-closed layout is preserved because the merged writer still returns
+    `last_row + 2`). Assert that concrete row so the returned-row rule is guarded.
 - `test_trades_sheet_order_log_and_signal_context` (~line 1878): update the row
   expectations for the new layout - the open row now sits inside the table
-  (`A6 == 2`), the Current Model Signal section shifts down accordingly. Keep the
-  header-row and signal-context assertions, re-anchored to the new rows.
+  (`A6 == 2`), Current Model Signal re-anchored to its new row. Keep the header-row
+  and signal-context assertions, re-anchored.
 
 Add:
-- A test asserting the open row's `End Date` cell value is exactly `"open"` and its
-  `Duration` cell is the in-progress period count (fixture: 2), confirming the
-  signal is preserved in-table.
-- A test that the sign-CF (or at least the table extent) covers the open row -
-  e.g. the `tbl_trades` table range includes the open row, so the last row is
-  inside the Excel Table rather than a loose row.
+- **Open-only case (review #2 - the regression path this change fixes).** Add an
+  `_make_trades_report` variant / parameter that yields `trades` = a single
+  `is_open AND is_partial` episode (no closed trades). Assert: the "Trade Log"
+  heading and header row **are** rendered (the removed early-return no longer
+  suppresses them), the sole `tbl_trades` data row is `A5 == 1` with `End Date` =
+  "open", the partial note is present directly beneath, and Current Model Signal
+  is at its expected row. This exercises the exact path the old
+  empty-`closed_trades` early-return handled via the separate section.
+- **Sign-CF and table extent (review #3 - assert both explicitly).** For the
+  standard partial fixture, assert the round-tripped conditional-formatting range
+  covers both data rows (`G5:I6`), not just the table membership; and separately
+  assert `tbl_trades.ref == "A4:I6"`. Extending `G:I` is the named mechanical
+  risk, so the CF-range assertion (not merely table extent) is required.
 
 Acceptance criteria:
 - Partial case: single `tbl_trades` table with the open trade as its last row
@@ -160,9 +191,9 @@ Acceptance criteria:
 - Pure Presentation: no contract, Analytics, or value change; Presentation still
   performs no computation (it only chooses the "open" End Date marker and note text
   from precomputed fields).
-- xenon gate: max-absolute B, cyclomatic complexity <= 10. Collapsing two writers
-  into one must not push the merged function over CC 10; extract a helper if
-  needed.
+- xenon gate: max-absolute B, cyclomatic complexity <= 10. Review #1 confirmed the
+  merged writer stays comfortably under CC 10 without extracting a helper; still
+  verify with the gate after implementation.
 - ruff format, ruff check, mypy src/ all clean.
 
 ## Docs
