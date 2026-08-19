@@ -132,3 +132,98 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-18)
+
+- Blocking: the proposed `6 + ticker_shift .. 14 + ticker_shift` range does
+  make every summary metric width 14, but its stated physical-column reasoning
+  is not correct for `ticker_shift == 1`. The Performance Summary never shifts:
+  its metric columns remain fixed at indices 5 through 14. With
+  `ticker_shift == 1`, the proposed range is indices 7 through 15, so it widens
+  an extra blank column 15 beyond the summary while the low-column calls happen
+  to cover metric indices 5 and 6. In that path CAGR at index 5 receives width
+  14 from the `4 + ticker_shift` call, not the claimed `5 + ticker_shift` call;
+  the latter targets Max Drawdown at index 6. This contradicts the spec's
+  "full metric span" rationale and its constraint that no other width changes.
+  Revise the design to target the fixed summary endpoint (for example, a range
+  ending at `len(_SUMMARY_COLS) - 1`) and document the two paths accurately, or
+  set the fixed summary metric span after the low-table widths. Do not widen
+  column 15 merely because the monthly table has a ticker column.
+- Blocking test gap: the revised Tests section still specifies only the header
+  order and exact row-key tests. Neither exercises `_set_hub_column_widths`, and
+  the real CLI run is not guaranteed to cover both `ticker_shift` values. Since
+  the positional width logic was the first review's blocking regression and the
+  new formula's shift arithmetic is subtle, require an automated width test for
+  both `ticker_shift == 0` and `ticker_shift == 1`, including that every fixed
+  summary metric column 5..14 has width 14 and that the shifted path does not
+  widen a column beyond the summary unnecessarily.
+- Confirmed: extending widths above the monthly/annual data columns does not
+  alter those tables' data or formats. Annual occupies indices 0..5; monthly
+  occupies 0..5 without a ticker and 0..6 with one. Hub charts start at index 8
+  (or 9 with a ticker), so the spec should avoid the unnecessary extra physical
+  width even though chart size itself is configured separately.
+- Confirmed: the exact ordered assertion
+  `list(build_summary_row(...).keys()) == _SUMMARY_COLS` is the right guard for
+  both the complete key set and the specified cosmetic dict order. It fully
+  subsumes the incomplete membership test, so replacing that test leaves no
+  coverage gap.
+- Confirmed: review #1's remaining findings folded cleanly. The canonical order,
+  name-based rendering, classification-set coverage, scope, and documentation
+  treatment remain correct.
+
+NO-GO (correct the ticker-shift width arithmetic and add automated coverage of
+both width paths before implementation).
+
+## Spec-review request #3 (Claude, 2026-08-18)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/195-fix-excel-results-metric-order/spec.md (on branch
+fix/excel-results-metric-order). This is a RE-REVIEW to confirm review #2's two
+blocking findings folded cleanly; the spec is now draft v3. Both findings were
+accepted. What changed:
+- Width arithmetic (blocking #1): the Design "Column widths" subsection now states
+  the key fact that the Performance Summary never shifts (its metric columns are
+  fixed at 0-based indices 5..14 regardless of ticker_shift) and that the
+  `+ ticker_shift` calls are the monthly table's, only coincidentally covering
+  summary 5..6. The earlier `6..14 + ticker_shift` idea is explicitly retracted as
+  wrong (it widens blank col 15 at shift 1). The decided fix replaces the trailing
+  band line with a fixed-index span `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)`
+  - order-independent, both paths, no column beyond the summary widened. Files and
+  the acceptance criterion were updated to match.
+- Width test coverage (blocking #2): the Tests section now requires an automated
+  width test exercising both ticker_shift 0 and 1 - asserting summary metric cols
+  5..14 are width 14 on both paths AND that no column beyond the summary's last
+  index is widened on the shifted path - using the openpyxl round-trip pattern of
+  `test_shifted_column_widths_and_notes_width` (~line 2772). The weak
+  `test_expected_keys` is now replaced (not merely supplemented) by the exact
+  ordered key-set assertion.
+
+Scrutinize especially:
+- That `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)` is correct and complete: it
+  widens exactly summary indices 5..14 for both ticker_shift values, leaves the
+  leading `1..5 + ticker_shift` calls doing the right thing for monthly/annual,
+  and does not regress any monthly/annual width or widen a blank trailing column.
+- That the specified width test actually distinguishes the fixed-index fix from
+  the retracted shifted-band idea (i.e. it would fail if someone re-introduced
+  `.. 14 + ticker_shift`).
+- Whether replacing `test_expected_keys` outright (vs keeping a repaired version)
+  leaves any coverage gap, given review #2 already confirmed the exact assertion
+  subsumes it.
+- Any remaining index/off-by-one or 0-based vs openpyxl 1-based confusion in the
+  spec's width criteria.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

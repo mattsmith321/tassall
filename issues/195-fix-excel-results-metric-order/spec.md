@@ -3,7 +3,7 @@
 **Type:** fix - the `--excel-results` per-model Performance Summary table still uses the old PV-style metric order, disagreeing with the two sinks #125 already reordered.
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`
 **Branch:** fix/excel-results-metric-order  (this PR closes #195)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -90,7 +90,7 @@ The three classification frozensets - `_SUMMARY_PCT_COLS`, `_SUMMARY_CURR_COLS`,
 order-independent. They do not change. Their union still covers every metric
 column exactly as before, so per-cell number formatting is unchanged.
 
-### Column widths (review #1 finding, accepted)
+### Column widths (review #1 + #2 findings, accepted)
 
 There IS one positional dependency on `_SUMMARY_COLS` order:
 `_set_hub_column_widths` (excel.py ~line 2120) sets the shared hub-tab column
@@ -102,18 +102,41 @@ index 13) and Ulcer Index (index 14) would fall out of the widened band and
 render at Excel's default width. That is a formatting regression, so the earlier
 draft's claim that nothing else depends on the column positions was wrong.
 
-Fix (decided with the owner): widen the **full metric span uniformly** rather
-than slide a fixed-width band. Extend the widened range to `6 + ticker_shift ..
-14 + ticker_shift` so every trailing stat column (Max Drawdown through Ulcer
-Index) gets width 14; CAGR at index 5 already gets width 14 from the preceding
-`5 + ticker_shift` call, so all ten metric columns end up uniform. Update the
-stale comment to describe the summary stat band rather than specific old-order
-labels. The annual and monthly hub tables occupy only the low columns (through
-~col 6), so extending the band to col 14 affects the summary table only and does
-not disturb them. Net effect vs today: Ulcer Index and UPI go from default to the
+**Key fact (review #2):** the Performance Summary table **never shifts**. Its
+columns are always at fixed physical indices 0..14 (Name at 0, metrics at 5..14),
+regardless of `ticker_shift`. `ticker_shift` applies to the *monthly* hub table,
+which inserts a Ticker column; `_set_hub_column_widths` is shared, and its
+`+ ticker_shift` offsets are tuned for that monthly table. The summary's metric
+columns only *coincidentally* line up with some of those shifted calls: at
+`ticker_shift == 1`, CAGR (index 5) is widened by the `4 + ticker_shift` call and
+Max Drawdown (index 6) by the `5 + ticker_shift` call - not the other way round.
+So an earlier fix idea of `6 + ticker_shift .. 14 + ticker_shift` was wrong: at
+`ticker_shift == 1` it spans indices 7..15, widening a **blank column 15 beyond
+the summary** while leaning on the coincidental low-column coverage of 5..6.
+
+**Fix (decided with the owner - uniform full-span widening, done at the fixed
+summary indices):** widen the summary metric span at its **fixed** indices,
+independent of `ticker_shift`. Replace the trailing band line with:
+
+```python
+# Performance Summary metric columns are at fixed indices 5..14 regardless of
+# ticker_shift (the summary table never shifts); widen them uniformly so every
+# stat column (CAGR .. last metric) is readable, independent of metric order.
+ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)
+```
+
+This widens exactly summary columns 5..14 (CAGR through the last metric, which is
+Ulcer Index in the new order) to width 14 for **both** `ticker_shift` paths,
+touches no column beyond the summary (no blank col 15), and is robust to this and
+any future metric reorder. Keep the leading `1..5 + ticker_shift` low-column
+calls unchanged - they serve the monthly/annual tables (and the summary's leading
+columns). The old `6..12 + ticker_shift` band line only ever affected
+summary-only physical columns anyway (annual occupies indices 0..5, monthly 0..5
+without a ticker or 0..6 with one), so replacing it does not change annual or
+monthly widths. Net effect vs today: Ulcer Index and UPI go from default to the
 same readable width as their sibling stats - a strict improvement, and the reason
-this stays faithful to the pure-reorder intent (uniform, order-independent
-widths) rather than reproducing an arbitrary interleaved band.
+this stays faithful to the reorder intent (uniform, order-independent widths)
+rather than reproducing an arbitrary interleaved band.
 
 No `docs/DECISIONS.md` entry is superseded. This aligns `--excel-results` with the
 ordering decision #125 already recorded; it does not introduce a new architectural
@@ -140,10 +163,24 @@ Add (mirroring the `_BATCH_SUMMARY_COLS == expected` order test at line ~2621):
   the `build_summary_row` return dict equal `_SUMMARY_COLS` **exactly** - same set
   AND same order - `list(build_summary_row(...).keys()) == _SUMMARY_COLS`. This is
   the guard `.get()`-based rendering needs: it catches a missing key (silent blank
-  cell) and an extra/misnamed key, which membership cannot. This subsumes the weak
-  `test_expected_keys`; either replace that test with this exact assertion or fix
-  its `expected` list to the full canonical set and keep this exact test as the
-  primary guard.
+  cell) and an extra/misnamed key, which membership cannot. Replace the weak
+  incomplete `test_expected_keys` with this exact assertion (review #2 confirmed
+  the exact ordered assertion fully subsumes the membership test, so removing it
+  leaves no coverage gap).
+- **Column-width guard (review #2 finding, accepted).** Add an automated test that
+  exercises `_set_hub_column_widths` for **both** `ticker_shift == 0` and
+  `ticker_shift == 1`, asserting: (a) every fixed summary metric column, indices
+  5..14 (0-based; openpyxl 1-based cols 6..15), has width 14 on both paths; and
+  (b) on the shifted path, no column **beyond** the summary's last index (0-based
+  15 / openpyxl 16) is widened by this helper - the fix must not widen a blank
+  column just because the monthly table shifted. Use the openpyxl round-trip
+  pattern already established by
+  `test_shifted_column_widths_and_notes_width` (test_excel.py ~line 2772): write a
+  per-model hub workbook, load it with openpyxl, and read
+  `ws.column_dimensions`. Cover a Model-tab (no ticker, `ticker_shift == 0`) and
+  an Asset-tab (with ticker, `ticker_shift == 1`) surface, or call
+  `_set_hub_column_widths` directly against a real worksheet for each shift value
+  if that is the cleaner unit boundary.
 
 Acceptance criteria:
 - `_SUMMARY_COLS` equals the canonical list; metric block leads CAGR, Max
@@ -154,10 +191,11 @@ Acceptance criteria:
   membership test.
 - The union of the three classification frozensets still covers every metric
   column; no metric renders unformatted or with the wrong format.
-- `_set_hub_column_widths` widens all summary stat columns (CAGR through Ulcer
-  Index) to width 14 for both `ticker_shift == 0` and `ticker_shift == 1`; no
-  summary stat column reverts to default width. The stale positional comment is
-  updated.
+- `_set_hub_column_widths` widens the fixed summary metric span (0-based indices
+  5..14, `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)`) to width 14 for both
+  `ticker_shift == 0` and `ticker_shift == 1`; no summary stat column reverts to
+  default width, and no column beyond the summary's last index is widened on the
+  shifted path. The stale positional comment is replaced.
 - Full suite green; a real `tassall <MODEL> --excel-results` run produces a
   Performance Summary whose metric columns are in the canonical order and whose
   stat columns are uniformly widened.
@@ -183,11 +221,13 @@ Acceptance criteria:
 ## Files
 
 - `src/tassall/presentation/excel.py` - reorder `_SUMMARY_COLS` and the
-  `build_summary_row` dict; extend the `_set_hub_column_widths` widened band to
-  `6 + ticker_shift .. 14 + ticker_shift` and update its comment.
-- `tests/presentation/test_excel.py` - add the header-order regression test and
-  the exact row key-set test; add `_SUMMARY_COLS` to imports; retire or fix the
-  weak `test_expected_keys`.
+  `build_summary_row` dict; in `_set_hub_column_widths`, replace the trailing
+  `6 + ticker_shift .. 12 + ticker_shift` band line with a fixed-index summary
+  span `ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)` and update its comment;
+  leave the leading `+ ticker_shift` calls unchanged.
+- `tests/presentation/test_excel.py` - add the header-order test, the exact row
+  key-set test (replacing the weak `test_expected_keys`), and the column-width
+  test covering both `ticker_shift` paths; add `_SUMMARY_COLS` to imports.
 - `docs/layers/presentation.md` - only if it pins the column order.
 
 ## Deferred
