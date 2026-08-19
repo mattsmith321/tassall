@@ -160,3 +160,87 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #2 (Codex, 2026-08-19)
+
+Findings:
+
+- Review #1's decision-log blocker is folded cleanly. The revised spec identifies
+  the exact sentence in the 2026-08-18 Model Trades decision that is being
+  superseded, limits the reversal to `start_date`, preserves `end_date`, episode
+  segmentation, partial detection, and returns, and requires a new reverse-
+  chronological `docs/DECISIONS.md` entry without editing the old one.
+- Review #1's layer-documentation blocker is folded cleanly.
+  `docs/layers/presentation.md` is now an explicit implementation/doc/file target,
+  with the correct first-calendar-day `start_date` versus last-period-end
+  `end_date` wording. Presentation code remains a pure contract write-through;
+  the changed rendered value is produced in Analytics.
+- The tightened VEU regression expectations are correct. Its episode contains
+  only the `2021-03-31` row, so `_episode_returns` produces model return `0.02`,
+  benchmark return `-0.02`, and excess return `0.04`; `np.isclose` is the right
+  assertion style. The prescribed date and duration assertions directly cover
+  the single-period defect, while the existing SPY assertions retain the
+  multi-period case.
+- Scope and file lists are internally consistent: five required files plus
+  `docs/layers/analytics.md` only if its current text states the old field
+  semantics. It does not currently do so, so an implementation can correctly
+  leave that conditional file untouched. No Presentation computation, execution-
+  basis change, or non-monthly generalization has entered scope.
+- Minor wording note, not a blocker: the Docs section says "Presentation behavior
+  is unchanged" even though the rendered Start Date value necessarily changes;
+  the surrounding Scope, Design, and Implementation text consistently and
+  correctly says Presentation *logic/code* is unchanged, so the implementation
+  boundary is unambiguous.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-19)
+
+Repo access assumed. The spec at
+issues/211-fix-trades-start-date-first-of-period/spec.md is the source of truth.
+It is GO (v3, approved for implementation) after one review round.
+
+The change is small and centered on one Analytics line plus its docs and tests:
+- `src/tassall/analytics/analytics.py` `_build_model_trades`: set
+  `start_date=episode_index[0].date().replace(day=1)` (was `episode_index[0].date()`).
+  `end_date`, `duration`, and the compounded returns are untouched.
+- `src/tassall/contracts.py`: reword the `ModelTrade` docstring so `start_date` is
+  the inclusive first calendar day of the holding period and `end_date` the last
+  held period-end; note the accepted `next_close` limitation (the label precedes
+  the literal fill by a day or two).
+- `docs/DECISIONS.md`: append a newest-first addendum recording the narrow
+  `start_date` supersession of the 2026-08-18 "Model Trades uses held episodes and
+  terminal decisions" entry - do NOT edit that old entry. Scope it to `start_date`
+  only; state `end_date`, segmentation, partial detection, and returns are unchanged.
+- `docs/layers/presentation.md`: update the Trade Log bullet (line ~114) from
+  "period-end dates" to the `start_date` first-calendar-day / `end_date` period-end
+  distinction. Presentation code stays a pure write-through - no code change there.
+- `docs/layers/analytics.md`: only if it currently states the old `start_date`
+  period-end semantics (it does not appear to); otherwise leave untouched.
+- `tests/analytics/test_analytics.py` `test_live_window_segmentation_dates_and_returns`:
+  change trade[0].start_date to `date(2021, 1, 1)` (end_date stays `2021-02-28`),
+  and add the VEU single-period regression assertions - trade[1] `start_date ==
+  date(2021, 3, 1)`, `end_date == date(2021, 3, 31)`, `duration == 1`, model ~0.02,
+  benchmark ~-0.02, excess ~0.04 (np.isclose). Presentation fixtures need no change.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/trades-start-date-first-of-period (already
+  created; the issue folder is its first commit). Commit your implementation there
+  with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

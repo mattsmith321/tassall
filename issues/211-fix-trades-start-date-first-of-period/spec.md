@@ -3,7 +3,7 @@
 **Type:** fix - the Trades tab `Start Date` no longer equals `End Date` for a single-period hold.
 **Files:** `src/tassall/analytics/analytics.py`, `src/tassall/contracts.py`, `tests/analytics/test_analytics.py`, `docs/DECISIONS.md`, `docs/layers/presentation.md`
 **Branch:** fix/trades-start-date-first-of-period  (this PR closes #211)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -168,8 +168,9 @@ that is not required for correctness and is not part of this change.
   is left intact.
 - `docs/layers/presentation.md`: update the Trade Log bullet (line ~114) from
   "period-end dates" to the `start_date` first-calendar-day / `end_date`
-  period-end distinction. Presentation behavior is unchanged; only the doc's
-  description of the rendered dates changes.
+  period-end distinction. Presentation *logic/code* is unchanged (still a pure
+  write-through); the rendered `start_date` value changes only because Analytics
+  now supplies it differently.
 - `docs/layers/analytics.md`: if it documents `ModelTrade.start_date` as a
   period-end label, update it to the first-calendar-day-of-period semantics. If it
   does not mention the field, no change.
