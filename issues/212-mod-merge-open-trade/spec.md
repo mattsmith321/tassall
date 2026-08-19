@@ -3,7 +3,7 @@
 **Type:** mod - fold the single in-flight open trade into the Trade Log table as its last row and remove the separate Open Trade section.
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** mod/merge-open-trade  (this PR closes #212)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -141,18 +141,22 @@ toggled by `partial=`):
 
 - `test_open_trade_only_for_partial_final_episode` (~line 1907): rewrite for the
   merged layout.
+  Row coordinates below are Excel 1-based (openpyxl `ws["A5"]` / `ws.cell(row,
+  col)`), matching the existing tests. For the two-trade partial fixture:
+  header = Excel row 4, data rows = Excel rows 5-6, note = Excel row 7, blank
+  spacer = Excel row 8, Current Model Signal heading = Excel row 9.
   - `partial=True`: assert there is **no** "Open Trade" heading anywhere; the open
     episode is the last table row - `A5 == 1` (BND closed) and `A6 == 2` (SPY),
     with SPY's End Date cell (`C6`) rendering the string `"open"` and its Duration
     (`D6`) the in-progress count (fixture: 2); the note
     `partial - includes returns through 2026-08-14` is present directly beneath the
-    table at row 7 (0-based `last_row + 1`); and Current Model Signal starts at the
-    exact expected row (0-based `last_row + 3` = row 8).
+    table at **Excel row 7**; and the Current Model Signal heading is at **Excel
+    row 9** (one blank spacer row at row 8).
   - `partial=False`: unchanged - trade #2 logs as a normal closed row
-    (`A5 == 1`, `A6 == 2`), no "Open Trade" heading, no partial note, and
-    **Current Model Signal at the exact same row as before this change** (the
-    all-closed layout is preserved because the merged writer still returns
-    `last_row + 2`). Assert that concrete row so the returned-row rule is guarded.
+    (`A5 == 1`, `A6 == 2`), no "Open Trade" heading, no partial note, and the
+    Current Model Signal heading at **Excel row 8** - the exact same row as before
+    this change, since the merged writer still returns `last_row + 2`. Assert that
+    concrete row so the returned-row rule is guarded.
 - `test_trades_sheet_order_log_and_signal_context` (~line 1878): update the row
   expectations for the new layout - the open row now sits inside the table
   (`A6 == 2`), Current Model Signal re-anchored to its new row. Keep the header-row
@@ -161,12 +165,15 @@ toggled by `partial=`):
 Add:
 - **Open-only case (review #2 - the regression path this change fixes).** Add an
   `_make_trades_report` variant / parameter that yields `trades` = a single
-  `is_open AND is_partial` episode (no closed trades). Assert: the "Trade Log"
-  heading and header row **are** rendered (the removed early-return no longer
-  suppresses them), the sole `tbl_trades` data row is `A5 == 1` with `End Date` =
-  "open", the partial note is present directly beneath, and Current Model Signal
-  is at its expected row. This exercises the exact path the old
-  empty-`closed_trades` early-return handled via the separate section.
+  `is_open AND is_partial` episode with no closed trades. The sole trade must be
+  built with **`number=1`** (construct/renumber it, not slice the existing
+  fixture's `number=2` trade). Assert: the "Trade Log" heading and header row
+  **are** rendered (the removed early-return no longer suppresses them), the sole
+  `tbl_trades` data row is `A5 == 1` with `End Date` (`C5`) = "open", the partial
+  note is present directly beneath at **Excel row 6**, and the Current Model Signal
+  heading is at **Excel row 8** (data row 5, note row 6, spacer row 7). This
+  exercises the exact path the old empty-`closed_trades` early-return handled via
+  the separate section.
 - **Sign-CF and table extent (review #3 - assert both explicitly).** For the
   standard partial fixture, assert the round-tripped conditional-formatting range
   covers both data rows (`G5:I6`), not just the table membership; and separately

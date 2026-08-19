@@ -147,3 +147,83 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-19)
+
+1. No blocking findings. The revised return-row rules match the current spacer
+   discipline. With the standard two-trade fixture, `last_row` is 5 (0-based):
+   `tbl_trades` is `A4:I6`, sign-CF is `G5:I6`, the partial note is written at
+   row index 6 / Excel row 7, row index 7 / Excel row 8 is blank, and Current
+   Model Signal starts at row index 8 / Excel row 9. With no partial trade, the
+   return remains `last_row + 2` = row index 7 / Excel row 8, exactly matching
+   today's all-closed layout.
+2. The open-only path is realistic: Analytics can segment the entire live
+   window into one holding episode and mark that sole final episode open and
+   partial. For that case, `last_row` is 4: the data row is Excel row 5, the
+   note is Excel row 6, Excel row 7 is the spacer, and Current Model Signal is
+   Excel row 8. The fixture variant should construct or renumber that sole
+   trade as `number=1`, rather than merely slicing the existing fixture's trade
+   #2; the required `A5 == 1` assertion already guards this detail.
+3. The revised tests now cover both independent extents: `tbl_trades.ref ==
+   "A4:I6"` proves table membership and a `G5:I6` conditional-formatting
+   assertion proves the open row receives sign formatting. The End Date and
+   Duration assertions also provide the requested mixed-type table round trip.
+4. The `is_open and is_partial` predicate still targets exactly the in-flight
+   partial episode. A completed final ME episode follows the ordinary date path
+   despite `is_open=True`. Empty trades retain the existing defensive return of
+   `_TRADES_LOG_TITLE_ROW`; freeze panes and widths remain independent of the
+   removed section. The work stays within Presentation and the proposed control
+   flow remains comfortably below the xenon CC 10 ceiling.
+5. Minor wording note only: the spec's "note row 7" is Excel's 1-based row,
+   while its "signal row 8 (0-based)" is a Python row index. The pinned formulas
+   and the exact coordinates above make the intended layout unambiguous, so this
+   does not block implementation.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-19)
+
+Repo access assumed. The spec at issues/212-mod-merge-open-trade/spec.md is the
+source of truth. It is GO (v3, approved for implementation) after two review
+rounds.
+
+The change, all in src/tassall/presentation/excel.py plus tests and one doc:
+- Merge `_write_trade_log` and `_write_open_trade` into one Trade Log table writer
+  that renders every trade in `report.trades` order as a `tbl_trades` row, with the
+  single `is_open AND is_partial` episode rendered via the existing
+  `open_end=True` path (End Date = "open"); remove the standalone "Open Trade"
+  section and the empty-`closed_trades` early-return so the open-only case still
+  renders the table.
+- Follow the spec's pinned return-row rule exactly (Design): no-partial returns
+  `last_row + 2` (all-closed layout unchanged); partial writes the note at
+  `last_row + 1` and returns `last_row + 3`; empty returns `_TRADES_LOG_TITLE_ROW`.
+- Extend the single sign-CF `G:I` range and the `tbl_trades` extent over the open
+  row (partial fixture: CF `G5:I6`, table `A4:I6`).
+- Update `docs/layers/presentation.md` (Trades tab: three sections -> two).
+- Tests per the spec's Tests section: rewrite `test_open_trade_only_for_partial_
+  final_episode`, update `test_trades_sheet_order_log_and_signal_context`, add the
+  open-only case (sole trade built with number=1), and add the explicit CF-range
+  (`G5:I6`) and `tbl_trades.ref == "A4:I6"` assertions. Row coordinates in the spec
+  are Excel 1-based.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/merge-open-trade (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
