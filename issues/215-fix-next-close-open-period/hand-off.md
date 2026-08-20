@@ -469,3 +469,160 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #4 (Codex, 2026-08-20)
+
+Findings:
+
+1. **The request-provenance discriminator is sound, and `>=` is the right
+   boundary.** Price data cannot distinguish current exhaustion from historical
+   exhaustion, while the resolved request can. An `end_date` equal to the
+   captured `today` is a live as-of run and should mark the current terminal
+   position; future dates are likewise open, and past dates remain historical.
+   The current Orchestrator already captures `self._today` once, passes that same
+   value into `ModelStore`, and carries it into spawned workers
+   (`orchestrator.py:124-138`, 161-187), so no second wall-clock read is needed.
+
+2. **Blocking: adding `Model.open_run` silently exposes the derived flag as a
+   user override.** `_partition_overrides` accepts every dataclass field via
+   `{f.name for f in dataclasses.fields(model)}` (`orchestrator.py:1166-1175`).
+   Without an explicit derived-field exclusion, `--set open_run=false` can defeat
+   the provenance invariant, and an `open_run` value supplied alongside
+   `end_date` can conflict with the required recomputation. The spec must require
+   rejection of direct `open_run` overrides and a test for it. It should also
+   name one shared finalizer/formula using the ModelStore's captured reference
+   date, invoked after all `_apply_overrides` return paths; the current function
+   has separate flat-only, TAA-only, and LBP return branches
+   (`orchestrator.py:1254-1297`). Computing once during load and ad hoc again in
+   only one override branch would still desynchronize the field.
+
+3. **Blocking: the end-shortfall design contradicts its own dark-tail safety
+   test.** The Reporting section and implementation step 4 say `open_run` makes
+   `end_shortfall = False`, while test 5 requires an `open_run` with a genuinely
+   dark held ticker to clip and retain `end_shortfall is True`. The existing code
+   has two distinct inputs before combining them: the calendar-window comparison
+   and `execution_clipped` (`simulation.py:213-216`). Only the not-yet-reached
+   future-window component may be suppressed. A genuine execution clip must
+   remain capable of setting the result flag, for example conceptually
+   `execution_clipped or (window_end_shortfall and not model.open_run)`.
+   `format_effective_window` must then decorate a true result shortfall even for
+   an open run, and use the undecorated effective edge only when that flag is
+   false. An unconditional `open_run` presentation override would hide the real
+   gap that test 5 is intended to preserve.
+
+4. **Blocking: the future-date Trades claim is false in current Analytics.** The
+   report computes `is_partial = model.end_date < live_index[-1].date()`
+   (`analytics.py:350-355`). With a requested 2026-12-31 end and an August data
+   edge, that comparison is false, not true as draft v4 states. The final trade
+   becomes `is_open=True`, `is_partial=False`, `as_of=None`, so test 9 cannot pass
+   without an Analytics change. The spec must define partialness against the
+   actual live/as-of edge for `open_run`, add `analytics.py` to scope and Files,
+   and test both blank-today and explicit-future requests.
+
+5. **Blocking under-scope: future requests still produce DATA GAP warnings and
+   yellow Excel highlighting.** Market Data compares each universe ticker to
+   `model.end_date` and emits trailing `CoverageGap` records
+   (`market_data.py:697-708`, 798-818). For a December request run in August,
+   every otherwise-current ticker is therefore reported short. Orchestrator logs
+   each record as a warning (`orchestrator.py:585-602`), and the workbook colors
+   the End Date yellow whenever any trailing gap exists
+   (`excel.py:1721-1724`, 1638-1642), independently of `result.end_shortfall`.
+   That does not satisfy the stated requirement that a future run silently use
+   the available edge without treating the not-yet-reached future as a
+   deficiency. The spec must define an open-run coverage horizon that stops at
+   the current/data edge while still detecting a ticker that genuinely lags that
+   edge, then include the Market Data/logging/highlighting files and tests, or
+   explicitly narrow the user requirement and accept those warnings.
+
+6. **The summary plumbing itself is centralized and can support the intended
+   result once findings 3 and 5 are resolved.** `format_effective_window` feeds
+   the per-run workbook and `_build_summary_record`, which in turn feeds stdout
+   and batch output (`excel.py:833-852`, `orchestrator.py:1300-1342`). No separate
+   batch calculation is needed. Add direct Presentation and summary-record tests
+   for: healthy future run shows an undecorated effective edge; genuine
+   open-run execution shortfall stays decorated; historical behavior and the
+   start-side flag remain unchanged. Those test files are currently absent from
+   draft v4's Files section.
+
+7. **Blocking ambiguity: the blank-run End Date open question must be resolved
+   before implementation.** The recommendation to show the ME effective label
+   (for example 2026-08-31) differs from existing `signal_close`, which shows the
+   plain requested date (for example today, 2026-08-19) when there is no
+   shortfall. The spec still says to inspect and adjust this during
+   implementation, but that is a user-facing semantic choice and conflicts with
+   the earlier parity goal. Choose and pin the exact blank-run string in the spec
+   and acceptance tests; do not leave it to implementation-time judgment.
+
+8. **The remaining mechanics continue to be sound.** The module-level
+   NaN-reason enum/sentinel, final-boundary-only signal-frame mark, prior-endpoint
+   gap safety, historical provenance behavior, uniform frequency handling,
+   no-look-ahead rule, and complexity plan are suitable once the blockers above
+   are corrected.
+
+NO-GO (protect the derived provenance flag from overrides, preserve genuine
+open-run shortfalls, fix future-run Trades semantics and coverage diagnostics,
+and resolve the exact End Date contract before implementation)
+
+## Spec-review request #5 (Claude, 2026-08-20)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/215-fix-next-close-open-period/spec.md (on branch
+fix/next-close-open-period). This is a RE-REVIEW confirming your re-review #4
+blockers (2026-08-20, NO-GO) folded cleanly. Your finding 1 (provenance sound,
+`>=` correct) and finding 8 (mechanics sound) were confirmations. Changes in
+draft v5:
+
+- Finding 2 (open_run override leak): added one shared `_finalize_open_run(model,
+  today)` applied at load AND on every `_apply_overrides` return path (the three
+  branches at orchestrator.py:1254-1257/1280-1287/1289-1297, all wrapped by
+  `_validate_trade_execution_override`), using the reference today already threaded
+  (orchestrator.py:124-138, 161-187); and excluded `open_run` from the overridable
+  flat fields in `_partition_overrides` (reject `--set open_run=...`), with a test.
+- Finding 3 (shortfall contradiction): the result flag is now `execution_clipped
+  or (window_end_shortfall and not model.open_run)` - only the future-window
+  component is suppressed for open_run; a genuine execution clip still flags (the
+  dark-tail test 5 now stays consistent).
+- Finding 7 (End Date string, pinned not deferred): in format_effective_window -
+  if end_shortfall decorate effective end; else if open_run show
+  `min(model.end_date, effective_end)` undecorated (signal_close parity for blank,
+  data edge for future); else show model.end_date. Removed the Open question.
+- Finding 4 (Trades false for future): analytics.py is now in scope -
+  `is_partial = model.open_run`, `as_of = last signal session`, replacing the
+  `model.end_date < live_index[-1]` test; tested for blank AND future.
+- Finding 5 (future coverage diagnostics): SPLIT OUT to #216 (open-run coverage
+  horizon for DATA GAP warnings / yellow highlighting). This spec now explicitly
+  scopes those OUT and documents the interim state (future runs book correctly and
+  show an honest undecorated End Date, but still warn/highlight until #216).
+- Finding 6: added presentation/summary-record tests (case 11) for the effective-
+  edge, genuine-clip-decorated, blank-parity, and unchanged-start cases.
+
+Scrutinize especially:
+- That the shortfall formula and the End Date rule are mutually consistent and
+  cover all four cases (blank open_run, future open_run, open_run genuine clip,
+  historical) without hiding a real gap or a start-side flag.
+- That the finalizer placement genuinely covers all override return paths and the
+  `open_run` override rejection is complete (no LBP/TAA back door).
+- That `is_partial = model.open_run` is exactly equivalent to the current test for
+  all existing signal_close cases (so no signal_close regression) and correct for
+  future next_close.
+- That the #215 / #216 scope split is clean - nothing in #215 depends on the
+  deferred coverage-horizon work, and the interim warn/highlight state is
+  acceptable and correctly described.
+- Test sufficiency across the new surface (analytics, presentation, orchestrator
+  override protection, model_store resolution).
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -1,9 +1,9 @@
 # Book the current open period for next_close runs (#215)
 
 **Type:** fix - `next_close` runs whose window reaches the present drop the current, still-open period and flag a spurious end-shortfall asterisk; book that period marked-to-market instead.
-**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/simulation/simulation.py`, `src/tassall/presentation/excel.py`, `docs/layers/simulation.md`, `docs/DECISIONS.md`, and tests (full list in the Files section).
+**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/simulation/simulation.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, `docs/layers/simulation.md`, `docs/DECISIONS.md`, and tests (full list in the Files section).
 **Branch:** fix/next-close-open-period  (this PR closes #215)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** draft v5 (review #4 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -31,12 +31,20 @@ runs:
 - **Open-ended** (`end_date` blank -> defaults to today): the terminal period is
   the current month.
 - **Explicit future `end_date`** (e.g. a script that runs all year with
-  `--set "end_date=2026-12-31"`): the run should silently use whatever data
-  actually exists, book through the live data edge, and not flag the not-yet-
-  reached future as a shortfall.
+  `--set "end_date=2026-12-31"`): the run should use whatever data actually
+  exists, book through the live data edge, and not flag the not-yet-reached future
+  as an End-Date shortfall.
 
 A genuinely historical run (`end_date` in the past) is a backtest and keeps
 today's behavior: its unexecutable trailing tail clips and flags.
+
+**Deferred to #216 (split out).** A future-`end_date` run still emits Market Data
+`DATA GAP` warnings and yellow Excel coverage highlighting, which are computed
+against `model.end_date` on a path independent of the End-Date shortfall. Cleaning
+those up (an open-run coverage horizon that stops at the data edge) is tracked in
+#216 and is OUT of scope here. This issue delivers correct booking and an honest,
+undecorated End Date for future runs; the interim state is that a future run books
+right but still logs those warnings / highlights until #216 lands.
 
 ## Scope
 
@@ -44,25 +52,32 @@ today's behavior: its unexecutable trailing tail clips and flags.
 
 - A resolved `Model.open_run` flag (`end_date >= today`) - the request-provenance
   discriminator for "the terminal period is the current open one" (see Design for
-  why this cannot be derived from price data). Set in the Model Store / config
-  resolution, consistent with the same reference `today`, reflecting any
-  `--set end_date=` override.
+  why this cannot be derived from price data). Set in config resolution against the
+  reference `today` that is already threaded through the pipeline, finalized after
+  any `--set end_date=` override, and **protected from direct override** (reject
+  `--set open_run=...`).
 - `simulation.py` `next_close` execution-price sampling: when `open_run`, mark the
   terminal open period to the signal-close price instead of clipping it. Uniform
   across all trading frequencies (`ME`, `W-*`, `D`, `B`).
-- The reporting/shortfall behavior for `open_run`: no end-shortfall (no asterisk)
-  even when the effective end (data edge) is earlier than a future requested
-  `end_date`; report the honest effective end.
+- The end-shortfall / reporting behavior for `open_run`: suppress ONLY the
+  not-yet-reached-future window component of the end-shortfall (a genuine execution
+  clip still flags); report the honest effective end.
+- `analytics.py` Trades: compute terminal-period partialness against the live/
+  as-of edge for `open_run` (the existing `model.end_date < live_index[-1]` test
+  is wrong for a future `end_date`).
 - Tests, `docs/layers/simulation.md` step 3a, and a `docs/DECISIONS.md` addendum.
 
 **Out of scope**
 
-- `signal_close`, which already books the open period - unchanged.
+- `signal_close` mark-to-market behavior, which already books the open period -
+  unchanged. (It does share the `open_run` reporting gate and the analytics
+  partialness change, which must preserve its current output; see Design.)
 - The execution basis for prior (completed) periods - the entry price of earlier
   rotations stays strict next-close.
 - Genuine trailing-gap flagging for historical runs - preserved, not weakened.
-- The #112 Trades / current-signal analytics code - it derives from
-  `period_returns` and already handles the open/partial case; verify only.
+- **Future-run coverage diagnostics** - the `DATA GAP` warnings and yellow Excel
+  highlighting for a future `end_date` are deferred to #216 (Market Data coverage
+  horizon). Not touched here.
 - The `blank end_date -> today` default itself - kept as-is; `open_run` is derived
   from the resolved date, it does not change the default.
 
@@ -123,10 +138,13 @@ review #3's counterexample - the historical all-exhausted run is
 data, correctly different answers, because the difference is provenance.
 
 `open_run` is a *resolved/derived* Model field (like `end_date` itself once the
-blank default is applied), not an INI field. It is finalized against the same
-reference `today` used for the blank default, and after any `--set end_date=`
-override, so it always reflects the final requested `end_date` (see Implementation
-for the single-comparison-point requirement).
+blank default is applied), not an INI field. The reference `today` is already
+captured once in the Orchestrator and threaded into `ModelStore` and spawned
+workers (`orchestrator.py:124-138`, 161-187), so no second wall-clock read is
+needed. `open_run` is finalized against that same `today`, after any `--set
+end_date=` override, so it always reflects the final requested `end_date` (see
+Implementation for the single-finalizer requirement), and it is protected from
+direct `--set open_run=` override.
 
 ### The fix - mark the terminal open period to the signal-close price
 
@@ -176,38 +194,60 @@ fabricate a return from a stale ffill because it never touches the prior endpoin
 
 ### Reporting / shortfall behavior for `open_run`
 
-Once the terminal period books, the open-ended case resolves on its own: for a
-blank `end_date` the effective end is in the requested month, so `_window_shortfalls`
-(ME) sees no month gap and `execution_clipped` is `False` -> no asterisk.
+The end-shortfall today combines two independent inputs
+(`simulation.py:213-216`): the calendar-**window** comparison (`_window_shortfalls`,
+effective end vs requested end) and **`execution_clipped`** (a real trailing clip).
+Only the window component may be relaxed for an `open_run`; a genuine execution
+clip must still flag (review #4, finding 3 - otherwise the dark-tail case in test 5
+would be silently hidden). So the result flag becomes, conceptually:
 
-The **future-`end_date`** case needs one more step. With `end_date == 2026-12-31`
-and data through August, the effective end (the August bucket) is months short of
-the requested December, so `_window_shortfalls` would flag an end shortfall and
-decorate the date. That is wrong for a live/forward run: the not-yet-reached
-future is not a coverage deficiency. Therefore, **when `open_run`, suppress the
-end-shortfall and report the honest effective end date (the last booked period)
-undecorated** - "display what data actually exists," per the user's expectation.
-The start-shortfall path is unaffected. Concretely, gate the end-shortfall
-determination (in `_window_shortfalls` / the Simulation result, and
-`format_effective_window`, `excel.py:833`) on `open_run`:
+```
+end_shortfall = execution_clipped or (window_end_shortfall and not model.open_run)
+```
 
-- `open_run` True: `end_shortfall = False`; End Date = effective end (data edge),
-  e.g. `2026-08-31`, no asterisk. (For a blank run this is the current month, as
-  expected; for a future `end_date` it is the data edge, not the far-future
-  request.)
-- `open_run` False (historical): unchanged - a genuine trailing gap clips and the
-  End Date is decorated exactly as today.
+- Blank `open_run`, terminal period booked, nothing clipped: `execution_clipped`
+  False, window gap False (effective end is the requested month) -> `end_shortfall`
+  False.
+- Future `open_run` (`end_date == 2026-12-31`, data through August): window gap
+  True (Aug < Dec) but `open_run` True -> that component is suppressed;
+  `execution_clipped` False -> `end_shortfall` False. The not-yet-reached future
+  is not a deficiency.
+- `open_run` with a genuine dark-tail clip: `execution_clipped` True ->
+  `end_shortfall` True even though `open_run`. The real gap still flags.
+- Historical (`open_run` False): unchanged.
 
-### Downstream: #112 Trades tab (verify-only)
+**End Date string (review #4, finding 7 - pinned, not deferred).**
+`format_effective_window` (`excel.py:833`) is the single source for the displayed
+dates (it feeds the per-run workbook and `_build_summary_record` ->
+stdout/batch). Pin:
+
+- If `result.end_shortfall` is True (genuine clip, including under `open_run`):
+  decorate the effective end with `*`, exactly as today.
+- Else if `model.open_run`: show `min(model.end_date, effective_end)` undecorated.
+  This gives `signal_close` parity for a blank run (`model.end_date` = today is <=
+  the effective month-end, so it shows today, matching current `signal_close`
+  output) and honesty for a future run (effective data edge is < the far-future
+  request, so it shows the data edge, e.g. `2026-08-31`).
+- Else (historical, fully covered): show `model.end_date` undecorated, as today.
+
+The start-side flag and its decoration are unaffected in all cases.
+
+### Downstream: #112 Trades tab (needs an Analytics change - review #4, finding 4)
 
 `_compute_trades_report` (`analytics.py:337`) builds off `result.period_returns.index`.
-Once the terminal period books, `live_index` extends to it and the existing
-open/partial logic (`analytics.py:350-356`) fires: `is_open=True`,
-`is_partial = model.end_date < live_index[-1].date()` (True for a future
-`end_date`; note the current-month blank case also yields a partial-flag consistent
-with `signal_close`), `as_of = prices.index[-1]`. No analytics/presentation code
-change beyond the reporting gate above; add a test that the row appears for
-`next_close`.
+Once the terminal period books, `live_index` extends to it and the open-episode
+guard (`analytics.py:350`) fires. But the existing partialness test is
+`is_partial = model.end_date < live_index[-1].date()` (`analytics.py:351`), which
+is **False for a future `end_date`** (`2026-12-31 < 2026-08-31` is False), so the
+row would come out `is_partial=False`, `as_of=None` - wrong. Partialness must key
+off the live/as-of edge, not the requested end.
+
+Fix: for the terminal open episode, drive partialness from `model.open_run`:
+`is_partial = model.open_run` and `as_of = result.price_data.prices.index[-1].date()`
+(the last signal session) when partial, else `as_of = None`. This is equivalent to
+the current test for every existing `signal_close` case (blank -> True; historical
+past end -> False; explicit end == today -> True) and additionally fixes the future
+`end_date` case. Test both blank-today and explicit-future requests.
 
 ### DECISIONS.md
 
@@ -223,16 +263,22 @@ simultaneous historical exhaustion). Do not edit prior entries.
 1. **`contracts.py`** - add `open_run: bool = False` to `Model` (resolved/derived
    field; documented as "the requested window reaches the present/future -
    `end_date >= today`"). All dataclasses stay in `contracts.py`.
-2. **Single comparison point for `open_run`.** It must be computed from the FINAL
-   resolved `end_date` (after the blank->today default AND any `--set end_date=`
-   override) against one reference `today`. Recommended: thread the Model Store's
-   reference `today` and finalize `open_run` after override resolution in the
-   Orchestrator's model-resolution path (`orchestrator.py`, where `--set`
-   overrides are applied via `dataclasses.replace`), so a `--set end_date=` cannot
-   leave it stale. A blank-only computation in `model_store` would desync on
-   override - do not stop there. Confirm the reference `today` is the same value
-   used for the blank default (inject it, do not call `date.today()` twice).
-3. **`simulation.py` `_compute_execution_period_prices` (`:655`)** - compute the
+2. **Single finalizer for `open_run` (review #4, finding 2).** Compute it from the
+   FINAL resolved `end_date` (after the blank->today default AND any `--set
+   end_date=` override) against the one reference `today` already threaded through
+   the pipeline (`orchestrator.py:124-138`, 161-187; do not call `date.today()`
+   again). Add one shared helper (e.g. `_finalize_open_run(model, today) ->
+   model'`) that sets `open_run = model.end_date >= today`, and apply it at initial
+   load AND on the model returned by EVERY `_apply_overrides` return path -
+   there are three (`orchestrator.py:1254-1257`, 1280-1287, 1289-1297), all wrapped
+   by `_validate_trade_execution_override`, so composing the finalizer there covers
+   all branches. Computing only at load, or ad hoc in one branch, would desync.
+3. **Protect `open_run` from override (review #4, finding 2).** `_partition_overrides`
+   (`orchestrator.py:1166-1183`) currently treats every dataclass field, including
+   `open_run`, as an overridable flat field, so `--set open_run=false` would defeat
+   the invariant. Exclude `open_run` (a derived field) from the accepted flat set
+   and raise a clear error if it appears in `--set`. Add a test.
+4. **`simulation.py` `_compute_execution_period_prices` (`:655`)** - compute the
    signal-close period frame once (reuse it, the `boundaries` index already comes
    from it). Sample every boundary strictly; when `model.open_run`, for the final
    boundary, substitute a ticker's signal-close value where its strict sample
@@ -241,14 +287,26 @@ simultaneous historical exhaustion). Do not edit prior entries.
    `_execution_price_for_boundary` (or a sibling) - NOT a private dataclass
    (contracts.py owns dataclasses). Do not use any label-geometry or
    `terminal_observations` test.
-4. **Shortfall/reporting gate** - suppress the end-shortfall when `model.open_run`
-   (in the Simulation `end_shortfall` computation / `_window_shortfalls` usage),
-   and make `format_effective_window` report the effective end undecorated for
-   `open_run`. Leave the start-shortfall path and the historical path unchanged.
-5. Confirm no change is needed in `_clip_unexecutable_tail`,
+5. **End-shortfall (review #4, finding 3)** - in the Simulation `end_shortfall`
+   computation (`simulation.py:213-216`), suppress ONLY the window component for an
+   `open_run`: `end_shortfall = execution_clipped or (window_end_shortfall and not
+   model.open_run)`. Do NOT unconditionally zero it - a genuine `execution_clipped`
+   must still flag. Leave the start-shortfall path unchanged.
+6. **End Date string (review #4, finding 7)** - in `format_effective_window`
+   (`excel.py:833`): if `end_shortfall` decorate the effective end as today; else if
+   `open_run` show `min(model.end_date, effective_end)` undecorated; else show
+   `model.end_date` undecorated. This is the single source feeding the per-run
+   workbook and `_build_summary_record` (`orchestrator.py:1300-1342`), so stdout and
+   batch inherit it.
+7. **`analytics.py` Trades partialness (review #4, finding 4)** - in
+   `_compute_trades_report` (`analytics.py:350-356`), replace `is_partial =
+   model.end_date < live_index[-1].date()` with `is_partial = model.open_run` and
+   `as_of = prices.index[-1].date()` when partial (else `None`). Preserve existing
+   `signal_close` output.
+8. Confirm no change is needed in `_clip_unexecutable_tail`,
    `_execution_period_is_valid`, or the dead-zone clip - they resolve once the open
    cell is non-`NaN`. Keep any added helper module-level and testable.
-6. Update `docs/layers/simulation.md` step 3a and add the `docs/DECISIONS.md`
+9. Update `docs/layers/simulation.md` step 3a and add the `docs/DECISIONS.md`
    addendum on close.
 
 ## Tests
@@ -293,14 +351,28 @@ reference `today` so `open_run` is deterministic.
    ~0%.
 8. **W-* open_run books the terminal week; W-* historical exhaustion clips.** The
    weekly analogues of 1 and 3, since weekly models are imminent.
-9. **#112 Trades open row for next_close** (`tests/analytics/test_analytics.py`):
-   with the terminal period booked, the final trade is `is_open`, `is_partial`,
-   `as_of` = last signal session.
-10. **Model Store / resolution** (`tests/model_store/test_model_store.py` and/or
+9. **#112 Trades open row - both blank and future (finding 4)**
+   (`tests/analytics/test_analytics.py`): with the terminal period booked, the
+   final trade is `is_open`, `is_partial`, `as_of` = last signal session, for BOTH
+   a blank-today request AND a future `end_date` (the latter is the case the old
+   `model.end_date < live_index[-1]` test got wrong). Add a historical case where
+   the final trade is not partial (`is_partial` False, `as_of` None), and confirm
+   an existing `signal_close` trades test still passes unchanged.
+10. **`open_run` override protection (finding 2)** (orchestrator override tests):
+    `--set open_run=false` (or `=true`) is rejected with a clear error, and does not
+    silently pass through.
+11. **Presentation / summary reporting (finding 6)** (`tests/presentation/test_excel.py`,
+    plus the `_build_summary_record` coverage): `format_effective_window` /
+    summary-record output for (a) a healthy future `open_run` -> undecorated
+    effective edge, no `*`; (b) a genuine `open_run` execution clip -> effective end
+    decorated with `*`; (c) a blank `open_run` -> `signal_close`-parity date; (d)
+    historical and start-side behavior unchanged.
+12. **Model Store / resolution** (`tests/model_store/test_model_store.py` and/or
     the orchestrator override test): `open_run` is `True` for blank and future
     `end_date`, `False` for past, computed against the injected reference `today`
-    and after `--set` override resolution.
-11. **Integration** (`tests/test_integration.py`): extend the next_close
+    and after `--set end_date=` override resolution (the finalizer runs on every
+    override branch).
+13. **Integration** (`tests/test_integration.py`): extend the next_close
     `effective_end` / `end_shortfall` coverage with an open_run case (booked, no
     asterisk) and a historical case (clipped, flagged).
 
@@ -308,7 +380,11 @@ Acceptance:
 - `tassall TDM-Next-Close` (open-ended) reports the current month as its End Date
   with no asterisk and shows the open month in the summary / Excel results.
 - `tassall TDM-Next-Close --set "end_date=2026-12-31"` books through the actual
-  data edge, no asterisk, End Date = data edge.
+  data edge, no End-Date asterisk, End Date = data edge. (Coverage-gap warnings /
+  yellow highlighting for the not-yet-reached span remain until #216 - documented
+  interim state, not asserted against here.)
+- A blank `open_run` reports the `min(end_date, effective_end)` date, matching
+  `signal_close` (e.g. today), and a future `open_run` reports the effective edge.
 - `tassall TDM-Next-Close --set "end_date=<past completed month>"` is unchanged
   (historical: clips an unexecutable tail, decorates as today).
 - The open-period number is validated against PortfolioVisualizer's open-trade
@@ -352,31 +428,29 @@ Acceptance:
 - `src/tassall/contracts.py` - `Model.open_run` field.
 - `src/tassall/model_store/model_store.py` - resolve `open_run` from
   `end_date >= today`.
-- `src/tassall/orchestrator.py` - finalize `open_run` after `--set` override
-  resolution (single comparison point).
+- `src/tassall/orchestrator.py` - single `open_run` finalizer applied on every
+  `_apply_overrides` return path; exclude `open_run` from overridable fields.
 - `src/tassall/simulation/simulation.py` - `open_run`-gated final-boundary
-  fallback; NaN-reason enum/sentinel; `open_run`-gated end-shortfall.
-- `src/tassall/presentation/excel.py` - `format_effective_window` reports the
-  effective end undecorated for `open_run`.
+  fallback; NaN-reason enum/sentinel; window-only end-shortfall suppression.
+- `src/tassall/analytics/analytics.py` - Trades partialness / `as_of` from
+  `model.open_run`.
+- `src/tassall/presentation/excel.py` - `format_effective_window` End Date rule.
 - `docs/layers/simulation.md`, `docs/DECISIONS.md`.
 - `tests/simulation/test_simulation.py` - cases 1-8.
 - `tests/analytics/test_analytics.py` - case 9.
-- `tests/model_store/test_model_store.py` (and/or orchestrator override test) -
-  case 10.
-- `tests/test_integration.py` - case 11.
+- `tests/presentation/test_excel.py` - case 11.
+- `tests/model_store/test_model_store.py` and/or orchestrator override tests -
+  cases 10, 12.
+- `tests/test_integration.py` - case 13.
 
 ## Deferred
 
+- **#216** - the open-run coverage horizon (stop `DATA GAP` warnings / yellow Excel
+  highlighting at the data edge for future `end_date` runs). Split out of this
+  review; depends on `Model.open_run` from this issue.
 - Any change to the entry-price basis of completed `next_close` periods (stays
   strict next-close).
-- Any `signal_close` change beyond the shared `open_run` reporting gate.
+- Any `signal_close` mark-to-market change beyond the shared `open_run` reporting
+  and Trades-partialness gates (which preserve its current output).
 - Reconciling TASSALL's cumulative balance to PV's exact figure (entry-basis
   differences are expected).
-
-## Open questions
-
-- Exact End Date string for a blank `open_run` run: the effective-end period label
-  (e.g. `2026-08-31`) vs the requested `today` date. Recommendation: the effective
-  end (last booked period), undecorated, for consistency with the future-date case;
-  confirm this reads sensibly next to `signal_close` output during implementation
-  and adjust if it diverges surprisingly.
