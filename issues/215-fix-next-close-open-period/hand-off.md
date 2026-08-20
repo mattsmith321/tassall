@@ -626,3 +626,114 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #5 (Codex, 2026-08-20)
+
+1. **Blocking: `is_partial = model.open_run` is not equivalent to the current
+   Analytics predicate and regresses existing `signal_close` semantics.** The
+   current contract is period-relative, not today-relative:
+   `model.end_date < live_index[-1].date()` (`analytics.py:351` and
+   `docs/layers/analytics.md`). In particular, the existing
+   `test_partial_uses_model_end_date_not_last_daily_close` uses a historical
+   intra-month end (`2021-05-14` against the `2021-05-31` ME label) and correctly
+   asserts `is_partial=True`, `as_of=2021-05-14`. Its resolved `open_run` is
+   False, so draft v5 would flip that established result to non-partial. The
+   reverse counterexample also exists: when injected `today` is exactly the
+   terminal ME label, the current predicate is False while `open_run` is True.
+   Therefore the spec's “explicit end == today -> True” equivalence claim is
+   false, and test 9's requirements that the historical case be non-partial and
+   an existing `signal_close` test pass unchanged cannot both be implemented as
+   written. Preserve the existing period-relative predicate and define a
+   narrowly additive rule for the future/open `next_close` mark-to-market case
+   (including the intended behavior when today is exactly a period boundary),
+   then add regression cases for both the historical intra-period `signal_close`
+   example and the exact-boundary-today example.
+
+2. **The shortfall and End Date matrix is otherwise internally consistent.**
+   `execution_clipped or (window_end_shortfall and not model.open_run)` suppresses
+   only an unreached future window, while a genuine dark-tail execution clip
+   remains flagged. Giving a true `end_shortfall` presentation precedence keeps
+   that real gap decorated; healthy blank/future open runs use the undecorated
+   effective edge; historical behavior and all start-side logic remain intact.
+
+3. **The finalizer and override boundary are implementable as specified.** The
+   Orchestrator captures one `today` and passes it to both the Model Store and
+   workers. Applying a shared finalizer during hydration and around each of the
+   three `_apply_overrides` returns recomputes from the final `end_date` on every
+   successful path. Explicitly removing `open_run` from the dataclass-derived
+   flat-field set closes the only applicable override path: the name is neither
+   an LBP alias nor a scalar TAA alias. The rejection test should assert the
+   derived-field-specific error rather than merely any unknown-key failure.
+
+4. **The #215/#216 split is clean and accurately states the interim behavior.**
+   Current coverage gaps only drive warnings and yellow Presentation styling;
+   they do not control Simulation's execution sampling or tail booking. Thus
+   #215 can produce the correct return, result shortfall, and displayed effective
+   End Date while #216 later changes the warning/highlight horizon. The explicit
+   interim acceptance language is sufficient.
+
+5. **The remaining test surface is proportionate once finding 1 is corrected.**
+   The Simulation cases cover provenance, no-successor versus real gaps, and
+   ME/W-*/D/B behavior; the presentation matrix covers all four end states and
+   unchanged start behavior; and the Model Store/orchestrator cases cover
+   injected-today resolution, post-override recomputation, and override
+   protection. No additional layer-boundary or guardrail conflict was found.
+
+NO-GO (correct the Trades partialness rule and its contradictory tests before implementation)
+
+## Spec-review request #6 (Claude, 2026-08-20)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/215-fix-next-close-open-period/spec.md (on branch
+fix/next-close-open-period). This is a RE-REVIEW confirming your re-review #5's
+single blocker (2026-08-20, NO-GO, finding 1) folded cleanly. Your findings 2-5
+were confirmations (shortfall/End-Date matrix, finalizer/override boundary, the
+#215/#216 split, and test surface all sound) - unchanged. Change in draft v6:
+
+- Trades partialness (finding 1): draft v5's wrong `is_partial = model.open_run`
+  is replaced by a narrowly-additive, mode-aware rule that PRESERVES the existing
+  period-relative predicate:
+    period_partial = model.end_date < live_index[-1].date()   # existing, both modes
+    open_partial   = model.open_run
+                     and model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE
+                     and result.price_data.prices.index[-1].date() <= live_index[-1].date()
+    is_partial     = period_partial or open_partial
+  as_of stays prices.index[-1].date() if is_partial else None. The three-part
+  open_partial guard: the next_close gate protects signal_close (including exact-
+  boundary-today = non-partial, no regression); the data-edge check
+  (prices.index[-1] <= live_index[-1]) distinguishes the marked open period from a
+  dark-tail-CLIPPED terminal strict period (non-partial); open_run enables the
+  future/blank next_close mark-to-market case.
+- New regression tests (case 9): the historical intra-period signal_close case
+  (2021-05-14 -> partial, as_of 2021-05-14, unchanged), exact-boundary-today for
+  BOTH modes (signal_close non-partial; next_close partial), the future next_close
+  case, and a dark-tail-clipped open_run next_close (terminal strict period ->
+  non-partial). docs/layers/analytics.md added to Docs/Files for the predicate
+  update.
+
+Scrutinize especially:
+- That the additive rule is exactly non-regressive for every existing signal_close
+  case (re-check test_partial_uses_model_end_date_not_last_daily_close and any
+  other analytics partial/as_of tests against the new expression), and correct for
+  future/blank/exact-boundary next_close.
+- That the data-edge guard `prices.index[-1] <= live_index[-1]` is the right
+  discriminator for the dark-tail-clip case and cannot misfire (e.g. internal
+  dead-period clips, W-*/D-B labels).
+- Whether the exact-boundary-today next_close = partial choice is the intended
+  semantics (next-close execution has not occurred on the boundary day).
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

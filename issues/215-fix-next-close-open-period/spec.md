@@ -3,7 +3,7 @@
 **Type:** fix - `next_close` runs whose window reaches the present drop the current, still-open period and flag a spurious end-shortfall asterisk; book that period marked-to-market instead.
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/simulation/simulation.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, `docs/layers/simulation.md`, `docs/DECISIONS.md`, and tests (full list in the Files section).
 **Branch:** fix/next-close-open-period  (this PR closes #215)
-**Status:** draft v5 (review #4 folded); awaiting re-review
+**Status:** draft v6 (review #5 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -242,12 +242,46 @@ is **False for a future `end_date`** (`2026-12-31 < 2026-08-31` is False), so th
 row would come out `is_partial=False`, `as_of=None` - wrong. Partialness must key
 off the live/as-of edge, not the requested end.
 
-Fix: for the terminal open episode, drive partialness from `model.open_run`:
-`is_partial = model.open_run` and `as_of = result.price_data.prices.index[-1].date()`
-(the last signal session) when partial, else `as_of = None`. This is equivalent to
-the current test for every existing `signal_close` case (blank -> True; historical
-past end -> False; explicit end == today -> True) and additionally fixes the future
-`end_date` case. Test both blank-today and explicit-future requests.
+`is_partial` and `open_run` are DIFFERENT concepts (review #5, finding 1). The
+existing predicate is period-relative: a historical intra-period end (e.g.
+`end_date == 2021-05-14` against the `2021-05-31` ME label) is partial with
+`as_of == 2021-05-14`, even though its `open_run` is `False`. Replacing it with
+`model.open_run` would regress that (`test_partial_uses_model_end_date_not_last_daily_close`)
+and would also diverge at an exact-boundary today. So **keep the period-relative
+predicate and add a narrowly-additive, mode-aware disjunct** only for the
+next_close mark-to-market open period:
+
+```
+period_partial = model.end_date < live_index[-1].date()          # existing, both modes
+open_partial = (
+    model.open_run
+    and model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE
+    and result.price_data.prices.index[-1].date() <= live_index[-1].date()
+)
+is_partial = period_partial or open_partial
+# as_of unchanged: prices.index[-1].date() if is_partial else None
+```
+
+The three-part `open_partial` guard is what makes it correct and non-regressive:
+
+- `trade_execution == next_close` - `signal_close` keeps EXACTLY its current
+  period-relative behavior, including exact-boundary-today = non-partial (a
+  `signal_close` month-end period is fully realized). No `signal_close` regression.
+- the data-edge check `prices.index[-1] <= live_index[-1]` - distinguishes the
+  marked open period (last signal session lies within the terminal period) from a
+  terminal period left by a dark-tail CLIP under `open_run` (the last signal
+  session is AFTER the clipped strict period's label, so `open_partial` is False
+  and that fully-realized period is correctly non-partial).
+- `open_run` - future/blank next_close mark-to-market cases become partial.
+
+Case check: historical intra-period signal_close (2021-05-14) -> `period_partial`
+True (preserved); future next_close (2026-12-31, data edge Aug, label Aug) ->
+`period_partial` False, `open_partial` True (fixes finding 4); exact-boundary-today
+next_close (today == the ME label, data edge == label) -> `open_partial` True
+(next-close not yet executed -> partial); exact-boundary-today signal_close ->
+both False (non-partial); dark-tail-clipped open_run next_close (terminal = a
+strict earlier period) -> both False (non-partial). Regression-test the 2021-05-14
+signal_close case and both exact-boundary-today modes.
 
 ### DECISIONS.md
 
@@ -298,11 +332,15 @@ simultaneous historical exhaustion). Do not edit prior entries.
    `model.end_date` undecorated. This is the single source feeding the per-run
    workbook and `_build_summary_record` (`orchestrator.py:1300-1342`), so stdout and
    batch inherit it.
-7. **`analytics.py` Trades partialness (review #4, finding 4)** - in
-   `_compute_trades_report` (`analytics.py:350-356`), replace `is_partial =
-   model.end_date < live_index[-1].date()` with `is_partial = model.open_run` and
-   `as_of = prices.index[-1].date()` when partial (else `None`). Preserve existing
-   `signal_close` output.
+7. **`analytics.py` Trades partialness (review #4 finding 4; corrected review #5
+   finding 1)** - in `_compute_trades_report` (`analytics.py:350-356`), KEEP the
+   period-relative `period_partial = model.end_date < live_index[-1].date()` and
+   OR-in the mode-aware disjunct `open_partial = model.open_run and
+   model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE and
+   result.price_data.prices.index[-1].date() <= live_index[-1].date()`. Leave
+   `as_of` as `prices.index[-1].date() if is_partial else None`. Do NOT replace the
+   predicate with `model.open_run` (that regresses `signal_close`). Import
+   `TRADE_EXECUTION_NEXT_CLOSE` from `tassall.contracts`.
 8. Confirm no change is needed in `_clip_unexecutable_tail`,
    `_execution_period_is_valid`, or the dead-zone clip - they resolve once the open
    cell is non-`NaN`. Keep any added helper module-level and testable.
@@ -351,13 +389,16 @@ reference `today` so `open_run` is deterministic.
    ~0%.
 8. **W-* open_run books the terminal week; W-* historical exhaustion clips.** The
    weekly analogues of 1 and 3, since weekly models are imminent.
-9. **#112 Trades open row - both blank and future (finding 4)**
+9. **#112 Trades partialness - additive, mode-aware rule (findings 4 + 1)**
    (`tests/analytics/test_analytics.py`): with the terminal period booked, the
-   final trade is `is_open`, `is_partial`, `as_of` = last signal session, for BOTH
-   a blank-today request AND a future `end_date` (the latter is the case the old
-   `model.end_date < live_index[-1]` test got wrong). Add a historical case where
-   the final trade is not partial (`is_partial` False, `as_of` None), and confirm
-   an existing `signal_close` trades test still passes unchanged.
+   final `next_close` trade is `is_open`, `is_partial`, `as_of` = last signal
+   session for BOTH a blank-today request AND a future `end_date`. Regression the
+   preserved cases: (a) the existing historical intra-period `signal_close` case
+   (`end_date` mid-period, e.g. 2021-05-14) stays `is_partial=True`,
+   `as_of=2021-05-14` unchanged; (b) exact-boundary-today `signal_close` (today ==
+   the ME label) is non-partial; (c) exact-boundary-today `next_close` is partial;
+   (d) a dark-tail-clipped `open_run` `next_close` whose terminal booked period is
+   an earlier strict period is non-partial (`is_partial` False, `as_of` None).
 10. **`open_run` override protection (finding 2)** (orchestrator override tests):
     `--set open_run=false` (or `=true`) is rejected with a clear error, and does not
     silently pass through.
@@ -419,6 +460,9 @@ Acceptance:
   period (marked to the signal-close price) for `open_run` runs, gated on
   `model.open_run` plus the no-successor sample branch; historical runs still clip
   and set `end_shortfall`. Note the `open_run` reporting suppression.
+- `docs/layers/analytics.md` - update the Trades partialness predicate to the
+  additive period-relative-OR-open-next_close rule (it currently documents the
+  period-relative `model.end_date < live_index[-1]` form).
 - `docs/DECISIONS.md` - newest-first dated addendum (see Design); do not edit
   prior entries.
 - Guardrail refresh at close per `/close-issue`.
@@ -432,10 +476,10 @@ Acceptance:
   `_apply_overrides` return path; exclude `open_run` from overridable fields.
 - `src/tassall/simulation/simulation.py` - `open_run`-gated final-boundary
   fallback; NaN-reason enum/sentinel; window-only end-shortfall suppression.
-- `src/tassall/analytics/analytics.py` - Trades partialness / `as_of` from
-  `model.open_run`.
+- `src/tassall/analytics/analytics.py` - Trades partialness: period-relative OR
+  the mode-aware open-next_close disjunct.
 - `src/tassall/presentation/excel.py` - `format_effective_window` End Date rule.
-- `docs/layers/simulation.md`, `docs/DECISIONS.md`.
+- `docs/layers/simulation.md`, `docs/layers/analytics.md`, `docs/DECISIONS.md`.
 - `tests/simulation/test_simulation.py` - cases 1-8.
 - `tests/analytics/test_analytics.py` - case 9.
 - `tests/presentation/test_excel.py` - case 11.
