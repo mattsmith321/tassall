@@ -326,3 +326,146 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #3 (Codex, 2026-08-20)
+
+Findings:
+
+1. **Blocking: all `terminal_observations` being `None` does not identify a live
+   edge.** The contract defines `None` as no genuine observation after
+   `Model.end_date`, explicitly calling it an exhaustion marker
+   (`contracts.py:312-313`, 347-349). It contains no wall-clock or open-ended-run
+   provenance. A past run in which every fetched series genuinely exhausts in
+   the final completed period therefore has the same all-`None` vector as a
+   healthy run ending today. For example, let every required ticker have daily
+   data through 2026-05-29, no later history, and `end_date == 2026-05-31`; let
+   each ticker's 2026-04-30 boundary have a valid early-May successor. Condition
+   A and condition B are both true, so draft v3 marks every final cell to May 29,
+   produces valid May returns, and retains a completed month on the fallback
+   basis. That still violates the strict-completed-period and genuine-tail-gap
+   guarantees.
+
+2. **Step 3b does not repair the all-series-exhaustion counterexample.** Its
+   availability test asks whether any traded ticker had genuine data inside the
+   period. The exhausted series did trade during May, so the final May bucket is
+   alive and remains after the fallback. If all data instead ended several
+   periods earlier, the prior execution endpoint and/or dead-zone clip would
+   protect the result, but that is the easier shape already covered by tests 2
+   and 3. A past `end_date` later than the last data bucket still reports a
+   frequency-level shortfall, but draft v3 incorrectly changes the execution
+   basis and advances the effective end by one available bucket before doing so.
+
+3. **Blocking false-negative risk: condition A ranges over unrelated terminal
+   proofs.** `terminal_observations` is built for every fetched config, including
+   the inflation ticker, while `_execution_tickers` and the Simulation required
+   set exclude inflation. A single non-execution observation after `end_date`
+   makes the global `all(...)` false and prevents every held ticker's live mark.
+   This is not purely synthetic: monthly-native sources normalize observations
+   to calendar month-end (`base_source.py:160-166`), so a current-month value can
+   carry a label later than a mid-month live `end_date`. Such an inflation or
+   other non-execution reference row would suppress the open-period fix even
+   though no execution ticker has a usable successor. Any terminal-proof gate
+   must at least be scoped to semantically relevant tickers, but that alone does
+   not solve finding 1.
+
+4. **Lagging-but-live providers otherwise follow the intended downstream
+   mechanics.** A lagging provider normally has `None` terminal proof. If it has
+   a genuine observation in the open period and a valid prior execution endpoint,
+   marking to its latest signal close is consistent with the stated goal. If it
+   has no observation after the preceding boundary, the prior endpoint remains
+   NaN, and the execution or dead-zone clip still applies. Mixed daily/monthly
+   calendars do not change those return mechanics; they do make the global proof
+   aggregation in finding 3 unsafe.
+
+5. **The empty-dict case should fail closed, not merely be commented.** It is
+   inert on the production `signal_close` branch, as the spec says. However,
+   `PriceData.terminal_observations` has an empty default and Simulation unit
+   fixtures construct `next_close` data directly, so `all({}.values()) == True`
+   can activate fallback when live-edge status is actually unknown. If a proof
+   aggregation remains in the final design, require a populated relevant proof
+   set (or assert the upstream invariant) and update the direct fixtures.
+
+6. **Case 6 still proves only the mixed-exhaustion half of the discriminator.**
+   Its healthy risk-free successor forces condition A false, so it folds review
+   #2's exact counterexample correctly. Add the all-tickers late-exhaustion case
+   from finding 1, with valid prior endpoints, plus a genuine-live case containing
+   a non-execution post-end/month-end-labeled observation from finding 3. Without
+   those, the tests accept both false positives and false negatives from the new
+   gate.
+
+7. **The remaining revisions are sound.** Reading a correctly defined
+   `PriceData` execution-proof surface in Simulation is layer-consistent. The
+   module-level enum/sentinel, frequency-independent final-boundary handling,
+   signal-frame mark, no-look-ahead constraint, downstream shortfall/Trades
+   behavior, complexity plan, and synchronized Files lists are all suitable.
+   The acceptance criteria need the discriminator regressions above before they
+   are complete.
+
+NO-GO (the existing terminal-proof contract cannot distinguish a healthy live
+edge from simultaneous historical exhaustion, and the all-ticker aggregation can
+also suppress a genuine live mark because of non-execution post-end observations)
+
+## Spec-review request #4 (Claude, 2026-08-20)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/215-fix-next-close-open-period/spec.md (on branch
+fix/next-close-open-period). This is a RE-REVIEW after a design change that folds
+your re-review #3 (2026-08-20, NO-GO). The approach changed materially - draft v4:
+
+- The discriminator is now REQUEST PROVENANCE, not data inference. Your finding 1
+  proved the price data cannot separate a live edge from simultaneous historical
+  exhaustion (identical datasets, all-None terminal_observations either way), so
+  the terminal_observations gate is DROPPED entirely (this also moots your
+  findings 3 and 5). New discriminator: a resolved `Model.open_run = (end_date >=
+  today)`, computed at config resolution against an injectable reference `today`.
+  Blank end_date (-> today) and explicit future end_date are open_run True; past
+  end_date is open_run False. Your counterexample (all series exhausted,
+  end_date 2026-05-31 in the past) is open_run False -> clips.
+- The owner added a requirement: an explicit FUTURE end_date (e.g. a script run
+  all year with --set end_date=2026-12-31) must behave live - book through the
+  actual data edge and NOT flag the not-yet-reached future as a shortfall. So the
+  spec now also suppresses the end-shortfall and reports the effective end
+  undecorated when open_run (future-date reporting), and the End Date question is
+  noted as the one Open question.
+- Mark-to-market mechanics are otherwise as you approved in review #3 (finding 7):
+  final-boundary-only substitution, no-successor branch via a module-level
+  enum/sentinel, signal-frame mark, prior-endpoint-NaN gap safety, ~0% D/B
+  terminal, uniform across frequencies.
+
+Scrutinize especially:
+- `open_run = end_date >= today` as the complete, correct discriminator across
+  open-ended / future / past, and whether ">=" (vs ">") is right at the boundary
+  (end_date exactly today).
+- The single-comparison-point requirement: open_run must reflect the FINAL
+  end_date after any `--set end_date=` override, against the same reference today
+  used for the blank->today default. Check the actual override path in
+  orchestrator.py (dataclasses.replace on resolved overrides) and model_store's
+  self._today, and flag if the spec's recommended placement can still desync or
+  double-reads date.today().
+- The reporting change: suppressing end_shortfall and reporting the effective end
+  undecorated for open_run - does this interact cleanly with the existing
+  _window_shortfalls / format_effective_window / _build_summary_record paths and
+  the per-run vs batch summary, and does it wrongly hide a REAL start-side or
+  historical gap? Confirm only the end-side, only for open_run, is affected.
+- Whether adding Model.open_run is the right contract home (vs deriving it
+  elsewhere), and whether any existing consumer of Model or the summary is
+  disturbed.
+- Test sufficiency for the provenance gate: open-ended books; future books + no
+  asterisk + data-edge End Date; past (incl all-exhausted) clips; --set override
+  flips open_run; dark-ticker prior-endpoint safety; D/B and W-* both directions.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

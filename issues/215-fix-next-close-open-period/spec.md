@@ -1,9 +1,9 @@
 # Book the current open period for next_close runs (#215)
 
-**Type:** fix - `next_close` open-ended runs drop the current, still-open month and flag a spurious end-shortfall asterisk; book the open period marked-to-market instead.
-**Files:** `src/tassall/simulation/simulation.py`, `docs/layers/simulation.md`, `docs/DECISIONS.md`, `tests/simulation/test_simulation.py`, `tests/analytics/test_analytics.py`, `tests/test_integration.py`, `tests/market_data/test_market_data.py` (full list in the Files section below)
+**Type:** fix - `next_close` runs whose window reaches the present drop the current, still-open period and flag a spurious end-shortfall asterisk; book that period marked-to-market instead.
+**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/simulation/simulation.py`, `src/tassall/presentation/excel.py`, `docs/layers/simulation.md`, `docs/DECISIONS.md`, and tests (full list in the Files section).
 **Branch:** fix/next-close-open-period  (this PR closes #215)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -11,400 +11,372 @@ Read `docs/AGENTS.md` before touching any code.
 
 ## Goal
 
-An open-ended `next_close` run (no `end_date`, so it defaults to today) currently
-drops the current, still-open month from the performance series and reports its
-End Date one period short with a shortfall asterisk. On 2026-08-19,
-`tassall TDM-Next-Close` reports `2026-07-31*` and shows no August figure, even
-though real prices exist through 2026-08-18. `tassall TDM` (default
-`signal_close`) books the partial August period and reports `2026-08-19` cleanly.
+A `next_close` run whose requested window reaches the present drops the current,
+still-open period from the performance series and flags its End Date one period
+short with a shortfall asterisk. On 2026-08-19, `tassall TDM-Next-Close` (no
+`end_date` set, so it defaults to today) reports `2026-07-31*` and shows no August
+figure, even though real prices exist through 2026-08-18. `tassall TDM` (default
+`signal_close`) books the partial August period and reports cleanly.
 
 The user-facing expectation, corroborated by PortfolioVisualizer, is that a live
-run 19 days into a month shows a value for the open month. PV keeps the current
-open month in **both** execution modes and marks the open position to the latest
-available close; the execution basis only changes the entry price of prior
-rotations, never whether the current incomplete month is shown.
+run shows a value for the current open period, marked to the latest available
+close. This change books that period for `next_close` so the open month shows a
+real return, the End Date is reported honestly with no spurious asterisk, and the
+#112 Trades tab renders the open row.
 
-This change makes `next_close` book the current open period, marked to the latest
-available signal-frame close (the same value `signal_close` uses), so:
+The run is "open" (its terminal period is still in progress) whenever the requested
+`end_date` reaches the present or the future. That covers two shapes the user
+runs:
 
-- The open month shows a real return.
-- The End Date reports the requested date (`2026-08-19`), matching `signal_close`.
-- No shortfall, so no asterisk, and no spurious Excel highlighting.
-- The #112 Trades tab renders the open August row automatically (no trades-view
-  code change).
+- **Open-ended** (`end_date` blank -> defaults to today): the terminal period is
+  the current month.
+- **Explicit future `end_date`** (e.g. a script that runs all year with
+  `--set "end_date=2026-12-31"`): the run should silently use whatever data
+  actually exists, book through the live data edge, and not flag the not-yet-
+  reached future as a shortfall.
+
+A genuinely historical run (`end_date` in the past) is a backtest and keeps
+today's behavior: its unexecutable trailing tail clips and flags.
 
 ## Scope
 
 **In scope**
 
-- `simulation.py` `next_close` execution-price sampling and the trailing-tail
-  clip: spare the current open (live-edge) period - the final boundary whose
-  strict next-close sample fails because no successor session exists - by marking
-  it to the signal-close period price instead of clipping it. Applied uniformly
-  across all trading frequencies (`ME`, `W-*`, `D`, `B`); no frequency carve-out.
-- The consequent effective-window / `end_shortfall` behavior (resolves on its own
-  once the open period books; no special-casing of the shortfall paths).
-- Tests for the new booking behavior, including that genuine mid-history trailing
-  gaps still clip and flag, and that a completed requested month whose label is a
-  non-session date keeps the strict next-close basis.
-- `docs/layers/simulation.md` step 3a update.
+- A resolved `Model.open_run` flag (`end_date >= today`) - the request-provenance
+  discriminator for "the terminal period is the current open one" (see Design for
+  why this cannot be derived from price data). Set in the Model Store / config
+  resolution, consistent with the same reference `today`, reflecting any
+  `--set end_date=` override.
+- `simulation.py` `next_close` execution-price sampling: when `open_run`, mark the
+  terminal open period to the signal-close price instead of clipping it. Uniform
+  across all trading frequencies (`ME`, `W-*`, `D`, `B`).
+- The reporting/shortfall behavior for `open_run`: no end-shortfall (no asterisk)
+  even when the effective end (data edge) is earlier than a future requested
+  `end_date`; report the honest effective end.
+- Tests, `docs/layers/simulation.md` step 3a, and a `docs/DECISIONS.md` addendum.
 
 **Out of scope**
 
-- `signal_close`, which is already correct - unchanged.
+- `signal_close`, which already books the open period - unchanged.
 - The execution basis for prior (completed) periods - the entry price of earlier
-  rotations stays exactly as-is (strict next-close sampling).
-- Genuine mid-history trailing-gap flagging - must be preserved, not weakened.
-- The #112 Trades / open-position / current-signal analytics code - it derives
-  from `period_returns` and already handles the open/partial case; verify only.
-- Presentation layer (`excel.py` `format_effective_window`, highlighting) - no
-  change needed; it keys off `end_shortfall`, which becomes False naturally.
+  rotations stays strict next-close.
+- Genuine trailing-gap flagging for historical runs - preserved, not weakened.
+- The #112 Trades / current-signal analytics code - it derives from
+  `period_returns` and already handles the open/partial case; verify only.
+- The `blank end_date -> today` default itself - kept as-is; `open_run` is derived
+  from the resolved date, it does not change the default.
 
 ## Design
 
 ### Current mechanism (the defect)
 
-In `SimulationLayer.run()` (`simulation.py:166-181`), the `next_close` branch:
+In `SimulationLayer.run()` (`simulation.py:166-181`), the `next_close` branch
+samples each period boundary's execution price one genuine session *after* the
+period anchor (`_execution_price_for_boundary`, `simulation.py:631`). For the
+current open period the anchor is the last signal session and no session follows,
+so the sample is `NaN`, `_clip_unexecutable_tail` (`simulation.py:708`) drops the
+period, and both shortfall paths (`execution_clipped` OR at `simulation.py:216`,
+and the month comparison in `_window_shortfalls`, `simulation.py:552`) flag it.
 
-1. `_compute_execution_period_prices(prices, model)` builds a frame indexed by the
-   monthly boundaries from `_compute_period_prices(prices.prices, freq)`. Each
-   cell is sampled by `_execution_price_for_boundary` (`simulation.py:631`): the
-   next genuine session close *after* that period's anchor. For the current open
-   month the anchor is the last signal session (2026-08-18) and there is no
-   session after it, so `execution_pos >= len(native)` returns `NaN`.
-2. `_clip_unexecutable_tail` (`simulation.py:708`) computes `pct_change` on that
-   frame and drops trailing periods whose required-set (nonzero-weight tickers +
-   risk-free) lacks a valid execution return. The August `NaN` makes August
-   unexecutable, so it is clipped and `execution_clipped` is `True`.
-3. `end_shortfall = end_shortfall or execution_clipped` (`simulation.py:216`) and,
-   independently, `_window_shortfalls` (`simulation.py:552`) flags it because the
-   effective end month (July) < the requested end month (August). Either path
-   alone produces the asterisk.
+### Why "open period" cannot be derived from the price data (review arc, finding 1)
 
-### The fix - mark the open live-edge period to the signal-close price
+Three review rounds established that no property of the fetched price data
+separates a healthy live edge from a completed historical period where every
+series simply ended. Two runs with byte-for-byte identical data:
 
-The one change of substance is in `_compute_execution_period_prices`: for the
-**current open (live-edge) period only**, substitute the signal-close period
-price for the boundary's sampled cell instead of leaving it `NaN`. Everything
-downstream (`_clip_unexecutable_tail`, `_window_shortfalls`, the shortfall OR,
-Presentation) then resolves correctly with no further special-casing.
+- Live, open-ended: data through 2026-05-29, `end_date` defaults to today,
+  nothing after.
+- Historical: `end_date == 2026-05-31` (past), every ticker genuinely ends
+  2026-05-29, nothing after.
 
-**Predicate for "current open (live-edge) period" (resolves open question 1;
-corrected in review #1, finding 1).** The trigger is NOT "the boundary label is
-later than `signal_end`." `resample("ME").last()` (and `W-*`) labels a bucket at
-the calendar period-end even when that date is not a trading session, so
-`boundary > signal_end` is true for almost every monthly bucket - including a
-**completed** requested month whose genuine next close sits in the execution tail.
-Example: signal data through Friday 2026-05-29 gives boundary `2026-05-31`; with
-`end_date == 2026-05-31` that month is complete and the execution surface contains
-the real next close on `2026-06-01`. A label-vs-`signal_end` test would wrongly
-substitute the `2026-05-29` signal close and corrupt a completed period's
-execution basis (violating Scope, the completed-end regression test, and the
-acceptance criterion). `W-*` has the identical problem when the week-end label is
-a market holiday.
+Both have the same prices, the same `availability`, and the same
+`terminal_observations` (all `None`, since `None` only means "no observation
+after `end_date`", carrying no wall-clock provenance - `contracts.py:312-313`,
+`347-349`). Any data-derived gate (including the `terminal_observations`
+aggregation in draft v3) marks both or clips both. The only thing that differs is
+whether the request reached the present. So the discriminator must be **request
+provenance**, not data inference. This also drops the `terminal_observations`
+gate entirely, mooting review #3's findings 3 (non-execution tickers in the
+aggregation) and 5 (empty-dict fail-closed).
 
-The correct trigger has **two conditions that must both hold** (this is the
-review #2, finding 1 correction). The naive "no successor session" branch alone
-is necessary but NOT sufficient: it also fires for a ticker whose history
-genuinely exhausts inside the final *completed* period, which must stay strict and
-clip.
+### The discriminator: `Model.open_run = (resolved end_date >= today)`
 
-*Condition A - the run is at the true live edge.* `PriceData.terminal_observations`
-(`contracts.py:312-313`, 347-349) records, per ticker, the first genuine session
-after `Model.end_date` in full fetched history, and `None` is the explicit
-exhaustion marker (built by `_build_execution_provenance`,
-`market_data.py:561-586`). The run reaches the live edge iff **no ticker has any
-session after `end_date`**:
+At config resolution the Model Store knows both the resolved `end_date` (blank
+already defaulted to today via `_parse_date`, `model_store.py:1077-1099`) and its
+injectable reference `today` (`self._today`, `model_store.py:168`). Define:
 
 ```
-is_live_edge = all(v is None for v in prices.terminal_observations.values())
+open_run = model.end_date >= today
 ```
 
-An open-ended run (`end_date` defaults to today) has nothing past today, so every
-value is `None` -> `is_live_edge` is `True`. A completed-past window where any
-ticker still has data after `end_date` yields at least one non-`None` value ->
-`is_live_edge` is `False`.
+- **Blank** `end_date` -> today -> `today >= today` -> `open_run = True`.
+- **Explicit future** `end_date` (e.g. `2026-12-31`) -> `> today` ->
+  `open_run = True`.
+- **Explicit past** `end_date` -> `< today` -> `open_run = False` (historical
+  backtest; clip the unexecutable tail as today).
 
-*Condition B - the ticker's final-boundary strict sample fails because no session
-follows.* `_execution_price_for_boundary` (`simulation.py:631`) returns `NaN` for
-three distinct reasons; only the first is a no-successor edge:
+This is deterministic (a captured reference `today`, injectable in tests), needs
+no wall-clock in the Simulation layer, and matches the true semantics: an
+`open_run` is exactly a run whose terminal period is still open. It also resolves
+review #3's counterexample - the historical all-exhausted run is
+`end_date < today -> open_run False -> clips`, while the live run is `True`; same
+data, correctly different answers, because the difference is provenance.
+
+`open_run` is a *resolved/derived* Model field (like `end_date` itself once the
+blank default is applied), not an INI field. It is finalized against the same
+reference `today` used for the blank default, and after any `--set end_date=`
+override, so it always reflects the final requested `end_date` (see Implementation
+for the single-comparison-point requirement).
+
+### The fix - mark the terminal open period to the signal-close price
+
+In `_compute_execution_period_prices`, when `model.open_run` holds, substitute the
+signal-close period price for a ticker's **final** boundary cell whenever that
+ticker's strict sample fails specifically because no session follows the anchor.
+`_execution_price_for_boundary` returns `NaN` for three distinct reasons; only the
+first is the open edge:
 
 - `execution_pos >= len(native)` (line 646-647) - no session exists after the
-  anchor in this ticker's native series.
-- `execution_date not in execution_prices.index` or the value is `NaN`
-  (line 649-651) - a session exists but has no execution price. Genuine gap; keep
-  clipping.
-- `anchor_pos < 0` (line 641-642) - no signal session at/before the boundary
-  (leading edge); irrelevant to the trailing case.
+  anchor. THIS is the open-edge case.
+- `execution_date not in execution_prices.index` or value `NaN` (line 649-651) - a
+  session exists but has no execution price. Genuine gap; keep clipping.
+- `anchor_pos < 0` (line 641-642) - leading edge; irrelevant to the trailing case.
 
-So: **mark a ticker's final-boundary cell to the signal-close price only when
-`is_live_edge` is `True` AND that ticker's strict sample fails via the
-`execution_pos >= len(native)` branch.** The fallback touches at most the single
-final bucket, per ticker.
+So: **mark a ticker's final-boundary cell only when `model.open_run` AND its strict
+sample failed via `execution_pos >= len(native)`.** Distinguish that branch from
+the missing-price branch (see Implementation - a module-level enum/sentinel).
+Only the final boundary can hit the no-successor branch (every earlier boundary
+has a later session), so the fallback touches at most one bucket per ticker.
 
-Why both are needed - Codex's counterexample (finding 1): a held asset with genuine
-observations through Friday 2026-05-29 and *no later history at all*,
-`end_date == 2026-05-31` (a completed month), and a healthy risk-free ticker whose
-`2026-06-01` successor exists. The asset's `2026-05-31` boundary fails via
-`execution_pos >= len(native)` (condition B true), and its prior `2026-04-30`
-sample has a valid early-May successor, so a naive branch-only trigger would book
-May on the fallback basis - wrong: May is a completed, genuinely-unexecutable-tail
-period that must clip and flag. Condition A rejects it: the risk-free ticker's
-`terminal_observations` is `2026-06-01` (non-`None`), so `is_live_edge` is `False`
-and no substitution occurs; the asset's `NaN` stands and the tail clips as before.
+**Which price.** Reuse the signal-close period frame
+`_compute_period_prices(prices.prices, freq)` - the period's own last daily close
+(2026-08-18). The open-period return is that latest close over the prior
+boundary's strict next-close entry - a mark-to-market of the open position. The
+mark is inside the signal frame (at or before `end_date`); it never reads the
+execution tail past the boundary, so the CLAUDE.md execution-tail / look-ahead
+rule holds.
 
-The plain completed-month case (`end_date == 2026-05-31`, healthy tickers with a
-`2026-06-01` successor) is doubly safe: condition A is `False`, and even reaching
-condition B the strict sample finds `2026-06-01`. Only a run whose window reaches
-the true data edge substitutes.
+**Uniform across ME / W-* / D / B.** The trigger is provenance plus the
+no-successor branch, not label geometry, so it selects the terminal bucket for
+every frequency. TASSALL ships monthly (`ME`) today; **weekly (`W-*`) models are a
+near-term addition**, so W-* parity is a real requirement. `D`/`B` get the same
+treatment: at an open edge the terminal daily/business bucket marks to its own
+signal-close, and because the prior bucket's strict next-close is that same close,
+the terminal daily row books ~0% (internally consistent, harmless).
 
-**Frequency-agnostic; uniform across ME / W-* / D / B (resolves open question 2's
-D/B fork, finding 2).** The two-condition trigger is a property of the data edge
-(`terminal_observations`) and the per-ticker successor, not of the label geometry,
-so it selects the terminal bucket for every frequency and rejects a completed
-per-ticker exhaustion for every frequency. TASSALL ships monthly (`ME`) today;
-**weekly (`W-*`) models are a near-term addition**, so W-* parity is a real
-requirement, not hypothetical. `D` and `B` get the same treatment for free: at a
-live edge the terminal daily/business bucket marks to its own signal-close, and
-because the prior bucket's strict next-close is that same close, the terminal
-daily row books ~0% (you entered at today's close and it is still today's close -
-internally consistent, harmless); a completed daily bucket whose ticker genuinely
-exhausts on that date has `is_live_edge` `False` (other tickers continue) and
-stays strict. No frequency is carved out.
+**Where the gap-clip safety comes from (review #1, finding 3).** The fallback
+rewrites ONLY the final boundary's endpoint. A held ticker that genuinely went
+dark has no genuine session after the *preceding* boundary, so its prior strict
+endpoint is `NaN`, the `pct_change` is `NaN`, `_execution_period_is_valid` fails
+for the required set, and the period still clips - even for an `open_run`, and even
+though Market Data's general `prices.ffill()` (`market_data.py:259-263`) leaves a
+stale (non-`NaN`) signal-close price. Independently, the dead-zone clip (step 3b)
+removes an entirely dark traded universe on `availability`. The relaxation cannot
+fabricate a return from a stale ffill because it never touches the prior endpoint.
 
-**Which price the open period marks to (resolves open question 2).** Reuse the
-signal-close period price for that one boundary - the value
-`_compute_period_prices(prices.prices, freq)` already holds at that label, which
-is the period's own last daily close (2026-08-18). Concretely, in
-`_compute_execution_period_prices` compute the signal-close period frame once and,
-when `is_live_edge` holds, for a ticker whose final-boundary strict sample fails
-via the "no successor session" branch, fill that ticker's cell from the
-signal-close frame instead of leaving it `NaN`. The resulting open-period return
-is the latest close over the
-position's next-close entry price from the prior boundary - a mark-to-market of
-the open position.
+### Reporting / shortfall behavior for `open_run`
 
-**Where the gap-clip safety actually comes from (corrected in review #1,
-finding 3).** The v1 rationale ("a dark held ticker has a NaN signal-close price")
-was wrong: Market Data applies a general `prices.ffill()` (`market_data.py:259-263`)
-after recording `availability`, so a dark ticker carries a stale forward-filled
-signal-close price, not `NaN`. The real safety is that the fallback rewrites **only
-the final boundary's** endpoint; the open-period return still needs the **prior**
-boundary's strict next-close as its other endpoint. A held ticker that went dark
-has no genuine session after the preceding boundary, so its prior strict endpoint
-is `NaN`, the `pct_change` is `NaN`, `_execution_period_is_valid` fails for the
-required set, and the period still clips and flags. Independently, the dead-zone
-clip (step 3b) still removes an entirely dark traded universe on `availability`,
-not returns. The relaxation cannot fabricate a return from a stale ffill because
-it never touches the prior endpoint.
+Once the terminal period books, the open-ended case resolves on its own: for a
+blank `end_date` the effective end is in the requested month, so `_window_shortfalls`
+(ME) sees no month gap and `execution_clipped` is `False` -> no asterisk.
 
-**No look-ahead.** The mark is the signal-frame close (inside `prices.prices`, at
-or before `end_date`); it does not read from `execution_prices` past the boundary
-and does not extend `prices` past `end_date`. The CLAUDE.md execution-tail rule
-holds - `execution_prices` / `native_observations` remain the only surface sampled
-for completed periods, and the signal frame stays bounded by `end_date`.
+The **future-`end_date`** case needs one more step. With `end_date == 2026-12-31`
+and data through August, the effective end (the August bucket) is months short of
+the requested December, so `_window_shortfalls` would flag an end shortfall and
+decorate the date. That is wrong for a live/forward run: the not-yet-reached
+future is not a coverage deficiency. Therefore, **when `open_run`, suppress the
+end-shortfall and report the honest effective end date (the last booked period)
+undecorated** - "display what data actually exists," per the user's expectation.
+The start-shortfall path is unaffected. Concretely, gate the end-shortfall
+determination (in `_window_shortfalls` / the Simulation result, and
+`format_effective_window`, `excel.py:833`) on `open_run`:
 
-### Why the shortfall paths need no special-casing
+- `open_run` True: `end_shortfall = False`; End Date = effective end (data edge),
+  e.g. `2026-08-31`, no asterisk. (For a blank run this is the current month, as
+  expected; for a future `end_date` it is the data edge, not the far-future
+  request.)
+- `open_run` False (historical): unchanged - a genuine trailing gap clips and the
+  End Date is decorated exactly as today.
 
-Once the open period books, `live_weights` keeps the `2026-08-31` row, so
-`effective_end = 2026-08-31`. `_window_shortfalls` (ME): `(2026, 8) < (2026, 8)`
-is `False`. `execution_clipped` is `False` because nothing trailing was clipped.
-So `end_shortfall` is `False`, `format_effective_window` (`excel.py:833`) emits
-the plain requested date `2026-08-19`, and no cell is highlighted - matching
-`signal_close`. The `:216` OR and the `:552` comparison are left as they are;
-they now simply see a fully covered window.
+### Downstream: #112 Trades tab (verify-only)
 
-### Downstream: #112 Trades tab (resolves open question 3, verify-only)
-
-`_compute_trades_report` (`analytics.py:337`) builds off
-`result.period_returns.index`. Once the open period books, `live_index` extends to
-`2026-08-31`; the existing open/partial logic (`analytics.py:350-356`) fires:
-`episodes[-1][2][-1] == live_index[-1]`, `is_partial = model.end_date <
-live_index[-1].date()` (True), so `is_open=True`, `is_partial=True`,
-`as_of = prices.index[-1] = 2026-08-18`. The open August row renders exactly as
-`signal_close` already produces it. No analytics or presentation code changes;
-add a test that asserts the row appears for `next_close`.
+`_compute_trades_report` (`analytics.py:337`) builds off `result.period_returns.index`.
+Once the terminal period books, `live_index` extends to it and the existing
+open/partial logic (`analytics.py:350-356`) fires: `is_open=True`,
+`is_partial = model.end_date < live_index[-1].date()` (True for a future
+`end_date`; note the current-month blank case also yields a partial-flag consistent
+with `signal_close`), `as_of = prices.index[-1]`. No analytics/presentation code
+change beyond the reporting gate above; add a test that the row appears for
+`next_close`.
 
 ### DECISIONS.md
 
-The trailing-tail clip for `next_close` was introduced with the `trade_execution`
-feature; this narrows it so it no longer swallows the current open period. Add a
-`docs/DECISIONS.md` addendum (newest-first, no Status field, dated) recording that
-`next_close` now books the live-edge open period marked-to-market rather than
-clipping it, and why (parity with `signal_close` and PV; the clip was only ever
-meant to drop genuinely unexecutable periods, not the not-yet-closed current one).
-Do not edit prior entries.
+Add a newest-first dated addendum: `next_close` now books the terminal open period
+(marked-to-market) for `open_run` runs (`end_date >= today`, i.e. open-ended or
+future), instead of clipping it; historical runs still clip their unexecutable
+tail. Record why the discriminator is request provenance (`open_run`) rather than
+a data-derived live-edge test (the price data cannot distinguish a live edge from
+simultaneous historical exhaustion). Do not edit prior entries.
 
 ## Implementation
 
-Single tier - the change is localized to `_compute_execution_period_prices` plus
-tests and docs.
-
-1. In `_compute_execution_period_prices` (`simulation.py:655`): compute the
-   signal-close period frame `_compute_period_prices(prices.prices, freq)` once
-   (the `boundaries` index already comes from it - reuse the frame, not just its
-   index). Compute `is_live_edge = all(v is None for v in
-   prices.terminal_observations.values())` once. Sample every boundary via
-   `_execution_price_for_boundary` as today; **only when `is_live_edge`**, for the
-   **final** boundary, where a ticker's strict sample fails via the "no successor
-   session" branch (`execution_pos >= len(native)`), substitute that ticker's
-   signal-close value. Distinguish that branch from the missing-price branch - the
-   cleanest route is to have `_execution_price_for_boundary` (or a sibling helper)
-   report *why* it returned `NaN` (e.g. a small enum / sentinel), so the caller
-   substitutes only on "no successor session" and never on a genuine missing-price
-   gap. Do not key off `boundary > signal_end` or any label-geometry test, and do
-   not substitute on the branch alone without the `is_live_edge` gate (see Design,
-   findings 1 across both review rounds).
-2. `is_live_edge` lives inside `_compute_execution_period_prices`, which is
-   invoked only on the `next_close` branch (`simulation.py:173`) and requires
-   `prices.execution_prices` (raises otherwise). In `next_close` mode
-   `terminal_observations` is always populated, so `all(...)` is meaningful there;
-   it is never consulted for `signal_close` (that branch never enters this
-   function), so the empty-dict `all([]) == True` degenerate case is inert. State
-   this guard in a comment rather than relying on it implicitly.
-3. Confirm no change is needed in `_clip_unexecutable_tail`,
-   `_execution_period_is_valid`, `_window_shortfalls`, or the `:216` OR - they
-   resolve correctly once the open cell is non-NaN. If a helper is added to keep
-   `_compute_execution_period_prices` under the complexity gate, keep it
-   module-level and testable.
-4. Update `docs/layers/simulation.md` step 3a and add the `docs/DECISIONS.md`
+1. **`contracts.py`** - add `open_run: bool = False` to `Model` (resolved/derived
+   field; documented as "the requested window reaches the present/future -
+   `end_date >= today`"). All dataclasses stay in `contracts.py`.
+2. **Single comparison point for `open_run`.** It must be computed from the FINAL
+   resolved `end_date` (after the blank->today default AND any `--set end_date=`
+   override) against one reference `today`. Recommended: thread the Model Store's
+   reference `today` and finalize `open_run` after override resolution in the
+   Orchestrator's model-resolution path (`orchestrator.py`, where `--set`
+   overrides are applied via `dataclasses.replace`), so a `--set end_date=` cannot
+   leave it stale. A blank-only computation in `model_store` would desync on
+   override - do not stop there. Confirm the reference `today` is the same value
+   used for the blank default (inject it, do not call `date.today()` twice).
+3. **`simulation.py` `_compute_execution_period_prices` (`:655`)** - compute the
+   signal-close period frame once (reuse it, the `boundaries` index already comes
+   from it). Sample every boundary strictly; when `model.open_run`, for the final
+   boundary, substitute a ticker's signal-close value where its strict sample
+   failed via the "no successor session" branch. Distinguish that branch from the
+   missing-price branch with a module-level enum/sentinel returned by
+   `_execution_price_for_boundary` (or a sibling) - NOT a private dataclass
+   (contracts.py owns dataclasses). Do not use any label-geometry or
+   `terminal_observations` test.
+4. **Shortfall/reporting gate** - suppress the end-shortfall when `model.open_run`
+   (in the Simulation `end_shortfall` computation / `_window_shortfalls` usage),
+   and make `format_effective_window` report the effective end undecorated for
+   `open_run`. Leave the start-shortfall path and the historical path unchanged.
+5. Confirm no change is needed in `_clip_unexecutable_tail`,
+   `_execution_period_is_valid`, or the dead-zone clip - they resolve once the open
+   cell is non-`NaN`. Keep any added helper module-level and testable.
+6. Update `docs/layers/simulation.md` step 3a and add the `docs/DECISIONS.md`
    addendum on close.
 
 ## Tests
 
-Per `docs/AGENTS.md` -> Testing Conventions. Add to
-`tests/simulation/test_simulation.py` unless noted.
+Per `docs/AGENTS.md` -> Testing Conventions. Simulation cases use an injectable
+reference `today` so `open_run` is deterministic.
 
-1. **Open live-edge period books, not clipped.** `next_close`, monthly, signal
-   data ending mid-month (last session before the month-end boundary). Assert the
-   final `period_returns` row is the open-month boundary, `effective_end` equals
-   that boundary, `end_shortfall is False`, and the open-month model return equals
-   the mark-to-market value (latest close over the prior boundary's next-close
-   entry).
-2. **Genuine mid-history trailing gap still clips and flags.** A held ticker whose
-   native series ends several complete periods before `signal_end`. Assert the
-   tail is clipped, `effective_end` is the last executable period, and
-   `end_shortfall is True` - the relaxation must not swallow this.
-3. **Dark held ticker in the open period still clips (real ffill shape, finding
-   3).** Build the case through the production `PriceData` shape - a held ticker
-   that goes dark before the final boundary, with Market Data's `prices.ffill()`
-   applied so its signal-close price is a stale forward-fill, NOT an injected
-   `NaN` cell. Assert the tail still clips and `end_shortfall is True`, and prove
-   the mechanism: the required-set return is invalid because the ticker's *prior*
-   boundary strict endpoint is `NaN` (no genuine successor session), not because
-   the final mark is `NaN`. Injecting a NaN fallback cell would not exercise the
-   real safety path.
-4. **Parity vs signal_close on the open month.** Same model/data under
-   `signal_close` and `next_close`: assert both include the open-month boundary
-   and report the same effective window (the open-month return may differ by
-   entry basis; the *window* and shortfall flags must match).
-5. **Completed requested month with a non-session label stays strict (finding
-   1/6).** The regression that actually guards the corrected predicate: a
-   `next_close` run whose `end_date` is a completed period-end that is NOT a
-   trading session (e.g. month-end on a weekend/holiday such as `2026-05-31`),
-   with a genuine strict next session available in the execution tail
-   (`2026-06-01`). Assert the final period books on the **strict next-close**
-   basis (the `2026-06-01` execution price), NOT the `2026-05-29` signal close,
-   and no asterisk - i.e. the fallback does not fire. Add a `W-*` analogue where
-   the week-end label is a market holiday. Also keep a plain weekday-month-end
-   completed run (e.g. `2026-06-30`) as an unchanged-behavior smoke check.
-6. **Completed-period late per-ticker exhaustion still clips (the review #2
-   finding 1/4 guard - the case draft v2 got wrong).** A `next_close` run where the
-   HELD ticker has genuine data *through the final requested period* and no later
-   history anywhere (its `terminal_observations` is `None`), its *prior* boundary
-   has a valid strict successor, AND another ticker (the risk-free) has a genuine
-   session after `end_date` (its `terminal_observations` is non-`None`, so
-   `is_live_edge` is `False`). Example: held asset through Friday `2026-05-29`, no
-   later history; `end_date == 2026-05-31`; risk-free with a `2026-06-01`
-   successor. Assert the final (`2026-05-31`) period is CLIPPED and
-   `end_shortfall is True` - the fallback must NOT fire because `is_live_edge` is
-   `False`, even though the held ticker's final-boundary sample fails via
-   `execution_pos >= len(native)`. Add the `W-*` and `D`/`B` analogues of this
-   late-exhaustion case. Pair each with a healthy live-edge counterpart (all
-   `terminal_observations` `None`) that DOES book, so the implementation must
-   consult `is_live_edge` rather than merely recognize the helper branch.
-7. **D/B terminal period books uniformly at a live edge (finding 2).** A `D` or `B`
-   `next_close` run reaching the data edge (all `terminal_observations` `None`):
-   assert the terminal daily/business bucket is retained (not clipped),
-   `end_shortfall is False`, and the terminal row books ~0% (mark == prior
-   next-close == the terminal session's own close).
-8. **#112 Trades open row for next_close** (`tests/analytics/test_analytics.py`,
-   where `_compute_trades_report` is covered): with the open period booked, the
-   final trade is `is_open`, `is_partial`, and carries `as_of` = last signal
-   session. No trades-view code changed; this pins the derived behavior.
-9. **Simulation integration** (`tests/test_integration.py`): extend the existing
-   `effective_end` / `end_shortfall` next_close integration coverage to include an
-   open-live-edge case asserting the open period books with `end_shortfall False`.
-10. **Market Data ffill interaction** (`tests/market_data/test_market_data.py`,
-   finding 3): pin that a dark trailing ticker is forward-filled in
-   `PriceData.prices` while `availability` records the gap, so the Simulation
-   safety path in test 3 rests on the real production shape rather than an
-   assumption about NaNs.
+1. **Open-ended run books the terminal period.** `next_close`, monthly, blank
+   `end_date` (defaults to the injected today), signal data ending mid-month.
+   Assert the terminal `period_returns` row is the current-month boundary,
+   `end_shortfall is False`, no asterisk, and the return equals the mark-to-market
+   value (latest close over the prior boundary's strict next-close entry).
+2. **Future `end_date` books the data edge, no asterisk.** `next_close`,
+   `end_date` set months in the future, data through a mid-run edge. Assert the
+   run books through the data-edge period, `end_shortfall is False`, and the
+   reported End Date is the effective data-edge date (undecorated), NOT the far-
+   future request. This is the user's "run a script all year" case.
+3. **Historical run still clips (open_run False).** `next_close`, explicit past
+   `end_date`, held ticker genuinely exhausted through the final requested period
+   with a valid prior strict endpoint (the review #2/#3 counterexample: asset
+   through 2026-05-29, `end_date == 2026-05-31`, in the past relative to the
+   injected today). Assert the final period is CLIPPED and `end_shortfall is True`
+   - `open_run` is `False`, so no mark-to-market, even though the strict sample
+   failed via `execution_pos >= len(native)`. Include an all-tickers-exhausted
+   variant (every series ends 2026-05-29) to lock finding 1 - it must still clip.
+4. **`--set end_date=` override updates `open_run`.** Two runs of the same model:
+   `--set end_date=<past>` clips (historical); `--set end_date=<future>` books the
+   open period. Proves `open_run` reflects the override, not a stale blank-time
+   value.
+5. **Dark held ticker in an open_run still clips (real ffill shape, finding 3).**
+   `open_run` True, but a held ticker went dark before the terminal boundary, built
+   through the production `PriceData` shape (ffilled, stale - NOT an injected
+   `NaN`). Assert it clips and `end_shortfall is True` because the ticker's *prior*
+   boundary strict endpoint is `NaN`; proves the safety rests on the prior
+   endpoint, not the final mark.
+6. **Parity vs signal_close on the open period.** Same model/data under
+   `signal_close` and `next_close` with `open_run` True: both include the terminal
+   period and report the same (undecorated) effective window; the open-period
+   return may differ by entry basis.
+7. **D/B terminal period books uniformly (open_run True).** A `D`/`B` `next_close`
+   `open_run`: terminal bucket retained, `end_shortfall is False`, terminal row
+   ~0%.
+8. **W-* open_run books the terminal week; W-* historical exhaustion clips.** The
+   weekly analogues of 1 and 3, since weekly models are imminent.
+9. **#112 Trades open row for next_close** (`tests/analytics/test_analytics.py`):
+   with the terminal period booked, the final trade is `is_open`, `is_partial`,
+   `as_of` = last signal session.
+10. **Model Store / resolution** (`tests/model_store/test_model_store.py` and/or
+    the orchestrator override test): `open_run` is `True` for blank and future
+    `end_date`, `False` for past, computed against the injected reference `today`
+    and after `--set` override resolution.
+11. **Integration** (`tests/test_integration.py`): extend the next_close
+    `effective_end` / `end_shortfall` coverage with an open_run case (booked, no
+    asterisk) and a historical case (clipped, flagged).
 
 Acceptance:
-- `tassall TDM-Next-Close` on an open-ended run reports the current month as its
-  End Date with no asterisk, and the run summary / Excel results show the open
-  month.
-- `tassall TDM-Next-Close --set end_date=2026-06-30` is unchanged.
-- The open-month number is validated against PortfolioVisualizer's open-trade
+- `tassall TDM-Next-Close` (open-ended) reports the current month as its End Date
+  with no asterisk and shows the open month in the summary / Excel results.
+- `tassall TDM-Next-Close --set "end_date=2026-12-31"` books through the actual
+  data edge, no asterisk, End Date = data edge.
+- `tassall TDM-Next-Close --set "end_date=<past completed month>"` is unchanged
+  (historical: clips an unexecutable tail, decorates as today).
+- The open-period number is validated against PortfolioVisualizer's open-trade
   asset performance for the reference TDM model; minor divergence from PV's exact
-  cumulative figure is acceptable (prior-trade entry basis differs), but the
-  open-month asset performance should be sane and directionally correct.
+  cumulative figure is acceptable (prior-trade entry basis differs).
 - Full suite green; CI gate set clean.
 
 ## Constraints
 
-- **Layer boundaries.** The change lives entirely in the Simulation layer.
-  Resampling stays owned by the Indicator layer's `trading_frequency`; Presentation
-  does zero computation; the fix does not touch the Allocation `shift(1)` or move
-  warmup truncation.
+- **Contract change (deliberate).** Adding `Model.open_run` is an intentional
+  contract addition in `contracts.py` (all dataclasses live there); it is a
+  resolved/derived field, not an INI field, and does not alter `PriceData` or
+  `BacktestResult` shapes. Note it in the field docstring.
+- **Layer boundaries.** The mark lives in Simulation; `open_run` is resolved in
+  Model Store / Orchestrator (request provenance), NOT recomputed from wall-clock
+  in Simulation. Resampling stays owned by the Indicator layer; the fix does not
+  touch Allocation `shift(1)` or warmup truncation.
 - **Execution-tail rule (CLAUDE.md).** `prices` stays bounded by `end_date`; the
-  open-period mark is read from the signal frame, never from `execution_prices`
-  past the boundary. Do not extend `prices` past `end_date`.
+  mark reads the signal frame only, never the execution tail past the boundary.
+- **NaN-reason plumbing:** a module-level enum/sentinel in `simulation.py`, not a
+  private dataclass (review #2 finding 5).
 - **xenon complexity gate:** max-absolute B, cyclomatic complexity <= 10.
-  `_compute_execution_period_prices` is currently rank B (CC 6); the added
-  final-boundary branch keeps it under the CC <= 10 gate, but recheck after
-  implementation and extract a module-level helper if it tips over. If the
-  NaN-reason distinction lands in `_execution_price_for_boundary`, recheck that
-  function too.
+  `_compute_execution_period_prices` is currently rank B (CC 6); recheck it and
+  `_execution_price_for_boundary` after the changes and extract a module-level
+  helper if either tips over.
 - **No em-dashes** in prose/logs/comments (plain hyphens).
-- Registry keys, contract shape (`BacktestResult` / `PriceData` fields), and the
-  shortfall frequency-granularity convention are unchanged. The change consumes
-  the existing `PriceData.terminal_observations`; it does not add contract fields.
-- **NaN-reason plumbing:** distinguish the sampler's three NaN reasons with a
-  module-level enum or sentinel in `simulation.py`, NOT a private dataclass -
-  all dataclasses live in `contracts.py` (finding 5), and this is layer-internal
-  detail that does not belong in the contract.
+- Registry keys and the shortfall frequency-granularity convention are unchanged.
 
 ## Docs
 
-- `docs/layers/simulation.md` - update step 3a to describe that the `next_close`
-  trailing-tail clip spares the current open (live-edge) period - gated on
-  `is_live_edge` (all `terminal_observations` `None`) plus the no-successor sample
-  branch - marking it to the signal-close period price; genuine mid-history gaps
-  AND completed-period per-ticker exhaustions still clip and set `end_shortfall`.
+- `docs/layers/simulation.md` - step 3a: `next_close` books the terminal open
+  period (marked to the signal-close price) for `open_run` runs, gated on
+  `model.open_run` plus the no-successor sample branch; historical runs still clip
+  and set `end_shortfall`. Note the `open_run` reporting suppression.
 - `docs/DECISIONS.md` - newest-first dated addendum (see Design); do not edit
   prior entries.
 - Guardrail refresh at close per `/close-issue`.
 
 ## Files
 
-- `src/tassall/simulation/simulation.py` - `_compute_execution_period_prices`
-  (final-boundary fallback); `_execution_price_for_boundary` (or a sibling) to
-  report the NaN reason so the caller distinguishes "no successor session" from a
-  missing-price gap; a small module-level helper if needed for the gate.
-- `docs/layers/simulation.md` - step 3a.
-- `docs/DECISIONS.md` - addendum (on close).
-- `tests/simulation/test_simulation.py` - cases 1-7.
-- `tests/analytics/test_analytics.py` - case 8.
-- `tests/test_integration.py` - case 9.
-- `tests/market_data/test_market_data.py` - case 10.
+- `src/tassall/contracts.py` - `Model.open_run` field.
+- `src/tassall/model_store/model_store.py` - resolve `open_run` from
+  `end_date >= today`.
+- `src/tassall/orchestrator.py` - finalize `open_run` after `--set` override
+  resolution (single comparison point).
+- `src/tassall/simulation/simulation.py` - `open_run`-gated final-boundary
+  fallback; NaN-reason enum/sentinel; `open_run`-gated end-shortfall.
+- `src/tassall/presentation/excel.py` - `format_effective_window` reports the
+  effective end undecorated for `open_run`.
+- `docs/layers/simulation.md`, `docs/DECISIONS.md`.
+- `tests/simulation/test_simulation.py` - cases 1-8.
+- `tests/analytics/test_analytics.py` - case 9.
+- `tests/model_store/test_model_store.py` (and/or orchestrator override test) -
+  case 10.
+- `tests/test_integration.py` - case 11.
 
 ## Deferred
 
 - Any change to the entry-price basis of completed `next_close` periods (stays
   strict next-close).
-- Any `signal_close` change.
+- Any `signal_close` change beyond the shared `open_run` reporting gate.
 - Reconciling TASSALL's cumulative balance to PV's exact figure (entry-basis
-  differences are expected and out of scope; only the open-month behavior is
-  validated here).
+  differences are expected).
+
+## Open questions
+
+- Exact End Date string for a blank `open_run` run: the effective-end period label
+  (e.g. `2026-08-31`) vs the requested `today` date. Recommendation: the effective
+  end (last booked period), undecorated, for consistency with the future-date case;
+  confirm this reads sensibly next to `signal_close` output during implementation
+  and adjust if it diverges surprisingly.
