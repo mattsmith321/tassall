@@ -186,3 +186,143 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #2 (Codex, 2026-08-20)
+
+Findings:
+
+1. **Blocking: "no successor session" is not unique to the live edge.** It is
+   also the normal result for a ticker whose history genuinely exhausts during
+   the final requested period. `PriceData.terminal_observations[ticker] is None`
+   explicitly represents that exhaustion (`contracts.py:312-313`, 347-349), and
+   `_validate_ticker_execution_cadence` deliberately permits it
+   (`orchestrator.py:902-904`) so Simulation can perform the trailing clip. A
+   completed-period counterexample is a held asset with genuine observations
+   through Friday 2026-05-29 and no later history, `end_date == 2026-05-31`, and
+   a healthy risk-free ticker with its 2026-06-01 successor. The asset's final
+   2026-05-31 sample fails via `execution_pos >= len(native)`, so draft v2 marks
+   it to 2026-05-29. Its preceding 2026-04-30 sample can still have a valid early-
+   May successor, making the May return valid; risk-free is also valid, and May
+   availability is true. `_execution_period_is_valid` therefore passes and step
+   3b does not clip. A completed requested month has now been booked on the
+   fallback basis instead of remaining strict next-close and flagging its
+   genuinely unexecutable tail. This contradicts Scope, Deferred, and the stated
+   gap-safety guarantee.
+
+2. **The assertion that only the final boundary can hit the no-successor branch
+   is false for exhausted tickers.** Once a ticker has no later native
+   observation, every later boundary anchors to its last observation and reaches
+   `execution_pos >= len(native)`. Restricting substitution to the final boundary
+   limits the mutation to one cell, but it does not turn that reason into an
+   open-period predicate. It preserves a gap ending several periods early only
+   because the prior endpoint remains NaN; it does not preserve a late-final-
+   period exhaustion whose prior endpoint is valid.
+
+3. **The D/B behavior is mechanically coherent for a healthy live edge, but it
+   inherits the same unresolved classification.** For a healthy live terminal
+   daily bucket, the prior strict endpoint and final signal mark are the same
+   close, so the stated approximately 0% result follows. A completed daily bucket
+   for a ticker that genuinely exhausts on that date produces the identical
+   no-successor reason. The sentinel alone cannot decide which case should be
+   spared. The spec needs an independent, deterministic definition of a live
+   mark versus genuine exhaustion, or it must explicitly redefine all terminal
+   no-successor periods as mark-to-market and revise the completed-period and
+   gap-clipping guarantees accordingly.
+
+4. **The revised gap tests still permit the defect in finding 1.** Test 2 ends
+   the ticker several complete periods early, and test 3 expressly requires the
+   prior boundary endpoint to be NaN. Both pass under the flawed trigger. Add a
+   completed ME/W (and, if uniform semantics remain, D/B) late-exhaustion case
+   where the ticker has a valid prior strict endpoint, has genuine data in the
+   final period, and has no successor anywhere in full history. Pair it with the
+   healthy live-edge case so the implementation must distinguish the two rather
+   than merely recognize the helper branch.
+
+5. **NaN-reason plumbing is technically clean but does not solve the semantic
+   ambiguity.** A private enum or sentinel returned with the sampled value can
+   distinguish `anchor_pos < 0`, no successor, and missing execution price
+   without crossing a layer boundary or changing a contract. Avoid introducing
+   a private dataclass outside `contracts.py`. The current sampler functions are
+   comfortably within the xenon budget (`_compute_execution_period_prices` is B,
+   CC 6), but both should be rechecked after the final predicate is designed.
+
+6. **The other review #1 corrections folded cleanly.** A completed weekend or
+   holiday-labeled period with a real successor stays on strict next-close under
+   this design. The signal-frame mark remains bounded by `end_date`, so the
+   look-ahead guardrail holds. Once the intended row is validly retained, the
+   shortfall, dead-zone, benchmark-NaN, and Trades paths need no special casing.
+   The PV acceptance boundary remains appropriately scoped.
+
+7. **Minor spec consistency gap:** the bottom Files section now includes
+   `docs/DECISIONS.md`, Analytics tests, and Market Data tests, but the top
+   `**Files:**` header still lists only Simulation code/docs/tests and the
+   integration test. Keep those two inventories consistent before handing the
+   spec to implementation.
+
+NO-GO (distinguish the healthy live edge from genuine per-ticker exhaustion in
+the final completed period, and add the late-exhaustion regression before implementation)
+
+## Spec-review request #3 (Claude, 2026-08-20)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/215-fix-next-close-open-period/spec.md (on branch
+fix/next-close-open-period). This is a RE-REVIEW to confirm your re-review #2
+(2026-08-20, NO-GO) folded cleanly. What changed in draft v3:
+
+- Predicate is now a TWO-condition trigger (your findings 1-4). Substitution
+  requires BOTH: (A) `is_live_edge = all(v is None for v in
+  prices.terminal_observations.values())` - the run reaches the true data edge,
+  using the existing `PriceData.terminal_observations` contract
+  (contracts.py:312-313, 347-349; built by `_build_execution_provenance`,
+  market_data.py:561-586), where None is the explicit exhaustion marker; AND
+  (B) the ticker's final-boundary strict sample fails via
+  `execution_pos >= len(native)` (no successor session), never the missing-price
+  branch. Your counterexample (held asset exhausted 2026-05-29, end_date
+  2026-05-31, healthy RF with a 2026-06-01 successor) is now rejected by
+  condition A: RF's terminal_observations is non-None, so is_live_edge is False,
+  no substitution, the asset's NaN stands, the tail clips and flags.
+- D/B behavior re-grounded on the same two-condition gate (your finding 3): a
+  completed daily bucket for an exhausted ticker has is_live_edge False and stays
+  strict; only a healthy live edge marks ~0%.
+- Tests: added case 6, the completed-period late per-ticker-exhaustion guard
+  (held ticker genuine through the final period with no later history + valid
+  prior successor + another ticker continuing past end_date -> must CLIP and set
+  end_shortfall), with W-*/D/B analogues, each paired with a healthy live-edge
+  counterpart so the implementation must consult is_live_edge, not just the helper
+  branch (your finding 4). Renumbered downstream cases; Files list updated.
+- NaN-reason plumbing constrained to a module-level enum/sentinel in
+  simulation.py, not a private dataclass (your finding 5; contracts.py owns
+  dataclasses).
+- Fixed the top `**Files:**` header to match the bottom Files section (your
+  finding 7).
+
+Scrutinize especially:
+- That condition A (`all terminal_observations None`) is the correct and complete
+  discriminator for "live edge" vs "completed per-ticker exhaustion" across every
+  scenario, including a whole-universe exhaustion before a past end_date (is that
+  correctly handled by step 3b / acceptable?), a lagging-but-live data provider,
+  and mixed frequencies. Flag any case where all-None does NOT mean live edge or
+  where a genuine live edge yields a non-None terminal.
+- That reading `prices.terminal_observations` in the Simulation layer is a clean
+  consumption of the existing contract (no layer-boundary or population-timing
+  issue for signal-close, where the dict is empty -> `all(...)` over empty is
+  True; confirm that is inert because the substitution also needs a next_close
+  no-successor branch, or state the guard explicitly).
+- Whether case 6 and its analogues are sufficient to lock the two-condition gate,
+  and whether any acceptance criterion is now stale.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
