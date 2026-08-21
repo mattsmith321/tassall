@@ -2115,6 +2115,10 @@ def _make_mock_metrics() -> MagicMock:
     m.market_correlation = 0.74
     m.ulcer_index = 0.05
     m.ulcer_performance_index = 2.0
+    m.trade_count = 4
+    m.annualized_turnover = 0.24
+    m.real_end_balance = 12_500.0
+    m.real_cagr = 0.075
     return m
 
 
@@ -2134,6 +2138,16 @@ def _make_mock_result(
 
 
 class TestSummaryRecordFields:
+    def test_activity_metrics_are_copied_from_analytics(self):
+        record = _build_summary_record(
+            make_model(),
+            _make_mock_result(),
+            _make_mock_metrics(),
+            variant="",
+        )
+        assert record.trade_count == 4
+        assert record.annualized_turnover == 0.24
+
     def test_strategy_and_data_source_populated_from_model(self):
         model = make_model()  # strategy="XDM"; Model default source="YF"
         record = _build_summary_record(

@@ -1371,6 +1371,8 @@ def _build_summary_record(
         market_corr=metrics.market_correlation,
         ulcer_index=metrics.ulcer_index,
         upi=metrics.ulcer_performance_index,
+        trade_count=metrics.trade_count,
+        annualized_turnover=metrics.annualized_turnover,
         real_end_balance=metrics.real_end_balance,
         real_cagr=metrics.real_cagr,
     )

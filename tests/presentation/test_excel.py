@@ -75,6 +75,7 @@ from tassall.indicators.indicators import IndicatorLayer
 from tassall.presentation.excel import (
     _BATCH_CF_DIRECTIONS,
     _BATCH_CURR_COLS,
+    _BATCH_INT_COLS,
     _BATCH_PCT_COLS,
     _BATCH_RATIO_COLS,
     _BATCH_SUMMARY_COLS,
@@ -335,6 +336,9 @@ def _make_metrics(
             information_ratio=0.11 if not is_bm else 0.0,
             real_cagr=0.071 if not is_bm else 0.061,
             real_end_balance=98_000.0 if not is_bm else 82_000.0,
+            trade_count=4 if not is_bm else None,
+            annualized_turnover=0.24 if not is_bm else None,
+            average_turnover_per_period=0.02 if not is_bm else None,
             benchmark_metrics=None,
         )
 
@@ -944,6 +948,35 @@ class TestBuildMetricsTable:
         df = build_metrics_table(metrics, _make_model())
         assert any("Portfolio Performance" in str(m) for m in df["Metric"].values)
         assert any("Risk and Return Metrics" in str(m) for m in df["Metric"].values)
+        assert "-- Trading Activity --" in df["Metric"].values
+
+    def test_trading_activity_rows_follow_annual_statistics(self):
+        metrics = _make_metrics()
+        df = build_metrics_table(metrics, _make_model())
+        labels = df["Metric"].tolist()
+        activity_index = labels.index("-- Trading Activity --")
+        assert labels[activity_index - 1] == ""
+        assert labels[activity_index + 1 : activity_index + 4] == [
+            "Trade Count",
+            "Turnover (annualized)",
+            "Turnover (avg per period)",
+        ]
+        activity = df.iloc[activity_index + 1 : activity_index + 4]
+        assert activity["Benchmark"].tolist() == ["N/A", "N/A", "N/A"]
+        assert activity["Strategy"].tolist() == [4, 0.24, 0.02]
+
+    def test_trading_activity_none_renders_na(self):
+        metrics = _make_metrics()
+        metrics.trade_count = None
+        metrics.annualized_turnover = None
+        metrics.average_turnover_per_period = None
+        df = build_metrics_table(metrics, _make_model())
+        activity = df[
+            df["Metric"].isin(
+                ["Trade Count", "Turnover (annualized)", "Turnover (avg per period)"]
+            )
+        ]
+        assert activity["Strategy"].tolist() == ["N/A", "N/A", "N/A"]
 
     def test_no_benchmark_gives_na_strings(self):
         metrics = _make_metrics(with_benchmark=False)
@@ -2515,6 +2548,8 @@ def _make_summary_record(
     sortino: float = 1.02,
     upi: float = 2.0,
     score: float | None = 3.0,
+    trade_count: int | None = 4,
+    annualized_turnover: float | None = 0.24,
 ) -> RunSummaryRecord:
     return RunSummaryRecord(
         model_name=model_name,
@@ -2534,6 +2569,8 @@ def _make_summary_record(
         ulcer_index=0.05,
         upi=upi,
         score=None if failed else score,
+        trade_count=None if failed else trade_count,
+        annualized_turnover=None if failed else annualized_turnover,
         real_end_balance=31_000.0,
         real_cagr=0.075,
         strategy=strategy,
@@ -2701,6 +2738,8 @@ class TestWriteBatchSummary:
             "UPI",
             "Data Source",
             "Stdev",
+            "Trades",
+            "Turnover",
             "Best Year",
             "Worst Year",
             "Sharpe Ratio",
@@ -2883,8 +2922,8 @@ class TestWriteBatchSummary:
             assert dimensions[(6, 7)] > 12  # Start/End Date
             assert dimensions[(8, 13)] > 14  # Initial Balance through UPI
             assert dimensions[(14, 14)] > 12  # Data Source
-            assert dimensions[(15, 22)] > 14  # remaining metrics
-            assert dimensions[(23, 23)] > 60  # Notes
+            assert dimensions[(15, 24)] > 14  # remaining metrics
+            assert dimensions[(25, 25)] > 60  # Notes
             wb.close()
 
     def test_color_scale_applied_once_per_directional_column(self, monkeypatch):
@@ -2934,7 +2973,47 @@ class TestWriteBatchSummary:
             seen[col_name] = high_is_good
         assert seen == expected_directions
         assert "Stdev" not in seen
+        assert "Trades" not in seen
+        assert "Turnover" not in seen
         assert "US Mkt Correlation" not in seen
+
+    def test_activity_cells_are_numeric_and_none_stays_blank(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        records = [
+            _make_summary_record(
+                model_name="ASSET-ZERO",
+                strategy="ASSET",
+                trade_count=0,
+                annualized_turnover=0.0,
+            ),
+            _make_summary_record(
+                model_name="PORTFOLIO-NA",
+                strategy="PORTFOLIO",
+                trade_count=None,
+                annualized_turnover=None,
+            ),
+        ]
+        path = write_batch_summary(records, self._BATCH_RUN_ID, tmp_path)
+        wb = openpyxl.load_workbook(path)
+        ws = wb["Summary"]
+        headers = [cell.value for cell in ws[1]]
+        trades_col = headers.index("Trades") + 1
+        turnover_col = headers.index("Turnover") + 1
+        rows = {ws.cell(row, 1).value: row for row in range(2, 4)}
+
+        zero_row = rows["ASSET-ZERO"]
+        assert ws.cell(zero_row, trades_col).value == 0
+        assert ws.cell(zero_row, trades_col).data_type == "n"
+        assert ws.cell(zero_row, trades_col).number_format == "0"
+        assert ws.cell(zero_row, turnover_col).value == 0
+        assert ws.cell(zero_row, turnover_col).data_type == "n"
+        assert "%" in ws.cell(zero_row, turnover_col).number_format
+
+        na_row = rows["PORTFOLIO-NA"]
+        assert ws.cell(na_row, trades_col).value is None
+        assert ws.cell(na_row, turnover_col).value is None
+        assert _BATCH_INT_COLS == frozenset({"Trades"})
+        wb.close()
 
     def test_uses_excel_default_palette_colors(self):
         """The batch helper uses #F8696B/#63BE7B (Excel's default colour-scale
@@ -3055,7 +3134,7 @@ class TestWriteBatchSummary:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary([record], self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path, data_only=False)
-            cell = wb["Summary"]["W2"]
+            cell = wb["Summary"]["Y2"]
             assert cell.value == "=1+1"
             assert cell.data_type == "s"
             wb.close()
@@ -3083,6 +3162,8 @@ class TestWriteBatchSummary:
                 "Sortino Ratio",
                 "UPI",
                 "Stdev",
+                "Trades",
+                "Turnover",
                 "Best Year",
                 "Worst Year",
                 "Sharpe Ratio",

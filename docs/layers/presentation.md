@@ -157,7 +157,10 @@ the existing month-end resample aligns it to the monthly table.
 The Metrics sheet places `Real End Balance` after End Balance and
 `Real CAGR (inflation-adjusted)` after nominal CAGR for both strategy and
 benchmark. Non-finite real values render blank. The hub Performance Summary
-remains nominal.
+remains nominal. After Annual Statistics, a Trading Activity section shows
+Trade Count plus annualized and average-per-period turnover. Unsupported
+strategy values and every benchmark value render `N/A`; trade count is an
+integer and turnover uses percentage formatting.
 
 **Possession tab:** row T₀ (last warmup period — indicators fired, nothing
 held yet) then one row per live period. Columns: Date, Possession, Asset,
@@ -215,10 +218,10 @@ the workbook contains the intended physical row order without a manual sort.
 The CLI stdout run summary deliberately remains in run order.
 
 One "Summary" worksheet, one Excel Table, one row per `RunSummaryRecord`, and
-23 columns in workflow order: Model, Strategy, Status, Score, Variant, Start
+25 columns in workflow order: Model, Strategy, Status, Score, Variant, Start
 Date, End Date, Initial Balance, Final Balance, CAGR, Max. Drawdown, Sortino
-Ratio, UPI, Data Source, Stdev, Best Year, Worst Year, Sharpe Ratio, US Mkt
-Correlation, Ulcer Index, Real End Balance, Real CAGR, Notes. `Status` is column
+Ratio, UPI, Data Source, Stdev, Trades, Turnover, Best Year, Worst Year, Sharpe
+Ratio, US Mkt Correlation, Ulcer Index, Real End Balance, Real CAGR, Notes. `Status` is column
 C and `Score` is column D. The copy-paste block from Variant through UPI is
 contiguous (columns E:M), with Data Source immediately after it. `Score` is the
 equal-weight sum of descending competition ranks for CAGR, Sortino, and UPI;
@@ -227,9 +230,10 @@ Orchestrator stores it on each record. Presentation performs no cross-run
 arithmetic: it renders a guarded live Excel formula with the upstream Score as
 its cached value, and sorts by that provided value. `Notes` is the final column
 and is written as literal, unwrapped text. The console block has 21 columns: it
-omits the Excel-only Score and Notes columns. The two surfaces are therefore
-intentionally not exact mirrors. Number formats reuse the per-run workbook's
-conventions.
+omits Score, Trades, Turnover, and Notes. The two surfaces are therefore
+intentionally not exact mirrors. Trades is a numeric integer and Turnover is a
+percentage; unsupported values and all failed-row metric cells remain blank.
+Number formats reuse the per-run workbook's conventions.
 
 Score is batch-scoped. A direct `write_batch_summary()` caller must compute it
 over exactly the record population passed to the writer. Editing metrics or the
@@ -254,7 +258,7 @@ removed 2026-07-19):
   Year, Max. Drawdown (stored negative — closer to zero is better),
   Sharpe, Sortino, UPI;
 - lower-is-better (green low): Score, Ulcer Index;
-- **deliberately uncolored:** Stdev and US Mkt Correlation
+- **deliberately uncolored:** Stdev, Trades, Turnover, and US Mkt Correlation
   (interpretation depends on the viewer's situation), plus all identity/
   date columns and Initial Balance.
 
@@ -329,8 +333,8 @@ remains visible by default.
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Variant and places
 Data Source after the contiguous Variant-through-UPI workflow block. It
-intentionally omits the Excel-only Score and Notes columns (21 CLI columns
-versus 23 in the batch workbook). A failed row stops after Model, Strategy,
+intentionally omits Score, Trades, Turnover, and Notes (21 CLI columns versus
+25 in the batch workbook). A failed row stops after Model, Strategy,
 Status, Variant, and `ERROR: <msg>`; Data Source and metric fields are omitted.
 
 The nine fields from Start Date through Data Source share one per-field
