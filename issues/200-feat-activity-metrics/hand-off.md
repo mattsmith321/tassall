@@ -363,3 +363,73 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #4 (Codex, 2026-08-21)
+
+Findings:
+
+- No blocking correctness, scope, guardrail, or acceptance-test gaps remain.
+- The semantic applicability gate is correct for the current registry and model
+  invariants: every `ASSET` is admitted by its stable strategy key regardless of
+  the incidental `num_assets` value; XDM/BAA are admitted only when their
+  required `taa_config` exists and `num_assets == 1`; multi-asset TAA and
+  PORTFOLIO are excluded. The new ASSET-with-non-1-`num_assets` test directly
+  guards the prior failure mode.
+- `_BATCH_INT_COLS = {"Trades"}` with `write_number(..., int(val),
+  styles["integer"])` is the right numeric path. Placing it after
+  `_is_blank_value()` preserves excluded/failed `None` as a blank, and placing it
+  before the string fallback prevents counts from becoming text. It does not
+  overlap the percent/currency/ratio sets, and the specified workbook assertion
+  covers both cell type and formatting.
+- The previously reviewed transaction basis, NaN-pair policy, optional batch
+  contract, trade-log qualification, column order/width shifts, layer ownership,
+  and test matrix remain internally consistent in v4.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-21)
+
+Repo access assumed. The spec at issues/200-feat-activity-metrics/spec.md is the
+source of truth (Status: GO v4, approved for implementation).
+
+Implement in the layer order given in the spec's Implementation section:
+contracts.py (three Optional MetricsResult fields + two Optional RunSummaryRecord
+fields) -> analytics.py (module-level activity-metrics helper + the semantic
+single-held-asset gate at the compute() call site) -> orchestrator.py (copy the
+possibly-None values onto RunSummaryRecord) -> excel.py (Performance Summary
+`-- Trading Activity --` section with None->N/A rendering; batch Trades/Turnover
+columns with the `_BATCH_INT_COLS` integer branch, `_BATCH_PCT_COLS` registration,
+and the shifted `set_column` width ranges) -> docs + tests. Mind the xenon
+complexity budget (max-absolute B, CC <= 10): keep the analytics helper factored
+(series build / count / aggregate).
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change. Implement the full test matrix in the spec's Tests section
+(helper arithmetic, per-period denominator, EPS dust, first-row exclusion, NaN
+dead-period, live-window scoping, single-live-period, ticker-changing trade-log
+identity, same-ticker-flip zero-turnover, single-asset TAA / ASSET populated,
+ASSET-with-num_assets!=1 gate robustness, excluded-basis -> None for multi-asset
+TAA and PORTFOLIO, sub-metric None, and the presentation assertions incl. the
+numeric-integer Trades cell and shifted Notes column).
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- a real CLI run: `tassall <single-asset-TAA-model> --excel-results` and a batch
+  `--excel-summary` run, confirming the new Performance Summary rows and the batch
+  Trades/Turnover columns render with sane values (and an excluded-basis model
+  reads N/A / blank)
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/activity-metrics (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

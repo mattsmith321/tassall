@@ -3,7 +3,7 @@
 **Type:** feat - two Analytics activity metrics (trade count + turnover) surfaced in Excel results and batch summaries.
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, `src/tassall/orchestrator.py`, `docs/layers/analytics.md`, `docs/layers/presentation.md`, tests.
 **Branch:** feat/activity-metrics  (this PR closes #200)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
