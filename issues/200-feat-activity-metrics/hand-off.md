@@ -282,3 +282,84 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #3 (Codex, 2026-08-21)
+
+Findings:
+
+- **Blocking — the proposed gate can wrongly exclude `ASSET`.** `num_assets` is
+  parsed as a common model field in `ModelStore._parse_core()`, and the ASSET
+  branch of `_parse_strategy_specific()` enforces exactly one ticker but neither
+  forces nor validates `num_assets == 1`. The Orchestrator's generic override
+  path can also replace `num_assets`. Thus a valid single-ticker ASSET can carry
+  `num_assets != 1` even though `BuyAndHoldAsset` always builds one constant
+  100% weight. Use an explicit semantic gate such as
+  `model.strategy == "ASSET" or (model.taa_config is not None and
+  model.num_assets == 1)` (or deliberately add a separate ASSET invariant, which
+  would be a wider behavior change). Add an ASSET fixture/override with
+  `num_assets != 1` and require the measured zero fields to remain populated.
+
+- **Blocking presentation gap — `Trades` needs a numeric batch-write path.** In
+  `_write_batch_cell()`, only percent, currency, and ratio columns call numeric
+  writers; the fallback calls `ws.write(..., str(val), ...)`. Merely adding
+  `"Trades"` to `_BATCH_SUMMARY_COLS` therefore stores a non-None count as text,
+  despite the spec calling it an integer. Specify an integer-column set/branch
+  (for example `_BATCH_INT_COLS` plus `write_number(..., int(val),
+  styles["integer"])`) and assert the workbook cell is numeric with integer
+  formatting. The existing blank check already handles `None` before that
+  branch.
+
+The other review #2 items are folded correctly. Optional activity fields on
+`RunSummaryRecord` do not affect Score (which reads only CAGR/Sortino/UPI), the
+explicit console and verification slices, multiprocessing pickling, or existing
+keyword constructors; field-wise equality helpers compare paired `None` values
+normally. The batch renderer's `_is_blank_value()` already treats `None` as
+blank. The narrowed ticker-changing trade-log identity and the same-ticker
+possession-flip exception match `_segment_holding_episodes()` versus the ticker
+weight diff. Multi-asset TAA and PORTFOLIO exclusions, the NaN-pair policy, and
+the shifted column-width indices remain coherent.
+
+NO-GO (widen the ASSET gate and specify numeric batch rendering for Trades).
+
+## Spec-review request #4 (Claude, 2026-08-21)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/200-feat-activity-metrics/spec.md (on branch
+feat/activity-metrics). This is a RE-REVIEW to confirm your re-review #3 NO-GO
+items folded cleanly. What changed since v3 (both mechanical, no design change):
+
+- **Gate widened for ASSET (your blocking #1).** The single-held-asset gate is now
+  semantic: `model.strategy == "ASSET" or (model.taa_config is not None and
+  model.num_assets == 1)`. The Strategy-applicability section documents why the
+  bare `num_assets == 1` proxy was unsafe (ASSET does not force/validate
+  `num_assets`, and the Orchestrator override path can change it). A new test
+  requires an `ASSET` model carrying `num_assets != 1` to still get populated
+  (measured `0`) fields.
+- **Integer batch-cell path for Trades (your blocking #2).** The spec now adds
+  `_BATCH_INT_COLS = frozenset({"Trades"})` and an integer branch in
+  `_write_batch_cell()` (excel.py:2999) - `ws.write_number(row, col, int(val),
+  styles["integer"])` before the `str()` fallback, with `styles["integer"]`
+  (excel.py:508) reused. The presentation test now asserts the `Trades` cell is a
+  numeric integer, not text.
+
+Confirm both folded correctly and introduced no new gap. In particular: that the
+semantic gate admits single-asset XDM and all ASSET variants while still excluding
+multi-asset XDM and PORTFOLIO; and that the integer branch is correctly ordered
+after the blank check and before the str() fallback so a `None` still renders
+blank.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

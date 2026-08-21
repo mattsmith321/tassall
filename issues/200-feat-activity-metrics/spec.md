@@ -3,7 +3,7 @@
 **Type:** feat - two Analytics activity metrics (trade count + turnover) surfaced in Excel results and batch summaries.
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, `src/tassall/orchestrator.py`, `docs/layers/analytics.md`, `docs/layers/presentation.md`, tests.
 **Branch:** feat/activity-metrics  (this PR closes #200)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -151,27 +151,38 @@ criterion only for a ticker-changing fixture, not a general invariant.
 
 Compute the metrics only for **single-held-asset** models - those whose target
 frame is a true transaction basis: single-asset TAA (`taa_config is not None and
-num_assets == 1`) and single-ticker `ASSET`. The single gate is:
+num_assets == 1`) and single-ticker `ASSET`. The gate is **semantic**, keyed on
+strategy identity rather than on `num_assets` alone:
 
 ```python
-is_single_held_asset = model.portfolio_config is None and model.num_assets == 1
+is_single_held_asset = (
+    model.strategy == "ASSET"
+    or (model.taa_config is not None and model.num_assets == 1)
+)
 ```
 
-This includes single-asset TAA (portfolio_config None, num_assets 1) and `ASSET`
-(portfolio_config None, num_assets 1). It excludes:
+Why not `portfolio_config is None and num_assets == 1`: `num_assets` is a common
+model field parsed in `ModelStore._parse_core()`; the `ASSET` branch of
+`_parse_strategy_specific()` enforces exactly one ticker but does **not** force or
+validate `num_assets == 1`, and the Orchestrator's generic override path can
+replace `num_assets`. So a valid single-ticker `ASSET` (which `BuyAndHoldAsset`
+always builds as one constant 100% weight) could carry `num_assets != 1` and be
+wrongly dropped by a bare `num_assets == 1` test. The explicit
+`strategy == "ASSET"` disjunct admits it regardless. (Registry keys are stable
+external contracts, so keying on `"ASSET"` is safe.)
 
-- **Multi-asset TAA** (`num_assets > 1`): the held book drifts between rebalances,
-  so `target[t] - target[t-1]` misses maintenance rebalances and understates
-  turnover.
+This includes single-asset TAA and `ASSET`. It excludes:
+
+- **Multi-asset TAA** (`taa_config is not None and num_assets > 1`): the held book
+  drifts between rebalances, so `target[t] - target[t-1]` misses maintenance
+  rebalances and understates turnover.
 - **`PORTFOLIO`** (`portfolio_config is not None`): its rows are beginning-of-
   period drifted weights, so diffing them reports phantom drift turnover on even a
   `rebalance_frequency = "none"` book.
 
 Both excluded classes leave the three fields `None`; the true
 target-vs-drifted-at-rebalance basis that would cover them is deferred (see Scope
--> Out of scope). Verify the gate matches `num_assets` semantics for `ASSET` when
-implementing (default is 1); if an `ASSET` model can carry `num_assets != 1`,
-widen the gate to also admit `strategy == "ASSET"` explicitly.
+-> Out of scope).
 
 ### Field shape and applicability
 
@@ -214,12 +225,29 @@ between `"Stdev"` and `"Best Year"`:
 ..., "Data Source", "Stdev", "Trades", "Turnover", "Best Year", ...
 ```
 
-- `"Trades"` = `trade_count` (integer; blank/`"N/A"` when `None`).
+- `"Trades"` = `trade_count` (integer; blank when `None`).
 - `"Turnover"` = `annualized_turnover`; add to `_BATCH_PCT_COLS` (percent format;
-  blank/`"N/A"` when `None`).
+  blank when `None`).
 - Leave both **out** of the color-scale direction map (`_BATCH_*` scale map at
   excel.py ~302) - direction is deliberately ambiguous, same treatment as
   `Stdev` / `US Mkt Correlation`. (A `None` cell has no value to scale anyway.)
+
+**Integer batch-cell path (do not miss).** `_write_batch_cell()` (excel.py:2999)
+has numeric writers only for percent / currency / ratio columns; every other
+non-blank value falls through to `ws.write(..., str(val), ...)`, which would store
+`Trades` as **text**. Add an integer column set and branch so the count is written
+as a real number:
+
+```python
+_BATCH_INT_COLS = frozenset({"Trades"})
+# in _write_batch_cell, before the str() fallback:
+elif col_name in _BATCH_INT_COLS:
+    ws.write_number(row, col, int(val), styles["integer"])
+```
+
+`styles["integer"]` (excel.py:508, num_format `"0"`) already exists. The leading
+`_is_blank_value(val)` check already handles `None` (renders blank) before this
+branch, so an excluded/failed `None` never reaches it.
 
 **Column-width coupling (do not miss).** `write_batch_summary()` sets column
 widths by hard-coded index (excel.py ~3213-3221). Inserting two columns after
@@ -264,17 +292,18 @@ Single tier, in layer order:
    `RunSummaryRecord`. Docstring notes on top-level-only applicability.
 2. **analytics.py** - a module-level helper (e.g.
    `_compute_activity_metrics(weights, live_index, ppy) -> tuple[int, float, float]`)
-   computing the one-way series, count, avg, annualized. Apply the
-   single-held-asset gate (`model.portfolio_config is None and
-   model.num_assets == 1`) at the `compute()` call site: call the helper and
-   assign onto the top-level `MetricsResult` only when the gate passes, otherwise
-   leave the three fields `None`. Keep the helper small to stay under the
-   complexity gate.
+   computing the one-way series, count, avg, annualized. Apply the semantic
+   single-held-asset gate (`model.strategy == "ASSET" or (model.taa_config is not
+   None and model.num_assets == 1)`) at the `compute()` call site: call the helper
+   and assign onto the top-level `MetricsResult` only when the gate passes,
+   otherwise leave the three fields `None`. Keep the helper small to stay under
+   the complexity gate.
 3. **orchestrator.py** - copy `trade_count` / `annualized_turnover` (each possibly
    `None`) onto `RunSummaryRecord` at the existing metric-copy site.
 4. **excel.py** - Performance Summary rows + section label + `None`->"N/A"
-   rendering; batch column list + percent-format registration + shifted
-   `set_column` width ranges.
+   rendering; batch column list + percent-format registration + a new integer
+   batch-cell branch (`_BATCH_INT_COLS`) for `Trades` + shifted `set_column`
+   width ranges.
 5. Docs + tests.
 
 ## Tests
@@ -319,6 +348,9 @@ Per `docs/AGENTS.md` testing conventions. Analytics helper is the primary target
   model and an `ASSET` model both get the three fields populated on the top-level
   result; a genuine buy-and-hold `ASSET` reads `trade_count == 0` /
   `annualized_turnover == 0.0` (a real measured zero, not `None`).
+- **ASSET gate robustness**: an `ASSET` model (or override) carrying
+  `num_assets != 1` still gets the three fields populated (measured `0`), proving
+  the gate keys on `strategy == "ASSET"` and not on a bare `num_assets == 1`.
 - **Excluded basis -> None**: a multi-asset TAA (`num_assets > 1`) model, and a
   `PORTFOLIO` model (both `rebalance_frequency = "none"` and a periodically-
   rebalanced variant), keep the three fields `None` - no phantom drift turnover.
@@ -330,10 +362,11 @@ Per `docs/AGENTS.md` testing conventions. Analytics helper is the primary target
 - **Presentation**: Performance Summary contains the `-- Trading Activity --`
   section with three rows, `N/A` benchmark cells, and `N/A` strategy cells for an
   excluded-basis model (multi-asset TAA / PORTFOLIO); batch summary column order
-  has `Trades` + `Turnover` between `Stdev` and `Best Year`, Turnover
-  percent-formatted, an excluded/failed row rendering **blank/`N/A`** (not `0`)
-  for both, a genuine `ASSET` row rendering `0` / `0%`, and the `Notes` column at
-  its shifted index (width range updated).
+  has `Trades` + `Turnover` between `Stdev` and `Best Year`; the `Trades` cell is
+  written as a **numeric integer** (not text) with integer formatting, `Turnover`
+  is percent-formatted; an excluded/failed row renders **blank** (not `0`) for
+  both, a genuine `ASSET` row renders numeric `0` / `0%`; and the `Notes` column
+  is at its shifted index (width range updated).
 
 Acceptance: full suite green; a real `tassall <MODEL> --excel-results` and a
 batch `--excel-summary` run produce the new rows/columns with sane values
