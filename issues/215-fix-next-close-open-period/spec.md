@@ -3,7 +3,7 @@
 **Type:** fix - `next_close` runs whose window reaches the present drop the current, still-open period and flag a spurious end-shortfall asterisk; book that period marked-to-market instead.
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `src/tassall/simulation/simulation.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, `docs/layers/simulation.md`, `docs/DECISIONS.md`, and tests (full list in the Files section).
 **Branch:** fix/next-close-open-period  (this PR closes #215)
-**Status:** draft v6 (review #5 folded); awaiting re-review
+**Status:** GO v6 (approved for implementation, review #6 2026-08-20)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -398,7 +398,10 @@ reference `today` so `open_run` is deterministic.
    `as_of=2021-05-14` unchanged; (b) exact-boundary-today `signal_close` (today ==
    the ME label) is non-partial; (c) exact-boundary-today `next_close` is partial;
    (d) a dark-tail-clipped `open_run` `next_close` whose terminal booked period is
-   an earlier strict period is non-partial (`is_partial` False, `as_of` None).
+   an earlier strict period is non-partial (`is_partial` False, `as_of` None). Set
+   `open_run` and `trade_execution` explicitly in these focused Analytics fixtures
+   (do not rely on `Model` defaults) so each conjunct of the rule is exercised
+   (review #6 finding 4).
 10. **`open_run` override protection (finding 2)** (orchestrator override tests):
     `--set open_run=false` (or `=true`) is rejected with a clear error, and does not
     silently pass through.

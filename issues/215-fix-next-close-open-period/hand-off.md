@@ -737,3 +737,102 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #6 (Codex, 2026-08-20)
+
+1. **No blocking correctness gap remains in the Trades predicate.** For every
+   `signal_close` run, the `trade_execution == TRADE_EXECUTION_NEXT_CLOSE` guard
+   makes `open_partial` False, so `is_partial` reduces exactly to the existing
+   `model.end_date < live_index[-1].date()` expression. That preserves both
+   branches of `test_partial_uses_model_end_date_not_last_daily_close`: the
+   completed `2021-05-31` case remains non-partial, while the historical
+   intra-period `2021-05-14` case remains partial with the same as-of date. It
+   also preserves all other existing Analytics partial/as-of assertions.
+
+2. **The additive cases for `next_close` are correct.** Blank mid-period runs
+   remain partial through the existing predicate and the new disjunct; future
+   requests become partial through `open_partial`; and an exact-boundary-today
+   run becomes partial only under `next_close`. The latter is the intended
+   semantic distinction: the calendar signal period has ended, but the strict
+   next-close execution has not happened, so the booked value is still a
+   signal-close mark with a meaningful as-of date. The same boundary under
+   `signal_close` remains fully realized and non-partial.
+
+3. **The data-edge guard matches the current post-clipping contracts.** Trades
+   are produced only for `ME`, so W-*/D/B label geometry cannot enter this
+   predicate. For a booked terminal ME boundary, the bounded signal-frame maximum
+   lies within that boundary, making `prices.index[-1] <= live_index[-1]` true.
+   When `_clip_unexecutable_tail` or the trailing dead-zone clip removes the
+   terminal period, `result.period_returns.index` ends at the prior ME label while
+   the signal price frame still reaches into the later clipped period, making the
+   guard false. Internal dead periods are retained and do not alter the terminal
+   comparison. Combined with `open_run`, this does not relabel historical clips.
+
+4. **The revised tests close the prior ambiguity.** Case 9 now pins the existing
+   historical intra-period behavior, both exact-boundary modes, blank and future
+   marked runs, and a genuinely clipped open run. The implementation should set
+   `open_run` and `trade_execution` explicitly in these focused Analytics
+   fixtures so the assertions exercise each conjunct rather than relying on the
+   `Model` defaults. The added Analytics layer documentation is the correct place
+   to record the expanded meaning of `is_partial`.
+
+5. **Prior confirmations remain valid.** The shortfall/End-Date precedence,
+   single finalizer and derived-field override protection, #215/#216 split, file
+   scope, layer ownership, and remaining Simulation/presentation/integration test
+   matrix remain coherent with the current code and repository guardrails.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-20)
+
+Repo access assumed. The spec at issues/215-fix-next-close-open-period/spec.md is
+the source of truth (Status: GO v6, approved review #6).
+
+Suggested sequencing (the spec's Implementation section is authoritative):
+1. contracts.py: add Model.open_run (derived/documented).
+2. Resolution: one shared _finalize_open_run(model, today) using the already-
+   threaded reference today, applied at load AND on every _apply_overrides return
+   path (the three at orchestrator.py:1254-1257/1280-1287/1289-1297); exclude
+   open_run from overridable flat fields in _partition_overrides (reject
+   --set open_run=...).
+3. simulation.py: open_run-gated final-boundary mark-to-market, distinguishing the
+   "no successor session" NaN branch from the missing-price branch via a module-
+   level enum/sentinel; end_shortfall = execution_clipped or (window_end_shortfall
+   and not model.open_run).
+4. excel.py format_effective_window End Date rule (decorate on genuine clip; else
+   open_run -> min(end_date, effective_end) undecorated; else end_date).
+5. analytics.py Trades: is_partial = period_partial or (open_run and next_close and
+   prices.index[-1] <= live_index[-1]); as_of unchanged.
+6. Docs: docs/layers/simulation.md step 3a, docs/layers/analytics.md is_partial,
+   docs/DECISIONS.md addendum (newest-first, dated; do not edit prior entries).
+
+Watch the two hard constraints: the CLAUDE.md execution-tail rule (the mark reads
+the signal frame only, never the execution tail past the boundary; prices stay
+bounded by end_date), and the xenon gate (max-absolute B, CC <= 10) - recheck
+_compute_execution_period_prices and _execution_price_for_boundary after the
+changes.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change (the spec lists cases 1-13, including the Analytics partialness
+regressions - set open_run/trade_execution explicitly in those fixtures).
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+  (e.g. tassall TDM-Next-Close open-ended, and --set "end_date=2026-12-31", and a
+  past --set end_date; confirm the open month books and the End Date is honest)
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/next-close-open-period (already created; the
+  issue folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
