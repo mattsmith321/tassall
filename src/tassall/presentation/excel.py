@@ -199,6 +199,7 @@ _METRIC_SECTION_MARKERS = frozenset(
         "-- Drawdown Detail --",
         "-- Period Statistics --",
         "-- Annual Statistics --",
+        "-- Trading Activity --",
     }
 )
 _METRIC_PCT_METRICS = frozenset(
@@ -227,6 +228,8 @@ _METRIC_PCT_METRICS = frozenset(
         "Best Year Return",
         "Worst Year Return",
         "Market Correlation",
+        "Turnover (annualized)",
+        "Turnover (avg per period)",
     }
 )
 _METRIC_CURRENCY_METRICS = frozenset(
@@ -238,6 +241,7 @@ _METRIC_INTEGER_METRICS = frozenset(
         "Positive Periods",
         "Negative Periods",
         "Max Drawdown Duration (periods)",
+        "Trade Count",
     }
 )
 _METRIC_YEAR_METRICS = frozenset({"Best Year", "Worst Year"})
@@ -264,6 +268,8 @@ _BATCH_SUMMARY_COLS = [
     "UPI",
     "Data Source",
     "Stdev",
+    "Trades",
+    "Turnover",
     "Best Year",
     "Worst Year",
     "Sharpe Ratio",
@@ -283,10 +289,12 @@ _BATCH_PCT_COLS = frozenset(
         "Max. Drawdown",
         "US Mkt Correlation",
         "Real CAGR",
+        "Turnover",
     }
 )
 _BATCH_CURR_COLS = frozenset({"Initial Balance", "Final Balance", "Real End Balance"})
 _BATCH_RATIO_COLS = frozenset({"Sharpe Ratio", "Sortino Ratio", "Ulcer Index", "UPI"})
+_BATCH_INT_COLS = frozenset({"Trades"})
 
 # Direction-aware 3-colour scale per column: True = higher is better.
 # Columns absent from this map get no colour scale: identity/date columns,
@@ -1362,7 +1370,7 @@ def build_allocation_table(
 
 
 def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
-    """Full Metric / Strategy / Benchmark table, five sections."""
+    """Full Metric / Strategy / Benchmark table, including trading activity."""
     bm = metrics.benchmark_metrics
     start_bal = model.start_balance
 
@@ -1610,6 +1618,33 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
             "Metric": "Worst Year",
             "Strategy": metrics.worst_year,
             "Benchmark": _bm("worst_year"),
+        },
+        {"Metric": "", "Strategy": "", "Benchmark": ""},
+        {"Metric": "-- Trading Activity --", "Strategy": "", "Benchmark": ""},
+        {
+            "Metric": "Trade Count",
+            "Strategy": (
+                metrics.trade_count if metrics.trade_count is not None else "N/A"
+            ),
+            "Benchmark": "N/A",
+        },
+        {
+            "Metric": "Turnover (annualized)",
+            "Strategy": (
+                metrics.annualized_turnover
+                if metrics.annualized_turnover is not None
+                else "N/A"
+            ),
+            "Benchmark": "N/A",
+        },
+        {
+            "Metric": "Turnover (avg per period)",
+            "Strategy": (
+                metrics.average_turnover_per_period
+                if metrics.average_turnover_per_period is not None
+                else "N/A"
+            ),
+            "Benchmark": "N/A",
         },
     ]
     return pd.DataFrame(rows, columns=["Metric", "Strategy", "Benchmark"])
@@ -3018,6 +3053,8 @@ def _write_batch_cell(
         ws.write_number(row, col, val, styles["currency"])
     elif col_name in _BATCH_RATIO_COLS:
         ws.write_number(row, col, val, styles["ratio"])
+    elif col_name in _BATCH_INT_COLS:
+        ws.write_number(row, col, int(val), styles["integer"])
     elif col_name in ("Start Date", "End Date") and not failed and "*" in str(val):
         # Asterisk-decorated effective date — the run's data window
         # fell short of the requested model window.
@@ -3168,6 +3205,8 @@ def write_batch_summary(
                 "Final Balance": r.end_balance,
                 "CAGR": r.cagr,
                 "Stdev": r.stdev,
+                "Trades": r.trade_count,
+                "Turnover": r.annualized_turnover,
                 "Best Year": r.best_year,
                 "Worst Year": r.worst_year,
                 "Max. Drawdown": r.max_drawdown,
@@ -3217,8 +3256,8 @@ def write_batch_summary(
     ws.set_column(5, 6, 12)  # Start Date, End Date
     ws.set_column(7, 12, 14)  # Initial Balance .. UPI
     ws.set_column(13, 13, 12)  # Data Source
-    ws.set_column(14, 21, 14)  # Stdev .. Real CAGR
-    ws.set_column(22, 22, 60)  # Notes
+    ws.set_column(14, 23, 14)  # Stdev .. Real CAGR
+    ws.set_column(24, 24, 60)  # Notes
 
     wb.close()
     logger.info("[batch] Summary Excel written -> %s", path)

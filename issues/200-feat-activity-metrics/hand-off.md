@@ -433,3 +433,39 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-21)
+
+Implemented the GO v4 spec on `feat/activity-metrics`:
+
+- Added optional trade-count and turnover fields to `MetricsResult` and
+  `RunSummaryRecord`, with Orchestrator propagation that preserves `None`.
+- Added live-window, one-way turnover computation from consecutive complete
+  allocation-weight rows. Trade count uses the strict `1e-9` threshold; the
+  average includes zero-change pairs; unsupported models and nested metrics
+  remain unset. The semantic gate admits every ASSET plus single-asset TAA and
+  excludes multi-asset TAA and PORTFOLIO.
+- Added the per-run Trading Activity section with benchmark `N/A` values and
+  the batch Trades / Turnover columns. Trades is a numeric integer, Turnover is
+  percentage-formatted, unsupported/failed values stay blank, neither column
+  receives directional conditional formatting, and Notes moved to column 25.
+- Updated Analytics and Presentation layer documentation and added the complete
+  helper, gate, nested-contract, Orchestrator, and Excel regression coverage.
+
+Verification:
+
+- `python -m ruff format` — clean (83 files unchanged after formatting).
+- `python -m ruff check .` — passed.
+- `python -m mypy src/` — passed (50 source files).
+- `python -m pytest` — 2,134 passed, 1 skipped.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` — passed.
+- `python -m pip_audit -r requirements.txt --desc` — no known vulnerabilities.
+- Real `TDM --excel-results` workbook: Trade Count 67, annualized Turnover
+  1.205397301349325, average-period Turnover 0.1004497751124438; benchmark cells
+  are `N/A`.
+- Real `TDM portfolios.ini:PV-Growth --excel-summary` workbook: TDM writes
+  numeric Trades 67 and percentage-formatted Turnover 1.205397301349325;
+  excluded-basis PORTFOLIO `PV-Growth` leaves both cells blank; Notes is column
+  25.
+
+Implementation complete; all required gates and real-workbook checks passed.

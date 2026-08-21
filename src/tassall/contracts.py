@@ -276,6 +276,8 @@ class RunSummaryRecord:
     ulcer_index: float
     upi: float
     score: float | None = None
+    trade_count: int | None = None
+    annualized_turnover: float | None = None
     real_end_balance: float = float("nan")
     real_cagr: float = float("nan")
     strategy: str = ""  # config.strategy — e.g. "ASSET", "PORTFOLIO", "XDM"
@@ -1017,6 +1019,12 @@ class MetricsResult:
     # Keys: bare ticker strings for assets, COL_KEY_OFFENSIVE/COL_KEY_DEFENSIVE for universes.
     # Ordered: possession tickers → offensive tickers → defensive tickers → universe keys.
     allocation_stats: dict[str, AllocationStats] | None = None
+
+    # Trading activity is defined only for semantic single-held-asset models.
+    # It remains unset on benchmark, universe, and asset MetricsResult objects.
+    trade_count: int | None = None
+    annualized_turnover: float | None = None
+    average_turnover_per_period: float | None = None
 
     # Model Trades surface, populated only on the top-level TAA model result
     # when num_assets == 1 and trading_frequency == "ME".

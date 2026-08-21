@@ -222,13 +222,7 @@ class AnalyticsLayer:
         )
 
         # --- RunContext — supplied by Orchestrator; synthesise minimal fallback for tests ---
-        if run_context is None:
-            from datetime import datetime as _dt
-
-            run_context = RunContext(
-                run_id=f"{model.name}_Results",
-                timestamp=_dt.now(),
-            )
+        run_context = _resolve_run_context(run_context, model)
 
         # --- Strategy metrics ---
         metrics = _compute_metrics(
@@ -296,6 +290,18 @@ class AnalyticsLayer:
             num_periods=metrics.num_periods,
         )
 
+        # --- Trading activity (semantic single-held-asset models only) ---
+        if _supports_activity_metrics(model):
+            (
+                metrics.trade_count,
+                metrics.annualized_turnover,
+                metrics.average_turnover_per_period,
+            ) = _compute_activity_metrics(
+                result.allocations.weights,
+                pd.DatetimeIndex(result.period_returns.index),
+                ppy,
+            )
+
         # --- Model Trades surface (single-asset monthly TAA only) ---
         metrics.trades_report = _compute_gated_trades_report(result, model)
 
@@ -318,6 +324,44 @@ class AnalyticsLayer:
 
 
 _HoldingEpisode = tuple[str, str, pd.DatetimeIndex]
+_ACTIVITY_EPSILON = 1e-9
+
+
+def _resolve_run_context(run_context: RunContext | None, model: Model) -> RunContext:
+    """Return the supplied context or synthesize the test-friendly fallback."""
+    if run_context is not None:
+        return run_context
+
+    from datetime import datetime as _dt
+
+    return RunContext(run_id=f"{model.name}_Results", timestamp=_dt.now())
+
+
+def _supports_activity_metrics(model: Model) -> bool:
+    """Return whether the model semantically holds one asset at a time."""
+    return model.strategy == "ASSET" or (
+        model.taa_config is not None and model.num_assets == 1
+    )
+
+
+def _compute_activity_metrics(
+    weights: pd.DataFrame,
+    live_index: pd.DatetimeIndex,
+    ppy: float,
+) -> tuple[int, float, float]:
+    """Return trade count, annualized turnover, and mean period turnover."""
+    live_weights = weights.reindex(live_index)
+    valid_pairs = live_weights.notna().all(axis=1) & live_weights.shift().notna().all(
+        axis=1
+    )
+    one_way_turnover = live_weights.diff().abs().sum(axis=1) / 2.0
+    valid_turnover = one_way_turnover.loc[valid_pairs]
+    if valid_turnover.empty:
+        return 0, 0.0, 0.0
+
+    average_turnover = float(valid_turnover.mean())
+    trade_count = int((valid_turnover > _ACTIVITY_EPSILON).sum())
+    return trade_count, average_turnover * ppy, average_turnover
 
 
 def _compute_gated_trades_report(

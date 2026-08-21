@@ -40,6 +40,7 @@ from tassall.analytics.analytics import (
     AnalyticsLayer,
     _calendar_window,
     _classify_inflation_coverage,
+    _compute_activity_metrics,
     _compute_allocation_stats,
     _compute_alpha_treynor,
     _compute_annual_inflation,
@@ -820,6 +821,181 @@ class TestModelTradesReport:
         model.strategy = "XDM"
         result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
         assert AnalyticsLayer().compute(result, model).trades_report is None
+
+
+class TestActivityMetrics:
+    def test_full_swaps(self):
+        index = _monthly_index(3)
+        weights = pd.DataFrame(
+            {"SPY": [1.0, 0.0, 1.0], "AGG": [0.0, 1.0, 0.0]}, index=index
+        )
+
+        trades, annualized, average = _compute_activity_metrics(weights, index, 12.0)
+
+        assert trades == 2
+        assert np.isclose(average, 1.0)
+        assert np.isclose(annualized, 12.0)
+
+    def test_constant_and_partial_weights(self):
+        index = _monthly_index(3)
+        constant = pd.DataFrame({"SPY": [1.0, 1.0, 1.0]}, index=index)
+        partial = pd.DataFrame(
+            {"SPY": [0.75, 0.50, 0.50], "AGG": [0.25, 0.50, 0.50]},
+            index=index,
+        )
+
+        assert _compute_activity_metrics(constant, index, 12.0) == (0, 0.0, 0.0)
+        trades, annualized, average = _compute_activity_metrics(partial, index, 12.0)
+        assert trades == 1
+        assert np.isclose(average, 0.125)
+        assert np.isclose(annualized, 1.5)
+
+    def test_average_denominator_includes_zero_change_periods(self):
+        index = _monthly_index(3)
+        weights = pd.DataFrame(
+            {"SPY": [1.0, 1.0, 0.0], "AGG": [0.0, 0.0, 1.0]}, index=index
+        )
+
+        trades, annualized, average = _compute_activity_metrics(weights, index, 12.0)
+
+        assert trades == 1
+        assert np.isclose(average, 0.5)
+        assert np.isclose(annualized, 6.0)
+
+    def test_epsilon_suppresses_only_trade_count(self):
+        index = _monthly_index(2)
+        delta = 5e-10
+        weights = pd.DataFrame(
+            {"SPY": [1.0, 1.0 - delta], "AGG": [0.0, delta]}, index=index
+        )
+
+        trades, annualized, average = _compute_activity_metrics(weights, index, 12.0)
+
+        assert trades == 0
+        assert np.isclose(average, delta)
+        assert np.isclose(annualized, delta * 12.0)
+
+    @pytest.mark.parametrize("periods", [1, 2])
+    def test_first_row_is_not_a_trade(self, periods):
+        index = _monthly_index(periods)
+        weights = pd.DataFrame({"SPY": [1.0] * periods}, index=index)
+        assert _compute_activity_metrics(weights, index, 12.0) == (0, 0.0, 0.0)
+
+    def test_internal_nan_excludes_both_adjacent_pairs(self):
+        index = _monthly_index(4)
+        weights = pd.DataFrame(
+            {
+                "SPY": [1.0, np.nan, 0.0, 1.0],
+                "AGG": [0.0, np.nan, 1.0, 0.0],
+            },
+            index=index,
+        )
+
+        assert _compute_activity_metrics(weights, index, 12.0) == (1, 12.0, 1.0)
+
+    def test_scope_is_limited_to_live_index(self):
+        full_index = _monthly_index(5, start="1999-12-31")
+        live_index = full_index[1:4]
+        weights = pd.DataFrame(
+            {
+                "SPY": [0.0, 1.0, 1.0, 1.0, 0.0],
+                "AGG": [1.0, 0.0, 0.0, 0.0, 1.0],
+            },
+            index=full_index,
+        )
+
+        assert _compute_activity_metrics(weights, live_index, 12.0) == (0, 0.0, 0.0)
+
+    @staticmethod
+    def _compute_with_weights(
+        weights: pd.DataFrame,
+        *,
+        strategy: str = "XDM",
+        num_assets: int = 1,
+        taa: bool = True,
+        possessions: list[str] | None = None,
+        assets: list[str] | None = None,
+    ) -> MetricsResult:
+        index = pd.DatetimeIndex(weights.index)
+        returns = [0.01] * len(index)
+        result = _make_stub_backtest_result(
+            _make_portfolio_value(returns, index=index),
+            _make_period_returns(returns, index=index),
+        )
+        result.allocations.weights = weights
+        if possessions is not None:
+            result.allocations.possession = pd.Series(possessions, index=index)
+        if assets is not None:
+            result.allocations.chosen_assets = pd.DataFrame(
+                {"final_asset_1": assets}, index=index
+            )
+        model = _make_model(end_date=index[-1].date())
+        model.strategy = strategy
+        model.num_assets = num_assets
+        if not taa:
+            model.taa_config = None
+        return AnalyticsLayer().compute(result, model)
+
+    def test_ticker_changes_define_trades_not_possession_labels(self):
+        index = _monthly_index(3)
+        changing = pd.DataFrame(
+            {"SPY": [1.0, 0.0, 1.0], "AGG": [0.0, 1.0, 0.0]}, index=index
+        )
+        same_ticker = pd.DataFrame({"SPY": [1.0, 1.0, 1.0]}, index=index)
+
+        changed = self._compute_with_weights(
+            changing,
+            possessions=["offensive", "defensive", "offensive"],
+            assets=["SPY", "AGG", "SPY"],
+        )
+        possession_flip = self._compute_with_weights(
+            same_ticker,
+            possessions=["offensive", "defensive", "offensive"],
+            assets=["SPY", "SPY", "SPY"],
+        )
+
+        assert changed.trade_count == 2
+        assert possession_flip.trade_count == 0
+
+    def test_semantic_gate_and_nested_metrics_neutrality(self):
+        index = _monthly_index(3)
+        drifting = pd.DataFrame(
+            {"SPY": [1.0, 0.75, 0.50], "AGG": [0.0, 0.25, 0.50]}, index=index
+        )
+
+        taa = self._compute_with_weights(drifting)
+        assert taa.trade_count == 2
+        assert taa.annualized_turnover is not None
+        assert taa.average_turnover_per_period is not None
+        nested = [taa.benchmark_metrics]
+        nested.extend((taa.universe_metrics or {}).values())
+        nested.extend((taa.asset_metrics or {}).values())
+        assert all(
+            item is not None
+            and item.trade_count is None
+            and item.annualized_turnover is None
+            and item.average_turnover_per_period is None
+            for item in nested
+        )
+
+        asset = self._compute_with_weights(
+            pd.DataFrame({"SPY": [1.0, 1.0, 1.0]}, index=index),
+            strategy="ASSET",
+            num_assets=7,
+            taa=False,
+        )
+        assert (asset.trade_count, asset.annualized_turnover) == (0, 0.0)
+
+        for strategy, taa_enabled in (("XDM", True), ("PORTFOLIO", False)):
+            excluded = self._compute_with_weights(
+                drifting,
+                strategy=strategy,
+                num_assets=2,
+                taa=taa_enabled,
+            )
+            assert excluded.trade_count is None
+            assert excluded.annualized_turnover is None
+            assert excluded.average_turnover_per_period is None
 
 
 _TDM_START_DATE = "1998-01-31"

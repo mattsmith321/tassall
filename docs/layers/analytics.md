@@ -57,7 +57,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   model's execution basis; `price_data.prices` for inflation period returns;
   `price_data.observation_bounds` for genuine CPI coverage;
   `allocations.chosen_assets` / `allocations.possession` for held-period
-  masking.
+  masking, and `allocations.weights` for trading activity.
 - **`Model`** (hydration behavior: `model-store.md`). Fields read:
   `trading_frequency` (annualisation), `start_balance`,
   `benchmark_ticker`, `inflation_ticker`, `name`, and the universe ticker
@@ -84,6 +84,9 @@ definitions, full field lists, and semantics live in their docstrings in
   precomputed calendar-year series used by Presentation. A normal
   up-to-two-CPI-month publication lag remains finite; broken or
   at-least-three-month-stale coverage leaves the real pair as `NaN`.
+  Top-level semantic single-held-asset models also carry `trade_count`,
+  `annualized_turnover`, and `average_turnover_per_period`; unsupported and
+  nested results retain `None`.
 - **`AllocationStats`** — held-period selection statistics.
 - **Batch Scores** — a list aligned with the input records. Each finite Score
   is the sum of descending competition ranks for CAGR, Sortino, and UPI.
@@ -121,6 +124,18 @@ Producer behavior for `trades_report`:
   `DecisionData`. Terminal LBP scores are display context only. In BREADTH mode,
   the positive count uses exactly Signal's configured possession-asset set,
   including an explicitly listed risk-free ticker.
+
+Producer behavior for trading activity:
+- the semantic gate admits every `ASSET` model, plus TAA models with
+  `num_assets == 1`; multi-asset TAA and `PORTFOLIO` models remain unset even
+  when their realized weights happen to drift;
+- weights are aligned to the live `period_returns.index`. One-way turnover for
+  each consecutive, fully observed pair is `sum(abs(weight.diff())) / 2`;
+  the first row and both pairs adjacent to an internal NaN row are excluded;
+- `trade_count` counts turnover strictly greater than `1e-9`. Average turnover
+  uses every valid pair, including zero-change pairs, and annualized turnover is
+  that average multiplied by the model's periods per year. With no valid pair,
+  all three supported-model values are genuine zeros.
 
 ---
 
@@ -163,7 +178,9 @@ Producer behavior for `trades_report`:
    `period_returns_df` (everything except the model/offensive/defensive
    keys). These keys drive the Excel per-asset tabs.
 9. **`allocation_stats`** — held-period stats (see Contracts → Output).
-10. **`trades_report`** - the gated single-asset monthly trade log and current
+10. **Trading activity** — compute weight-delta trade count and turnover only
+    for semantic single-held-asset models, on the top-level result.
+11. **`trades_report`** - the gated single-asset monthly trade log and current
     signal surface described above. This is populated only on the top-level
     model result after nested metrics have been built.
 
