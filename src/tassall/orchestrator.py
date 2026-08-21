@@ -54,6 +54,7 @@ from tassall.model_store.model_store import (
     LbpSymbolError,
     ModelError,
     ModelStore,
+    _finalize_open_run,
     validate_model_status,
     validate_portfolio_trade_execution,
     validate_trade_execution,
@@ -1168,8 +1169,16 @@ def _partition_overrides(
     overrides: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Partition flat/LBP/TAA overrides and run pre-resolution guards."""
-    valid_fields = {f.name for f in dataclasses.fields(model)}
+    derived_fields = {"open_run"}
+    valid_fields = {f.name for f in dataclasses.fields(model)} - derived_fields
     flat_overrides, lbp_overrides, taa_overrides = _split_override_groups(overrides)
+
+    forbidden = set(flat_overrides) & derived_fields
+    if forbidden:
+        raise ValueError(
+            "Derived Model field 'open_run' cannot be overridden; "
+            "override 'end_date' instead."
+        )
 
     unknown = set(flat_overrides) - valid_fields
     if unknown:
@@ -1252,8 +1261,11 @@ def _apply_overrides(
     }
 
     if not lbp_overrides and not taa_overrides:
-        return _validate_trade_execution_override(
-            dataclasses.replace(model, **resolved_flat_overrides)
+        return _finalize_open_run(
+            _validate_trade_execution_override(
+                dataclasses.replace(model, **resolved_flat_overrides)
+            ),
+            model_store._today,
         )
 
     if model.taa_config is None:
@@ -1278,22 +1290,28 @@ def _apply_overrides(
     )
 
     if not lbp_overrides:
-        return _validate_trade_execution_override(
-            dataclasses.replace(
-                model,
-                taa_config=new_taa,
-                **resolved_flat_overrides,
-            )
+        return _finalize_open_run(
+            _validate_trade_execution_override(
+                dataclasses.replace(
+                    model,
+                    taa_config=new_taa,
+                    **resolved_flat_overrides,
+                )
+            ),
+            model_store._today,
         )
 
     warmup = model_store._derive_warmup(new_taa)
-    return _validate_trade_execution_override(
-        dataclasses.replace(
-            model,
-            taa_config=new_taa,
-            warmup_periods=warmup,
-            **resolved_flat_overrides,
-        )
+    return _finalize_open_run(
+        _validate_trade_execution_override(
+            dataclasses.replace(
+                model,
+                taa_config=new_taa,
+                warmup_periods=warmup,
+                **resolved_flat_overrides,
+            )
+        ),
+        model_store._today,
     )
 
 
@@ -1313,7 +1331,8 @@ def _build_summary_record(
     EFFECTIVE date:
       - start shortfall → "*<effective_start>"  (e.g. "*2006-08-31")
       - end shortfall   → "<effective_end>*"    (e.g. "2026-04-30*")
-    A fully covered bound is the plain requested config date. Per-ticker
+    A fully covered historical bound is the plain requested config date. A
+    healthy open run reports its effective edge without an asterisk. Per-ticker
     coverage gaps no longer decorate these dates — they are logged as
     WARNINGs and highlighted in the per-run workbook instead.
 

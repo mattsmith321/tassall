@@ -64,6 +64,7 @@ from tassall.contracts import (
     COL_KEY_OFFENSIVE,
     LBP_WEIGHTING_PERF,
     POSSESSION_MODE_BREADTH,
+    TRADE_EXECUTION_NEXT_CLOSE,
     AllocationStats,
     BacktestResult,
     CurrentModelSignal,
@@ -348,12 +349,17 @@ def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesR
     # terminal NaN — so the two surfaces stay consistent instead of showing a phantom
     # open/partial row for an episode that already ended.
     if trades and episodes[-1][2][-1] == live_index[-1]:
-        is_partial = model.end_date < live_index[-1].date()
+        price_end = result.price_data.prices.index[-1].date()
+        period_partial = model.end_date < live_index[-1].date()
+        open_partial = (
+            model.open_run
+            and model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE
+            and price_end <= live_index[-1].date()
+        )
+        is_partial = period_partial or open_partial
         trades[-1].is_open = True
         trades[-1].is_partial = is_partial
-        trades[-1].as_of = (
-            result.price_data.prices.index[-1].date() if is_partial else None
-        )
+        trades[-1].as_of = price_end if is_partial else None
     return ModelTradesReport(
         trades=trades,
         current_signal=_build_current_model_signal(result, model),

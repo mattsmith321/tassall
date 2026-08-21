@@ -131,7 +131,9 @@ arrive in the Analytics contract.
   cells show the effective window when it fell short of the requested one
   (`format_effective_window`: `*2006-07-31` / `2026-04-30*`, from
   `BacktestResult.effective_start/end` + shortfall flags — Presentation
-  never recomputes) with the red `exception_date` style (`#FFC7CE` bg,
+  never recomputes). A healthy `open_run` instead shows the earlier of its
+  requested end and effective edge without an asterisk; a genuine end shortfall
+  retains precedence. Shortfalls use the red `exception_date` style (`#FFC7CE` bg,
   `#9C0006` font); a per-asset leading shortfall or trailing coverage gap
   without a model-level shortfall keeps the plain requested date with the
   yellow `warn_bg` background. Start Date reads

@@ -12,6 +12,7 @@ from tassall.contracts import (
     LbpConfig,
     Model,
     PortfolioConfig,
+    PriceData,
     TaaConfig,
     TickerConfig,
 )
@@ -276,3 +277,70 @@ def test_stale_ticker_in_live_portfolio_flags_without_clipping() -> None:
     assert result.end_shortfall is False
     assert format_effective_window(model, result)[1] == "2026-06-30"
     assert result.portfolio_value.index[-1] == pd.Timestamp("2026-06-30")
+
+
+def _make_next_close_integration_case(
+    *, requested_end: date, open_run: bool
+) -> tuple[PriceData, Model]:
+    daily_index = pd.date_range("2023-11-01", "2024-03-15", freq="B")
+    prices = pd.DataFrame(
+        {
+            "SPY": np.arange(100.0, 100.0 + len(daily_index)),
+            "CASH": np.arange(10.0, 10.0 + len(daily_index)),
+            "BM": np.arange(200.0, 200.0 + len(daily_index)),
+        },
+        index=daily_index,
+    )
+    price_data = PriceData(
+        prices=prices,
+        returns=prices.pct_change(),
+        availability=prices.notna(),
+        date_range=(daily_index[0].date(), daily_index[-1].date()),
+        tickers=list(prices.columns),
+        source_frequencies={ticker: "D" for ticker in prices},
+        execution_prices=prices,
+        native_observations={ticker: prices[ticker] for ticker in prices},
+    )
+    model = Model(
+        name="NEXT-CLOSE-INTEGRATION",
+        description="Synthetic next-close integration model",
+        strategy="ASSET",
+        tickers=[TickerConfig(ticker="SPY", source="YF")],
+        source="YF",
+        start_date=date(2024, 1, 1),
+        end_date=requested_end,
+        open_run=open_run,
+        trading_frequency="ME",
+        trade_execution="next_close",
+        risk_free_ticker=TickerConfig(ticker="CASH", source="YF"),
+        benchmark_ticker=TickerConfig(ticker="BM", source="YF"),
+    )
+    return price_data, model
+
+
+def test_open_next_close_strategy_books_effective_edge_without_shortfall() -> None:
+    prices, model = _make_next_close_integration_case(
+        requested_end=date(2024, 12, 31),
+        open_run=True,
+    )
+
+    result = BuyAndHoldAsset(simulation_layer=SimulationLayer()).run(prices, model)
+
+    assert result.effective_end == date(2024, 3, 31)
+    assert result.end_shortfall is False
+    assert format_effective_window(model, result)[1] == "2024-03-31"
+    assert result.period_returns.index[-1] == pd.Timestamp("2024-03-31")
+
+
+def test_historical_next_close_strategy_clips_and_flags_terminal_period() -> None:
+    prices, model = _make_next_close_integration_case(
+        requested_end=date(2024, 3, 31),
+        open_run=False,
+    )
+
+    result = BuyAndHoldAsset(simulation_layer=SimulationLayer()).run(prices, model)
+
+    assert result.effective_end == date(2024, 2, 29)
+    assert result.end_shortfall is True
+    assert format_effective_window(model, result)[1] == "2024-02-29*"
+    assert result.period_returns.index[-1] == pd.Timestamp("2024-02-29")

@@ -150,6 +150,9 @@ in Windows filenames).
    `ModelStore(today=...)` injects that store-scoped date for deterministic
    callers and tests. A section-local or file-local `[DEFAULT] end_date =`
    intentionally shadows an inherited global value and selects this fallback.
+   The resolved Model also carries derived `open_run = end_date >= today`, using
+   that same captured date. The Orchestrator re-finalizes it after any CLI
+   `end_date` override and rejects direct `open_run` overrides.
    Existing market-data coverage, effective-window, and CPI warnings remain
    unchanged for open-ended runs.
 3. **Core fields:** ticker lists, `trading_frequency`, `trade_execution`, `num_assets`,

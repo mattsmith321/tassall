@@ -599,12 +599,17 @@ class TestOrchestratorCallsValidation:
 
 
 class TestApplyOverrides:
-    def _store(self, registry_tails: dict[str, str] | None = None):
+    def _store(
+        self,
+        registry_tails: dict[str, str] | None = None,
+        *,
+        today: date | None = None,
+    ):
         """Real ModelStore with a deterministic (mocked) backfill registry."""
         from tassall.model_store.model_store import ModelStore
 
         tails = registry_tails or {}
-        store = ModelStore()
+        store = ModelStore(today=today)
         store._backfill_registry.lookup = MagicMock(
             side_effect=lambda t: tails.get(t.upper())
         )
@@ -614,6 +619,53 @@ class TestApplyOverrides:
         model = make_model()
         with pytest.raises(ValueError, match="Unknown Model field"):
             _apply_overrides(model, {"bogus_field": 1}, self._store())
+
+    def test_open_run_override_is_rejected_as_derived(self):
+        with pytest.raises(ValueError, match="open_run.*cannot be overridden"):
+            _apply_overrides(
+                make_model(),
+                {"open_run": True},
+                self._store(today=date(2026, 8, 20)),
+            )
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"end_date": date(2026, 12, 31)},
+            {
+                "end_date": date(2026, 12, 31),
+                "possession_mode": "ABSOLUTE",
+            },
+            {
+                "end_date": date(2026, 12, 31),
+                "lbp_weights": "EQ",
+            },
+        ],
+    )
+    def test_every_override_path_finalizes_open_run(self, overrides):
+        result = _apply_overrides(
+            make_model(),
+            overrides,
+            self._store(today=date(2026, 8, 20)),
+        )
+
+        assert result.end_date == date(2026, 12, 31)
+        assert result.open_run is True
+
+    def test_past_end_override_clears_loaded_open_run(self):
+        model = replace(
+            make_model(),
+            end_date=date(2026, 8, 20),
+            open_run=True,
+        )
+
+        result = _apply_overrides(
+            model,
+            {"end_date": date(2026, 7, 31)},
+            self._store(today=date(2026, 8, 20)),
+        )
+
+        assert result.open_run is False
 
     def test_non_ticker_fields_pass_through(self):
         model = make_model()
@@ -2167,6 +2219,23 @@ class TestSummaryRecordFields:
         )
         assert record.start_date == str(model.start_date)
         assert record.end_date == "2026-04-30*"
+
+    def test_open_run_reports_undecorated_effective_end(self):
+        model = replace(
+            make_model(),
+            end_date=date(2026, 12, 31),
+            open_run=True,
+        )
+        result = _make_mock_result(effective_end=date(2026, 8, 31))
+
+        record = _build_summary_record(
+            model,
+            result,
+            _make_mock_metrics(),
+            variant="",
+        )
+
+        assert record.end_date == "2026-08-31"
 
     def _run_failing_batch(self, tmp_path, **run_batch_kwargs):
         """Run a batch whose single model fails to load; return the records."""

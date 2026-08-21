@@ -785,6 +785,7 @@ class TestEndDateDefault:
         model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
 
         assert model.end_date == self._TODAY
+        assert model.open_run is True
 
     def test_file_default_blank_end_date_defaults_to_injected_today(
         self, tmp_path: Path
@@ -798,6 +799,7 @@ class TestEndDateDefault:
         model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
 
         assert model.end_date == self._TODAY
+        assert model.open_run is True
 
     def test_section_blank_end_date_shadows_inherited_default(
         self, tmp_path: Path
@@ -814,6 +816,31 @@ class TestEndDateDefault:
         model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
 
         assert model.end_date == self._TODAY
+        assert model.open_run is True
+
+    @pytest.mark.parametrize(
+        ("configured_end", "expected"),
+        [
+            ("2026-08-03", False),
+            ("2026-08-04", True),
+            ("2026-12-31", True),
+        ],
+    )
+    def test_open_run_uses_resolved_end_against_injected_today(
+        self,
+        tmp_path: Path,
+        configured_end: str,
+        expected: bool,
+    ) -> None:
+        _write_ini(
+            tmp_path / "defaults.ini",
+            _required_defaults_ini(end_date=configured_end),
+        )
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path, today=self._TODAY).load("MODEL")
+
+        assert model.open_run is expected
 
     def test_blank_start_date_still_raises(self, tmp_path: Path) -> None:
         _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
@@ -855,6 +882,7 @@ class TestEndDateDefault:
         after = date.today()
 
         assert before <= model.end_date <= after
+        assert model.open_run is True
 
 
 class TestSourceOverride:

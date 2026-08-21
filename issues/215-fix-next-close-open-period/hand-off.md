@@ -836,3 +836,48 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-20)
+
+Implemented issue #215 on `fix/next-close-open-period`:
+
+- Added derived `Model.open_run`, finalized from the resolved end date and the
+  one injected reference date at hydration and after every override path. Direct
+  `open_run` overrides now fail with guidance to override `end_date` instead.
+- Added reason-preserving strict execution sampling. Only an open run's final
+  no-successor boundary is marked from the bounded signal-close frame; missing
+  execution prices, missing prior endpoints, historical exhaustion, and genuine
+  dark tails still clip.
+- Split end-shortfall policy so an unreached future window is suppressed for an
+  open run while a real execution clip remains flagged. Open-run End Date output
+  now reports the honest effective edge without an asterisk, with genuine clips
+  retaining precedence.
+- Extended Model Trades partialness with the mode-aware open-next-close rule
+  while preserving every existing signal-close and historical intra-period case.
+- Updated Model Store, Simulation, Analytics, and Presentation layer docs plus a
+  newest-first architectural decision entry.
+- Added regression coverage for hydration and all override return paths,
+  derived-field rejection, no-successor versus missing-price sampling,
+  blank/future/historical and genuine-gap behavior, ME/W-*/D/B execution,
+  signal-close parity, Trades exact-boundary semantics, effective-date display,
+  summary propagation, and strategy-level integration.
+
+Verification:
+
+- Focused issue suite: `171 passed`.
+- Full suite: `2092 passed, 1 skipped`.
+- Ruff format check: `87 files already formatted`.
+- Ruff check: clean.
+- Strict mypy on `src/`: clean (`50 source files`).
+- Xenon: clean at `--max-absolute B --max-modules B --max-average A`.
+- Pip audit: `No known vulnerabilities found`.
+- Real CLI, configured target `TDM-NC`:
+  - open-ended: End Date `2026-08-20`, no asterisk, August booked;
+  - `--set end_date=2026-12-31`: End Date `2026-08-31`, no asterisk; the
+    expected #216 trailing coverage warnings remain;
+  - `--set end_date=2026-07-31`: historical completed window remained fully
+    executable and reported `2026-07-31` unchanged.
+
+No push, PR, merge, or `main` operation performed. Unrelated pre-existing
+config, spreadsheet, architecture, cheatsheet, and notes changes were preserved
+and excluded from the issue commit.

@@ -981,6 +981,7 @@ class TestTickerBlank:
             possession_tickers=[TickerConfig(ticker="SPY", source="YF")],
         )
         store = MagicMock()
+        store._today = date(2026, 8, 20)
 
         result = _apply_overrides(model, {"possession_tickers": []}, store)
 
@@ -994,6 +995,7 @@ class TestTickerBlank:
             possession_tickers=[TickerConfig(ticker="ORIGINAL", source="YF")],
         )
         store = MagicMock()
+        store._today = date(2026, 8, 20)
         store._parse_ticker.side_effect = lambda token, default_source: TickerConfig(
             ticker=token, source=default_source
         )
