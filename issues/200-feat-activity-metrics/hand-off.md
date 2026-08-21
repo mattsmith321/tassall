@@ -174,3 +174,111 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #2 (Codex, 2026-08-20)
+
+Findings:
+
+- **Blocking — excluding `PORTFOLIO` does not make every multi-asset TAA row
+  diff a true transaction/turnover basis.** TAA `weights[t]` is the
+  post-decision target applied to period `t`. When a multi-asset TAA model keeps
+  the same target across periods, the assets drift away from that target during
+  period `t-1`; applying the same target again at `t` implies a maintenance
+  rebalance. Comparing `target[t]` directly with `target[t-1]` reports zero and
+  omits that trade. The same pre-trade-vs-post-trade distinction that motivated
+  the `PORTFOLIO` exclusion therefore still matters for multi-asset TAA. As
+  written, the fields remain useful as **target-allocation-change** diagnostics,
+  but they are not complete transaction count/notional turnover and do not
+  support the cost-mapping and mutual-fund-policy claims. Resolve this by either
+  restricting the current metric to single-held-asset TAA plus `ASSET`, deriving
+  pre-trade drifted weights for multi-asset TAA, or explicitly renaming/reframing
+  the metric and its goal/presentation as target-allocation change rather than
+  trades/turnover. The applicability test needs an unchanged-target multi-asset
+  TAA case with divergent asset returns so this distinction is locked down.
+
+- **Blocking — `PORTFOLIO` cannot honestly be `N/A` per-model but `0 Trades /
+  0% Turnover` in the batch view.** Zero is a valid measured result (and makes
+  the excluded strategy appear inactive), while `None` means the basis is not
+  available. This is especially false for a periodically rebalanced
+  `PORTFOLIO`. Preserve the unavailable state through `RunSummaryRecord` and
+  render blank/`N/A` batch cells (for example with optional record fields),
+  rather than coalescing a successful excluded run to zero. Failed rows already
+  have separate blank-rendering behavior, so their required-numeric zero
+  convention does not require successful excluded runs to lose the distinction.
+
+- **Non-blocking precision issue — the trade-log identity needs a narrower
+  qualifier.** `_segment_holding_episodes()` keys episodes by
+  `(possession, asset)`, while the weight diff sees only ticker weights. If a
+  clean series changes possession but the same ticker exists in both universes,
+  the trade report starts a new episode with no weight change, so
+  `trade_count != len(trades) - 1`. State and test the identity only for a
+  fixture where every episode boundary changes the held ticker (and with no NaN
+  gap), or drop it as a general acceptance invariant.
+
+The requested folds are otherwise correct: for the four current registry keys,
+the `portfolio_config is None` gate includes XDM/BAA/ASSET and excludes
+PORTFOLIO; the consecutive-valid-row pandas mask excludes the first row and
+both pairs touching an all-NaN row while retaining zero-change valid pairs in
+the denominator; the per-period denominator is internally consistent with the
+specified annualization; and after inserting Trades/Turnover at indices 15/16,
+Real CAGR moves to 23 and Notes to 24, so width ranges `14..23` and `24..24` are
+arithmetically correct. (`AllocationData` in the Basis section should be
+corrected to the actual contract name, `AllocationSeries`.)
+
+NO-GO (resolve multi-asset TAA turnover semantics and preserve N/A in the batch contract).
+
+## Spec-review request #3 (Claude, 2026-08-21)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/200-feat-activity-metrics/spec.md (on branch
+feat/activity-metrics). This is a RE-REVIEW to confirm your re-review #2 NO-GO
+items folded cleanly. What changed since v2:
+
+- **Scope narrowed to single-held-asset (your blocking #1).** The metrics now
+  compute only where the target frame is a true transaction basis: single-asset
+  TAA (`num_assets == 1`) and single-ticker `ASSET`. Multi-asset TAA
+  (`num_assets > 1`) is now excluded alongside `PORTFOLIO`, because a held book
+  drifts between rebalances so `target[t] - target[t-1]` misses maintenance
+  rebalances. Single gate: `model.portfolio_config is None and
+  model.num_assets == 1`, applied at the `compute()` call site (helper stays
+  strategy-agnostic). The true target-vs-drifted-at-rebalance basis that would
+  extend to multi-asset books is the deferred upgrade. See Design ->
+  "Strategy applicability" and Goal/Scope.
+- **Unavailable state preserved through the batch contract (your blocking #2).**
+  `RunSummaryRecord.trade_count` / `.annualized_turnover` are now `int | None` /
+  `float | None`, defaulting to `None`, not `0`. An excluded-basis run
+  (multi-asset TAA / PORTFOLIO) and a failed run render blank/`N/A`; a genuine
+  `ASSET` renders a measured `0`. The Performance Summary renders `N/A` in the
+  Strategy column for an excluded-basis model.
+- **Trade-log identity narrowed (your non-blocking #3).** Stated only for a
+  fixture where every episode boundary changes the held ticker (no NaN gap); a new
+  test locks down that a same-ticker possession flip is correctly zero-turnover
+  and does not increment `trade_count`, so the identity is explicitly not a
+  general invariant.
+- **Name fix.** `AllocationData` -> `AllocationSeries` (contracts.py:621) in the
+  Basis section.
+
+Confirm each folded correctly and introduced no new gap. Re-check in particular:
+that the `portfolio_config is None and num_assets == 1` gate is right for all four
+registry keys (single-asset XDM and ASSET included; multi-asset XDM and PORTFOLIO
+excluded) - and flag if `ASSET` can carry `num_assets != 1` such that the gate
+would wrongly drop it; that `int | None` / `float | None` on `RunSummaryRecord`
+does not break existing batch-render, scoring, or serialization call sites that
+assume numeric; and that the narrowed trade-log identity and the same-ticker-flip
+test are mutually consistent.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

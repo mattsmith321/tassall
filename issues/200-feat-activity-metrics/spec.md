@@ -3,7 +3,7 @@
 **Type:** feat - two Analytics activity metrics (trade count + turnover) surfaced in Excel results and batch summaries.
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, `src/tassall/orchestrator.py`, `docs/layers/analytics.md`, `docs/layers/presentation.md`, tests.
 **Branch:** feat/activity-metrics  (this PR closes #200)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -22,18 +22,23 @@ metrics:
 
 Both are Analytics computations (Presentation does zero computation), both fall
 out of the allocation weight-diffs already produced by the Allocation layer, and
-both work for every **valid-basis** strategy - all TAA strategies (single-asset
-and multi-asset, any frequency) and single-ticker `ASSET` - not just the
-single-asset monthly trade-log case. `PORTFOLIO` is excluded (see Design ->
-"Strategy applicability").
+both are computed for every **single-held-asset** model - single-asset TAA
+(`num_assets == 1`, any frequency, e.g. TDM/ADM) and single-ticker `ASSET`. Those
+are exactly the models whose target-weight frame is a true transaction basis (a
+lone 100% position does not drift relative to itself, so target-diff captures
+every real trade). Multi-asset TAA (`num_assets > 1`) and `PORTFOLIO` are
+excluded - their held books drift between rebalances, so a target-diff misses
+maintenance rebalances and would understate turnover (see Design -> "Strategy
+applicability").
 
 ## Scope
 
 **In scope**
 
-- Compute in the Analytics layer, off `result.allocations.weights` (a
-  `date x ticker` frame summing to 1.0 per row), for every valid-basis strategy
-  (TAA + `ASSET`; `PORTFOLIO` excluded).
+- Compute in the Analytics layer, off `result.allocations.weights` (an
+  `AllocationSeries.weights` `date x ticker` frame summing to 1.0 per non-NaN
+  row), for every single-held-asset model (single-asset TAA + `ASSET`; multi-asset
+  TAA and `PORTFOLIO` excluded).
 - Three values on `MetricsResult` (top-level model result only):
   - `trade_count: int | None`
   - `annualized_turnover: float | None`
@@ -51,23 +56,30 @@ single-asset monthly trade-log case. `PORTFOLIO` is excluded (see Design ->
   **diagnostic columns, not scoring inputs** - see [[sweep-result-selection-rule]].
 - Average-per-period turnover in the batch row (Excel Performance Summary
   only; keeps the batch block narrow).
-- `PORTFOLIO`-strategy activity metrics. Its `weights` frame is beginning-of-
-  period *drifted* weights, not a target/transaction series, so a plain diff
-  reports phantom turnover. A true pre-trade->post-trade basis (target-vs-drifted
-  at scheduled resets, needing an upstream Simulation surface) is deferred; for
-  now `PORTFOLIO` leaves the three fields `None`.
+- Multi-asset-book activity metrics (multi-asset TAA `num_assets > 1`, and
+  `PORTFOLIO`). Their held books drift between rebalances, so `target[t]` versus
+  `target[t-1]` misses maintenance rebalances (`PORTFOLIO` is worse still - its
+  frame is beginning-of-period *drifted* weights, so a plain diff reports phantom
+  drift turnover). A true pre-trade->post-trade basis (target-vs-drifted at each
+  rebalance, needing an upstream Simulation pre-trade-weights surface) is the
+  deferred upgrade that would extend the metric to these; for now they leave the
+  three fields `None`.
 
 ## Design
 
 ### Basis: allocation weight-diffs
 
-For a **valid-basis** strategy, `AllocationData.weights` (contracts.py) is the
-authoritative per-period **target** weight frame - `date x ticker`, each non-NaN
-row summing to 1.0, already look-ahead-shifted by the Allocation layer. This is
-true for TAA strategies (each row is post-decision target weights) and for
-single-ticker `ASSET` (constant `1.0` -> diff 0). It is **not** true for
-`PORTFOLIO`, whose rows are beginning-of-period *drifted* weights; `PORTFOLIO` is
-excluded (see "Strategy applicability"). All three metrics derive from the
+For a **single-held-asset** model, `AllocationSeries.weights` (contracts.py:621,
+reached as `result.allocations.weights`) is the authoritative per-period
+**target** weight frame - `date x ticker`, each non-NaN row summing to 1.0,
+already look-ahead-shifted by the Allocation layer. For a single held asset this
+target frame is a true transaction basis: single-asset TAA holds 100% of one
+asset (a swap moves the whole book; a lone 100% position cannot drift relative to
+itself, so nothing is missed between swaps), and single-ticker `ASSET` is a
+constant `1.0` -> diff 0. It is **not** a transaction basis for a multi-asset book
+(multi-asset TAA `num_assets > 1`, or `PORTFOLIO`), whose held weights drift
+between rebalances so `target[t] - target[t-1]` misses maintenance trades; those
+are excluded (see "Strategy applicability"). All three metrics derive from the
 per-period one-way turnover series:
 
 ```
@@ -121,35 +133,54 @@ call its length `P` (the number of valid live period-pairs).
 
 Rationale for one-way (divide by 2): a full swap reads as 100%, which is the
 industry convention and what maps to cost (spread paid once per side). Rationale
-for trade_count = rebalance-count rather than episode-count: it is unambiguous
-for multi-asset partial rebalances and is the right primitive for the
-frequent-trading-policy angle (policies count *events*; turnover already carries
-the *size* dimension). For a clean single-held-asset TAA series the exact
-relationship to the existing trade-log ([[ModelTrade]] / `trades_report`) is
-`trade_count == len(trades) - 1` (`N` holding episodes have `N-1` transitions,
-and the first live row is excluded) - the two are computed independently but this
-identity is an acceptance criterion, not an approximation.
+for trade_count = period-count-with-change rather than episode-count: it is
+unambiguous and is the right primitive for the frequent-trading-policy angle
+(policies count *events*; turnover already carries the *size* dimension).
+
+Relationship to the trade-log ([[ModelTrade]] / `trades_report`): for a
+single-held-asset TAA series **in which every episode boundary changes the held
+ticker** (and no NaN gap), `trade_count == len(trades) - 1` (`N` holding episodes
+have `N-1` transitions, and the first live row is excluded). This identity is
+**not** general: `_segment_holding_episodes()` starts a new episode on a
+possession flip even when the same ticker is held under both sleeves, but that
+same-ticker flip has an unchanged weight vector, so it is correctly zero-turnover
+and does not increment `trade_count`. The identity is therefore an acceptance
+criterion only for a ticker-changing fixture, not a general invariant.
 
 ### Strategy applicability
 
-Compute the metrics only for **valid-basis** strategies - those whose `weights`
-frame holds target/post-decision weights: all TAA strategies (`taa_config is not
-None`) and single-ticker `ASSET`. **Exclude `PORTFOLIO`** (`portfolio_config is
-not None`): its rows are beginning-of-period drifted weights, so diffing them
-double-counts passive drift and reports phantom turnover on even a
-`rebalance_frequency = "none"` book. The gate is therefore
-`model.portfolio_config is None` (equivalently: TAA or ASSET). `PORTFOLIO` leaves
-the three fields `None`; a true target-vs-drifted-at-reset basis is deferred (see
-Scope -> Out of scope).
+Compute the metrics only for **single-held-asset** models - those whose target
+frame is a true transaction basis: single-asset TAA (`taa_config is not None and
+num_assets == 1`) and single-ticker `ASSET`. The single gate is:
+
+```python
+is_single_held_asset = model.portfolio_config is None and model.num_assets == 1
+```
+
+This includes single-asset TAA (portfolio_config None, num_assets 1) and `ASSET`
+(portfolio_config None, num_assets 1). It excludes:
+
+- **Multi-asset TAA** (`num_assets > 1`): the held book drifts between rebalances,
+  so `target[t] - target[t-1]` misses maintenance rebalances and understates
+  turnover.
+- **`PORTFOLIO`** (`portfolio_config is not None`): its rows are beginning-of-
+  period drifted weights, so diffing them reports phantom drift turnover on even a
+  `rebalance_frequency = "none"` book.
+
+Both excluded classes leave the three fields `None`; the true
+target-vs-drifted-at-rebalance basis that would cover them is deferred (see Scope
+-> Out of scope). Verify the gate matches `num_assets` semantics for `ASSET` when
+implementing (default is 1); if an `ASSET` model can carry `num_assets != 1`,
+widen the gate to also admit `strategy == "ASSET"` explicitly.
 
 ### Field shape and applicability
 
 The three fields are appended to `MetricsResult` as `Optional`, defaulting to
 `None`, following the `trades_report` precedent: they are populated **only on the
-top-level model `MetricsResult`** and only for a valid-basis strategy. They stay
-`None` on:
+top-level model `MetricsResult`** and only for a single-held-asset model. They
+stay `None` on:
 
-- any `PORTFOLIO`-strategy result (excluded basis, above),
+- any multi-asset TAA (`num_assets > 1`) or `PORTFOLIO` result (excluded basis),
 - the benchmark `MetricsResult` (a buy-and-hold ticker has no allocation weights),
 - `universe_metrics` and `asset_metrics` sub-results.
 
@@ -170,8 +201,8 @@ no `allocations.weights` (e.g. a degenerate/failed result) leaves them `None`.
 | Turnover (avg per period) | `metrics.average_turnover_per_period` | N/A |
 
 Benchmark column is `"N/A"` (no weights). When the strategy field is `None`
-(a `PORTFOLIO` model - excluded basis), render `"N/A"` in the Strategy column too
-rather than a blank or `0`. Register formats: `Trade Count` ->
+(an excluded-basis model - multi-asset TAA or `PORTFOLIO`), render `"N/A"` in the
+Strategy column too rather than a blank or `0`. Register formats: `Trade Count` ->
 `_METRIC_INTEGER_METRICS`; the two Turnover rows -> `_METRIC_PCT_METRICS` (they
 are fractions where 1.0 = 100%). Add the section label to the header-styling set
 alongside the other `-- ... --` labels.
@@ -183,11 +214,12 @@ between `"Stdev"` and `"Best Year"`:
 ..., "Data Source", "Stdev", "Trades", "Turnover", "Best Year", ...
 ```
 
-- `"Trades"` = `trade_count` (integer).
-- `"Turnover"` = `annualized_turnover`; add to `_BATCH_PCT_COLS` (percent format).
+- `"Trades"` = `trade_count` (integer; blank/`"N/A"` when `None`).
+- `"Turnover"` = `annualized_turnover`; add to `_BATCH_PCT_COLS` (percent format;
+  blank/`"N/A"` when `None`).
 - Leave both **out** of the color-scale direction map (`_BATCH_*` scale map at
   excel.py ~302) - direction is deliberately ambiguous, same treatment as
-  `Stdev` / `US Mkt Correlation`.
+  `Stdev` / `US Mkt Correlation`. (A `None` cell has no value to scale anyway.)
 
 **Column-width coupling (do not miss).** `write_batch_summary()` sets column
 widths by hard-coded index (excel.py ~3213-3221). Inserting two columns after
@@ -201,21 +233,28 @@ widths by hard-coded index (excel.py ~3213-3221). Inserting two columns after
 Presentation tests must assert the shifted Notes column index and the batch
 column order, so this coupling can't silently regress.
 
-`RunSummaryRecord` (contracts.py:237) gains two fields to carry the values into
-the batch row (defaulted so failed runs are fine):
+`RunSummaryRecord` (contracts.py:237) gains two **Optional** fields to carry the
+values into the batch row, preserving the unavailable state (a measured `0` must
+stay distinct from "not measured"):
 
 ```python
-trade_count: int = 0
-annualized_turnover: float = 0.0
+trade_count: int | None = None
+annualized_turnover: float | None = None
 ```
 
+`None` is deliberate, not a numeric default: an excluded-basis run (multi-asset
+TAA or `PORTFOLIO`) is *successful* but has no valid measurement, so coalescing it
+to `0` would falsely present it as an inactive/no-trade model. A single-ticker
+`ASSET`, by contrast, genuinely measures `0` turnover - the `int | None` /
+`float | None` shape keeps those two cases distinct in the batch view. Failed runs
+also carry `None` here (they render blank already, via the existing failed-row
+path - the required-numeric-fields-zeroed convention does not force these two).
+
 The Orchestrator populates these on each `RunSummaryRecord` from the model's
-top-level `MetricsResult` where it already copies `cagr` / `sortino` / `upi` etc.
-For a `PORTFOLIO` model (fields `None`) and for failed runs, the `0` / `0.0`
-defaults stand (consistent with the existing required-numeric-fields-zeroed
-convention). A `PORTFOLIO` batch row therefore reads `0` Trades / `0%` Turnover;
-that is acceptable for the batch view (the honest per-model "N/A" lives in the
-Performance Summary, which is where `PORTFOLIO`'s exclusion is legible).
+top-level `MetricsResult` where it already copies `cagr` / `sortino` / `upi` etc.,
+passing the `MetricsResult` values straight through (already `None` for
+excluded-basis models). The batch renderer shows blank/`"N/A"` for a `None` cell
+and the formatted value otherwise.
 
 ## Implementation
 
@@ -225,11 +264,14 @@ Single tier, in layer order:
    `RunSummaryRecord`. Docstring notes on top-level-only applicability.
 2. **analytics.py** - a module-level helper (e.g.
    `_compute_activity_metrics(weights, live_index, ppy) -> tuple[int, float, float]`)
-   computing the one-way series, count, avg, annualized; call it in
-   `compute()` and assign onto the top-level `MetricsResult`. Keep the helper
-   small to stay under the complexity gate.
-3. **orchestrator.py** - copy `trade_count` / `annualized_turnover` onto
-   `RunSummaryRecord` at the existing metric-copy site.
+   computing the one-way series, count, avg, annualized. Apply the
+   single-held-asset gate (`model.portfolio_config is None and
+   model.num_assets == 1`) at the `compute()` call site: call the helper and
+   assign onto the top-level `MetricsResult` only when the gate passes, otherwise
+   leave the three fields `None`. Keep the helper small to stay under the
+   complexity gate.
+3. **orchestrator.py** - copy `trade_count` / `annualized_turnover` (each possibly
+   `None`) onto `RunSummaryRecord` at the existing metric-copy site.
 4. **excel.py** - Performance Summary rows + section label + `None`->"N/A"
    rendering; batch column list + percent-format registration + shifted
    `set_column` width ranges.
@@ -245,9 +287,11 @@ Per `docs/AGENTS.md` testing conventions. Analytics helper is the primary target
   `average_turnover_per_period == 1.0`, `annualized_turnover == 1.0 * ppy`.
 - **Buy-and-hold**: constant weights across all rows -> `trade_count == 0`,
   `average == 0.0`, `annualized == 0.0`.
-- **Partial rebalance**: a multi-asset frame moving 30% one-way in a period ->
-  that period contributes `0.30`; verify avg/annualized arithmetic and that the
-  period counts toward `trade_count`.
+- **Partial rebalance (helper arithmetic)**: drive the module-level helper
+  directly with a multi-column frame moving 30% one-way in a period -> that period
+  contributes `0.30`; verify avg/annualized arithmetic and that the period counts
+  toward `trade_count`. (This exercises the pure helper; the single-held-asset
+  gate is applied at the `compute()` call site, tested separately below.)
 - **Per-period denominator**: a series mixing trade and no-trade periods - the
   average divides by *all* valid live period-pairs (no-trade periods contribute
   0), not by the number of trading periods.
@@ -263,28 +307,39 @@ Per `docs/AGENTS.md` testing conventions. Analytics helper is the primary target
   not enter the series.
 - **Single live period** (no diff pair, `P == 0`): metrics are `0` / `0.0`, no
   crash.
-- **Trade-log identity**: for a single-held-asset TAA fixture,
-  `trade_count == len(metrics.trades_report.trades) - 1` exactly.
-- **Applicability**: benchmark `MetricsResult`, `universe_metrics`,
+- **Trade-log identity (ticker-changing fixture)**: for a single-held-asset TAA
+  fixture in which every episode boundary changes the held *ticker* and there is
+  no NaN gap, `trade_count == len(metrics.trades_report.trades) - 1` exactly.
+- **Same-ticker possession flip is zero-turnover**: a single-asset TAA fixture
+  that flips possession while holding the *same* ticker across the boundary starts
+  a new trade-log episode but leaves the weight vector unchanged, so
+  `trade_count` does **not** increment there (locks down that the identity is not
+  a general invariant).
+- **Single-asset TAA / ASSET populated**: a single-asset TAA (`num_assets == 1`)
+  model and an `ASSET` model both get the three fields populated on the top-level
+  result; a genuine buy-and-hold `ASSET` reads `trade_count == 0` /
+  `annualized_turnover == 0.0` (a real measured zero, not `None`).
+- **Excluded basis -> None**: a multi-asset TAA (`num_assets > 1`) model, and a
+  `PORTFOLIO` model (both `rebalance_frequency = "none"` and a periodically-
+  rebalanced variant), keep the three fields `None` - no phantom drift turnover.
+  Include an **unchanged-target multi-asset TAA** case with divergent asset
+  returns to lock down that the target-diff basis is deliberately not used there.
+- **Sub-metric None**: benchmark `MetricsResult`, `universe_metrics`,
   `asset_metrics` all keep the three fields `None`; only the top-level result is
-  populated. A multi-asset TAA (`num_assets > 1`) model gets populated fields
-  (independent of the trade-log gate).
-- **PORTFOLIO excluded**: a `PORTFOLIO` model (both `rebalance_frequency = "none"`
-  and a periodically-rebalanced variant) keeps the three fields `None` - it does
-  **not** report phantom drift turnover. Its Performance Summary shows `"N/A"`;
-  its batch row shows `0` / `0%`.
+  populated.
 - **Presentation**: Performance Summary contains the `-- Trading Activity --`
-  section with three rows and `N/A` benchmark cells (and `N/A` strategy cells for
-  a PORTFOLIO model); batch summary column order has `Trades` + `Turnover`
-  between `Stdev` and `Best Year`, Turnover percent-formatted, and the `Notes`
-  column is at its shifted index (width range updated); failed batch run carries
-  `0` / `0.0`.
+  section with three rows, `N/A` benchmark cells, and `N/A` strategy cells for an
+  excluded-basis model (multi-asset TAA / PORTFOLIO); batch summary column order
+  has `Trades` + `Turnover` between `Stdev` and `Best Year`, Turnover
+  percent-formatted, an excluded/failed row rendering **blank/`N/A`** (not `0`)
+  for both, a genuine `ASSET` row rendering `0` / `0%`, and the `Notes` column at
+  its shifted index (width range updated).
 
 Acceptance: full suite green; a real `tassall <MODEL> --excel-results` and a
 batch `--excel-summary` run produce the new rows/columns with sane values
 (single-asset ME TAA model: `trade_count == len(trades) - 1`; an `ASSET`
-buy-and-hold model: 0 turnover; a `PORTFOLIO` model: `N/A` in the Performance
-Summary).
+buy-and-hold model: measured `0` turnover; a multi-asset TAA or `PORTFOLIO`
+model: `N/A` in the Performance Summary and blank in the batch row).
 
 ## Constraints
 
@@ -301,7 +356,8 @@ Summary).
 
 - `docs/layers/analytics.md` - document the two activity metrics, their
   weight-diff basis, one-way/annualized definitions, first-row exclusion, the
-  NaN dead-period policy, the `PORTFOLIO` exclusion (drifted-weights basis), and
+  NaN dead-period policy, the single-held-asset gate (why multi-asset TAA and
+  `PORTFOLIO` are excluded - held-book drift misses maintenance rebalances), and
   top-level-only applicability.
 - `docs/layers/presentation.md` - the new Performance Summary section and the two
   batch columns.
@@ -326,5 +382,6 @@ Summary).
 - Console single-run surfacing.
 - Turnover / trade_count as RANK Score inputs.
 - Average-per-period turnover in the batch row.
-- `PORTFOLIO` activity metrics via a true target-vs-drifted-at-reset basis (needs
-  an upstream Simulation pre-trade-weights surface).
+- Multi-asset-book activity metrics (multi-asset TAA `num_assets > 1` and
+  `PORTFOLIO`) via a true target-vs-drifted-at-rebalance basis (needs an upstream
+  Simulation pre-trade-weights surface).
