@@ -5,6 +5,35 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-20] Open next-close periods are marked at the signal edge
+
+**Decision:** A resolved `Model.open_run` flag records request provenance as
+`end_date >= today`, using the one reference date captured by the Orchestrator
+and injected into Model Store and workers. The flag is derived after the blank
+end-date default and after every CLI end-date override; direct overrides of the
+flag are rejected.
+
+For `next_close`, strict execution sampling remains the rule for every completed
+boundary. At an open run's final boundary only, a sample that fails because no
+genuine session follows the anchor is marked to that period's close from the
+bounded signal frame. A missing execution price, a missing prior endpoint, and
+historical exhaustion still clip. The signal frame remains bounded by
+`end_date`; the separate execution tail never feeds signals or the mark.
+
+Only an unreached future-window comparison is suppressed from `end_shortfall`
+for an open run. A genuine execution clip remains flagged and decorated. A
+healthy open run reports the earlier of its requested end and effective data
+edge without an asterisk. Model Trades preserves its historical period-relative
+partial rule and additionally treats a marked open `next_close` terminal period
+as partial until strict execution occurs.
+
+Price data alone was rejected as the open-run discriminator because identical
+terminal observations can describe either a live edge or simultaneous
+historical exhaustion. Coverage warnings and yellow workbook highlighting for
+future requested dates remain unchanged here and are deferred to issue #216.
+
+Spec: `issues/215-fix-next-close-open-period/spec.md`. Issue: #215.
+
 ## [2026-08-19] Model Trades start dates use the first day of the holding period
 
 **Decision:** `ModelTrade.start_date` is the inclusive first calendar day of the

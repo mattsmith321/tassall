@@ -837,7 +837,9 @@ def format_effective_window(model: Model, result: BacktestResult) -> tuple[str, 
     A bound that fell short of the requested model window (shortfall flag
     set by the Simulation layer) is shown as the EFFECTIVE date, decorated
     with "*" on the gap side: "*2006-08-31" / "2026-04-30*". A bound with
-    full coverage is the plain requested config date.
+    full coverage is the plain requested config date. An open run without a
+    genuine end shortfall reports the earlier of its requested end and effective
+    edge, undecorated; a genuine shortfall retains precedence and its asterisk.
 
     Single source of truth for this decoration — used by the per-run
     workbook's Performance Summary and by orchestrator._build_summary_record
@@ -849,6 +851,8 @@ def format_effective_window(model: Model, result: BacktestResult) -> tuple[str, 
         start_str = f"*{result.effective_start}"
     if result.end_shortfall and result.effective_end is not None:
         end_str = f"{result.effective_end}*"
+    elif model.open_run and result.effective_end is not None:
+        end_str = str(min(model.end_date, result.effective_end))
     return start_str, end_str
 
 

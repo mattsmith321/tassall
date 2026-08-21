@@ -193,6 +193,75 @@ def _make_execution_prices() -> tuple[PriceData, Model]:
     return price_data, replace(model, trade_execution="next_close")
 
 
+def _make_bounded_execution_case(
+    *,
+    signal_end: str,
+    requested_end: date,
+    open_run: bool,
+    trading_frequency: str = "ME",
+    held_end: str | None = None,
+) -> tuple[PriceData, Model, AllocationSeries]:
+    """Build a next-close case with no observations beyond the signal edge."""
+    daily_index = pd.date_range("2023-11-01", signal_end, freq="B")
+    raw = pd.DataFrame(
+        {
+            "SPY": np.arange(100.0, 100.0 + len(daily_index)),
+            "CASH": np.arange(10.0, 10.0 + len(daily_index)),
+            "BM": np.arange(200.0, 200.0 + len(daily_index)),
+        },
+        index=daily_index,
+    )
+    if held_end is not None:
+        raw.loc[raw.index > pd.Timestamp(held_end), "SPY"] = float("nan")
+
+    signal = raw.ffill()
+    prices = PriceData(
+        prices=signal,
+        returns=signal.pct_change(),
+        availability=raw.notna(),
+        date_range=(daily_index[0].date(), daily_index[-1].date()),
+        tickers=list(signal.columns),
+        source_frequencies={ticker: "D" for ticker in signal.columns},
+        execution_prices=signal,
+        native_observations={ticker: raw[ticker].dropna() for ticker in raw},
+    )
+    model = replace(
+        _make_model(
+            start_date=date(2024, 1, 1),
+            end_date=requested_end,
+            trading_frequency=trading_frequency,
+            offensive=["SPY"],
+            defensive=[],
+            benchmark="BM",
+        ),
+        trade_execution="next_close",
+        open_run=open_run,
+    )
+    period_index = signal.resample(trading_frequency).last().index
+    allocation = _make_allocation(
+        period_index,
+        ["SPY"],
+        [[1.0]] * len(period_index),
+    )
+    return prices, model, allocation
+
+
+def _run_bounded_execution_case(
+    prices: PriceData,
+    model: Model,
+    allocation: AllocationSeries,
+) -> BacktestResult:
+    period_index = allocation.weights.index
+    return SimulationLayer().run(
+        allocation,
+        prices,
+        _make_passthrough_indicators(period_index),
+        _make_passthrough_signals(period_index),
+        _make_passthrough_decisions(period_index),
+        model,
+    )
+
+
 class TestSignalCloseLegacyFastPath:
     @pytest.mark.parametrize("frequency", ["ME", "W-FRI", "D", "B"])
     def test_period_prices_and_alignment_are_exact_legacy_operations(self, frequency):
@@ -382,6 +451,155 @@ class TestNextCloseSampling:
             sampled.loc[pd.Timestamp("2024-01-26"), "SPY"]
             != execution.loc[pd.Timestamp("2024-01-29"), "SPY"]
         )
+
+    def test_open_fallback_does_not_replace_a_missing_execution_price(self):
+        signal_index = pd.date_range("2024-01-02", "2024-01-05", freq="B")
+        execution_index = signal_index.append(
+            pd.DatetimeIndex([pd.Timestamp("2024-01-08")])
+        )
+        execution = pd.DataFrame(
+            {
+                "SPY": [100.0, 101.0, 102.0, 103.0, float("nan")],
+                "CASH": [10.0, 10.1, 10.2, 10.3, 10.4],
+                "BM": [200.0, 201.0, 202.0, 203.0, 204.0],
+            },
+            index=execution_index,
+        )
+        signal = execution.reindex(signal_index)
+        prices = PriceData(
+            prices=signal,
+            returns=signal.pct_change(),
+            availability=signal.notna(),
+            date_range=(signal_index[0].date(), signal_index[-1].date()),
+            tickers=list(signal.columns),
+            source_frequencies={ticker: "D" for ticker in signal.columns},
+            execution_prices=execution,
+            native_observations={ticker: execution[ticker] for ticker in execution},
+        )
+        model = replace(
+            _make_model(
+                start_date=date(2024, 1, 1),
+                end_date=date(2024, 1, 5),
+                trading_frequency="W-FRI",
+                offensive=["SPY"],
+                defensive=[],
+                benchmark="BM",
+            ),
+            trade_execution="next_close",
+            open_run=True,
+        )
+
+        sampled = _compute_execution_period_prices(prices, model)
+
+        assert pd.isna(sampled.loc[pd.Timestamp("2024-01-05"), "SPY"])
+
+    @pytest.mark.parametrize(
+        "requested_end",
+        [date(2024, 3, 15), date(2024, 12, 31)],
+    )
+    def test_open_month_books_terminal_mark_without_shortfall(
+        self, requested_end: date
+    ):
+        prices, model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-15",
+            requested_end=requested_end,
+            open_run=True,
+        )
+
+        result = _run_bounded_execution_case(prices, model, allocation)
+
+        native = prices.native_observations["SPY"]
+        prior_anchor = native.index[native.index <= pd.Timestamp("2024-02-29")][-1]
+        prior_execution = native.index[native.index.get_loc(prior_anchor) + 1]
+        expected = prices.prices.iloc[-1]["SPY"] / native.loc[prior_execution] - 1.0
+        assert result.period_returns.index[-1] == pd.Timestamp("2024-03-31")
+        assert np.isclose(result.period_returns.iloc[-1], expected)
+        assert result.end_shortfall is False
+
+    def test_historical_no_successor_still_clips_and_flags(self):
+        prices, model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-29",
+            requested_end=date(2024, 3, 31),
+            open_run=False,
+        )
+
+        result = _run_bounded_execution_case(prices, model, allocation)
+
+        assert result.period_returns.index[-1] == pd.Timestamp("2024-02-29")
+        assert result.end_shortfall is True
+
+    def test_dark_held_ticker_in_open_run_still_clips_and_flags(self):
+        prices, model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-15",
+            requested_end=date(2024, 3, 15),
+            open_run=True,
+            held_end="2024-02-15",
+        )
+
+        result = _run_bounded_execution_case(prices, model, allocation)
+
+        assert result.period_returns.index[-1] == pd.Timestamp("2024-01-31")
+        assert result.end_shortfall is True
+
+    def test_open_period_window_matches_signal_close(self):
+        prices, next_model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-15",
+            requested_end=date(2024, 3, 15),
+            open_run=True,
+        )
+        signal_model = replace(next_model, trade_execution="signal_close")
+
+        next_result = _run_bounded_execution_case(prices, next_model, allocation)
+        signal_result = _run_bounded_execution_case(prices, signal_model, allocation)
+
+        assert next_result.period_returns.index.equals(
+            signal_result.period_returns.index
+        )
+        assert next_result.effective_end == signal_result.effective_end
+        assert next_result.end_shortfall is signal_result.end_shortfall is False
+
+    @pytest.mark.parametrize("trading_frequency", ["D", "B"])
+    def test_daily_open_edge_books_zero_percent_terminal_row(
+        self, trading_frequency: str
+    ):
+        prices, model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-15",
+            requested_end=date(2024, 3, 15),
+            open_run=True,
+            trading_frequency=trading_frequency,
+        )
+
+        result = _run_bounded_execution_case(prices, model, allocation)
+
+        assert result.period_returns.index[-1] == pd.Timestamp("2024-03-15")
+        assert np.isclose(result.period_returns.iloc[-1], 0.0)
+        assert result.end_shortfall is False
+
+    def test_weekly_open_edge_books_terminal_week(self):
+        prices, model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-13",
+            requested_end=date(2024, 3, 13),
+            open_run=True,
+            trading_frequency="W-FRI",
+        )
+
+        result = _run_bounded_execution_case(prices, model, allocation)
+
+        assert result.period_returns.index[-1] == pd.Timestamp("2024-03-15")
+        assert result.end_shortfall is False
+
+    def test_weekly_historical_exhaustion_clips_terminal_week(self):
+        prices, model, allocation = _make_bounded_execution_case(
+            signal_end="2024-03-15",
+            requested_end=date(2024, 3, 15),
+            open_run=False,
+            trading_frequency="W-FRI",
+        )
+
+        result = _run_bounded_execution_case(prices, model, allocation)
+
+        assert result.period_returns.index[-1] == pd.Timestamp("2024-03-08")
+        assert result.end_shortfall is True
 
     def test_required_set_clips_before_return_alignment(self):
         index = pd.date_range("1998-01-31", periods=3, freq="ME")

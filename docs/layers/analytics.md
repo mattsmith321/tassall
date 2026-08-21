@@ -110,9 +110,13 @@ Producer behavior for `trades_report`:
   continuity, while cash uses the configured risk-free holding symbol;
 - model and benchmark returns compound over the complete episode. Any missing
   benchmark period makes both benchmark and excess return NaN;
-- the terminal episode is partial only when `Model.end_date` precedes the
-  terminal ME calendar label. This intentionally does not compare a calendar
-  month-end label with the last daily close;
+- terminal partialness preserves the period-relative
+  `Model.end_date < terminal ME label` rule. It additionally marks an
+  `open_run` terminal episode partial under `next_close` when the bounded signal
+  frame still ends within that terminal period, meaning the return is marked at
+  its latest signal close and strict next-close execution has not occurred.
+  `signal_close` behavior is unchanged, and a genuinely clipped next-close run
+  whose last booked period precedes the signal edge remains non-partial;
 - the forward-looking stance and selected asset come from terminal
   `DecisionData`. Terminal LBP scores are display context only. In BREADTH mode,
   the positive count uses exactly Signal's configured possession-asset set,

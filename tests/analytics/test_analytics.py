@@ -328,6 +328,8 @@ def _trades_score_frame(
 def _make_trades_model(
     end_date: date,
     *,
+    trade_execution: str = "signal_close",
+    open_run: bool = False,
     possession_mode: str = "ABSOLUTE",
     possession_tickers: list[str] | None = None,
     offensive_tickers: list[str] | None = None,
@@ -340,6 +342,8 @@ def _make_trades_model(
         strategy="XDM",
         start_date=date(2021, 1, 1),
         end_date=end_date,
+        trade_execution=trade_execution,
+        open_run=open_run,
         offensive_tickers=[
             TickerConfig(ticker=ticker, source="YF")
             for ticker in (offensive_tickers or ["SPY", "VEU"])
@@ -566,6 +570,83 @@ class TestModelTradesReport:
         ).trades[0]
         assert partial_trade.is_partial
         assert partial_trade.as_of == date(2021, 5, 14)
+
+    @pytest.mark.parametrize(
+        ("trade_execution", "expected_partial"),
+        [("signal_close", False), ("next_close", True)],
+    )
+    def test_exact_boundary_today_is_partial_only_for_next_close(
+        self,
+        trade_execution: str,
+        expected_partial: bool,
+    ):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-31",
+        )
+        model = _make_trades_model(
+            date(2021, 5, 31),
+            trade_execution=trade_execution,
+            open_run=True,
+        )
+
+        trade = _compute_trades_report(result, model).trades[0]
+
+        assert trade.is_partial is expected_partial
+        assert trade.as_of == (date(2021, 5, 31) if expected_partial else None)
+
+    @pytest.mark.parametrize(
+        "end_date",
+        [date(2021, 5, 14), date(2021, 12, 31)],
+    )
+    def test_blank_and_future_next_close_marks_are_partial(self, end_date: date):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-14",
+        )
+        model = _make_trades_model(
+            end_date,
+            trade_execution="next_close",
+            open_run=True,
+        )
+
+        trade = _compute_trades_report(result, model).trades[0]
+
+        assert trade.is_open
+        assert trade.is_partial
+        assert trade.as_of == date(2021, 5, 14)
+
+    def test_dark_tail_clipped_open_run_ends_with_completed_trade(self):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-04-30")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-14",
+        )
+        model = _make_trades_model(
+            date(2021, 5, 14),
+            trade_execution="next_close",
+            open_run=True,
+        )
+
+        trade = _compute_trades_report(result, model).trades[0]
+
+        assert trade.is_open
+        assert not trade.is_partial
+        assert trade.as_of is None
 
     def test_current_signal_uses_decision_and_score_tables_are_context_only(self):
         live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])

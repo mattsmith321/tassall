@@ -3256,6 +3256,73 @@ class TestFormatEffectiveWindow:
             "2026-02-28",
         )
 
+    def test_future_open_run_reports_undecorated_effective_edge(self):
+        model = replace(
+            _make_model(),
+            end_date=date(2026, 12, 31),
+            open_run=True,
+        )
+        result = replace(
+            _make_backtest_result(n=24),
+            effective_end=date(2026, 8, 31),
+        )
+
+        assert format_effective_window(model, result) == (
+            "1998-01-01",
+            "2026-08-31",
+        )
+
+    def test_blank_open_run_caps_effective_label_at_requested_today(self):
+        model = replace(
+            _make_model(),
+            end_date=date(2026, 8, 14),
+            open_run=True,
+        )
+        result = replace(
+            _make_backtest_result(n=24),
+            effective_end=date(2026, 8, 31),
+        )
+
+        assert format_effective_window(model, result) == (
+            "1998-01-01",
+            "2026-08-14",
+        )
+
+    def test_genuine_open_run_clip_keeps_asterisk_precedence(self):
+        model = replace(
+            _make_model(),
+            end_date=date(2026, 12, 31),
+            open_run=True,
+        )
+        result = replace(
+            _make_backtest_result(n=24),
+            effective_end=date(2026, 7, 31),
+            end_shortfall=True,
+        )
+
+        assert format_effective_window(model, result) == (
+            "1998-01-01",
+            "2026-07-31*",
+        )
+
+    def test_open_run_does_not_change_start_shortfall(self):
+        model = replace(
+            _make_model(),
+            end_date=date(2026, 12, 31),
+            open_run=True,
+        )
+        result = replace(
+            _make_backtest_result(n=24),
+            effective_start=date(2006, 8, 31),
+            effective_end=date(2026, 8, 31),
+            start_shortfall=True,
+        )
+
+        assert format_effective_window(model, result) == (
+            "*2006-08-31",
+            "2026-08-31",
+        )
+
 
 class TestBuildSummaryRowDateOverrides:
     def test_override_strings_used(self):

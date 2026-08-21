@@ -106,6 +106,11 @@ def validate_portfolio_trade_execution(
     return value
 
 
+def _finalize_open_run(model: Model, today: date) -> Model:
+    """Return a Model whose open-run flag reflects its final requested end."""
+    return dataclasses.replace(model, open_run=model.end_date >= today)
+
+
 # INI files that are never part of the scanned model index — they are
 # global support files (shared defaults and registries), not models.
 _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.ini"})
@@ -576,17 +581,20 @@ class ModelStore:
                 portfolio_config,
             )
 
-            return Model(
-                name=model_name,
-                description=description,
-                strategy=strategy,
-                link=raw.get("link") or None,
-                warmup_periods=warmup_periods,
-                trade_execution=trade_execution,
-                taa_config=taa_config,
-                portfolio_config=portfolio_config,
-                indicators=indicators,
-                **core,
+            return _finalize_open_run(
+                Model(
+                    name=model_name,
+                    description=description,
+                    strategy=strategy,
+                    link=raw.get("link") or None,
+                    warmup_periods=warmup_periods,
+                    trade_execution=trade_execution,
+                    taa_config=taa_config,
+                    portfolio_config=portfolio_config,
+                    indicators=indicators,
+                    **core,
+                ),
+                self._today,
             )
 
         except ModelError:

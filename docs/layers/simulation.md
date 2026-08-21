@@ -101,10 +101,16 @@ missing-GSG-tab bug).
    Both return endpoints shift: period t earns the return from the next genuine
    close after R(t-1) through the next genuine close after R(t).
 
-   **3a. Clip an unexecutable `next_close` tail.** A period is executable only
+   **3a. Resolve an unexecutable `next_close` tail.** A period is executable only
    when every nonzero-weight ticker for that row plus the risk-free ticker has a
-   valid execution return. Clip after the last such period and set
-   `end_shortfall` explicitly. Benchmark and non-held reference columns do not
+   valid execution return. For an `open_run` whose final strict boundary sample
+   fails specifically because no genuine session follows its anchor, mark that
+   final cell to the bounded signal frame's latest period close. Missing
+   execution prices and missing prior endpoints never receive this fallback.
+   Historical tails and genuine open-run gaps still clip after the last
+   executable period. `end_shortfall` combines a preserved execution-clip flag
+   with the requested-window comparison; only an unreached future-window gap is
+   suppressed for `open_run`. Benchmark and non-held reference columns do not
    resize the grid; a missing trailing benchmark execution remains NaN.
 
    **3b. Clip dead zones** (2026-07-19) — leading/trailing runs of live

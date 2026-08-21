@@ -428,6 +428,11 @@ class Model:
     that annotation and has no execution effect. verify is trimmed, unparsed
     metadata consumed only by the CLI's explicit verification mode.
 
+    open_run is resolved metadata, not an INI setting. It is true when the
+    final requested end_date reaches the captured reference today or later.
+    Model Store and Orchestrator resolution own the value; downstream layers
+    consume it without reading the wall clock.
+
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups
     feed Market Data fetching and Simulation's per-asset column universe.
@@ -460,6 +465,7 @@ class Model:
     warmup_periods: int = 0  # derived from max indicator lookback
     start_date: date = field(default_factory=lambda: date(1998, 1, 1))
     end_date: date = field(default_factory=lambda: date(2026, 4, 30))
+    open_run: bool = False  # derived: requested end_date reaches today or later
     start_balance: float = 10_000.0
     source: str = "YF"
     timestamp_format: str = "%Y%m%d_%H%M%S"
@@ -829,10 +835,12 @@ class ModelTrade:
     start_date can precede the actual fill by a day or two. Returns are compounded
     over the episode. Missing benchmark coverage makes both benchmark_return and
     excess_return NaN. is_open marks the final currently held episode. is_partial
-    means Model.end_date falls before the terminal period's calendar month-end;
-    as_of names the backing close for that month-to-date return. A completed final
-    ME episode remains is_open=True but has is_partial=False and as_of=None, so
-    Presentation logs it as closed.
+    means either Model.end_date falls before the terminal period's calendar
+    month-end or an open next-close terminal period is still marked at its signal
+    close because strict execution has not happened. as_of names the backing
+    close for that provisional return. A completed final ME episode remains
+    is_open=True but has is_partial=False and as_of=None, so Presentation logs it
+    as closed.
     """
 
     number: int
