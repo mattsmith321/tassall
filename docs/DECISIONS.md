@@ -5,6 +5,41 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-21] Activity metrics are scoped to single-held-asset models
+
+**Decision:** Trade-count and turnover activity metrics are computed in the
+Analytics layer from one-way diffs of `AllocationSeries.weights`, but only for
+**single-held-asset** models - single-asset TAA (`taa_config is not None and
+num_assets == 1`) and single-ticker `ASSET`, admitted by the semantic gate
+`model.strategy == "ASSET" or (model.taa_config is not None and
+model.num_assets == 1)`. Turnover is one-way (a full swap reads 100%), annualized
+via `_get_periods_per_year`; trade count is the number of live period-pairs whose
+one-way turnover exceeds `1e-9`; the average denominator includes zero-change
+pairs; the first live row and both pairs adjacent to an internal all-NaN row are
+excluded. The three `MetricsResult` fields and the two `RunSummaryRecord` fields
+stay `None` on excluded models, benchmark, and nested (universe/asset) results,
+so an excluded run renders `N/A` / blank rather than a misleading measured zero.
+
+**Why the restriction:** the weight frame is only a true transaction basis when
+one asset is held at a time. For a single held asset a swap moves the whole book
+and a lone 100% position cannot drift relative to itself, so `target[t] -
+target[t-1]` captures every real trade. A multi-asset book drifts between
+rebalances, so comparing successive targets misses maintenance rebalances and
+understates turnover; `PORTFOLIO` is worse still - its `weights` rows are
+beginning-of-period *drifted* weights, so a naive diff reports phantom drift
+turnover on even a no-rebalance book. Naively diffing multi-asset weights was
+therefore rejected as dishonest. Extending the metric to multi-asset books needs
+a true pre-trade-to-post-trade basis (an upstream Simulation pre-trade-weights
+surface); that is deferred, not abandoned.
+
+These are diagnostic surfaces (Excel Performance Summary + batch `--excel-summary`
+Trades/Turnover columns), never inputs to the batch RANK Score. Console surfacing
+is deferred.
+
+Spec: `issues/200-feat-activity-metrics/spec.md`. Issue: #200. Follow-ups: the
+multi-asset pre-trade-weights basis (deferred); presentation neutral-font polish
+for direction-neutral percent columns (#218).
+
 ## [2026-08-20] Open next-close periods are marked at the signal edge
 
 **Decision:** A resolved `Model.open_run` flag records request provenance as
