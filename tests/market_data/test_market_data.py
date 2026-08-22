@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
+from pandas.tseries.holiday import USFederalHolidayCalendar
+from pandas.tseries.offsets import CustomBusinessDay
 
 from tassall.allocation.allocation import AllocationLayer
 from tassall.analytics.analytics import (
@@ -305,7 +307,7 @@ class TestAvailabilityMask:
             ],
             trading_frequency="ME",
             num_assets=1,
-            warmup_periods=3,
+            warmup_days=124,
             indicators=["LBP"],
             taa_config=TaaConfig(
                 default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
@@ -349,7 +351,7 @@ class TestAvailabilityMask:
             ],
             trading_frequency="ME",
             num_assets=1,
-            warmup_periods=3,
+            warmup_days=124,
             indicators=["LBP"],
             taa_config=TaaConfig(
                 default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
@@ -448,7 +450,7 @@ def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
         defensive_tickers=[TickerConfig(ticker="BIL", source="YF")],
         trading_frequency="ME",
         num_assets=1,
-        warmup_periods=3,
+        warmup_days=124,
         indicators=["LBP"],
         taa_config=TaaConfig(
             default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
@@ -916,7 +918,7 @@ def _make_provenance_model() -> Model:
         defensive_tickers=[TickerConfig(ticker="IEF", source="YF")],
         trading_frequency="ME",
         num_assets=1,
-        warmup_periods=3,
+        warmup_days=124,
         indicators=["LBP"],
         taa_config=TaaConfig(
             default_lbp=LbpConfig(lengths=[3], units=["M"], weights=[100])
@@ -1001,57 +1003,56 @@ class TestSourceTickerProvenance:
 
 
 # ---------------------------------------------------------------------------
-# _warmup_start(): frequency-aware warmup window computation
+# _warmup_start(): unit-aware, frequency-independent warmup window
 # ---------------------------------------------------------------------------
 
 
 class TestWarmupStart:
-    """
-    The fetch window must reach back (warmup_periods + 1) bars from
-    model.start_date — the +1 because pct_change(N) needs N+1 price points.
-    The bar→calendar conversion is frequency-aware.
-    """
+    @pytest.mark.parametrize("frequency", ["ME", "W-FRI", "D"])
+    def test_monthly_unit_span_is_frequency_independent(self, basic_model, frequency):
+        model = replace(
+            basic_model,
+            trading_frequency=frequency,
+            warmup_days=(12 + 1) * 31,
+        )
 
-    def _warmup_start(self, basic_model, freq: str, warmup: int = 12):
-        from dataclasses import replace
+        result = make_market_data({})._warmup_start(model)
 
-        model = replace(basic_model, trading_frequency=freq, warmup_periods=warmup)
-        md = make_market_data({})
-        return md._warmup_start(model), model
+        assert result == model.start_date - timedelta(days=403)
 
-    def test_monthly_uses_exact_calendar_months(self, basic_model):
-        from dateutil.relativedelta import relativedelta
+    def test_long_daily_lbp_has_score_on_first_live_holiday_aware_date(
+        self, basic_model
+    ):
+        business_day = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+        index = pd.date_range("2020-01-02", "2022-03-31", freq=business_day)
+        price_map = {}
+        for offset, ticker in enumerate(["SPY", "IEF", "BIL", "TB3MS"]):
+            price_map[ticker] = pd.DataFrame(
+                {
+                    "ticker": ticker,
+                    "adj_close": 100.0 + offset + np.arange(len(index), dtype=float),
+                },
+                index=pd.DatetimeIndex(index, name="date"),
+            )
+        model = replace(
+            basic_model,
+            start_date=date(2022, 1, 3),
+            end_date=date(2022, 3, 31),
+            trading_frequency="D",
+            warmup_days=(200 + 1) * 2,
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(
+                    lengths=[200],
+                    units=["D"],
+                    weights=[100],
+                )
+            ),
+        )
 
-        result, model = self._warmup_start(basic_model, "ME", warmup=12)
-        assert result == model.start_date - relativedelta(months=13)
+        prices = make_market_data(price_map).fetch(model)
+        scores = IndicatorLayer().compute(prices, model).by_universe["offensive"]
 
-    def test_weekly_uses_exact_weeks(self, basic_model):
-        from datetime import timedelta
-
-        result, model = self._warmup_start(basic_model, "W-FRI", warmup=12)
-        assert result == model.start_date - timedelta(weeks=13)
-
-    def test_daily_uses_exact_days(self, basic_model):
-        from datetime import timedelta
-
-        result, model = self._warmup_start(basic_model, "D", warmup=12)
-        assert result == model.start_date - timedelta(days=13)
-
-    def test_business_daily_uses_exact_days(self, basic_model):
-        from datetime import timedelta
-
-        result, model = self._warmup_start(basic_model, "B", warmup=12)
-        assert result == model.start_date - timedelta(days=13)
-
-    def test_unknown_frequency_overfetches_and_warns(self, basic_model, caplog):
-        """Unrecognised frequency → generous n×31-day fallback + WARNING."""
-        import logging
-        from datetime import timedelta
-
-        with caplog.at_level(logging.WARNING, logger="tassall.market_data.market_data"):
-            result, model = self._warmup_start(basic_model, "QE", warmup=12)
-        assert result == model.start_date - timedelta(days=13 * 31)
-        assert "unrecognised trading_frequency" in caplog.text
+        assert scores.loc[pd.Timestamp(model.start_date)].notna().all()
 
 
 # ---------------------------------------------------------------------------
@@ -1238,7 +1239,7 @@ class TestInflationWindowWidening:
         model = replace(
             basic_model,
             trading_frequency=frequency,
-            warmup_periods=0,
+            warmup_days=0,
             start_date=date(2019, 6, 10),
             end_date=date(2019, 8, 31),
         )
@@ -1368,7 +1369,7 @@ class TestPriceDataBatchMemo:
         [
             "start_date",
             "end_date",
-            "warmup_periods",
+            "warmup_days",
             "trading_frequency",
             "universe_membership",
             "source",
@@ -1389,8 +1390,8 @@ class TestPriceDataBatchMemo:
             changes["start_date"] = date(2016, 1, 1)
         elif determinant == "end_date":
             changes["end_date"] = date(2022, 12, 31)
-        elif determinant == "warmup_periods":
-            changes["warmup_periods"] = 6
+        elif determinant == "warmup_days":
+            changes["warmup_days"] = 217
         elif determinant == "trading_frequency":
             changes["trading_frequency"] = "W-FRI"
         elif determinant == "universe_membership":
@@ -1602,7 +1603,13 @@ def test_adm_220_run_length_sweep_assembles_exactly_ten_times(basic_model):
                 weights=[34, 33, 33],
             ),
         )
-        runs.append(replace(model, taa_config=taa_config, warmup_periods=max(lengths)))
+        runs.append(
+            replace(
+                model,
+                taa_config=taa_config,
+                warmup_days=(max(lengths) + 1) * 31,
+            )
+        )
     assert len(runs) == 220
 
     with patch.object(
@@ -1645,7 +1652,7 @@ def test_tdm_72_run_role_and_length_sweep_assembles_every_time(basic_model):
                         possession_tickers=possession,
                         defensive_tickers=defensive,
                         taa_config=taa_config,
-                        warmup_periods=length,
+                        warmup_days=(length + 1) * 31,
                     )
                 )
     assert len(runs) == 72

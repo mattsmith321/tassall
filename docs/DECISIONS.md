@@ -5,6 +5,29 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-22] LBP warmup is a unit-aware calendar-day span
+
+**Decision:** `Model.warmup_days` is derived during hydration from every term
+in the default, possession, offensive, and defensive LBP configs. Monthly
+terms contribute `(length + 1) × 31` days and daily terms contribute
+`(length + 1) × 2` days; the maximum is stored. Unknown unit tokens fail fast
+with `ModelError`. ASSET and PORTFOLIO models use zero. Market Data subtracts
+this span directly from `start_date`, independently of trading cadence, while
+retaining its separate one-month CPI floor. Effective LBP overrides rederive
+the value, and direct CLI or sweep overrides are rejected.
+
+**Why:** Lookback length and trading cadence are separate concepts. Converting
+a model-level maximum length using `trading_frequency` lost each term's unit,
+under-fetched long daily lookbacks, and compared mixed-unit terms incorrectly.
+The conservative multipliers include the extra observation required by
+`pct_change` plus calendar slack for month length, weekends, and holidays.
+
+This supersedes the earlier `warmup_periods` model-level-max design note. The
+old derivation already traversed all four universe configs; this decision fixes
+the lost units and mixed-unit comparison rather than a traversal gap.
+
+Spec: `issues/220-fix-warmup-days-unit-aware/spec.md`. Issue: #220.
+
 ## [2026-08-21] Activity metrics are scoped to single-held-asset models
 
 **Decision:** Trade-count and turnover activity metrics are computed in the

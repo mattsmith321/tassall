@@ -152,7 +152,10 @@ def make_model(
         trading_frequency=trading_frequency,
         indicators=["LBP"],
         taa_config=taa,
-        warmup_periods=max(lengths),
+        warmup_days=max(
+            (length + 1) * (31 if unit == "M" else 2)
+            for length, unit in zip(lengths, units, strict=True)
+        ),
     )
 
 
@@ -1458,7 +1461,7 @@ class TestPerUniverseLBPOverrides:
             trading_frequency="ME",
             indicators=["LBP"],
             taa_config=taa,
-            warmup_periods=12,
+            warmup_days=403,
         )
 
     def test_possession_uses_override_parameters(self):

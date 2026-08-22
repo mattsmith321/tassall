@@ -78,7 +78,7 @@ def basic_model() -> Model:
         ],
         trading_frequency="ME",
         num_assets=1,
-        warmup_periods=12,
+        warmup_days=403,
         indicators=["LBP"],
         taa_config=TaaConfig(default_lbp=lbp_cfg),
         start_date=date(2015, 1, 1),

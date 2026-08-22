@@ -4,7 +4,7 @@ Tests for ModelStore.
 Covers:
   - configs/test fixture models (TDM/ADM/SPY/PORTFOLIO/BAA) load correctly
   - defaults.ini cascade: section > file-local [DEFAULT] > global defaults
-  - warmup_periods derived from max lbp_length across all universe configs
+  - warmup_days derived unit-aware across all universe LBP configs
   - LBP parsing: unit/weight defaults, validation (count mismatch, sum != 100)
   - per-universe LBP overrides: hydration, lbp(universe) resolution, and the
     incomplete-overrides error
@@ -155,10 +155,10 @@ class TestTDMTestLoad:
         assert TDM_TEST.start_date == date(2003, 1, 1)
         assert TDM_TEST.end_date == date(2022, 12, 31)
 
-    def test_warmup_periods_derived(self):
+    def test_warmup_days_derived(self):
         from tests.fixtures import TDM_TEST
 
-        assert TDM_TEST.warmup_periods == 12
+        assert TDM_TEST.warmup_days == 403
 
 
 # ---------------------------------------------------------------------------
@@ -185,10 +185,10 @@ class TestSPYTestLoad:
 
         assert SPY_TEST.tickers[0].ticker == "SPY"
 
-    def test_warmup_periods_zero(self):
+    def test_warmup_days_zero(self):
         from tests.fixtures import SPY_TEST
 
-        assert SPY_TEST.warmup_periods == 0
+        assert SPY_TEST.warmup_days == 0
 
     def test_pv_source(self):
         from tests.fixtures import SPY_TEST
@@ -225,10 +225,10 @@ class TestADMTestLoad:
         assert cfg.units == ["M", "M", "M"]
         assert cfg.weights == [33, 33, 34]
 
-    def test_warmup_periods_derived(self):
+    def test_warmup_days_derived(self):
         from tests.fixtures import ADM_TEST
 
-        assert ADM_TEST.warmup_periods == 6
+        assert ADM_TEST.warmup_days == 217
 
 
 # ---------------------------------------------------------------------------
@@ -589,10 +589,10 @@ class TestBAATestLoad:
         tickers = [t.ticker for t in BAA_TEST.possession_tickers]
         assert tickers == ["VWO", "BND"]
 
-    def test_warmup_periods(self):
+    def test_warmup_days(self):
         from tests.fixtures import BAA_TEST
 
-        assert BAA_TEST.warmup_periods == 12
+        assert BAA_TEST.warmup_days == 403
 
 
 # ---------------------------------------------------------------------------
@@ -1843,8 +1843,7 @@ class TestPerUniverseLbpOverrides:
         assert model.taa_config.lbp(Universe.DEFENSIVE).lengths == [12]
 
     def test_override_lengths_raise_warmup(self, tmp_path):
-        """warmup_periods derives from the max length across default AND
-        per-universe configs."""
+        """warmup_days derives across default and per-universe configs."""
         _write_ini(
             tmp_path / "m.ini",
             (
@@ -1859,7 +1858,54 @@ class TestPerUniverseLbpOverrides:
             ),
         )
         model = make_model_store().load("M", tmp_path)
-        assert model.warmup_periods == 24
+        assert model.warmup_days == 775
+
+    def test_mixed_units_compare_calendar_day_spans_across_all_configs(self, tmp_path):
+        _write_ini(
+            tmp_path / "mixed.ini",
+            (
+                "[MIXED]\n"
+                "description: mixed units\n"
+                "strategy: BAA\n"
+                "indicators: LBP\n"
+                "possession_tickers: VWO BND\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 24\nlbp_units: D\nlbp_weights: 100\n"
+                "possession_lbp_lengths: 12\n"
+                "possession_lbp_units: M\n"
+                "possession_lbp_weights: 100\n"
+                "offensive_lbp_lengths: 3\n"
+                "offensive_lbp_units: M\n"
+                "offensive_lbp_weights: 100\n"
+                "defensive_lbp_lengths: 200\n"
+                "defensive_lbp_units: D\n"
+                "defensive_lbp_weights: 100\n"
+            ),
+        )
+
+        model = make_model_store().load("MIXED", tmp_path)
+
+        assert model.warmup_days == 403
+
+    def test_unknown_lbp_unit_fails_during_hydration(self, tmp_path):
+        _write_ini(
+            tmp_path / "unknown-unit.ini",
+            (
+                "[UNKNOWN]\n"
+                "description: unknown unit\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 12\n"
+                "lbp_units: W\n"
+                "lbp_weights: 100\n"
+            ),
+        )
+
+        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'W'"):
+            make_model_store().load("UNKNOWN", tmp_path)
 
     def test_incomplete_overrides_without_default_raises(self, tmp_path):
         _write_ini(
@@ -2201,7 +2247,7 @@ class TestTrackedBaaLbpRegression:
             weights=[100],
             weighting="PERF",
         )
-        assert model.warmup_periods == 12
+        assert model.warmup_days == 403
 
     def test_balanced_default_config_and_warmup_are_unchanged(self):
         model = make_model_store().load("configs/baa.ini:BAA-Balanced")
@@ -2215,7 +2261,7 @@ class TestTrackedBaaLbpRegression:
         assert model.taa_config.possession_lbp is None
         assert model.taa_config.offensive_lbp is None
         assert model.taa_config.defensive_lbp is None
-        assert model.warmup_periods == 12
+        assert model.warmup_days == 403
 
 
 # ---------------------------------------------------------------------------

@@ -1152,11 +1152,6 @@ def _validate_override_conflicts(
     taa_overrides: dict[str, Any],
 ) -> None:
     """Reject conflicting flat and nested override combinations."""
-    if lbp_overrides and "warmup_periods" in flat_overrides:
-        raise ValueError(
-            "Cannot combine an LBP override with an explicit warmup_periods "
-            "override; warmup_periods is derived from the effective LBP lengths."
-        )
     if (lbp_overrides or taa_overrides) and "taa_config" in flat_overrides:
         raise ValueError(
             "Cannot combine a direct taa_config override with LBP or TAA projection "
@@ -1169,15 +1164,19 @@ def _partition_overrides(
     overrides: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Partition flat/LBP/TAA overrides and run pre-resolution guards."""
-    derived_fields = {"open_run"}
+    derived_fields = {"open_run", "warmup_days"}
     valid_fields = {f.name for f in dataclasses.fields(model)} - derived_fields
     flat_overrides, lbp_overrides, taa_overrides = _split_override_groups(overrides)
 
-    forbidden = set(flat_overrides) & derived_fields
-    if forbidden:
+    if "open_run" in flat_overrides:
         raise ValueError(
             "Derived Model field 'open_run' cannot be overridden; "
             "override 'end_date' instead."
+        )
+    if "warmup_days" in flat_overrides:
+        raise ValueError(
+            "Derived Model field 'warmup_days' cannot be overridden; "
+            "it is computed from the effective LBP configuration."
         )
 
     unknown = set(flat_overrides) - valid_fields
@@ -1301,13 +1300,13 @@ def _apply_overrides(
             model_store._today,
         )
 
-    warmup = model_store._derive_warmup(new_taa)
+    warmup_days = model_store._derive_warmup_days(new_taa)
     return _finalize_open_run(
         _validate_trade_execution_override(
             dataclasses.replace(
                 model,
                 taa_config=new_taa,
-                warmup_periods=warmup,
+                warmup_days=warmup_days,
                 **resolved_flat_overrides,
             )
         ),

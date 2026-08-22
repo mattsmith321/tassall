@@ -360,10 +360,9 @@ resolution path.
 LBP lengths, units, and weights must have matching counts, and weights must sum
 to 100. Partial count changes are not auto-filled. An unset per-universe target
 seeds from the effective default. LBP overrides fail on non-TAA models and
-rederive `warmup_periods`; do not combine them with an explicit
-`warmup_periods` override. Weight symbols such as `EQ` and `KW` are not accepted
-as a comma-separated list: exactly one symbol must be supplied for each weight
-alias.
+rederive the internal, non-overridable `warmup_days` span. Weight symbols such
+as `EQ` and `KW` are not accepted as a comma-separated list: exactly one symbol
+must be supplied for each weight alias.
 
 The four weighting aliases are `lbp_weighting`,
 `possession_lbp_weighting`, `offensive_lbp_weighting`, and
@@ -375,7 +374,7 @@ a clear error during override application. `PERF` is the standalone default.
 `BREADTH`. `possession_breadth_threshold` must be an integer of at least one.
 Both reuse the same validation as INI hydration, including rejection of
 BREADTH possession when the effective possession LBP weighting is `RANK`.
-Scalar possession overrides do not change or rederive `warmup_periods`.
+Scalar possession overrides do not change or rederive `warmup_days`.
 
 `trade_execution` selects when period returns are realized while retaining the
 existing period-calendar labels. `signal_close` is the default and exact legacy

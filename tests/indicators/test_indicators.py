@@ -125,7 +125,10 @@ def make_model(
         trading_frequency=trading_frequency,
         indicators=["LBP"],
         taa_config=TaaConfig(default_lbp=lbp_cfg),
-        warmup_periods=max(lengths),
+        warmup_days=max(
+            (length + 1) * (31 if unit == "M" else 2)
+            for length, unit in zip(lengths, units, strict=True)
+        ),
     )
 
 

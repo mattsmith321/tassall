@@ -171,12 +171,13 @@ in Windows filenames).
    When `source_override` is present, it replaces the INI source before this
    step and is stripped and uppercased in `_hydrate`.
 4. **Strategy dispatch** on the `strategy` key:
-   - `ASSET` — no sub-config; `warmup_periods = 0`.
+   - `ASSET` — no sub-config; `warmup_days = 0`.
    - `PORTFOLIO` — builds `PortfolioConfig` (weights must match `tickers`
      count and sum to 100; `rebalance_frequency` default `YE`).
    - `XDM` / `BAA` — builds `TaaConfig` (possession mode + up to four
-     `LbpConfig`s); `warmup_periods = max(lengths)` across **all** LBP
-     configs (default and per-universe).
+     `LbpConfig`s); `warmup_days` is the maximum conservative calendar-day
+     span across **all** default and per-universe terms: `(length + 1) × 31`
+     for `M`, `(length + 1) × 2` for `D`. Unknown units raise `ModelError`.
    - Anything else → `ModelError`, fail fast.
 5. Return the frozen-shape `Model`.
 
@@ -256,11 +257,14 @@ INI seeding and override-time rebuilding share the Model Store-owned
 `_seed_and_validate_lbp` core. It resolves a symbol against effective lengths
 and units, performs one dataclass replacement, and reuses `_validate_lbp`.
 Parsing and caller-specific error hints remain outside the helper. Therefore
-length/unit/weight counts must match and weights must sum to 100 exactly in both
-paths. An unset CLI per-universe target seeds from the effective default,
+length/unit/weight counts must match, weights must sum to 100 exactly, and each
+`lbp_units` token must be `M` or `D` in both paths — `_validate_lbp` is the parse
+gate for the unit vocabulary, so an unknown unit is rejected there before warmup
+derivation. An unset CLI per-universe target seeds from the effective default,
 including a default changed in the same override batch. The rebuilt
-configuration also reuses `_derive_warmup` so `Model.warmup_periods` continues
-to equal the maximum stored LBP length.
+configuration also reuses `_derive_warmup_days`, so `Model.warmup_days`
+continues to reflect the effective unit-aware LBP configuration. The field is
+derived and cannot be supplied as a direct CLI or sweep override.
 
 INI hydration and weighting-alias application share
 `_normalize_and_validate_weighting`. Present values are stripped, uppercased,
@@ -471,9 +475,10 @@ so far live only in code/spec docs:
 - **CLI weight symbols resolve during override application** - the same
   resolver consumes symbols after effective lengths and units are known.
   `EV_STEPS` and pure composition enumeration also live beside the resolver.
-- **`warmup_periods` derived at hydration** — `max(lengths)` across default
-  and per-universe LBP configs; 0 for buy-and-hold strategies. LBP CLI/sweep
-  overrides rederive it after rebuilding the nested config.
+- **`warmup_days` derived at hydration** — the maximum unit-aware calendar-day
+  span across default and per-universe LBP configs; 0 for buy-and-hold
+  strategies. LBP CLI/sweep overrides rederive it after rebuilding the nested
+  config; direct overrides are rejected.
 - **Backfill chains parse here, splice in Market Data** — the grammar,
   registry lookup, and recursion guard are Model Store concerns; the
   resulting `TickerConfig.backfill` chain is consumed by the Fetcher.

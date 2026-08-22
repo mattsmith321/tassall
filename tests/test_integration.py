@@ -90,7 +90,7 @@ def _make_model() -> Model:
         start_balance=10_000.0,
         trading_frequency="ME",
         num_assets=1,
-        warmup_periods=12,
+        warmup_days=403,
         offensive_tickers=[offensive],
         defensive_tickers=[_with_monthly_backfill("DEF")],
         risk_free_ticker=_with_monthly_backfill("RF"),
@@ -161,6 +161,55 @@ def test_monthly_backfill_remains_complete_through_daily_lbp_pipeline(
 
     assert not result.portfolio_value.empty
     assert np.isfinite(result.portfolio_value.to_numpy()).all()
+
+
+def test_monthly_and_weekly_runs_honor_their_requested_window() -> None:
+    index = pd.date_range("1996-01-01", "1999-12-31", freq="B")
+    frames = {}
+    for offset, ticker in enumerate(["OFF", "DEF", "RF", "CPI"]):
+        frames[ticker] = pd.DataFrame(
+            {
+                "ticker": ticker,
+                "adj_close": 100.0 + offset + np.arange(len(index), dtype=float),
+            },
+            index=pd.DatetimeIndex(index, name="date"),
+        )
+    fetcher = MagicMock(spec=Fetcher)
+    fetcher.fetch.side_effect = lambda config: frames[config.ticker]
+    market_data = MarketData(fetcher=fetcher)
+
+    for frequency, first_live in (("ME", "1998-01-31"), ("W-FRI", "1998-01-02")):
+        model = Model(
+            name=f"WINDOW-{frequency}",
+            description="Synthetic requested-window parity",
+            strategy="XDM",
+            source="DAILY",
+            start_date=date(1998, 1, 1),
+            end_date=date(1999, 12, 31),
+            trading_frequency=frequency,
+            num_assets=1,
+            warmup_days=403,
+            offensive_tickers=[TickerConfig(ticker="OFF", source="DAILY")],
+            defensive_tickers=[TickerConfig(ticker="DEF", source="DAILY")],
+            risk_free_ticker=TickerConfig(ticker="RF", source="DAILY"),
+            benchmark_ticker=TickerConfig(ticker="OFF", source="DAILY"),
+            inflation_ticker=TickerConfig(ticker="CPI", source="DAILY"),
+            indicators=["LBP"],
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(
+                    lengths=[12],
+                    units=["M"],
+                    weights=[100],
+                )
+            ),
+        )
+
+        result = _make_strategy().run(market_data.fetch(model), model)
+
+        assert result.portfolio_value.index[0] == pd.Timestamp(first_live)
+        assert result.start_shortfall is False
+        assert format_effective_window(model, result)[0] == "1998-01-01"
+        assert result.leading_asset_shortfalls == []
 
 
 def _make_foreign_tail_frames() -> dict[str, pd.DataFrame]:

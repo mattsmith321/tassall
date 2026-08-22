@@ -68,7 +68,7 @@ def _make_baa_model(possession_mode: str = "BREADTH") -> Model:
         num_assets=1,
         indicators=["LBP"],
         taa_config=taa,
-        warmup_periods=12,
+        warmup_days=403,
     )
 
 

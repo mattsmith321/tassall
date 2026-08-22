@@ -115,6 +115,11 @@ def _finalize_open_run(model: Model, today: date) -> Model:
 # global support files (shared defaults and registries), not models.
 _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.ini"})
 
+# Supported LBP lookback units. "M" is calendar months, "D" is trading days.
+# Validated at the parse gate (_validate_lbp); warmup derivation and the
+# Indicator layer both assume membership.
+_VALID_LBP_UNITS = frozenset({"M", "D"})
+
 # Default scan roots when no explicit per-call config_dir is given. ModelStore
 # instances may replace both through application-config injection.
 _DEFAULT_CONFIG_DIR = Path("configs")
@@ -484,7 +489,7 @@ class ModelStore:
         indicators: list[str],
         core: dict[str, Any],
     ) -> tuple[TaaConfig | None, PortfolioConfig | None, int]:
-        """Parse strategy-specific config and derive its warmup period."""
+        """Parse strategy-specific config and derive its warmup day span."""
         if strategy == "ASSET":
             if len(core["tickers"]) != 1:
                 raise ModelError(
@@ -494,13 +499,13 @@ class ModelStore:
                 )
             taa_config = None
             portfolio_config = None
-            warmup_periods = 0
+            warmup_days = 0
         elif strategy == "PORTFOLIO":
             taa_config = None
             portfolio_config = self._parse_portfolio_config(
                 model_name, raw, core["tickers"]
             )
-            warmup_periods = 0
+            warmup_days = 0
         elif strategy in ("XDM", "BAA"):
             if "LBP" not in indicators:
                 raise ModelError(
@@ -511,14 +516,14 @@ class ModelStore:
                 )
             taa_config = self._parse_taa_config(model_name, raw)
             portfolio_config = None
-            warmup_periods = self._derive_warmup(taa_config)
+            warmup_days = self._derive_warmup_days(taa_config)
         else:
             raise ModelError(
                 f"Model '{model_name}': unknown strategy '{strategy}'. "
                 f"Supported: ASSET, PORTFOLIO, XDM, BAA"
             )
 
-        return taa_config, portfolio_config, warmup_periods
+        return taa_config, portfolio_config, warmup_days
 
     def _hydrate(
         self,
@@ -562,14 +567,12 @@ class ModelStore:
                     )
                 core["tickers"] = [self._parse_ticker(singular_ticker, source)]
 
-            taa_config, portfolio_config, warmup_periods = (
-                self._parse_strategy_specific(
-                    model_name,
-                    raw,
-                    strategy,
-                    indicators,
-                    core,
-                )
+            taa_config, portfolio_config, warmup_days = self._parse_strategy_specific(
+                model_name,
+                raw,
+                strategy,
+                indicators,
+                core,
             )
 
             trade_execution = validate_portfolio_trade_execution(
@@ -587,7 +590,7 @@ class ModelStore:
                     description=description,
                     strategy=strategy,
                     link=raw.get("link") or None,
-                    warmup_periods=warmup_periods,
+                    warmup_days=warmup_days,
                     trade_execution=trade_execution,
                     taa_config=taa_config,
                     portfolio_config=portfolio_config,
@@ -1034,20 +1037,45 @@ class ModelStore:
             )
         return PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency)
 
-    def _derive_warmup(self, taa_config: TaaConfig) -> int:
-        """Derive warmup_periods from max LBP length across all universe configs."""
-        all_lengths = [
-            length
-            for cfg in (
-                taa_config.default_lbp,
-                taa_config.possession_lbp,
-                taa_config.offensive_lbp,
-                taa_config.defensive_lbp,
-            )
-            if cfg is not None
-            for length in cfg.lengths
-        ]
-        return max(all_lengths) if all_lengths else 0
+    def _derive_warmup_days(self, taa_config: TaaConfig) -> int:
+        """Return the maximum unit-aware calendar-day LBP warmup span.
+
+        Each term's reach is the calendar history Market Data must fetch before
+        start_date for the term's first score to be computable. Conversions are
+        deliberately generous upper bounds — surplus leading history is inert to
+        results (Simulation truncates to start_date), while any under-fetch
+        reintroduces #220's warmup starvation:
+
+          - "M": (length + 1) * 31 days. 31 exceeds the ~30.44-day calendar
+            month, so this always spans at least length + 1 month-ends. The +1
+            covers pct_change needing N+1 points.
+          - "D": (length + 1) * 2 days. At ~0.69 trading-day density, 2x
+            calendar days yields ~1.38 * (length + 1) trading days — clears the
+            length + 1 the indicator needs, with margin that grows with length
+            and absorbs holiday clustering (verified against US market
+            calendars 1980-2040).
+
+        The max across all four universe configs is stored. Unit membership is
+        already enforced by _validate_lbp; the else-branch is a defensive
+        backstop.
+        """
+        spans: list[int] = []
+        for cfg in (
+            taa_config.default_lbp,
+            taa_config.possession_lbp,
+            taa_config.offensive_lbp,
+            taa_config.defensive_lbp,
+        ):
+            if cfg is None:
+                continue
+            for length, unit in zip(cfg.lengths, cfg.units, strict=True):
+                if unit == "M":
+                    spans.append((length + 1) * 31)
+                elif unit == "D":
+                    spans.append((length + 1) * 2)
+                else:
+                    raise ModelError(f"Unsupported LBP unit {unit!r} for warmup")
+        return max(spans, default=0)
 
     # ------------------------------------------------------------------
     # Field parsers
@@ -1348,4 +1376,11 @@ class ModelStore:
             raise ModelError(
                 f"Model '{model_name}': {context} lbp_weights must sum to 100 "
                 f"(got {weight_sum})"
+            )
+
+        bad_units = sorted(set(units) - _VALID_LBP_UNITS)
+        if bad_units:
+            raise ModelError(
+                f"Model '{model_name}': {context} lbp_units must be one of "
+                f"{sorted(_VALID_LBP_UNITS)} (got unsupported {bad_units})"
             )
