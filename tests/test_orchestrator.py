@@ -806,7 +806,7 @@ class TestApplyOverrides:
         assert result.risk_free_ticker.backfill.backfill.ticker == "BIL"
 
     def test_single_length_lbp_override(self):
-        model = replace(make_model(), warmup_periods=12)
+        model = replace(make_model(), warmup_days=403)
         result = _apply_overrides(
             model,
             {"lbp_lengths": [6]},
@@ -818,7 +818,7 @@ class TestApplyOverrides:
         assert result.taa_config.default_lbp.lengths == [6]
         assert result.taa_config.default_lbp.units == ["M"]
         assert result.taa_config.default_lbp.weights == [100]
-        assert result.warmup_periods == 6
+        assert result.warmup_days == 217
         assert model.taa_config is not None
         assert model.taa_config.default_lbp is not None
         assert model.taa_config.default_lbp.lengths == [12]
@@ -1154,7 +1154,7 @@ class TestApplyOverrides:
                 offensive_lbp=baseline,
                 defensive_lbp=baseline,
             ),
-            warmup_periods=24,
+            warmup_days=775,
         )
 
         result = _apply_overrides(model, {key: value}, self._store())
@@ -1332,7 +1332,7 @@ class TestApplyOverrides:
         assert result.taa_config.possession_lbp.weighting == "PERF"
 
     def test_weighting_only_override_preserves_warmup(self):
-        model = replace(make_model(), warmup_periods=12)
+        model = replace(make_model(), warmup_days=403)
 
         result = _apply_overrides(
             model,
@@ -1340,7 +1340,7 @@ class TestApplyOverrides:
             self._store(),
         )
 
-        assert result.warmup_periods == model.warmup_periods
+        assert result.warmup_days == model.warmup_days
 
     @pytest.mark.parametrize(
         ("key", "target_attr"),
@@ -1360,7 +1360,7 @@ class TestApplyOverrides:
         model = replace(
             make_model(),
             taa_config=TaaConfig(default_lbp=default),
-            warmup_periods=12,
+            warmup_days=403,
         )
 
         result = _apply_overrides(model, {key: [6]}, self._store())
@@ -1381,7 +1381,7 @@ class TestApplyOverrides:
 
     def test_unset_universe_seeds_from_effective_new_default(self):
         result = _apply_overrides(
-            replace(make_model(), warmup_periods=12),
+            replace(make_model(), warmup_days=403),
             {
                 "lbp_lengths": [6],
                 "possession_lbp_weights": [100],
@@ -1442,14 +1442,14 @@ class TestApplyOverrides:
     @pytest.mark.parametrize(
         ("overrides", "expected_warmup"),
         [
-            ({"lbp_lengths": [24]}, 24),
-            ({"lbp_lengths": [6]}, 6),
+            ({"lbp_lengths": [24]}, 775),
+            ({"lbp_lengths": [6]}, 217),
         ],
     )
     def test_lbp_override_recomputes_warmup(self, overrides, expected_warmup):
-        model = replace(make_model(), warmup_periods=12)
+        model = replace(make_model(), warmup_days=403)
         result = _apply_overrides(model, overrides, self._store())
-        assert result.warmup_periods == expected_warmup
+        assert result.warmup_days == expected_warmup
 
     def test_per_universe_max_wins_warmup_recompute(self):
         long_config = LbpConfig(lengths=[24], units=["M"], weights=[100])
@@ -1463,7 +1463,7 @@ class TestApplyOverrides:
                 ),
                 offensive_lbp=long_config,
             ),
-            warmup_periods=24,
+            warmup_days=775,
         )
 
         result = _apply_overrides(
@@ -1472,25 +1472,23 @@ class TestApplyOverrides:
             self._store(),
         )
 
-        assert result.warmup_periods == 24
+        assert result.warmup_days == 775
 
-    def test_lbp_and_explicit_warmup_override_rejected(self):
-        with pytest.raises(ValueError, match="warmup_periods is derived"):
+    @pytest.mark.parametrize(
+        "overrides", [{"warmup_days": 20}, {"lbp_lengths": [6], "warmup_days": 20}]
+    )
+    def test_explicit_warmup_days_override_rejected(self, overrides):
+        with pytest.raises(
+            ValueError,
+            match="Derived Model field 'warmup_days' cannot be overridden",
+        ):
+            _apply_overrides(make_model(), overrides, self._store())
+
+    def test_unknown_lbp_unit_override_fails_during_recompute(self):
+        with pytest.raises(ModelError, match="Unsupported LBP unit 'W'"):
             _apply_overrides(
                 make_model(),
-                {"lbp_lengths": [6], "warmup_periods": 20},
-                self._store(),
-            )
-
-    def test_unknown_key_precedes_warmup_conflict(self):
-        with pytest.raises(ValueError, match="bogus_field"):
-            _apply_overrides(
-                make_model(),
-                {
-                    "lbp_lengths": [6],
-                    "warmup_periods": 20,
-                    "bogus_field": 1,
-                },
+                {"lbp_units": ["W"]},
                 self._store(),
             )
 
@@ -1631,7 +1629,7 @@ class TestApplyOverrides:
         model = replace(
             make_model(),
             taa_config=TaaConfig(default_lbp=short_default),
-            warmup_periods=3,
+            warmup_days=124,
         )
         result = _apply_overrides(
             model,
@@ -1646,28 +1644,17 @@ class TestApplyOverrides:
         assert result.taa_config.possession_lbp is not None
         assert result.taa_config.possession_lbp.lengths == [6]
         assert result.taa_config.possession_breadth_threshold == 2
-        assert result.warmup_periods == 6
+        assert result.warmup_days == 217
 
     def test_taa_scalar_only_preserves_warmup(self):
-        model = replace(make_model(), warmup_periods=37)
+        model = replace(make_model(), warmup_days=37)
         result = _apply_overrides(
             model,
             {"possession_breadth_threshold": 2},
             self._store(),
         )
 
-        assert result.warmup_periods == 37
-
-    def test_taa_scalar_and_explicit_warmup_both_apply(self):
-        result = _apply_overrides(
-            make_model(),
-            {"possession_breadth_threshold": 2, "warmup_periods": 20},
-            self._store(),
-        )
-
-        assert result.taa_config is not None
-        assert result.taa_config.possession_breadth_threshold == 2
-        assert result.warmup_periods == 20
+        assert result.warmup_days == 37
 
     @pytest.mark.parametrize(
         "nested_override",
@@ -3125,7 +3112,7 @@ class TestPriceDataBatchCacheLifetime:
             make_model(),
             start_date=date(2020, 1, 1),
             end_date=date(2020, 12, 31),
-            warmup_periods=1,
+            warmup_days=62,
             taa_config=TaaConfig(
                 default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
             ),

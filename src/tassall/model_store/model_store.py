@@ -484,7 +484,7 @@ class ModelStore:
         indicators: list[str],
         core: dict[str, Any],
     ) -> tuple[TaaConfig | None, PortfolioConfig | None, int]:
-        """Parse strategy-specific config and derive its warmup period."""
+        """Parse strategy-specific config and derive its warmup day span."""
         if strategy == "ASSET":
             if len(core["tickers"]) != 1:
                 raise ModelError(
@@ -494,13 +494,13 @@ class ModelStore:
                 )
             taa_config = None
             portfolio_config = None
-            warmup_periods = 0
+            warmup_days = 0
         elif strategy == "PORTFOLIO":
             taa_config = None
             portfolio_config = self._parse_portfolio_config(
                 model_name, raw, core["tickers"]
             )
-            warmup_periods = 0
+            warmup_days = 0
         elif strategy in ("XDM", "BAA"):
             if "LBP" not in indicators:
                 raise ModelError(
@@ -511,14 +511,14 @@ class ModelStore:
                 )
             taa_config = self._parse_taa_config(model_name, raw)
             portfolio_config = None
-            warmup_periods = self._derive_warmup(taa_config)
+            warmup_days = self._derive_warmup_days(taa_config)
         else:
             raise ModelError(
                 f"Model '{model_name}': unknown strategy '{strategy}'. "
                 f"Supported: ASSET, PORTFOLIO, XDM, BAA"
             )
 
-        return taa_config, portfolio_config, warmup_periods
+        return taa_config, portfolio_config, warmup_days
 
     def _hydrate(
         self,
@@ -562,14 +562,12 @@ class ModelStore:
                     )
                 core["tickers"] = [self._parse_ticker(singular_ticker, source)]
 
-            taa_config, portfolio_config, warmup_periods = (
-                self._parse_strategy_specific(
-                    model_name,
-                    raw,
-                    strategy,
-                    indicators,
-                    core,
-                )
+            taa_config, portfolio_config, warmup_days = self._parse_strategy_specific(
+                model_name,
+                raw,
+                strategy,
+                indicators,
+                core,
             )
 
             trade_execution = validate_portfolio_trade_execution(
@@ -587,7 +585,7 @@ class ModelStore:
                     description=description,
                     strategy=strategy,
                     link=raw.get("link") or None,
-                    warmup_periods=warmup_periods,
+                    warmup_days=warmup_days,
                     trade_execution=trade_execution,
                     taa_config=taa_config,
                     portfolio_config=portfolio_config,
@@ -1034,20 +1032,25 @@ class ModelStore:
             )
         return PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency)
 
-    def _derive_warmup(self, taa_config: TaaConfig) -> int:
-        """Derive warmup_periods from max LBP length across all universe configs."""
-        all_lengths = [
-            length
-            for cfg in (
-                taa_config.default_lbp,
-                taa_config.possession_lbp,
-                taa_config.offensive_lbp,
-                taa_config.defensive_lbp,
-            )
-            if cfg is not None
-            for length in cfg.lengths
-        ]
-        return max(all_lengths) if all_lengths else 0
+    def _derive_warmup_days(self, taa_config: TaaConfig) -> int:
+        """Return the maximum unit-aware calendar-day LBP warmup span."""
+        spans: list[int] = []
+        for cfg in (
+            taa_config.default_lbp,
+            taa_config.possession_lbp,
+            taa_config.offensive_lbp,
+            taa_config.defensive_lbp,
+        ):
+            if cfg is None:
+                continue
+            for length, unit in zip(cfg.lengths, cfg.units, strict=True):
+                if unit == "M":
+                    spans.append((length + 1) * 31)
+                elif unit == "D":
+                    spans.append((length + 1) * 2)
+                else:
+                    raise ModelError(f"Unsupported LBP unit {unit!r} for warmup")
+        return max(spans, default=0)
 
     # ------------------------------------------------------------------
     # Field parsers

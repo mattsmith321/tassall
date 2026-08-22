@@ -62,9 +62,9 @@ Fields this layer reads:
   does `registry[config.source]`) and `backfill` is a ready-to-traverse
   recursive chain. Token grammar and parsing live in `model-store.md`
   § "Ticker Token Grammar".
-- **Window fields** — `start_date`, `end_date`, `warmup_periods`,
-  `trading_frequency` and `trade_execution` (bar→calendar conversion for the
-  warmup window, coverage thresholds, and fixed execution horizon).
+- **Window fields** — `start_date`, `end_date`, `warmup_days`,
+  `trading_frequency` and `trade_execution` (the derived calendar-day warmup
+  span, coverage thresholds, and fixed execution horizon).
 - `name` — logging only.
 
 ### Output
@@ -92,10 +92,9 @@ Analytics reads `observation_bounds` for CPI coverage.
    session cache → disk cache (if fresh) → live fetch from source adapter.
 3. **Resolve backfill chains** — `Fetcher` recurses through
    `TickerConfig.backfill` and splices results (see Backfill Chains).
-4. **Window** to `[start_date − (warmup_periods + 1) bars, end_date]`.
-   The +1 exists because `pct_change(N)` needs N+1 price points. Bar→calendar
-   conversion is frequency-aware (`ME` → calendar months, `W-*` → weeks,
-   `D`/`B` → days; unknown → N×31 days, deliberately generous).
+4. **Window** to `[start_date − warmup_days, end_date]`. Model Store derives
+   the conservative calendar-day span from the LBP units, so this boundary is
+   independent of `trading_frequency`.
    The common start is widened to at least one calendar month before
    `start_date`, without changing `_warmup_start()`, so monthly CPI has a prior
    observation for daily/weekly mid-month starts.
@@ -254,7 +253,7 @@ Three levels:
   call. The structural key preserves the ordered `tickers`, possession,
   offensive, and defensive roles separately; recursively includes every
   `TickerConfig` field and backfill link; and includes risk-free, benchmark,
-  inflation, start/end dates, warmup periods, trading frequency, and
+  inflation, start/end dates, `warmup_days`, trading frequency, and
   `trade_execution`.
   `Orchestrator.run_batch()` clears this memo before any run, including empty
   and failing batches, so no assembled object crosses a batch boundary.

@@ -260,3 +260,41 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-22)
+
+Implemented the approved issue 220 spec on `fix/warmup-days-unit-aware`.
+
+Changes:
+
+- Renamed the runtime contract from `warmup_periods` to the derived,
+  non-overridable `warmup_days` field across Model, Model Store, Market Data,
+  Orchestrator, cache identity, fixtures, and tests. No `warmup_periods` or old
+  `_derive_warmup` reference remains in `src/`.
+- Added Model Store-owned unit-aware derivation across the default, possession,
+  offensive, and defensive LBP configs: `(length + 1) * 31` for `M`,
+  `(length + 1) * 2` for `D`, maximum across all terms, and a clear `ModelError`
+  for unknown units during both hydration and override recomputation.
+- Made Market Data subtract the derived calendar-day span directly, independent
+  of trading frequency, while preserving the existing one-month CPI floor.
+- Rejected direct `warmup_days` CLI/sweep overrides with field-specific derived
+  metadata wording and removed the obsolete LBP-plus-warmup conflict branch.
+- Added regression coverage for mixed units across all four LBP scopes, unknown
+  units on hydration and override, cadence-independent warmup boundaries,
+  requested-window behavior for ME and W-FRI, and a populated first-live score
+  for a 200-D lookback on a US-federal-holiday-aware index.
+- Updated the Model Store, Market Data, usage, architecture, and decision docs.
+  The issue hunk in `docs/ARCHITECTURE.md` was kept separate from the user's
+  unrelated Web UI edit for commit staging.
+
+Verification:
+
+- `python -m ruff format --check .` — PASS (87 files already formatted)
+- `python -m ruff check .` — PASS
+- `.venv\\Scripts\\python.exe -m mypy src\\` — PASS (50 source files)
+- `.venv\\Scripts\\python.exe -m pytest tests\\` — PASS (2108 passed, 1 skipped)
+- `.venv\\Scripts\\python.exe -m xenon --max-absolute B --max-modules B --max-average A src\\` — PASS
+- `python -m pip_audit -r requirements.txt --desc` — PASS (no known vulnerabilities)
+- `.venv\\Scripts\\tassall.exe tdm --set "start_date=1998-01-01" --set "trading_frequency=W-FRI"` — PASS; summary start was undecorated `1998-01-01`, with no leading-gap warning.
+
+Implementation complete. No push, PR, merge, or `main` action performed.

@@ -435,6 +435,11 @@ class Model:
     Model Store and Orchestrator resolution own the value; downstream layers
     consume it without reading the wall clock.
 
+    warmup_days is the derived calendar-day span of price history required
+    before start_date to warm up all indicators. It is internal, computed by
+    Model Store from the LBP configuration, never set from INI, and not
+    user-overridable.
+
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups
     feed Market Data fetching and Simulation's per-asset column universe.
@@ -464,7 +469,7 @@ class Model:
     trading_frequency: str = "ME"
     trade_execution: str = TRADE_EXECUTION_SIGNAL_CLOSE
     num_assets: int = 1
-    warmup_periods: int = 0  # derived from max indicator lookback
+    warmup_days: int = 0  # derived calendar-day span; not user-overridable
     start_date: date = field(default_factory=lambda: date(1998, 1, 1))
     end_date: date = field(default_factory=lambda: date(2026, 4, 30))
     open_run: bool = False  # derived: requested end_date reaches today or later
