@@ -257,8 +257,10 @@ INI seeding and override-time rebuilding share the Model Store-owned
 `_seed_and_validate_lbp` core. It resolves a symbol against effective lengths
 and units, performs one dataclass replacement, and reuses `_validate_lbp`.
 Parsing and caller-specific error hints remain outside the helper. Therefore
-length/unit/weight counts must match and weights must sum to 100 exactly in both
-paths. An unset CLI per-universe target seeds from the effective default,
+length/unit/weight counts must match, weights must sum to 100 exactly, and each
+`lbp_units` token must be `M` or `D` in both paths — `_validate_lbp` is the parse
+gate for the unit vocabulary, so an unknown unit is rejected there before warmup
+derivation. An unset CLI per-universe target seeds from the effective default,
 including a default changed in the same override batch. The rebuilt
 configuration also reuses `_derive_warmup_days`, so `Model.warmup_days`
 continues to reflect the effective unit-aware LBP configuration. The field is
