@@ -1904,7 +1904,7 @@ class TestPerUniverseLbpOverrides:
             ),
         )
 
-        with pytest.raises(ModelError, match="Unsupported LBP unit 'W'"):
+        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'W'"):
             make_model_store().load("UNKNOWN", tmp_path)
 
     def test_incomplete_overrides_without_default_raises(self, tmp_path):

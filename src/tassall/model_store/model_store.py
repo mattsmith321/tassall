@@ -115,6 +115,11 @@ def _finalize_open_run(model: Model, today: date) -> Model:
 # global support files (shared defaults and registries), not models.
 _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.ini"})
 
+# Supported LBP lookback units. "M" is calendar months, "D" is trading days.
+# Validated at the parse gate (_validate_lbp); warmup derivation and the
+# Indicator layer both assume membership.
+_VALID_LBP_UNITS = frozenset({"M", "D"})
+
 # Default scan roots when no explicit per-call config_dir is given. ModelStore
 # instances may replace both through application-config injection.
 _DEFAULT_CONFIG_DIR = Path("configs")
@@ -1033,7 +1038,27 @@ class ModelStore:
         return PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency)
 
     def _derive_warmup_days(self, taa_config: TaaConfig) -> int:
-        """Return the maximum unit-aware calendar-day LBP warmup span."""
+        """Return the maximum unit-aware calendar-day LBP warmup span.
+
+        Each term's reach is the calendar history Market Data must fetch before
+        start_date for the term's first score to be computable. Conversions are
+        deliberately generous upper bounds — surplus leading history is inert to
+        results (Simulation truncates to start_date), while any under-fetch
+        reintroduces #220's warmup starvation:
+
+          - "M": (length + 1) * 31 days. 31 exceeds the ~30.44-day calendar
+            month, so this always spans at least length + 1 month-ends. The +1
+            covers pct_change needing N+1 points.
+          - "D": (length + 1) * 2 days. At ~0.69 trading-day density, 2x
+            calendar days yields ~1.38 * (length + 1) trading days — clears the
+            length + 1 the indicator needs, with margin that grows with length
+            and absorbs holiday clustering (verified against US market
+            calendars 1980-2040).
+
+        The max across all four universe configs is stored. Unit membership is
+        already enforced by _validate_lbp; the else-branch is a defensive
+        backstop.
+        """
         spans: list[int] = []
         for cfg in (
             taa_config.default_lbp,
@@ -1351,4 +1376,11 @@ class ModelStore:
             raise ModelError(
                 f"Model '{model_name}': {context} lbp_weights must sum to 100 "
                 f"(got {weight_sum})"
+            )
+
+        bad_units = sorted(set(units) - _VALID_LBP_UNITS)
+        if bad_units:
+            raise ModelError(
+                f"Model '{model_name}': {context} lbp_units must be one of "
+                f"{sorted(_VALID_LBP_UNITS)} (got unsupported {bad_units})"
             )

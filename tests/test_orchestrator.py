@@ -1485,7 +1485,7 @@ class TestApplyOverrides:
             _apply_overrides(make_model(), overrides, self._store())
 
     def test_unknown_lbp_unit_override_fails_during_recompute(self):
-        with pytest.raises(ModelError, match="Unsupported LBP unit 'W'"):
+        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'W'"):
             _apply_overrides(
                 make_model(),
                 {"lbp_units": ["W"]},
