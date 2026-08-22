@@ -3,7 +3,7 @@
 **Type:** fix - warmup fetch window is sized by `trading_frequency` instead of the LBP lookback's own unit, starving sub-monthly runs of monthly-unit lookbacks.
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`, `src/tassall/market_data/market_data.py`, `src/tassall/orchestrator.py`, tests, docs.
 **Branch:** fix/warmup-days-unit-aware  (this PR closes #220)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -21,8 +21,10 @@ Concretely, the warmup requirement is replaced by a single unit-agnostic
 calendar-day span carried on the Model as a derived, internal-only field
 `warmup_days`. The Model Store computes it unit-aware; Market Data simply
 subtracts it from `start_date`. See #220 for the full root-cause analysis and
-the proof that a corrected span makes the weekly TDM run start on the same date
-as the monthly one.
+the proof that a corrected span lets the weekly TDM run honor its requested
+start (no warmup shortfall) instead of losing ~9 months. The weekly and monthly
+runs keep their own first live bars (different cadence grids); parity is on the
+*requested* window, not on identical first dates - see Tests.
 
 ### Root cause recap
 

@@ -172,3 +172,91 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #2 (Codex, 2026-08-22)
+
+Findings:
+
+- No blocking correctness, scope, guardrail, or acceptance-test gaps remain.
+- The revised `D` reach is conservatively sufficient for valid positive
+  lookbacks on ordinary holiday-bearing daily calendars. The one-month floor
+  dominates the small cases: even a 28-calendar-day floor contains at least 17
+  prior US-federal-business observations in the audited 1980–2040 span, covering
+  every length through 13; the direct `* 2` bound takes over thereafter with a
+  positive margin that grows with length (for example, 402 days supplies at
+  least 272 prior observations for `200 D`). A source outage long enough to
+  violate that bound is genuine data unavailability, not a calendar-conversion
+  shortfall. The behavioral 200-D first-live-score test is the right contract
+  test because it exercises derivation, Market Data windowing, holidays, and
+  Indicator availability together.
+- The neutrality language is now accurate: fixed-period LBP plus Simulation's
+  sole `start_date` truncation makes only *surplus beyond sufficient history*
+  inert, while the spec explicitly permits corrected under-fetched runs to
+  change signals, effective coverage, and returns. Keeping the daily-unit fix in
+  scope is coherent with the new unit-aware field.
+- Requested-window parity now matches `_window_shortfalls()` and the actual
+  cadence grids. The ME and W-FRI first bars remain distinct, while
+  `start_shortfall=False`, an undecorated requested date, and absence of a
+  warmup-caused leading warning directly encode the user-visible fix. One
+  introductory sentence still says the weekly run starts “on the same date as
+  the monthly one”; read literally that is stale, but the dedicated design,
+  tests, and acceptance sections explicitly disambiguate it as requested-window
+  parity, so it is editorial rather than implementation-blocking.
+- Unknown-unit behavior is now deterministic at the correct Model Store-owned
+  derivation boundary. Raising `ModelError` both during hydration and after an
+  LBP override rebuild is compatible with current flow and improves the prior
+  later Indicator failure without crossing a layer boundary; the two requested
+  tests pin both paths.
+- `warmup_days` rejection is correctly located in
+  `_partition_overrides()`'s derived-field gate. The required field-specific
+  error avoids reusing the existing `open_run`/`end_date` wording, and removing
+  the old LBP-conflict branch leaves no standalone or combined override hole.
+- The reader, fixture, cache-key, ASSET/PORTFOLIO zero, LBP recomputation,
+  leading-gap, and documentation coverage remain complete. The revised
+  DECISIONS addendum also records the current code accurately: per-universe
+  traversal already exists; this issue newly preserves units and compares mixed
+  units in calendar-day space.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-22)
+
+Repo access assumed. The spec at issues/220-fix-warmup-days-unit-aware/spec.md is
+the source of truth.
+Emphasis for this implementation:
+- The `contracts.py` rename `warmup_periods` -> `warmup_days` must catch every
+  reader in one pass (Model field, Market Data cache key + `_warmup_start`, Model
+  Store ASSET/PORTFOLIO zero branches + TAA derivation + hydration assignment,
+  Orchestrator `derived_fields` + LBP recompute path, and all fixtures). No
+  `warmup_periods` reference may remain in `src/`.
+- `_derive_warmup_days` owns the unit -> calendar-day reach and the max across all
+  four universe LBP configs; unknown unit raises `ModelError`. Keep it under the
+  xenon complexity gate.
+- Override rejection goes in `_partition_overrides()`'s `derived_fields` with a
+  `warmup_days`-specific error (do not reuse the `open_run`/`end_date` wording);
+  then drop the redundant `_validate_override_conflicts` branch.
+- The two headline behavioral tests are required: (1) frequency-independent
+  `_warmup_start` for a monthly-unit model across ME/W-FRI/D, and (2) the
+  long-`D` first-live-score-populated test on a holiday-bearing daily index.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/warmup-days-unit-aware (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
