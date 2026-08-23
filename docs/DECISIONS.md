@@ -5,6 +5,35 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-23] Daily-unit LBP uses a canonical trading-day calendar
+
+**Decision:** Market Data emits `PriceData.trading_calendar` for daily-unit LBP
+as the sorted union of native dates from ranked risk-asset definers. Risk-free
+and inflation references do not define it. A ticker whose declared recursive
+chain contains an exact source-qualified `off_calendar_sources` segment is
+excluded as a whole. If no definer remains, a calendar-safe benchmark supplies
+the fallback; otherwise `TradingCalendarError` fails that model. Models without
+an effective daily-unit LBP receive the full price index and retain existing
+behavior. Indicator computes only `D`-unit performance on the canonical index,
+then forward-fills back to the input index before mixed-unit accumulation. A
+configuration containing a daily unit sub-selects canonical rows again before
+terminal resampling, so an injected weekend cannot create a new weekly bucket.
+The monthly-unit path is unchanged.
+
+**Why:** `PriceData.prices` is an outer join across sources. Monthly deflators,
+FRED risk-free data, and futures backfills can inject non-NYSE rows on which
+equity values are forward-filled. Direct `pct_change(N)` counted those rows as
+trading days and could anchor a period-end score on a synthetic row, changing
+ranked selections. Market Data owns native indices and resolved ticker chains;
+Indicator consumes the resulting calendar without inventing data-layer rules.
+The resolved daily-unit gate and exclusion list are both cache-key determinants
+so assembled `PriceData` cannot be reused across incompatible calendars.
+
+This complements the BME decision for monthly-unit calendar boundaries; it
+does not supersede or alter that path.
+
+Spec: `issues/223-fix-daily-lbp-trading-calendar/spec.md`. Issue: #223.
+
 ## [2026-08-22] LBP warmup is a unit-aware calendar-day span
 
 **Decision:** `Model.warmup_days` is derived during hydration from every term

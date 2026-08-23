@@ -2578,3 +2578,33 @@ class TestResolutionErrorPaths:
         )
         with pytest.raises(ModelError, match="not found"):
             make_model_store().load_section(path, "NOPE")
+
+
+class TestOffCalendarSources:
+    def test_absent_key_defaults_to_empty_list(self, tmp_path):
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+
+        assert model.off_calendar_sources == []
+
+    def test_exact_source_qualified_tokens_are_hydrated(self, tmp_path):
+        defaults = _required_defaults_ini() + (
+            "off_calendar_sources: FRED|DTB3 YF|GC=F\n"
+        )
+        _write_ini(tmp_path / "defaults.ini", defaults)
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+
+        assert model.off_calendar_sources == ["FRED|DTB3", "YF|GC=F"]
+
+    @pytest.mark.parametrize("token", ["GC=F", "|GC=F", "YF|", "YF|GC|F"])
+    def test_invalid_token_shape_raises_model_error(self, tmp_path, token):
+        defaults = _required_defaults_ini() + f"off_calendar_sources: {token}\n"
+        _write_ini(tmp_path / "defaults.ini", defaults)
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        with pytest.raises(ModelError, match="off_calendar_sources"):
+            ModelStore(config_dir=tmp_path).load("MODEL")

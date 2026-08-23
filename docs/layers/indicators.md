@@ -130,7 +130,7 @@ row-by-row without misalignment.
 | ME | M | ME | `pct_change(N)` on ME-indexed prices (exact) |
 | D  | M | ME | resample **BME** → `pct_change(N)` → reindex back to daily via ffill |
 | D  | M | W  | `pct_change(N × 21)` on daily prices |
-| D  | D | ME/W | `pct_change(N)` on daily prices |
+| D  | D | ME/W | reindex to `PriceData.trading_calendar` → `pct_change(N)` → reindex back via ffill |
 
 - **Why BME, not ME, for the internal D/M/ME resample:** `ME` anchors output
   at calendar month-ends, which are not always trading days. Reindexing such a
@@ -150,6 +150,18 @@ row-by-row without misalignment.
 - **The ×21 approximation** (D/M/W — monthly-unit lookbacks under sub-monthly
   trading) is intended behavior, not a fallback — confirmed with the
   PortfolioVisualizer author (2019).
+- **Canonical daily-unit rows:** D/D/ME and D/D/W first sub-select the common
+  Market Data-owned `trading_calendar`, so `N` counts genuine ranked-risk-asset
+  trading days rather than outer-join rows from deflators, risk-free series, or
+  excluded backfill segments. The result is reindexed to the original price
+  index with forward fill before ranking and accumulation. This preserves the
+  same-index invariant for mixed-unit LBPs; an injected period-end row carries
+  the last genuine trading day's value and cross-sectional rank. After all
+  mixed-unit accumulation and tie-breaking, a configuration containing a daily
+  unit is sub-selected to canonical rows before the final
+  `resample(...).last()`, preventing a foreign weekend row from creating a
+  spurious following weekly bucket. Monthly-only configurations do not take
+  this sub-selection.
 
 ---
 

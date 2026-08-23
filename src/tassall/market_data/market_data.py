@@ -32,6 +32,7 @@ from tassall.contracts import (
     Model,
     PriceData,
     TickerConfig,
+    Universe,
 )
 from tassall.market_data.fetcher import CacheKey, Fetcher, WriteLock
 from tassall.market_data.sources.base_source import BaseSource
@@ -53,6 +54,8 @@ PriceDataKey = tuple[
     int,
     str,
     str,
+    tuple[str, ...],
+    bool,
 ]
 
 
@@ -72,6 +75,14 @@ def _role_key(configs: list[TickerConfig]) -> RoleKey:
     return tuple(_config_key(c) for c in configs)
 
 
+def _has_daily_lbp(model: Model) -> bool:
+    """Return whether any effective universe LBP contains a daily unit."""
+    taa_config = model.taa_config
+    return taa_config is not None and any(
+        "D" in taa_config.lbp(universe).units for universe in Universe
+    )
+
+
 def _pricedata_key(model: Model) -> PriceDataKey:
     """Return every model input that determines assembled PriceData."""
     return (
@@ -87,6 +98,8 @@ def _pricedata_key(model: Model) -> PriceDataKey:
         model.warmup_days,
         model.trading_frequency,
         model.trade_execution,
+        tuple(model.off_calendar_sources),
+        _has_daily_lbp(model),
     )
 
 
@@ -103,6 +116,10 @@ class DataCoverageError(ValueError):
     Caught per-model in Orchestrator.run_batch() — one model's coverage error
     does not abort the batch run.
     """
+
+
+class TradingCalendarError(ValueError):
+    """Raised when daily-unit LBP has no safe calendar-defining ticker."""
 
 
 class MarketData:
@@ -221,8 +238,15 @@ class MarketData:
         )
 
         # Build the adj_close price matrix, windowed
-        prices, source_tickers, observation_bounds = self._build_price_matrix(
-            raw_by_ticker, all_configs, window_start, window_end
+        prices, source_tickers, observation_bounds, native_indices = (
+            self._build_price_matrix(
+                raw_by_ticker, all_configs, window_start, window_end
+            )
+        )
+        trading_calendar = _build_trading_calendar(
+            prices.index,
+            native_indices,
+            model,
         )
 
         execution_prices: pd.DataFrame | None = None
@@ -230,7 +254,7 @@ class MarketData:
         terminal_observations: dict[str, pd.Timestamp | None] = {}
         if model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE:
             horizon = model.end_date + timedelta(days=EXECUTION_MAX_NATIVE_GAP_DAYS)
-            execution_prices, _, _ = self._build_price_matrix(
+            execution_prices, _, _, _ = self._build_price_matrix(
                 raw_by_ticker,
                 all_configs,
                 window_start,
@@ -275,6 +299,7 @@ class MarketData:
             date_range=(actual_start, actual_end),
             tickers=tickers,
             source_frequencies=source_frequencies,
+            trading_calendar=trading_calendar,
             observation_bounds=observation_bounds,
             coverage_gaps=coverage_gaps,
             source_tickers=source_tickers,
@@ -337,9 +362,10 @@ class MarketData:
         pd.DataFrame,
         pd.DataFrame | None,
         dict[str, tuple[pd.Timestamp, pd.Timestamp]],
+        dict[str, pd.Index],
     ]:
         """
-        Returns (prices, source_tickers, observation_bounds).
+        Returns (prices, source_tickers, observation_bounds, native_indices).
         source_tickers is None if no backfill was detected
         (all ticker columns equal their canonical key).
         observation_bounds records the first/last genuine non-NaN native
@@ -414,7 +440,7 @@ class MarketData:
             if has_backfill:
                 source_tickers_df = st
 
-        return prices, source_tickers_df, observation_bounds
+        return prices, source_tickers_df, observation_bounds, native_indices
 
     def _build_source_frequencies(
         self,
@@ -521,6 +547,96 @@ def _genuine_series(
     if config is not None and config.valid_to is not None:
         series = series[series.index <= pd.Timestamp(config.valid_to)]
     return series
+
+
+def _chain_is_off_calendar(
+    config: TickerConfig,
+    exclusions: set[str],
+) -> bool:
+    """Return whether any declared chain segment is calendar-excluded."""
+    segment: TickerConfig | None = config
+    while segment is not None:
+        if f"{segment.source}|{segment.ticker}" in exclusions:
+            return True
+        segment = segment.backfill
+    return False
+
+
+def _calendar_from_tickers(
+    tickers: list[str],
+    native_indices: dict[str, pd.Index],
+    prices_index: pd.Index,
+) -> pd.DatetimeIndex:
+    """Return the sorted native-date union for the requested tickers."""
+    calendar = pd.DatetimeIndex([])
+    for ticker in tickers:
+        native = native_indices.get(ticker)
+        if native is not None:
+            calendar = calendar.union(
+                pd.DatetimeIndex(native).intersection(prices_index)
+            )
+    # Index.union already returns a sorted, de-duplicated DatetimeIndex.
+    return calendar
+
+
+def _is_safe_calendar_ticker(
+    config: TickerConfig,
+    exclusions: set[str],
+    off_calendar: set[str],
+) -> bool:
+    """Return whether a ticker is safe to use as a calendar fallback."""
+    return config.ticker not in off_calendar and not _chain_is_off_calendar(
+        config, exclusions
+    )
+
+
+def _build_trading_calendar(
+    prices_index: pd.Index,
+    native_indices: dict[str, pd.Index],
+    model: Model,
+) -> pd.DatetimeIndex:
+    """Build the canonical calendar used only by daily-unit LBP."""
+    full_index = pd.DatetimeIndex(prices_index)
+    if not _has_daily_lbp(model):
+        return full_index
+
+    exclusions = set(model.off_calendar_sources)
+    references = {
+        model.risk_free_ticker.ticker,
+        model.inflation_ticker.ticker,
+    }
+    definers = (
+        model.offensive_tickers + model.defensive_tickers + model.possession_tickers
+    )
+    off_calendar = {
+        config.ticker
+        for config in definers
+        if _chain_is_off_calendar(config, exclusions)
+    }
+    surviving = list(
+        dict.fromkeys(
+            config.ticker
+            for config in definers
+            if config.ticker not in references and config.ticker not in off_calendar
+        )
+    )
+    calendar = _calendar_from_tickers(surviving, native_indices, prices_index)
+    if len(calendar):
+        return calendar
+
+    benchmark = model.benchmark_ticker
+    if _is_safe_calendar_ticker(benchmark, exclusions, off_calendar):
+        fallback = _calendar_from_tickers(
+            [benchmark.ticker], native_indices, prices_index
+        )
+        if len(fallback):
+            return fallback
+
+    raise TradingCalendarError(
+        f"Model '{model.name}': no clean trading calendar could be determined "
+        "for daily-unit LBP; add a clean-calendar asset or adjust "
+        "off_calendar_sources"
+    )
 
 
 def _build_execution_provenance(

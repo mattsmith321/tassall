@@ -61,8 +61,11 @@ addendum (never silently edit old entries).
 - **`shift(1)`** (look-ahead prevention) is applied in the Allocation
   layer only. **Warmup truncation** happens in the Simulation layer only.
   **Resampling** to `trading_frequency` is owned by the Indicator layer.
-  **Presentation does zero computation** — anything that needs calculating
-  belongs in Analytics.
+  **Daily-unit LBP** counts `PriceData.trading_calendar` (the Market
+  Data-owned canonical trading day set), never the raw outer-join index —
+  reverting the daily branch to bare `pct_change` reintroduces the
+  calendar-mismatch contamination (#223). **Presentation does zero
+  computation** — anything that needs calculating belongs in Analytics.
 - **`validate_frequency_compatibility(prices, model)`** is called
   immediately after `market_data.fetch()` in the Orchestrator — never move
   or remove it.

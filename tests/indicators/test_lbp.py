@@ -98,6 +98,7 @@ def make_monthly_price_data(
         date_range=(prices.index[0].date(), prices.index[-1].date()),
         tickers=tickers,
         source_frequencies={t: "ME" for t in tickers},
+        trading_calendar=prices.index,
     )
 
 
@@ -178,6 +179,7 @@ def _compute_period_perf_without_terminal_relabel(
     unit: str,
     source_frequency: str,
     trading_frequency: str,
+    trading_calendar: pd.DatetimeIndex | None = None,
 ) -> pd.DataFrame:
     """Return the pre-#202 D/M/ME result for exact regression comparisons."""
     if unit == "M" and source_frequency == "D" and trading_frequency == "ME":
@@ -190,6 +192,7 @@ def _compute_period_perf_without_terminal_relabel(
         unit,
         source_frequency,
         trading_frequency,
+        trading_calendar,
     )
 
 
@@ -246,6 +249,7 @@ def _make_metric_neutrality_case(
         date_range=(signal_prices.index[0].date(), signal_prices.index[-1].date()),
         tickers=tickers,
         source_frequencies={ticker: "D" for ticker in tickers},
+        trading_calendar=signal_prices.index,
         observation_bounds={
             ticker: (signal_prices.index[0], signal_prices.index[-1])
             for ticker in tickers
@@ -1565,4 +1569,104 @@ class TestPerUniverseLBPOverrides:
             valid.values,
             pure_12m.reindex(valid.index).values,
             rtol=1e-6,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Canonical trading calendar regressions
+# ---------------------------------------------------------------------------
+
+
+def _injected_calendar_case() -> tuple[
+    pd.DataFrame, pd.DataFrame, pd.DatetimeIndex, Model
+]:
+    genuine = pd.bdate_range("2021-01-25", "2021-01-29")
+    clean = pd.DataFrame(
+        {
+            "A": [100.0, 101.0, 102.0, 104.0, 108.0],
+            "B": [100.0, 102.0, 104.0, 106.0, 107.0],
+            "RF": [100.0] * 5,
+        },
+        index=genuine,
+    )
+    injected_date = pd.Timestamp("2021-01-31")
+    with_deflator = clean.reindex(genuine.union(pd.DatetimeIndex([injected_date])))
+    with_deflator.loc[injected_date, ["A", "B", "RF"]] = clean.iloc[-1]
+    with_deflator["CPI"] = float("nan")
+    with_deflator.loc[injected_date, "CPI"] = 101.0
+    model = make_model(
+        offensive=["A", "B"],
+        defensive=["A"],
+        risk_free="RF",
+        lbp_lengths=[2],
+        lbp_units=["D"],
+        lbp_weights=[100],
+    )
+    return clean, with_deflator, genuine, model
+
+
+class TestCanonicalDailyCalendar:
+    @pytest.mark.parametrize("trading_frequency", ["ME", "W-FRI"])
+    def test_injected_row_does_not_change_scores_or_selection(self, trading_frequency):
+        clean, with_deflator, genuine, model = _injected_calendar_case()
+        assert model.taa_config is not None
+        config = model.taa_config.lbp(Universe.OFFENSIVE)
+
+        expected = compute_lbp(
+            clean,
+            config,
+            Universe.OFFENSIVE,
+            model,
+            source_frequency="D",
+            trading_frequency=trading_frequency,
+            trading_calendar=genuine,
+        )
+        actual = compute_lbp(
+            with_deflator,
+            config,
+            Universe.OFFENSIVE,
+            model,
+            source_frequency="D",
+            trading_frequency=trading_frequency,
+            trading_calendar=genuine,
+        )
+
+        assert np.allclose(actual.values, expected.values, equal_nan=True)
+        assert actual.idxmax(axis=1).equals(expected.idxmax(axis=1))
+
+    def test_injected_month_end_uses_last_genuine_day_value(self):
+        clean, with_deflator, genuine, _ = _injected_calendar_case()
+        prices = with_deflator[["A", "B", "RF"]]
+
+        result = _compute_period_perf(prices, 2, "D", "D", "ME", genuine)
+        expected = clean.pct_change(2)
+        naive = prices.pct_change(2)
+        injected_date = pd.Timestamp("2021-01-31")
+
+        assert np.allclose(
+            result.loc[injected_date].values,
+            expected.loc[genuine[-1]].values,
+            equal_nan=True,
+        )
+        assert not np.allclose(
+            naive.loc[injected_date].values,
+            expected.loc[genuine[-1]].values,
+            equal_nan=True,
+        )
+
+    def test_monthly_unit_ignores_calendar_with_fixed_11_month_oracle(self):
+        index = pd.bdate_range("2020-01-01", "2021-12-31")
+        month_numbers = pd.Series(
+            pd.PeriodIndex(index, freq="M").astype(int), index=index
+        )
+        month_numbers = month_numbers - month_numbers.iloc[0] + 1
+        prices = pd.DataFrame({"A": month_numbers.astype(float)}, index=index)
+
+        full = _compute_period_perf(prices, 11, "M", "D", "ME", index)
+        sparse = _compute_period_perf(prices, 11, "M", "D", "ME", index[::7])
+
+        assert np.allclose(full.values, sparse.values, equal_nan=True)
+        assert full.loc[pd.Timestamp("2020-12-31"), "A"] == pytest.approx(11.0)
+        assert full.loc[pd.Timestamp("2021-12-31"), "A"] == pytest.approx(
+            24.0 / 13.0 - 1.0
         )
