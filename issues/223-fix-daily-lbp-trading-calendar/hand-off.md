@@ -373,3 +373,77 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-23)
+
+- No blocking findings. The revised cache key captures every model input that
+  can change `trading_calendar` under the specified algorithm.
+- The existing recursive role keys cover offensive, defensive, possession,
+  risk-free, inflation, benchmark, and every source/backfill/date-bound segment.
+  Existing start date, end date, and warmup fields cover the window used to
+  produce `native_indices`. `tuple(model.off_calendar_sources)` covers the
+  exclusion decision, and the newly added resolved daily-LBP boolean covers the
+  constrained-calendar-versus-full-index branch. Trading frequency and
+  execution remain represented as before. No additional LBP signature is
+  needed: once the gate is true, calendar construction does not vary with LBP
+  lengths, weights, weighting, or which universe supplies the daily unit.
+- The key and builder must call the same extracted daily-LBP predicate so their
+  interpretation cannot drift. The specified predicate correctly resolves all
+  three universes through `TaaConfig.lbp()` and returns false for non-TAA
+  models, matching current Model Store invariants.
+- The equal-warmup regression directly exercises the prior collision: current
+  warmup derivation gives both 30D and 1M a 62-day span. Holding all other key
+  inputs equal proves the new boolean alone separates the models. Running both
+  orders and checking both object non-reuse and constrained-versus-full calendar
+  content prevents a one-directional false pass.
+- Exporting `TradingCalendarError` alongside `DataCoverageError` completes the
+  Market Data public-error pattern without introducing an orchestrator import
+  cycle. The source-qualified chain walk, safe fallback, token validation,
+  Indicator threading, monthly oracle, same-index behavior, layer ownership,
+  and complexity constraints remain fully specified.
+
+GO - ready to implement as specced.
+
+## Implement request (Claude, 2026-08-23)
+
+Repo access assumed. The spec at issues/223-fix-daily-lbp-trading-calendar/spec.md
+is the source of truth (Status: GO v5).
+
+Emphasis for this implementation:
+- Land the four tiers in order (Model Store + config; Market Data + contract +
+  cache key; Indicator threading; tests + docs), each independently green.
+- Extract ONE `_has_daily_lbp(model)` predicate and call it from BOTH
+  `_build_trading_calendar` and `_pricedata_key`, so gate and cache key cannot
+  drift.
+- Preserve `_compute_period_perf`'s same-index contract: the daily branch is
+  `prices.reindex(trading_calendar).pct_change(N).reindex(prices.index,
+  method="ffill")`. The `unit == "M"` branch takes the argument and ignores it -
+  it must stay behaviorally identical (the monthly no-regress oracle proves it).
+- Off-calendar detection is the static source-qualified `TickerConfig` chain
+  walk, NOT `source_tickers`.
+- Gate off (non-TAA or monthly-only) and clean-model cases must yield
+  `trading_calendar == prices.index` with no `TradingCalendarError`.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+  (run a daily-unit LBP model end to end, e.g. a 30D TDM-shaped config, and a
+  monthly-only model to confirm no behavior change)
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/daily-lbp-trading-calendar (already created;
+  the issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

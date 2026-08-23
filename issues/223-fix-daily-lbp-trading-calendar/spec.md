@@ -7,7 +7,7 @@ outer-joined price index contains rows from sources on non-NYSE calendars.
 `src/tassall/indicators/indicators.py`,
 `src/tassall/model_store/model_store.py`, `configs/defaults.ini`, tests, docs.
 **Branch:** fix/daily-lbp-trading-calendar  (this PR closes #223)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** GO v5 (approved for implementation, Codex review #4)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -62,6 +62,10 @@ PORTFOLIO) or a monthly-only TAA model - `trading_calendar` is set to the **full
 `prices.index`** (benign; never consumed by the monthly or buy-and-hold paths)
 and **no fail-fast is possible**. This preserves the no-change boundary: a model
 with an off-calendar benchmark and no daily LBP must behave exactly as today.
+
+The gate MUST be a single extracted predicate (e.g. `_has_daily_lbp(model)`)
+called by BOTH `_build_trading_calendar` and `_pricedata_key`, so the calendar
+construction and the cache key can never disagree about whether the gate is on.
 
 ### Canonical calendar definition
 
