@@ -7,7 +7,7 @@ outer-joined price index contains rows from sources on non-NYSE calendars.
 `src/tassall/indicators/indicators.py`,
 `src/tassall/model_store/model_store.py`, `configs/defaults.ini`, tests, docs.
 **Branch:** fix/daily-lbp-trading-calendar  (this PR closes #223)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -52,9 +52,21 @@ Out of scope (see Deferred):
 
 ## Design
 
+### When the calendar is built (gate)
+
+The constrained calendar and its fail-fast are built **only when the model has
+an effective daily-unit LBP** - i.e. some universe's resolved `LbpConfig.units`
+contains `"D"` (`any("D" in model.taa_config.lbp(u).units for u in Universe)`,
+false when `taa_config is None`). Otherwise - a non-TAA strategy (ASSET,
+PORTFOLIO) or a monthly-only TAA model - `trading_calendar` is set to the **full
+`prices.index`** (benign; never consumed by the monthly or buy-and-hold paths)
+and **no fail-fast is possible**. This preserves the no-change boundary: a model
+with an off-calendar benchmark and no daily LBP must behave exactly as today.
+
 ### Canonical calendar definition
 
-`trading_calendar` is a `pd.DatetimeIndex`, a subset of `PriceData.prices.index`:
+When the gate is on, `trading_calendar` is a `pd.DatetimeIndex`, a subset of
+`PriceData.prices.index`:
 
 - **Definers** = the ranked risk-asset tickers, i.e. the union of
   `offensive_tickers`, `defensive_tickers`, and `possession_tickers`, **minus**
@@ -68,10 +80,16 @@ Out of scope (see Deferred):
   `native_indices` **only if the benchmark is itself calendar-safe** (not
   off-calendar by the same test). If the benchmark is also off-calendar (e.g. it
   is the sole excluded risk asset, or carries its own off-calendar chain),
-  **fail fast** with a `FrequencyCompatibilityError`-style message: no clean
-  trading calendar could be determined for daily-unit LBP; add a clean-calendar
-  asset or adjust `off_calendar_sources`. Silently using a polluted calendar is
-  not acceptable for a correctness fix.
+  **fail fast** by raising `TradingCalendarError(ValueError)` - a new Market
+  Data-owned error (the existing `FrequencyCompatibilityError` lives in
+  `orchestrator.py`, which already imports Market Data, so reusing it would be a
+  circular import). Message: no clean trading calendar could be determined for
+  daily-unit LBP; add a clean-calendar asset or adjust `off_calendar_sources`.
+  It is isolated per model in serial and parallel batches (`_run_one_spec`
+  catches ordinary `Exception` into a failed summary record; only
+  `BatchInfrastructureError` escapes). This branch is reachable only under the
+  daily-LBP gate above; silently using a polluted calendar is not acceptable for
+  a correctness fix.
 
 **Off-calendar test (chain-based, source-qualified).** A ticker is off-calendar
 if any segment of its resolved `TickerConfig` chain matches an
@@ -83,6 +101,12 @@ which is why it is reliable where `source_tickers` is not: it distinguishes
 `None` (all provenance equals the canonical name), and it catches a directly
 configured off-calendar **primary** (the head segment is a chain segment too).
 The `source_tickers` frame is not consulted by this feature.
+
+This test is intentionally **conservative**: it excludes a definer whenever its
+chain *declares* an off-calendar segment, even if that segment contributed no
+rows inside the requested window. That is a deliberate whole-ticker rule (not a
+claim that the segment actually injected a row in-window), and it can trigger the
+fallback for a model whose off-calendar segment lies entirely outside its dates.
 
 Rationale for whole-ticker exclusion: it resolves the "mixed-calendar within one
 ticker" concern by construction. `BIL` is dropped because it is the risk-free
@@ -112,7 +136,10 @@ off_calendar_sources: FRED|DTB3 YF|GC=F
 
 Parsed via `_parse_str_list_optional`, normalized to `[]` when the key is absent
 (the helper returns `list[str] | None`), so `Model.off_calendar_sources` always
-honors its empty-list default.
+honors its empty-list default. The helper only splits on whitespace, so the Model
+Store parse gate must **validate each token's shape**: exactly one `|` with a
+non-empty source and a non-empty symbol on each side; anything else raises a
+`ModelError` at parse time (a bare symbol is rejected, not silently accepted).
 
 The risk-free and inflation series are excluded from calendar definition by
 *role* regardless of this list; the list is specifically for **risk-asset**
@@ -182,16 +209,18 @@ Land in tiers, each independently green:
 
 1. **Model Store + config.** Add `off_calendar_sources: list[str]` to `Model`
    (`contracts.py`, `field(default_factory=list)`), parse it in `_parse_core`
-   via `_parse_str_list_optional` normalized with `or []`, and seed
+   via `_parse_str_list_optional` normalized with `or []`, validate each token's
+   `SOURCE|SYMBOL` shape (raise `ModelError` otherwise), and seed
    `configs/defaults.ini`. Absent key -> `[]`.
-2. **Market Data + contract + cache key.** Return `native_indices` from the join
-   method; add `trading_calendar: pd.DatetimeIndex` to `PriceData`
-   (`contracts.py`); add a `_build_trading_calendar(...)` helper (chain-based
+2. **Market Data + contract + cache key.** Add `TradingCalendarError(ValueError)`
+   in `market_data.py`. Return `native_indices` from the join method; add
+   `trading_calendar: pd.DatetimeIndex` to `PriceData` (`contracts.py`); add a
+   `_build_trading_calendar(...)` helper (the daily-LBP gate, chain-based
    off-calendar test, union of surviving definers, safe benchmark fallback /
    fail-fast) and populate the field in `fetch()`; add
    `tuple(model.off_calendar_sources)` to `_pricedata_key` and extend
-   `PriceDataKey`. When no definer is off-calendar and no foreign rows exist, the
-   result equals the full index.
+   `PriceDataKey`. Gate off (no daily-unit LBP) or no off-calendar definer with
+   no foreign rows -> result equals the full index.
 3. **Indicator.** Thread `trading_calendar` from `Indicator.compute`
    (`indicators.py`) through `compute_lbp` into `_compute_period_perf`; implement
    the `unit == "D"` reindex above. The `unit == "M"` branch takes the argument
@@ -224,16 +253,24 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   segment yields no `source_tickers` frame (e.g. a same-symbol backfill, or a
   directly configured off-calendar primary) is still detected via the chain,
   proving the feature does not depend on `source_tickers`.
-- **Safe fallback + fail-fast.** (a) Sole risk asset off-calendar but a
-  calendar-safe benchmark -> `trading_calendar == benchmark native days`, run
-  completes. (b) Benchmark is the same as the sole excluded definer, or is itself
-  off-calendar -> the run fails fast with the descriptive error, not a polluted
-  calendar.
+- **Safe fallback + fail-fast (daily-LBP model).** (a) Sole risk asset
+  off-calendar but a calendar-safe benchmark -> `trading_calendar == benchmark
+  native days`, run completes. (b) Benchmark is the same as the sole excluded
+  definer, or is itself off-calendar -> the run raises `TradingCalendarError`,
+  not a polluted calendar.
+- **Gate: no fail-fast without a daily-unit LBP.** A non-TAA model (ASSET /
+  PORTFOLIO) and a monthly-only TAA model, each with an off-calendar benchmark
+  and no safe definer, both complete unchanged with `trading_calendar ==
+  prices.index` - no `TradingCalendarError`. This pins the no-change boundary.
+- **Config token-shape error.** An `off_calendar_sources` token without a valid
+  single `SOURCE|SYMBOL` shape (bare symbol, empty side, extra `|`) raises
+  `ModelError` at parse time.
 - **Monthly-path no-regress (concrete oracle).** Assert the `unit == "M"` branch
   produces **identical** output under two materially-different `trading_calendar`
-  arguments (proving it ignores the argument), and keep the existing fixed
-  PV-shaped expected values for an 11-month model. Running a shaped model alone
-  does not prove equivalence.
+  arguments (proving it ignores the argument), AND add fixed expected values for
+  an 11-month monthly model to pin the pre-change result (there are no existing
+  11-month PV-shaped fixtures in `test_lbp.py` to reuse). The equality test alone
+  does not pin the monthly numbers.
 - **Cache-key determinant.** Two models identical except for
   `off_calendar_sources` produce distinct `_pricedata_key` values and do not
   share a memoized `PriceData` (extend the existing per-determinant cache-miss
@@ -256,9 +293,11 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   consumes it. Do not compute calendars in the Indicator layer.
 - `contracts.py` holds ALL dataclasses; add both fields there, do not split.
 - Monthly-unit path must not change.
-- The fail-fast fallback raises a clear, catchable error (reuse
-  `FrequencyCompatibilityError` or a sibling in the same family) so a batch run
-  isolates it per-model rather than aborting the batch.
+- The fail-fast fallback raises `TradingCalendarError(ValueError)`, a new Market
+  Data-owned error (NOT `FrequencyCompatibilityError`, which lives in
+  `orchestrator.py` and would be a circular import). `_run_one_spec` catches it
+  as an ordinary `Exception` into a per-model failed record; only
+  `BatchInfrastructureError` escapes, so a batch is not aborted.
 - Analytics must retain access to the inflation series.
 - Plain hyphens, no em-dashes, in prose/comments/logs.
 
