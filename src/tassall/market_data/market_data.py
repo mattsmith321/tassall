@@ -575,7 +575,8 @@ def _calendar_from_tickers(
             calendar = calendar.union(
                 pd.DatetimeIndex(native).intersection(prices_index)
             )
-    return calendar.sort_values().unique()
+    # Index.union already returns a sorted, de-duplicated DatetimeIndex.
+    return calendar
 
 
 def _is_safe_calendar_ticker(
