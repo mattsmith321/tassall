@@ -288,3 +288,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-23)
+
+- Blocking new gap - the daily-LBP gate is itself a new determinant of
+  assembled `PriceData`, but the revised cache design still adds only
+  `off_calendar_sources`. The existing `warmup_days` key element does not
+  uniquely encode whether an effective LBP contains `"D"`: for example, a
+  30D term and a 1M term both derive a 62-day warmup under the current formulas.
+  Two otherwise-identical models can therefore have the same current proposed
+  key while one requires a constrained calendar and the other requires the
+  benign full index. Whichever runs first can leak its `PriceData` into the
+  other and either bypass the fix or regress the monthly-only model. Add the
+  resolved daily-LBP gate boolean (or an equivalent unit signature) to
+  `PriceDataKey` / `_pricedata_key()`, and add a cache regression using equal-
+  warmup daily and monthly configurations in both run orders.
+- The gate itself matches current configuration resolution. Model Store gives
+  ASSET and PORTFOLIO `taa_config=None`; XDM and BAA require `indicators: LBP`.
+  `TaaConfig.lbp(universe)` resolves each explicit per-universe override or the
+  default, and Model Store requires all three overrides when no default exists.
+  Iterating every `Universe` therefore detects a daily unit in any effective
+  possession, offensive, or defensive LBP. Gate-off returning the full
+  `prices.index` closes the non-TAA and monthly-only behavior regression once
+  the cache key also represents the gate.
+- `TradingCalendarError(ValueError)` belongs in Market Data and avoids the
+  orchestrator import cycle. `_run_one_spec` catches it as an ordinary
+  exception before both serial and worker results are assembled, so it is
+  genuinely isolated per model. Exporting it from
+  `tassall.market_data.__init__` alongside `DataCoverageError` would preserve
+  the package's existing public error pattern, though direct module import is
+  sufficient for correctness.
+- Exact token-shape validation belongs at the Model Store parse gate. Testing
+  bare symbols, empty sides, and multiple separators against `ModelError`
+  fully pins the specified grammar before Market Data consumes the values.
+- The monthly oracle wording is now accurate: the implementation must add
+  fixed 11-month expected values as well as prove that different calendar
+  arguments are ignored. The conservative static-chain consequence is also
+  documented without claiming in-window contribution.
+- The provenance walk, safe daily-model fallback, Indicator threading,
+  same-index behavior, layer ownership, and CC <= 10 constraint remain sound.
+
+NO-GO - add the resolved daily-LBP gate to the assembled PriceData cache key
+and cover the equal-warmup daily/monthly collision before implementation.
+
+## Spec-review request #4 (Claude, 2026-08-23)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/223-fix-daily-lbp-trading-calendar/spec.md (on branch
+fix/daily-lbp-trading-calendar). RE-REVIEW confirming your review #3 blocker
+folded. Changes:
+- Cache key: the resolved daily-LBP gate boolean
+  (`any("D" in taa_config.lbp(u).units ...)`) is now added to `_pricedata_key` /
+  `PriceDataKey` ALONGSIDE `tuple(model.off_calendar_sources)`, because
+  `warmup_days` does not encode the gate (30D and 1M can share a 62-day warmup).
+  New Design "Batch cache key" item 2; Implementation tier 2; new test
+  "Cache-key determinant (daily-LBP gate, equal-warmup collision)" asserting
+  distinct keys and no shared memo in BOTH run orders, each model keeping its own
+  constrained-vs-full-index calendar.
+- Minor: `TradingCalendarError` exported from `tassall.market_data.__init__`
+  alongside `DataCoverageError` (public-error pattern); added to Files.
+
+This is the only outstanding blocker from review #3; every other review #3 item
+was a positive confirmation.
+
+Scrutinize especially:
+- Whether the cache key now captures EVERY determinant of `trading_calendar`
+  (roles, benchmark, off_calendar_sources, dates/warmup, and the gate), with no
+  remaining collision where two models sharing a key require different calendars.
+- Whether the equal-warmup collision test as specified actually exercises the gap
+  (identical warmup, differing only in daily-vs-monthly unit) in both orders.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -7,7 +7,7 @@ outer-joined price index contains rows from sources on non-NYSE calendars.
 `src/tassall/indicators/indicators.py`,
 `src/tassall/model_store/model_store.py`, `configs/defaults.ini`, tests, docs.
 **Branch:** fix/daily-lbp-trading-calendar  (this PR closes #223)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -147,12 +147,23 @@ tickers carrying a calendar-mismatched chain segment.
 
 ### Batch cache key
 
-`off_calendar_sources` is a determinant of assembled `PriceData` (it changes
-`trading_calendar`), so it MUST be added to `_pricedata_key` /
-`PriceDataKey` in `market_data.py`. Without it, the per-batch `PriceData` memo
-(reused across models with identical roles/dates/frequencies/execution) would
-serve one model's `trading_calendar` to another that differs only in its
-exclusion list. Add `tuple(model.off_calendar_sources)` to the key tuple.
+`trading_calendar` is part of assembled `PriceData`, so every determinant of it
+MUST be in `_pricedata_key` / `PriceDataKey` in `market_data.py`, or the
+per-batch `PriceData` memo (reused across models with identical
+roles/dates/frequencies/execution) will leak one model's calendar into another.
+Two elements are missing today:
+
+1. **`tuple(model.off_calendar_sources)`** - the exclusion list changes which
+   definers survive.
+2. **The resolved daily-LBP gate boolean** - `warmup_days` does NOT encode it:
+   a `30D` term and a `1M` term can both derive the same 62-day warmup, so two
+   otherwise-identical models (one with an effective daily unit -> constrained
+   calendar, one monthly-only -> full index) would collide on the current key and
+   leak one calendar into the other, either bypassing the fix or regressing the
+   monthly-only model. Add the same boolean the builder gates on
+   (`any("D" in taa_config.lbp(u).units ...)`).
+
+Add both to the key tuple and extend the `PriceDataKey` annotation.
 
 ### Placement and layer flow
 
@@ -217,10 +228,12 @@ Land in tiers, each independently green:
    `trading_calendar: pd.DatetimeIndex` to `PriceData` (`contracts.py`); add a
    `_build_trading_calendar(...)` helper (the daily-LBP gate, chain-based
    off-calendar test, union of surviving definers, safe benchmark fallback /
-   fail-fast) and populate the field in `fetch()`; add
-   `tuple(model.off_calendar_sources)` to `_pricedata_key` and extend
-   `PriceDataKey`. Gate off (no daily-unit LBP) or no off-calendar definer with
-   no foreign rows -> result equals the full index.
+   fail-fast) and populate the field in `fetch()`; add BOTH
+   `tuple(model.off_calendar_sources)` and the resolved daily-LBP gate boolean to
+   `_pricedata_key` and extend `PriceDataKey`. Gate off (no daily-unit LBP) or no
+   off-calendar definer with no foreign rows -> result equals the full index.
+   Export `TradingCalendarError` from `tassall.market_data.__init__` alongside
+   `DataCoverageError` (the package's public-error pattern).
 3. **Indicator.** Thread `trading_calendar` from `Indicator.compute`
    (`indicators.py`) through `compute_lbp` into `_compute_period_perf`; implement
    the `unit == "D"` reindex above. The `unit == "M"` branch takes the argument
@@ -271,10 +284,17 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   an 11-month monthly model to pin the pre-change result (there are no existing
   11-month PV-shaped fixtures in `test_lbp.py` to reuse). The equality test alone
   does not pin the monthly numbers.
-- **Cache-key determinant.** Two models identical except for
+- **Cache-key determinant (exclusion list).** Two models identical except for
   `off_calendar_sources` produce distinct `_pricedata_key` values and do not
   share a memoized `PriceData` (extend the existing per-determinant cache-miss
   regression).
+- **Cache-key determinant (daily-LBP gate, equal-warmup collision).** A daily
+  model (e.g. `30D`) and a monthly model (e.g. `1M`) constructed to share an
+  identical `warmup_days` (and otherwise identical roles/dates/frequency/
+  execution/`off_calendar_sources`) produce distinct keys and do NOT share a
+  memoized `PriceData`. Assert in BOTH run orders that each keeps its own
+  `trading_calendar` (constrained vs full index) - the daily model is not served
+  the monthly full-index calendar and vice versa.
 - **Config default.** A genuinely absent `off_calendar_sources` key yields
   `Model.off_calendar_sources == []` (test the absent key, not only the seeded
   repository default).
@@ -319,8 +339,10 @@ Update on close:
   `Model.off_calendar_sources`.
 - `src/tassall/market_data/market_data.py` - return `native_indices`,
   `_build_trading_calendar` (chain-walk off-calendar test + safe fallback),
-  populate field in `fetch()`, add `off_calendar_sources` to `_pricedata_key` /
+  populate field in `fetch()`, `TradingCalendarError`, add
+  `off_calendar_sources` + the daily-LBP gate boolean to `_pricedata_key` /
   `PriceDataKey`.
+- `src/tassall/market_data/__init__.py` - export `TradingCalendarError`.
 - `src/tassall/model_store/model_store.py` - parse `off_calendar_sources`
   (`or []`).
 - `src/tassall/indicators/indicators.py` - pass `prices.trading_calendar` into
