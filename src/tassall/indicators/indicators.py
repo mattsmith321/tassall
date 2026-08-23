@@ -123,6 +123,7 @@ class IndicatorLayer:
                     model=model,
                     source_frequency=source_frequency,
                     trading_frequency=model.trading_frequency,
+                    trading_calendar=prices.trading_calendar,
                 )
                 _debug_df(
                     f"[{model.name}] lbp_scores [{universe.value}] (pre-mask)",

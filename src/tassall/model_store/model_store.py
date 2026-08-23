@@ -614,6 +614,7 @@ class ModelStore:
         status = raw.get("status", "").strip().lower()
         return dict(
             source=source,
+            off_calendar_sources=self._parse_off_calendar_sources(raw, model_name),
             status=validate_model_status(model_name, status),
             notes=raw.get("notes", ""),
             verify=raw.get("verify", "").strip(),
@@ -1153,6 +1154,27 @@ class ModelStore:
         if not value:
             return None
         return value.split()
+
+    def _parse_off_calendar_sources(
+        self,
+        raw: configparser.SectionProxy,
+        model_name: str,
+    ) -> list[str]:
+        """Parse and validate exact SOURCE|SYMBOL calendar exclusions."""
+        tokens = self._parse_str_list_optional(raw, "off_calendar_sources") or []
+        for token in tokens:
+            if token.count("|") != 1:
+                raise ModelError(
+                    f"Model '{model_name}': 'off_calendar_sources' token {token!r} "
+                    "must have exactly one SOURCE|SYMBOL separator"
+                )
+            source, symbol = token.split("|")
+            if not source or not symbol:
+                raise ModelError(
+                    f"Model '{model_name}': 'off_calendar_sources' token {token!r} "
+                    "must have non-empty SOURCE and SYMBOL values"
+                )
+        return tokens
 
     def _parse_int_list(
         self,

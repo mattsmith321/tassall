@@ -76,6 +76,7 @@ def _accumulate_weighted_scores(
     config: LbpConfig,
     source_frequency: str,
     trading_frequency: str,
+    trading_calendar: pd.DatetimeIndex,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame | None, float]:
     """Accumulate weighted performance and rank scores for all LBP periods."""
     lengths = config.lengths
@@ -103,6 +104,7 @@ def _accumulate_weighted_scores(
             unit=unit,
             source_frequency=source_frequency,
             trading_frequency=trading_frequency,
+            trading_calendar=trading_calendar,
         )
 
         rank = perf.rank(axis=1, method="average", ascending=False)
@@ -154,6 +156,7 @@ def compute_lbp(
     model: Model,
     source_frequency: str,
     trading_frequency: str,
+    trading_calendar: pd.DatetimeIndex | None = None,
 ) -> pd.DataFrame:
     """
     Compute the LBP indicator scores for a single universe.
@@ -167,6 +170,7 @@ def compute_lbp(
         model:             Model (used for ticker scope resolution only).
         source_frequency:  "D" or "ME" — the native frequency of the price data.
         trading_frequency: pandas offset alias (e.g. "ME").
+        trading_calendar:  Canonical dates for daily-unit lookback counting.
 
     Returns:
         DataFrame with a single-level column index of ticker names,
@@ -175,6 +179,7 @@ def compute_lbp(
         lower is better for RANK.
     """
     weighting = config.weighting
+    calendar = prices.index if trading_calendar is None else trading_calendar
 
     # Resolve ticker scope for this universe
     compute_tickers, output_tickers = _resolve_ticker_scope(model, universe)
@@ -188,6 +193,7 @@ def compute_lbp(
             config,
             source_frequency,
             trading_frequency,
+            calendar,
         )
     )
 
@@ -200,6 +206,12 @@ def compute_lbp(
         rank_tie_breaker,
         tie_breaker_weight,
     )
+
+    # Daily-unit scores accumulate on the full input index so mixed units stay
+    # aligned, but terminal buckets must be formed from canonical rows only.
+    # Otherwise a foreign weekend row can create a spurious following W-FRI.
+    if "D" in config.units:
+        scores = scores.reindex(calendar)
 
     # Resample scores to trading_frequency (may already be at the right frequency
     # if prices were pre-resampled, but resample("ME").last() on ME data is a no-op)
@@ -221,6 +233,7 @@ def _compute_period_perf(
     unit: str,
     source_frequency: str,
     trading_frequency: str,
+    trading_calendar: pd.DatetimeIndex | None = None,
 ) -> pd.DataFrame:
     """
     Compute pct_change for a single lookback period, handling the full
@@ -320,8 +333,12 @@ def _compute_period_perf(
             return monthly_perf.reindex(prices.index, method="ffill")
 
     elif unit == "D":
-        # D/D/ME and D/D/W: compute pct_change directly on daily prices.
-        return prices.pct_change(periods=length)
+        # D/D/ME and D/D/W: count only canonical genuine trading days,
+        # then restore the input index for mixed-unit accumulation.
+        calendar = prices.index if trading_calendar is None else trading_calendar
+        clean = prices.reindex(calendar)
+        perf = clean.pct_change(periods=length)
+        return perf.reindex(prices.index, method="ffill")
 
     else:
         raise ValueError(

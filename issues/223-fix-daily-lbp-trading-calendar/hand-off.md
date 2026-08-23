@@ -447,3 +447,41 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-23)
+
+- Added and validated the optional `off_calendar_sources` model setting, seeded
+  the confirmed `FRED|DTB3` and `YF|GC=F` exclusions, and kept an absent key
+  normalized to an empty list.
+- Added Market Data-owned `PriceData.trading_calendar` construction behind one
+  shared `_has_daily_lbp()` gate. The calendar uses native dates from clean
+  ranked risk assets, excludes risk-free, inflation, and statically matched
+  source-qualified chains, safely falls back to a clean benchmark, and raises
+  `TradingCalendarError` when no clean calendar exists. The exclusion list and
+  resolved gate are both assembled-PriceData cache-key determinants.
+- Threaded the calendar through Indicator into daily-unit LBP. Daily windows now
+  count canonical rows and restore the full input index for mixed-unit
+  accumulation. Daily-containing configurations form terminal buckets from
+  canonical rows so an injected weekend cannot create a spurious weekly bucket.
+  The monthly-unit path remains unchanged.
+- Added regression coverage for injected deflator rows, period-end anchors,
+  source-qualified and absent-provenance exclusions, clean and unsafe benchmark
+  fallbacks, non-TAA/monthly gates, cache-key collisions in both orders, config
+  validation/defaults, the calendar contract, and a fixed 11-month oracle.
+  Updated the Market Data, Indicator, model-config, and decision docs.
+
+Verification:
+
+- `python -m pytest tests/`: 2129 passed, 1 skipped.
+- `ruff format --check .`: 87 files already formatted.
+- `ruff check .`: all checks passed.
+- `mypy src/`: success, 50 source files.
+- `xenon --max-absolute B --max-modules B --max-average A src/`: passed; no
+  function exceeds the B / complexity-10 boundary.
+- `pip-audit -r requirements.txt --desc`: no known vulnerabilities.
+- Real daily CLI: `TDM` with a fixed 2010-01-01 through 2022-12-31 window and
+  `30D` LBP completed end to end (TIINGO, final balance 2016, CAGR 0.0554).
+- Real monthly CLI: unchanged `configs/test/tdm-test.ini:TDM-Test` 12M PV model
+  completed end to end (final balance 60346, CAGR 0.0940).
+
+Implementation complete. No push, PR, merge, or `main` operation performed.

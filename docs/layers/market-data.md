@@ -65,6 +65,10 @@ Fields this layer reads:
 - **Window fields** — `start_date`, `end_date`, `warmup_days`,
   `trading_frequency` and `trade_execution` (the derived calendar-day warmup
   span, coverage thresholds, and fixed execution horizon).
+- **Calendar fields** - effective TAA LBP units plus
+  `off_calendar_sources`, used to decide whether daily-unit LBP needs a
+  constrained calendar and which source-qualified chain segments cannot define
+  it.
 - `name` — logging only.
 
 ### Output
@@ -78,7 +82,8 @@ Downstream touchpoints: the Indicator layer applies `availability`; the
 Orchestrator validates `source_frequencies` and native execution cadence;
 Simulation alone reads the execution frame and provenance; Presentation renders
 `source_tickers` (splice provenance) and `coverage_gaps` (date flags);
-Analytics reads `observation_bounds` for CPI coverage.
+Analytics reads `observation_bounds` for CPI coverage. Indicator consumes
+`trading_calendar` for daily-unit LBP window counting.
 
 ---
 
@@ -126,6 +131,33 @@ Analytics reads `observation_bounds` for CPI coverage.
    execution frame. `signal_close` materializes none of these surfaces.
 10. Assemble and return `PriceData`. `prices`, `availability`, and `returns`
     always stop at `end_date`, so tail bars cannot affect signals or reporting.
+
+### Canonical daily-LBP calendar
+
+After the signal price matrix is joined, Market Data retains each ticker's
+windowed pre-join native index and emits `PriceData.trading_calendar`.
+
+- If no effective possession, offensive, or defensive LBP contains a `D` unit,
+  the field is the full `prices.index`; ASSET, PORTFOLIO, and monthly-only TAA
+  behavior is unchanged.
+- Otherwise, definers are the union of the three ranked TAA ticker roles, minus
+  the risk-free and inflation tickers. A definer is excluded when any declared
+  segment in its recursive `TickerConfig` chain exactly matches a
+  source-qualified `off_calendar_sources` token.
+- The calendar is the sorted unique union of surviving definers' native dates,
+  intersected with `prices.index`. Exclusion is deliberately whole-ticker and
+  conservative: a declared segment excludes the ticker even if it contributes
+  no row inside the current window.
+- If no definer supplies dates, a calendar-safe benchmark supplies the fallback
+  native index. If the benchmark is also excluded or has no native dates,
+  `TradingCalendarError` fails that model without aborting its batch.
+
+Both the resolved daily-unit gate and `off_calendar_sources` are members of the
+assembled-`PriceData` cache key. One shared predicate computes the gate for the
+builder and key so memoization cannot leak a constrained calendar into a
+monthly-only model or vice versa. Runtime `source_tickers` provenance is not
+used for this feature; it lacks source qualification and can be absent for
+same-symbol chains.
 
 A missing file-backed `CUSTOM` inflation ticker is caught narrowly and logged so
 nominal execution can continue. If the same `(ticker, source)` is independently

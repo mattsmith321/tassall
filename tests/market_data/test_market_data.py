@@ -43,7 +43,13 @@ from tassall.contracts import (
 from tassall.decisions.decisions import DecisionLayer
 from tassall.indicators.indicators import IndicatorLayer
 from tassall.market_data.fetcher import Fetcher
-from tassall.market_data.market_data import MarketData
+from tassall.market_data.market_data import (
+    MarketData,
+    TradingCalendarError,
+    _build_trading_calendar,
+    _chain_is_off_calendar,
+    _pricedata_key,
+)
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.custom_source import CustomSource
 from tassall.presentation.excel import ExcelPresenter
@@ -1342,6 +1348,7 @@ def _assert_price_data_equal(actual: PriceData, expected: PriceData) -> None:
     assert actual.date_range == expected.date_range
     assert actual.tickers == expected.tickers
     assert actual.source_frequencies == expected.source_frequencies
+    assert actual.trading_calendar.equals(expected.trading_calendar)
     assert actual.observation_bounds == expected.observation_bounds
     assert actual.coverage_gaps == expected.coverage_gaps
     if actual.source_tickers is None or expected.source_tickers is None:
@@ -1667,3 +1674,178 @@ def test_tdm_72_run_role_and_length_sweep_assembles_every_time(basic_model):
             market_data.fetch(run)
 
     assert assemble.call_count == 72
+
+
+# ---------------------------------------------------------------------------
+# Canonical trading calendar for daily-unit LBP
+# ---------------------------------------------------------------------------
+
+
+def _calendar_test_model(
+    *,
+    unit: str = "D",
+    offensive: TickerConfig | None = None,
+    benchmark: TickerConfig | None = None,
+) -> Model:
+    length = 30 if unit == "D" else 1
+    return Model(
+        name=f"calendar-{unit}",
+        description="calendar test",
+        strategy="XDM",
+        offensive_tickers=[offensive or TickerConfig(ticker="ASSET", source="YF")],
+        defensive_tickers=[],
+        risk_free_ticker=TickerConfig(ticker="RF", source="CUSTOM"),
+        benchmark_ticker=benchmark or TickerConfig(ticker="BM", source="CUSTOM"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
+        indicators=["LBP"],
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(
+                lengths=[length], units=[unit], weights=[100], weighting="PERF"
+            )
+        ),
+        warmup_days=62,
+        start_date=date(2020, 2, 1),
+        end_date=date(2020, 3, 31),
+        off_calendar_sources=["YF|GC=F"],
+    )
+
+
+def _calendar_price_map() -> dict[str, pd.DataFrame]:
+    clean = pd.bdate_range("2019-11-01", "2020-03-31")
+    dirty = clean.union(pd.DatetimeIndex(["2020-02-01"]))
+
+    def frame(ticker: str, index: pd.DatetimeIndex) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "adj_close": np.arange(len(index), dtype=float) + 100.0,
+                "ticker": ticker,
+            },
+            index=index,
+        )
+
+    return {
+        "ASSET": frame("GC=F", dirty),
+        "BM": frame("BM", clean),
+        "RF": frame("RF", clean),
+        "CPI": frame("CPI", clean),
+    }
+
+
+class TestCanonicalTradingCalendar:
+    def test_source_qualified_chain_matching_and_primary_detection(self):
+        yf_segment = TickerConfig(ticker="GC=F", source="YF")
+        other_segment = TickerConfig(ticker="GC=F", source="CUSTOM")
+        same_symbol_chain = TickerConfig(
+            ticker="GLD",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GLD", source="YF"),
+        )
+        exclusions = {"YF|GC=F", "YF|GLD"}
+
+        assert _chain_is_off_calendar(yf_segment, exclusions)
+        assert not _chain_is_off_calendar(other_segment, exclusions)
+        assert _chain_is_off_calendar(same_symbol_chain, exclusions)
+
+    def test_off_calendar_definer_uses_safe_benchmark_fallback(self):
+        dirty = TickerConfig(
+            ticker="ASSET",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        model = _calendar_test_model(offensive=dirty)
+        clean = pd.bdate_range("2020-01-27", "2020-02-07")
+        full = clean.union(pd.DatetimeIndex(["2020-02-01"]))
+        native = {"ASSET": full, "BM": clean}
+
+        result = _build_trading_calendar(full, native, model)
+
+        assert result.equals(clean)
+
+    @pytest.mark.parametrize("benchmark_is_definer", [True, False])
+    def test_unsafe_benchmark_fails_fast(self, benchmark_is_definer):
+        dirty = TickerConfig(
+            ticker="ASSET",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        benchmark = (
+            TickerConfig(ticker=dirty.ticker, source="CUSTOM")
+            if benchmark_is_definer
+            else TickerConfig(
+                ticker="BM",
+                source="CUSTOM",
+                backfill=TickerConfig(ticker="GC=F", source="YF"),
+            )
+        )
+        model = _calendar_test_model(offensive=dirty, benchmark=benchmark)
+        index = pd.bdate_range("2020-01-27", "2020-02-07")
+        native = {dirty.ticker: index, benchmark.ticker: index}
+
+        with pytest.raises(TradingCalendarError, match="no clean trading calendar"):
+            _build_trading_calendar(index, native, model)
+
+    @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
+    def test_non_taa_gate_returns_full_index(self, strategy):
+        model = _calendar_test_model()
+        model = replace(model, strategy=strategy, taa_config=None, indicators=[])
+        full = pd.DatetimeIndex(["2020-01-31", "2020-02-01"])
+
+        result = _build_trading_calendar(full, {}, model)
+
+        assert result.equals(full)
+
+    def test_monthly_only_gate_returns_full_index(self):
+        model = _calendar_test_model(unit="M")
+        full = pd.DatetimeIndex(["2020-01-31", "2020-02-01"])
+
+        result = _build_trading_calendar(full, {}, model)
+
+        assert result.equals(full)
+
+    def test_clean_daily_model_is_no_op_and_contract_is_valid(self):
+        model = _calendar_test_model()
+        full = pd.bdate_range("2020-01-27", "2020-02-07")
+
+        result = _build_trading_calendar(full, {"ASSET": full}, model)
+
+        assert isinstance(result, pd.DatetimeIndex)
+        assert result.equals(full)
+        assert result.is_monotonic_increasing
+        assert result.is_unique
+        assert result.difference(full).empty
+
+    def test_exclusion_list_is_cache_key_determinant(self):
+        model = _calendar_test_model()
+        changed = replace(model, off_calendar_sources=["FRED|DTB3"])
+
+        assert _pricedata_key(model) != _pricedata_key(changed)
+
+    @pytest.mark.parametrize("daily_first", [True, False])
+    def test_equal_warmup_daily_gate_is_cache_key_determinant(self, daily_first):
+        dirty = TickerConfig(
+            ticker="ASSET",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        daily = _calendar_test_model(unit="D", offensive=dirty)
+        monthly = _calendar_test_model(unit="M", offensive=dirty)
+        assert daily.warmup_days == monthly.warmup_days == 62
+        assert _pricedata_key(daily) != _pricedata_key(monthly)
+
+        market_data = make_market_data(_calendar_price_map())
+        first_model, second_model = (
+            (daily, monthly) if daily_first else (monthly, daily)
+        )
+        first = market_data.fetch(first_model)
+        second = market_data.fetch(second_model)
+        by_name = {first_model.name: first, second_model.name: second}
+
+        assert first is not second
+        assert by_name[daily.name].trading_calendar.equals(
+            pd.bdate_range("2019-12-01", "2020-03-31")
+        )
+        assert by_name[monthly.name].trading_calendar.equals(
+            by_name[monthly.name].prices.index
+        )
+        assert pd.Timestamp("2020-02-01") in by_name[monthly.name].trading_calendar
+        assert pd.Timestamp("2020-02-01") not in by_name[daily.name].trading_calendar

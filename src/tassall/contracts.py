@@ -308,6 +308,10 @@ class PriceData:
     observation_bounds captures genuine native first/last observations before
     those fills and after valid_from/valid_to filtering.
 
+    trading_calendar is the Market Data-owned canonical index for daily-unit
+    LBP. It is sorted, unique, and a subset of prices.index. Models without an
+    effective daily-unit LBP receive the full price index.
+
     For next-close execution, execution_prices is a separate frame extending
     through the fixed execution horizon. native_observations contains each
     ticker's non-NaN, validity-bounded native prices through that horizon.
@@ -328,6 +332,11 @@ class PriceData:
     source_frequencies: dict[str, str]  # ticker → native frequency of its source
     # "D" = daily, "ME" = monthly
     # populated by MarketData from source registry
+    trading_calendar: pd.DatetimeIndex = field(
+        default_factory=lambda: pd.DatetimeIndex([])
+    )
+    # Canonical dates used to count daily-unit LBP windows. MarketData always
+    # populates this; the empty default preserves direct contract construction.
     observation_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]] = field(
         default_factory=dict
     )
@@ -349,6 +358,11 @@ class PriceData:
     terminal_observations: dict[str, pd.Timestamp | None] = field(default_factory=dict)
     # First genuine observation after Model.end_date from full fetched history;
     # None is the explicit exhaustion marker.
+
+    def __post_init__(self) -> None:
+        """Default direct constructions to the benign full price index."""
+        if self.trading_calendar.empty and not self.prices.empty:
+            self.trading_calendar = pd.DatetimeIndex(self.prices.index)
 
 
 # ---------------------------------------------------------------------------
@@ -475,6 +489,7 @@ class Model:
     open_run: bool = False  # derived: requested end_date reaches today or later
     start_balance: float = 10_000.0
     source: str = "YF"
+    off_calendar_sources: list[str] = field(default_factory=list)
     timestamp_format: str = "%Y%m%d_%H%M%S"
 
     # Reference tickers — all strategies

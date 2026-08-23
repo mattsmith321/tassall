@@ -29,7 +29,11 @@ from tassall.market_data.fetcher import (
     Fetcher,
     WriteLock,
 )
-from tassall.market_data.market_data import DataCoverageError, MarketData
+from tassall.market_data.market_data import (
+    DataCoverageError,
+    MarketData,
+    TradingCalendarError,
+)
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.custom_source import CustomSource
 from tassall.market_data.sources.fredapi_source import FredApiSource
@@ -148,6 +152,7 @@ def build_fetcher(
 __all__ = [
     "MarketData",
     "DataCoverageError",
+    "TradingCalendarError",
     "build_registry",
     "build_fetcher",
     "BaseSource",
