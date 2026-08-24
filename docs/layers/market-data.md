@@ -132,32 +132,35 @@ Analytics reads `observation_bounds` for CPI coverage. Indicator consumes
 10. Assemble and return `PriceData`. `prices`, `availability`, and `returns`
     always stop at `end_date`, so tail bars cannot affect signals or reporting.
 
-### Canonical daily-LBP calendar
+### Canonical trading calendar
 
 After the signal price matrix is joined, Market Data retains each ticker's
 windowed pre-join native index and emits `PriceData.trading_calendar`.
 
-- If no effective possession, offensive, or defensive LBP contains a `D` unit,
-  the field is the full `prices.index`; ASSET, PORTFOLIO, and monthly-only TAA
-  behavior is unchanged.
-- Otherwise, definers are the union of the three ranked TAA ticker roles, minus
-  the risk-free and inflation tickers. A definer is excluded when any declared
-  segment in its recursive `TickerConfig` chain exactly matches a
-  source-qualified `off_calendar_sources` token.
+- Every model attempts to build the clean calendar. Definers are the union of
+  the three ranked TAA ticker roles, minus the risk-free and inflation tickers.
+  A definer is excluded when any declared segment in its recursive
+  `TickerConfig` chain exactly matches a source-qualified
+  `off_calendar_sources` token.
 - The calendar is the sorted unique union of surviving definers' native dates,
   intersected with `prices.index`. Exclusion is deliberately whole-ticker and
   conservative: a declared segment excludes the ticker even if it contributes
   no row inside the current window.
 - If no definer supplies dates, a calendar-safe benchmark supplies the fallback
-  native index. If the benchmark is also excluded or has no native dates,
-  `TradingCalendarError` fails that model without aborting its batch.
+  native index. This is the normal clean-calendar path for ASSET and PORTFOLIO,
+  which have no ranked TAA roles.
+- If the benchmark is also excluded or has no native dates, a model with any
+  effective daily-unit LBP raises `TradingCalendarError` without aborting its
+  batch. A non-daily model instead receives the full `prices.index`, preserving
+  its prior effective behavior when no safe calendar can be determined.
 
 Both the resolved daily-unit gate and `off_calendar_sources` are members of the
-assembled-`PriceData` cache key. One shared predicate computes the gate for the
-builder and key so memoization cannot leak a constrained calendar into a
-monthly-only model or vice versa. Runtime `source_tickers` provenance is not
-used for this feature; it lacks source qualification and can be absent for
-same-symbol chains.
+assembled-`PriceData` cache key. The gate remains behavior-determining because
+it selects daily failure versus non-daily full-index fallback when no safe
+calendar exists; retaining it prevents a cached non-daily fallback from
+bypassing the daily error. Runtime `source_tickers` provenance is not used for
+this feature; it lacks source qualification and can be absent for same-symbol
+chains.
 
 A missing file-backed `CUSTOM` inflation ticker is caught narrowly and logged so
 nominal execution can continue. If the same `(ticker, source)` is independently

@@ -284,3 +284,45 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-24)
+
+Implemented the draft-v2 spec on `mod/ungated-trading-calendar`:
+
+- Ungated clean-calendar construction for every model. Daily-LBP models retain
+  the existing `TradingCalendarError` when no safe calendar exists; non-daily
+  models use the full-index terminal fallback.
+- Retained `_has_daily_lbp(model)` in `PriceDataKey` / `_pricedata_key()` and
+  documented its cache-hit raise-vs-fallback role.
+- Filtered the debug workbook's `prices`, `returns`, `availability`, and optional
+  `source_tickers` sheets to `PriceData.trading_calendar`; added the exact
+  `prices_off_calendar` price-row complement and omit it when empty.
+- Added/updated calendar fallback, clean-subset, cache-order, dump filtering,
+  complement, and empty-omission regressions. Updated the PriceData docstring,
+  Market Data layer doc, both USAGE dump descriptions, and all current-behavior
+  claims in the PV daily-lookback reference, retaining pre-#226 history.
+
+Verification:
+
+- Targeted calendar tests: `15 passed, 84 deselected`.
+- Targeted dump-sheet tests: `2 passed, 235 deselected`.
+- `python -m ruff format .`: clean (`87 files left unchanged` on final run).
+- `python -m ruff check .`: clean.
+- `python -m mypy src/`: clean (`50 source files`).
+- `python -m pytest tests/`: `2135 passed, 1 skipped`.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/`:
+  clean.
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- Real CLI: `.venv\\Scripts\\tassall.exe TDM --excel-dump` succeeded. The
+  workbook's filtered `prices` tab had 12,602 rows and zero weekends;
+  `prices_off_calendar` had 2,222 disjoint rows (196 weekend, 2,026 weekday),
+  identical columns, and all other Market Data sheets shared the filtered
+  index.
+- Daily runtime path: `.venv\\Scripts\\tassall.exe TDM --set lbp_units=D --set
+  lbp_lengths=250 --excel-dump` succeeded. Summary: final balance 1,123,463,
+  CAGR 0.1541, max drawdown -0.1943, Sortino 1.5079, UPI 2.7162. The daily
+  calendar construction path is verbatim the pre-change path; only the former
+  non-daily early return moved to the terminal fallback.
+- Issue-file `git diff --check`: clean. Pre-existing unrelated config,
+  spreadsheet, architecture, cheatsheet, and notes changes were not modified or
+  staged.

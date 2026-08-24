@@ -99,6 +99,7 @@ def _pricedata_key(model: Model) -> PriceDataKey:
         model.trading_frequency,
         model.trade_execution,
         tuple(model.off_calendar_sources),
+        # Preserves daily raise vs non-daily full-index fallback on cache hits.
         _has_daily_lbp(model),
     )
 
@@ -595,11 +596,8 @@ def _build_trading_calendar(
     native_indices: dict[str, pd.Index],
     model: Model,
 ) -> pd.DatetimeIndex:
-    """Build the canonical calendar used only by daily-unit LBP."""
+    """Build the canonical trading calendar when one is determinable."""
     full_index = pd.DatetimeIndex(prices_index)
-    if not _has_daily_lbp(model):
-        return full_index
-
     exclusions = set(model.off_calendar_sources)
     references = {
         model.risk_free_ticker.ticker,
@@ -632,11 +630,13 @@ def _build_trading_calendar(
         if len(fallback):
             return fallback
 
-    raise TradingCalendarError(
-        f"Model '{model.name}': no clean trading calendar could be determined "
-        "for daily-unit LBP; add a clean-calendar asset or adjust "
-        "off_calendar_sources"
-    )
+    if _has_daily_lbp(model):
+        raise TradingCalendarError(
+            f"Model '{model.name}': no clean trading calendar could be determined "
+            "for daily-unit LBP; add a clean-calendar asset or adjust "
+            "off_calendar_sources"
+        )
+    return full_index
 
 
 def _build_execution_provenance(

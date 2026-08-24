@@ -51,6 +51,7 @@ from tassall.orchestrator import (
     Orchestrator,
     _apply_overrides,
     _build_summary_record,
+    _collect_debug_sheets,
     _dump_debug_excel,
     _init_worker,
     _open_file,
@@ -2994,6 +2995,52 @@ def _debug_excel_inputs():
         annual_returns_df=None,
     )
     return prices, indicators, signals, decisions, allocation, result
+
+
+class TestDebugSheetCollection:
+    def test_market_data_sheets_use_calendar_and_preserve_complement(self):
+        prices, indicators, signals, decisions, allocation, result = (
+            _debug_excel_inputs()
+        )
+        index = prices.prices.index
+        off_calendar_date = index[1]
+        calendar = index.delete(1)
+        prices.trading_calendar = calendar
+        prices.source_tickers = pd.DataFrame(
+            {ticker: ticker for ticker in prices.prices.columns}, index=index
+        )
+
+        sheets = _collect_debug_sheets(
+            prices, indicators, signals, decisions, allocation, result
+        )
+
+        pd.testing.assert_frame_equal(sheets["prices"], prices.prices.loc[calendar])
+        pd.testing.assert_frame_equal(sheets["returns"], prices.returns.loc[calendar])
+        pd.testing.assert_frame_equal(
+            sheets["availability"], prices.availability.astype(int).loc[calendar]
+        )
+        pd.testing.assert_frame_equal(
+            sheets["source_tickers"], prices.source_tickers.loc[calendar]
+        )
+        expected_off_calendar = prices.prices.loc[~prices.prices.index.isin(calendar)]
+        pd.testing.assert_frame_equal(
+            sheets["prices_off_calendar"], expected_off_calendar
+        )
+        assert sheets["prices_off_calendar"].index.equals(
+            pd.DatetimeIndex([off_calendar_date])
+        )
+        assert sheets["prices_off_calendar"].columns.equals(prices.prices.columns)
+
+    def test_prices_off_calendar_sheet_is_absent_for_full_calendar(self):
+        prices, indicators, signals, decisions, allocation, result = (
+            _debug_excel_inputs()
+        )
+
+        sheets = _collect_debug_sheets(
+            prices, indicators, signals, decisions, allocation, result
+        )
+
+        assert "prices_off_calendar" not in sheets
 
 
 class TestDebugExcelReturnPath:
