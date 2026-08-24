@@ -117,6 +117,14 @@ New:
   implement as `.loc[...]` row selection on the calendar (the calendar is a
   subset of the index by construction, so this is pure row filtering, no new
   rows, no refill).
+- Amendment (post-implementation code review): the `returns` sheet is
+  RECOMPUTED as `pct_change` of the calendar-filtered prices rather than
+  row-filtered from `PriceData.returns`. Row-filtering values computed on the
+  full index misstates per-day moves for columns whose chain trades
+  off-calendar (the retained row would hold a return measured against a
+  dropped row); recomputing makes the tab the exact derivative of the `prices`
+  tab beside it, matching the Indicator layer's own calendar-based
+  computation. Values coincide for on-calendar columns.
 - New tab `prices_off_calendar`: the rows of `prices.prices` whose dates are NOT
   in `trading_calendar` (all columns, same column order). This tab is exactly
   the diff between the raw frame and the `prices` tab: it shows the reference

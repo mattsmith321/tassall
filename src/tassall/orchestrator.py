@@ -1577,11 +1577,15 @@ def _collect_debug_sheets(
 
     # Market Data layer
     calendar = prices.trading_calendar
-    sheets["prices"] = prices.prices.loc[calendar]
+    filtered_prices = prices.prices.loc[calendar]
+    sheets["prices"] = filtered_prices
     off_calendar = prices.prices.loc[~prices.prices.index.isin(calendar)]
     if not off_calendar.empty:
         sheets["prices_off_calendar"] = off_calendar
-    sheets["returns"] = prices.returns.loc[calendar]
+    # Recomputed on the calendar so the tab is the derivative of the prices
+    # tab; row-filtering PriceData.returns would misstate per-day moves for
+    # columns whose chain trades off-calendar.
+    sheets["returns"] = filtered_prices.pct_change()
     sheets["availability"] = prices.availability.astype(int).loc[calendar]
     if prices.source_tickers is not None:
         sheets["source_tickers"] = prices.source_tickers.loc[calendar]

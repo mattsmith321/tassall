@@ -3015,7 +3015,9 @@ class TestDebugSheetCollection:
         )
 
         pd.testing.assert_frame_equal(sheets["prices"], prices.prices.loc[calendar])
-        pd.testing.assert_frame_equal(sheets["returns"], prices.returns.loc[calendar])
+        pd.testing.assert_frame_equal(
+            sheets["returns"], prices.prices.loc[calendar].pct_change()
+        )
         pd.testing.assert_frame_equal(
             sheets["availability"], prices.availability.astype(int).loc[calendar]
         )
