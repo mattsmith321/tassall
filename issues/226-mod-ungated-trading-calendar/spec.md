@@ -8,7 +8,7 @@ Market Data tabs to it; `PriceData.prices` itself is untouched
 `docs/layers/market_data.md`, `docs/USAGE.md`,
 `docs/reference/pv-daily-lookback.md`
 **Branch:** mod/ungated-trading-calendar  (this PR closes #226)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v2 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
