@@ -133,10 +133,19 @@ tassall tdm.ini --workers 1
 tassall TDM --info
 tassall TDM --debug
 
-# Raw layer DataFrames dumped to Excel
+# Layer DataFrames dumped to an audit workbook
 tassall TDM --excel-dump
+# Market Data tabs use the trading calendar; prices_off_calendar preserves drops.
 # Opens automatically under the same target rule as --excel-results.
 ```
+
+In the debug workbook, the `prices`, `returns`, `availability`, and optional
+`source_tickers` tabs contain only `PriceData.trading_calendar` rows. The
+`prices_off_calendar` tab preserves the raw price rows omitted from that view and
+is absent when there are none. When a clean calendar is determinable, use the
+filtered `prices` tab when extracting daily series for external tools. A
+non-daily model that has no safe calendar source falls back to the full price
+index, so validate that exceptional model's calendar before exporting it.
 
 The batch summary includes an Excel-only `Score` column: the equal-weight sum
 of descending competition ranks for CAGR, Sortino, and UPI. Lower is better,
@@ -528,7 +537,7 @@ resolved later against that run's effective lengths and units.
 | `--workers N` | Batch worker processes; `1` forces serial; CLI overrides `[batch].workers`, then auto selects half the CPU count; incompatible with `--verify` |
 | `--info` | INFO-level pipeline narrative |
 | `--debug` | DEBUG-level logging |
-| `--excel-dump` | Raw layer DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
+| `--excel-dump` | Layer audit DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; Market Data tabs use the trading-calendar view and `prices_off_calendar` preserves omitted price rows; auto-opens only for single or individually named model targets |
 | `--excel-results` | Presentation workbook -> `output/{model}_Results_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
 | `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |

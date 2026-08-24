@@ -1785,7 +1785,7 @@ class TestCanonicalTradingCalendar:
             _build_trading_calendar(index, native, model)
 
     @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
-    def test_non_taa_gate_returns_full_index(self, strategy):
+    def test_non_taa_without_native_calendar_returns_full_index(self, strategy):
         model = _calendar_test_model()
         model = replace(model, strategy=strategy, taa_config=None, indicators=[])
         full = pd.DatetimeIndex(["2020-01-31", "2020-02-01"])
@@ -1794,7 +1794,7 @@ class TestCanonicalTradingCalendar:
 
         assert result.equals(full)
 
-    def test_monthly_only_gate_returns_full_index(self):
+    def test_monthly_without_native_calendar_returns_full_index(self):
         model = _calendar_test_model(unit="M")
         full = pd.DatetimeIndex(["2020-01-31", "2020-02-01"])
 
@@ -1813,6 +1813,40 @@ class TestCanonicalTradingCalendar:
         assert result.is_monotonic_increasing
         assert result.is_unique
         assert result.difference(full).empty
+
+    def test_non_daily_without_safe_calendar_returns_full_index(self):
+        dirty = TickerConfig(
+            ticker="ASSET",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        unsafe_benchmark = TickerConfig(
+            ticker="BM",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        model = _calendar_test_model(
+            unit="M", offensive=dirty, benchmark=unsafe_benchmark
+        )
+        full = pd.bdate_range("2020-01-27", "2020-02-07").union(
+            pd.DatetimeIndex(["2020-02-01"])
+        )
+        native = {dirty.ticker: full, unsafe_benchmark.ticker: full}
+
+        result = _build_trading_calendar(full, native, model)
+
+        assert result.equals(full)
+
+    def test_non_daily_with_clean_definer_uses_strict_calendar_subset(self):
+        model = _calendar_test_model(unit="M")
+        clean = pd.bdate_range("2020-01-27", "2020-02-07")
+        full = clean.union(pd.DatetimeIndex(["2020-02-01"]))
+
+        result = _build_trading_calendar(full, {"ASSET": clean}, model)
+
+        assert result.equals(clean)
+        assert not (result.dayofweek >= 5).any()
+        assert len(result) < len(full)
 
     def test_exclusion_list_is_cache_key_determinant(self):
         model = _calendar_test_model()
@@ -1841,11 +1875,46 @@ class TestCanonicalTradingCalendar:
         by_name = {first_model.name: first, second_model.name: second}
 
         assert first is not second
-        assert by_name[daily.name].trading_calendar.equals(
-            pd.bdate_range("2019-12-01", "2020-03-31")
-        )
+        expected = pd.bdate_range("2019-12-01", "2020-03-31")
+        assert by_name[daily.name].trading_calendar.equals(expected)
+        assert by_name[monthly.name].trading_calendar.equals(expected)
         assert by_name[monthly.name].trading_calendar.equals(
-            by_name[monthly.name].prices.index
+            by_name[daily.name].trading_calendar
         )
-        assert pd.Timestamp("2020-02-01") in by_name[monthly.name].trading_calendar
+        assert pd.Timestamp("2020-02-01") not in by_name[monthly.name].trading_calendar
         assert pd.Timestamp("2020-02-01") not in by_name[daily.name].trading_calendar
+
+    @pytest.mark.parametrize("daily_first", [True, False])
+    def test_unsafe_calendar_cache_preserves_daily_error(self, daily_first):
+        dirty = TickerConfig(
+            ticker="ASSET",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        unsafe_benchmark = TickerConfig(
+            ticker="BM",
+            source="CUSTOM",
+            backfill=TickerConfig(ticker="GC=F", source="YF"),
+        )
+        daily = _calendar_test_model(
+            unit="D", offensive=dirty, benchmark=unsafe_benchmark
+        )
+        monthly = _calendar_test_model(
+            unit="M", offensive=dirty, benchmark=unsafe_benchmark
+        )
+        assert _pricedata_key(daily) != _pricedata_key(monthly)
+
+        market_data = make_market_data(_calendar_price_map())
+        models = (daily, monthly) if daily_first else (monthly, daily)
+        monthly_result = None
+        for model in models:
+            if model is daily:
+                with pytest.raises(
+                    TradingCalendarError, match="no clean trading calendar"
+                ):
+                    market_data.fetch(model)
+            else:
+                monthly_result = market_data.fetch(model)
+
+        assert monthly_result is not None
+        assert monthly_result.trading_calendar.equals(monthly_result.prices.index)

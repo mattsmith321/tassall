@@ -5,6 +5,43 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-24] Trading calendar is built for every model; debug dump presents the calendar view
+
+**Decision:** Market Data attempts the clean `trading_calendar` construction for
+every model, not only those with a daily-unit LBP. When no safe definer or
+benchmark exists, a daily-unit-LBP model still fails with `TradingCalendarError`
+and a non-daily model receives the full price index as a fallback (its prior
+effective behavior). The `_has_daily_lbp` boolean stays a cache-key determinant
+because it still selects daily-raise versus non-daily-fallback on the no-safe-
+calendar path, and `MarketData.fetch()` returns cache hits before calendar
+construction. The `--excel-dump` Market Data tabs (`prices`, `availability`,
+`source_tickers`) present the calendar-filtered view; the `returns` tab is
+recomputed as `pct_change` of the filtered prices so it is the exact derivative
+of the `prices` tab; a `prices_off_calendar` tab preserves the dropped raw price
+rows and is omitted when empty. `PriceData.prices` itself is unchanged.
+
+**Why:** The #223 gate protected the shipped daily-LBP path but failed silently
+everywhere else: an ad-hoc daily computation on a monthly-gated model got the
+contaminated full index as its calendar, and the dump's raw `prices` tab leaked
+forward-filled non-trading rows into externally uploaded data. Three confirmed
+victims during the #225 PV-parity work (record:
+`docs/reference/pv-daily-lookback.md`). Ungating the calendar and filtering the
+dump removes both traps with zero runtime change for any model.
+
+**Explicitly rejected (deferred):** reindexing the whole `PriceData.prices`
+frame to the trading calendar with the inflation series moved to a separate
+native-spine surface. Every shipped computation path is already correct; that
+reindex is an M-sized contract change through Market Data, Analytics, and cache
+keys whose main beneficiary is hypothetical non-pipeline code. Revisit only on a
+real runtime need, starting from the reasoning in #226 and the #225 record.
+
+This narratively supersedes the previous entry's gating statement ("Models
+without an effective daily-unit LBP receive the full price index"): that is now
+only the no-safe-calendar fallback. The daily-unit Indicator path and the
+monthly-unit path are unchanged.
+
+Spec: `issues/226-mod-ungated-trading-calendar/spec.md`. Issue: #226.
+
 ## [2026-08-23] Daily-unit LBP uses a canonical trading-day calendar
 
 **Decision:** Market Data emits `PriceData.trading_calendar` for daily-unit LBP

@@ -308,9 +308,10 @@ class PriceData:
     observation_bounds captures genuine native first/last observations before
     those fills and after valid_from/valid_to filtering.
 
-    trading_calendar is the Market Data-owned canonical index for daily-unit
-    LBP. It is sorted, unique, and a subset of prices.index. Models without an
-    effective daily-unit LBP receive the full price index.
+    trading_calendar is the Market Data-owned canonical trading index. It is
+    sorted, unique, and a subset of prices.index. Market Data emits the clean
+    calendar whenever one is determinable; only non-daily models without a safe
+    calendar definer receive the full price index as a fallback.
 
     For next-close execution, execution_prices is a separate frame extending
     through the fixed execution horizon. native_observations contains each

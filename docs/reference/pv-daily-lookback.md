@@ -45,14 +45,17 @@ effect is rarer than previously thought, see below).
 ## 2. Standing rules
 
 - **Any data exported from Tassall for external use (PV uploads, spreadsheets
-  handed to other tools) must be filtered to `PriceData.trading_calendar`
-  first.** The `--excel-dump` `prices` tab is the raw frame and is NOT safe to
-  re-export as a daily price series (see #226).
+  handed to other tools) must use the clean trading-calendar view.** As of #226,
+  the `--excel-dump` `prices` tab is already filtered and is safe to re-export
+  when a clean calendar is determinable; direct `PriceData.prices` consumers
+  must still filter to `PriceData.trading_calendar` themselves. A non-daily
+  model with no safe calendar source falls back to the full index, so validate
+  that exceptional case before export.
 - **Before trusting any daily-lookback number, assert the calendar is clean:**
-  `(cal.dayofweek >= 5).sum() == 0` and `len(cal) < len(p.prices.index)`. The
-  clean calendar is gated on the model actually having a daily-unit LBP
-  (`market_data._has_daily_lbp`); a monthly model silently gets the contaminated
-  full index (section 5).
+  `(cal.dayofweek >= 5).sum() == 0`; when the outer join injected rows, also
+  expect `len(cal) < len(p.prices.index)`. Market Data now attempts the clean
+  calendar for every model. Only a non-daily model with no safe definer or
+  benchmark falls back to the full index; a daily-LBP model still fails fast.
 
 ## 3. Background: how the PV comparison is set up
 
@@ -106,23 +109,29 @@ Notes:
   `pct_change(29)` = 2.21 and `pct_change(31)` = 1.86 do not. PV uses N
   intervals, not N-1 or N+1.
 
-## 5. The pitfall: the contaminated-calendar trap
+## 5. The pre-#226 pitfall: the contaminated-calendar trap
 
-If the test model's LBP units are monthly (e.g. ticker overrides on `tdm`
-without forcing `lbp_units: D`), `_has_daily_lbp` is False, the #223 gate is
-OFF, and `trading_calendar == the full contaminated index` (~196 weekend rows
-plus weekday-dated injections). Counting daily `pct_change` on that index shifts
-window counts: 7 of the 12 values above go wrong, manufacturing a spurious
-"60-day off-by-one" and a spurious "250-day data-vendor drift". Both misled the
-original investigation (section 8).
+Before #226, if the test model's LBP units were monthly (e.g. ticker overrides
+on `tdm` without forcing `lbp_units: D`), `_has_daily_lbp` was false, the #223
+gate stayed off, and `trading_calendar == the full contaminated index` (~196
+weekend rows plus weekday-dated injections). Counting daily `pct_change` on that
+index shifted window counts: 7 of the 12 values below went wrong, manufacturing
+a spurious "60-day off-by-one" and a spurious "250-day data-vendor drift". Both
+misled the original investigation (section 8).
 
 ```python
 m2 = _apply_overrides(base, {'offensive_tickers':['SPY','VEU','EEM'],
                              'possession_tickers':[], 'defensive_tickers':['BND']},
-                      o.model_store)                      # monthly LBP -> gate OFF
+                      o.model_store)                      # monthly LBP
 p2 = o.market_data.fetch(m2)
-print("weekend days in calendar:", int((p2.trading_calendar.dayofweek>=5).sum()))  # NONZERO
+print("weekend days in calendar:", int((p2.trading_calendar.dayofweek>=5).sum()))
+# Pre-#226: NONZERO. As of #226: zero when a clean calendar is determinable.
 ```
+
+As of #226, Market Data attempts the clean calendar regardless of LBP units, so
+this monthly-model shortcut no longer reproduces the contaminated spine. The
+example remains here as history because it explains the investigation's false
+leads.
 
 ## 6. Root-cause diagnosis of the historical residual
 
@@ -188,6 +197,7 @@ Verify against values, not picks, and always assert the calendar is clean.
   `unit == "D"` branch).
 - #223 spec: `issues/223-fix-daily-lbp-trading-calendar/spec.md`.
 - Debug dumps: `tassall <MODEL> --excel-dump` -> `output/*_Debug.xlsx` (tabs:
-  `prices`, `returns`, `ind_*`, `sig_*`, `dec_*`, `alloc_assets`, ...). The
-  `prices` tab is the raw contaminated frame - see the standing rule in
-  section 2.
+  `prices`, `prices_off_calendar`, `returns`, `ind_*`, `sig_*`, `dec_*`,
+  `alloc_assets`, ...). As of #226, `prices` is the filtered trading-calendar
+  view; `prices_off_calendar` preserves the raw rows omitted from it and is
+  absent when empty.

@@ -1576,11 +1576,19 @@ def _collect_debug_sheets(
     sheets: dict[str, pd.DataFrame] = {}
 
     # Market Data layer
-    sheets["prices"] = prices.prices
-    sheets["returns"] = prices.returns
-    sheets["availability"] = prices.availability.astype(int)
+    calendar = prices.trading_calendar
+    filtered_prices = prices.prices.loc[calendar]
+    sheets["prices"] = filtered_prices
+    off_calendar = prices.prices.loc[~prices.prices.index.isin(calendar)]
+    if not off_calendar.empty:
+        sheets["prices_off_calendar"] = off_calendar
+    # Recomputed on the calendar so the tab is the derivative of the prices
+    # tab; row-filtering PriceData.returns would misstate per-day moves for
+    # columns whose chain trades off-calendar.
+    sheets["returns"] = filtered_prices.pct_change()
+    sheets["availability"] = prices.availability.astype(int).loc[calendar]
     if prices.source_tickers is not None:
-        sheets["source_tickers"] = prices.source_tickers
+        sheets["source_tickers"] = prices.source_tickers.loc[calendar]
 
     # Indicator layer — flatten MultiIndex columns to "ticker|indicator"
     for universe, df in indicators.by_universe.items():
