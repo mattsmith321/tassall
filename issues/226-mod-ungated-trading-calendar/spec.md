@@ -3,10 +3,12 @@
 **Type:** mod - ungate `trading_calendar` construction and filter the debug-dump
 Market Data tabs to it; `PriceData.prices` itself is untouched
 **Files:** `src/tassall/market_data/market_data.py`, `src/tassall/orchestrator.py`,
+`src/tassall/contracts.py` (docstring only),
 `tests/market_data/test_market_data.py`, `tests/test_orchestrator.py`,
-`docs/layers/market_data.md`, `docs/USAGE.md`
+`docs/layers/market_data.md`, `docs/USAGE.md`,
+`docs/reference/pv-daily-lookback.md`
 **Branch:** mod/ungated-trading-calendar  (this PR closes #226)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -41,7 +43,8 @@ their own tab. Runtime behavior changes for no model.
 In scope:
 - Ungate `_build_trading_calendar` (every model gets the clean calendar when one
   is determinable; graceful full-index fallback otherwise for non-daily models).
-- Remove the now-redundant `_has_daily_lbp` component from `_pricedata_key`.
+- Retain the `_has_daily_lbp` component of `_pricedata_key` (it remains
+  behavior-determining; see Design 2) and document why.
 - Filter the four Market Data dump tabs (`prices`, `returns`, `availability`,
   `source_tickers`) to `trading_calendar`; add a `prices_off_calendar` tab holding
   the dropped rows; omit it when empty.
@@ -86,14 +89,23 @@ Notes:
   exists (non-daily models only). This is a docstring-only touch; `contracts.py`
   gains no fields.
 
-### 2. Cache key (market_data.py)
+### 2. Cache key (market_data.py) - RETAIN the `_has_daily_lbp` component
 
-`_pricedata_key` (~line 86) includes `_has_daily_lbp(model)` because calendar
-content used to depend on it. After ungating, two models identical in every other
-key component produce identical PriceData, so the component comes out of the key
-tuple (and out of the `PriceDataKey` type alias if it is spelled there). The
-raise path produces no cached PriceData, so the raise-vs-fallback distinction
-cannot leak through the cache.
+`_pricedata_key` (~line 86) includes `_has_daily_lbp(model)`, and it MUST stay
+(review #1 blocker). Rationale: the key contains no LBP-config component, so the
+boolean can be the only member distinguishing a daily-LBP model from an
+otherwise-identical monthly one (the equal-warmup regression at
+`tests/market_data/test_market_data.py:1823` constructs exactly this pair). Even
+after Design 1, the boolean still controls observable builder behavior: with no
+safe calendar definer, the monthly model returns the full-index fallback while
+the daily model must raise `TradingCalendarError`. `MarketData.fetch()` returns
+a cache hit BEFORE calling `_build_trading_calendar`, so if the boolean were
+removed and the monthly model ran first, its fallback PriceData would be cached
+and the daily model would silently reuse it instead of raising.
+
+Change here is documentation only: a short comment on the key component stating
+it preserves the raise-vs-fallback distinction through the cache. No code
+change to `_pricedata_key` or `PriceDataKey`.
 
 ### 3. Dump tabs (orchestrator.py, `_collect_debug_sheets`)
 
@@ -132,17 +144,25 @@ supersedes the #223 entry's gating rationale; the #223 entry is not edited.
 ## Implementation
 
 Single tier; suggested order: (1) ungate + fallback in `_build_trading_calendar`,
-(2) cache-key cleanup, (3) dump-tab filtering + new tab, (4) tests, (5) docs.
+(2) cache-key component comment, (3) dump-tab filtering + new tab, (4) tests,
+(5) docs.
 
 ## Tests
 
 Adjust existing (tests/market_data/test_market_data.py):
-- The builder tests around lines ~1793-1801 that assert a non-daily model
-  receives the full index: now assert it receives the clean calendar when
-  definers exist.
-- The batch/cache test around lines ~1844-1851 asserting a monthly model's
-  calendar CONTAINS an injected date (e.g. 2020-02-01) while the daily model's
-  does not: now assert both models' calendars exclude it and are equal.
+- The direct `_build_trading_calendar` tests at ~1787-1803 pass empty
+  `native_indices`; under the new terminal fallback a non-daily model still
+  receives the full index there, so those tests keep their full-index
+  expectations and only their gate-oriented names/comments change. Do NOT
+  invert them to expect a clean calendar; clean-calendar assertions belong to
+  the new clean-definer case below.
+- The equal-warmup cache regression at ~1823-1851 constructs a daily and a
+  monthly model whose only differing key member is the `_has_daily_lbp`
+  boolean. Its two cache assertions (key inequality, `first is not second`)
+  STAY, because the boolean stays in the key (Design 2). Only the calendar
+  expectations change: previously the monthly model's calendar CONTAINED the
+  injected date (e.g. 2020-02-01) while the daily model's excluded it; now
+  both exclude it and the two calendars are equal.
 - The `TradingCalendarError` test (~1784) stays green (daily-LBP model, no safe
   definer, still raises).
 
@@ -150,14 +170,14 @@ New cases:
 - Non-daily model, no safe calendar definer (all definers off-calendar, unsafe
   benchmark): `_build_trading_calendar` returns the full index and does NOT
   raise.
+- Order-parametrized cache regression (review #1): daily and monthly models
+  identical except LBP units, with all-unsafe definers/benchmark, fetched in
+  both orders (monthly-first and daily-first). In both orders the monthly model
+  succeeds with the full-index fallback and the daily model raises
+  `TradingCalendarError`. This is the regression guarding the cache-hit path
+  that returns before calendar construction.
 - Non-daily model with clean definers: `trading_calendar` contains no weekend
   days and is a strict subset of the prices index when injections exist.
-- `_pricedata_key`: two otherwise-identical models differing only in daily-vs-
-  monthly LBP units share... they do NOT share a key (lbp config is itself part
-  of the model/taa key components) - instead assert the key no longer contains
-  the boolean component (structural test or removal verified by type/shape).
-  If that is awkward to assert directly, drop this case; the cache behavior is
-  covered implicitly.
 - Dump (tests/test_orchestrator.py, `_collect_debug_sheets`): with a PriceData
   whose index contains off-calendar rows, the `prices`/`returns`/`availability`
   (/`source_tickers` when present) sheets contain exactly the calendar rows;
@@ -189,21 +209,34 @@ Acceptance criteria:
 - `docs/layers/market_data.md`: trading-calendar section - remove the gating
   description, document always-build + fallback semantics and the raise
   condition remaining daily-only.
-- `docs/USAGE.md`: `--excel-dump` description - the Market Data tabs present the
-  trading-calendar view; `prices_off_calendar` holds the dropped rows; data
-  extracted for external tools should come from the `prices` tab (now safe).
+- `docs/USAGE.md`: BOTH `--excel-dump` descriptions (around lines ~136 and ~531)
+  - the Market Data tabs present the trading-calendar view;
+  `prices_off_calendar` holds the dropped rows; data extracted for external
+  tools should come from the `prices` tab (now safe). Keep the two locations
+  consistent.
 - `docs/DECISIONS.md` (at close, via /close-issue): addendum recording (a) the
   ungating and dump filtering with the #225/#226 rationale, and (b) the
   considered-and-deferred whole-frame reindex of `prices` (why: shipped paths
   correct, M-sized contract change, main beneficiary hypothetical; revisit only
   on a real runtime need).
-- `docs/reference/pv-daily-lookback.md`: one-line update to the standing-rule
-  section noting the dump `prices` tab is safe as of #226.
+- `docs/reference/pv-daily-lookback.md`: revise ALL current-behavior claims that
+  #226 makes false, keeping historical statements explicitly framed as pre-#226
+  (review #1). Specifically: the standing-rules section (~lines 49-55) says the
+  dump `prices` tab is unsafe and the calendar is daily-gated - update both
+  statements (the tab is safe as of #226; the calendar is always clean when
+  determinable); section 5 (~lines 109-124) says a monthly-gated model receives
+  the contaminated full index and shows an example whose expected output
+  (nonzero weekend count) reverses after #226 - reframe the section as the
+  pre-#226 trap, note the example's output changes post-#226, and keep it as
+  history; the key-files section (~lines 190-193) again calls the dump `prices`
+  tab raw/contaminated - update to the filtered view plus
+  `prices_off_calendar`. Do not rewrite the investigation narrative itself;
+  only fix statements presented as current behavior.
 
 ## Files
 
-- `src/tassall/market_data/market_data.py` - `_build_trading_calendar`,
-  `_pricedata_key`, `PriceDataKey` alias if applicable
+- `src/tassall/market_data/market_data.py` - `_build_trading_calendar`;
+  `_pricedata_key` gains a comment only (component retained, Design 2)
 - `src/tassall/contracts.py` - `PriceData.trading_calendar` docstring wording only
 - `src/tassall/orchestrator.py` - `_collect_debug_sheets`
 - `tests/market_data/test_market_data.py`, `tests/test_orchestrator.py`
