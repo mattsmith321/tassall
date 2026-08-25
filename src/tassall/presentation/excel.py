@@ -165,6 +165,11 @@ _SUMMARY_COLS = [
 _SUMMARY_PCT_COLS = frozenset(
     {"CAGR", "Std Dev", "Best Year", "Worst Year", "Max Drawdown", "Market Correlation"}
 )
+# Direction-neutral percent columns: whether higher or lower is "good" depends
+# on the viewer's situation, so they get the plain percent style with no
+# green/red pos-neg font (#218). Mirrors _BATCH_NEUTRAL_PCT_COLS and
+# _METRIC_NEUTRAL_PCT_METRICS.
+_SUMMARY_NEUTRAL_PCT_COLS = frozenset({"Std Dev", "Market Correlation"})
 _SUMMARY_CURR_COLS = frozenset({"Initial Balance", "Final Balance"})
 _SUMMARY_RATIO_COLS = frozenset({"Sharpe", "Sortino", "Ulcer Index", "UPI"})
 
@@ -232,6 +237,17 @@ _METRIC_PCT_METRICS = frozenset(
         "Turnover (avg per period)",
     }
 )
+# Direction-neutral subset of _METRIC_PCT_METRICS: plain percent style, no
+# green/red pos-neg font (#218). Per-run analogs of _BATCH_NEUTRAL_PCT_COLS.
+_METRIC_NEUTRAL_PCT_METRICS = frozenset(
+    {
+        "Standard Deviation (annualized)",
+        "Standard Deviation (monthly)",
+        "Turnover (annualized)",
+        "Turnover (avg per period)",
+        "Market Correlation",
+    }
+)
 _METRIC_CURRENCY_METRICS = frozenset(
     {"Start Balance", "End Balance", "Real End Balance"}
 )
@@ -292,15 +308,20 @@ _BATCH_PCT_COLS = frozenset(
         "Turnover",
     }
 )
+# Direction-neutral subset of _BATCH_PCT_COLS: plain percent style, no
+# green/red pos-neg font, matching their absence from _BATCH_CF_DIRECTIONS
+# below (#218).
+_BATCH_NEUTRAL_PCT_COLS = frozenset({"Stdev", "Turnover", "US Mkt Correlation"})
 _BATCH_CURR_COLS = frozenset({"Initial Balance", "Final Balance", "Real End Balance"})
 _BATCH_RATIO_COLS = frozenset({"Sharpe Ratio", "Sortino Ratio", "Ulcer Index", "UPI"})
 _BATCH_INT_COLS = frozenset({"Trades"})
 
 # Direction-aware 3-colour scale per column: True = higher is better.
 # Columns absent from this map get no colour scale: identity/date columns,
-# Initial Balance (constant across most rows), and Stdev / US Mkt Correlation
-# (interpretation depends on the viewer's situation — deliberately not
-# editorialized by the tool).
+# Initial Balance (constant across most rows), and Stdev / Turnover /
+# US Mkt Correlation (interpretation depends on the viewer's situation -
+# deliberately not editorialized by the tool; their fonts are likewise
+# neutral via _BATCH_NEUTRAL_PCT_COLS).
 # Max. Drawdown is stored as a negative number — higher (closer to zero) is
 # better, so high_is_good=True is numerically correct despite the name.
 _BATCH_CF_DIRECTIONS: dict[str, bool] = {
@@ -739,7 +760,8 @@ def _write_pct(
     fmt_pos: Any,
     fmt_neg: Any,
 ) -> None:
-    """Write a percentage value with explicit green/red colour."""
+    """Write a percentage value with caller-supplied base/positive/negative
+    formats (direction-neutral callers pass the base format for all three)."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         ws.write_blank(row, col, None, fmt_pct)
     elif val > 0:
@@ -748,6 +770,15 @@ def _write_pct(
         ws.write_number(row, col, val, fmt_neg)
     else:
         ws.write_number(row, col, val, fmt_pct)
+
+
+def _pct_style_args(styles: dict[str, Any], neutral: bool) -> tuple[Any, Any, Any]:
+    """Return the (base, pos, neg) format triple for _write_pct; neutral
+    columns get the plain percent style for all three - no good/bad font
+    signal on direction-neutral metrics (#218)."""
+    if neutral:
+        return styles["percent"], styles["percent"], styles["percent"]
+    return styles["percent"], styles["pct_pos"], styles["pct_neg"]
 
 
 def _xl_col(col_idx: int) -> str:
@@ -1695,9 +1726,8 @@ def _write_summary_cell(
     if val is None:
         ws.write_blank(row, col, None, date_warn_fmt or styles["default"])
     elif col_name in _SUMMARY_PCT_COLS:
-        _write_pct(
-            ws, row, col, val, styles["percent"], styles["pct_pos"], styles["pct_neg"]
-        )
+        neutral = col_name in _SUMMARY_NEUTRAL_PCT_COLS
+        _write_pct(ws, row, col, val, *_pct_style_args(styles, neutral))
     elif col_name in _SUMMARY_CURR_COLS:
         ws.write_number(row, col, val, styles["currency"])
     elif col_name in _SUMMARY_RATIO_COLS:
@@ -2819,9 +2849,8 @@ def _write_metric_cell(
     elif metric_name in _METRIC_INTEGER_METRICS:
         ws.write_number(row, col, int(val), styles["integer"])
     elif metric_name in _METRIC_PCT_METRICS:
-        _write_pct(
-            ws, row, col, val, styles["percent"], styles["pct_pos"], styles["pct_neg"]
-        )
+        neutral = metric_name in _METRIC_NEUTRAL_PCT_METRICS
+        _write_pct(ws, row, col, val, *_pct_style_args(styles, neutral))
     else:
         ws.write_number(row, col, val, styles["ratio"])
 
@@ -3046,9 +3075,8 @@ def _write_batch_cell(
     elif col_name == "Notes":
         ws.write_string(row, col, str(val), styles["default"])
     elif col_name in _BATCH_PCT_COLS:
-        _write_pct(
-            ws, row, col, val, styles["percent"], styles["pct_pos"], styles["pct_neg"]
-        )
+        neutral = col_name in _BATCH_NEUTRAL_PCT_COLS
+        _write_pct(ws, row, col, val, *_pct_style_args(styles, neutral))
     elif col_name in _BATCH_CURR_COLS:
         ws.write_number(row, col, val, styles["currency"])
     elif col_name in _BATCH_RATIO_COLS:

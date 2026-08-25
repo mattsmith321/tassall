@@ -76,10 +76,15 @@ from tassall.presentation.excel import (
     _BATCH_CF_DIRECTIONS,
     _BATCH_CURR_COLS,
     _BATCH_INT_COLS,
+    _BATCH_NEUTRAL_PCT_COLS,
     _BATCH_PCT_COLS,
     _BATCH_RATIO_COLS,
     _BATCH_SUMMARY_COLS,
+    _METRIC_NEUTRAL_PCT_METRICS,
+    _METRIC_PCT_METRICS,
     _SUMMARY_COLS,
+    _SUMMARY_NEUTRAL_PCT_COLS,
+    _SUMMARY_PCT_COLS,
     ExcelPresenter,
     _apply_batch_3color_scale,
     _hub_chart_series_specs,
@@ -89,6 +94,8 @@ from tassall.presentation.excel import (
     _resolve_ticker_series,
     _set_hub_column_widths,
     _summary_date_fmt,
+    _write_metric_cell,
+    _write_summary_cell,
     build_annual_hub_table,
     build_metrics_table,
     build_monthly_hub_table,
@@ -3015,6 +3022,28 @@ class TestWriteBatchSummary:
         assert _BATCH_INT_COLS == frozenset({"Trades"})
         wb.close()
 
+    def test_neutral_pct_columns_render_plain_font(self, tmp_path):
+        """Stdev / Turnover / US Mkt Correlation get no green/red font even
+        with positive values; directional CAGR keeps the green font (#218)."""
+        openpyxl = pytest.importorskip("openpyxl")
+        path = write_batch_summary(
+            [_make_summary_record()], self._BATCH_RUN_ID, tmp_path
+        )
+        wb = openpyxl.load_workbook(path)
+        ws = wb["Summary"]
+        headers = [cell.value for cell in ws[1]]
+        cagr_cell = ws.cell(2, headers.index("CAGR") + 1)
+        assert str(cagr_cell.font.color.rgb).endswith("006100")
+        for col_name in sorted(_BATCH_NEUTRAL_PCT_COLS):
+            cell = ws.cell(2, headers.index(col_name) + 1)
+            assert cell.value > 0, col_name  # would be green if directional
+            # Default font renders as a theme colour; an explicit rgb colour
+            # here would be the pos/neg signal font.
+            color = cell.font.color
+            assert color is None or color.type != "rgb", col_name
+            assert "%" in cell.number_format, col_name
+        wb.close()
+
     def test_uses_excel_default_palette_colors(self):
         """The batch helper uses #F8696B/#63BE7B (Excel's default colour-scale
         palette — _CLR_SCALE_BAD/_CLR_SCALE_GOOD), swapped by direction.
@@ -3417,6 +3446,53 @@ class TestBuildSummaryRowDateOverrides:
         row = build_summary_row(_make_metrics(), _make_model())
         assert row["Start Date"] == "1998-01-01"
         assert row["End Date"] == "2026-02-28"
+
+
+class TestNeutralPctFont:
+    """Direction-neutral percent columns use the plain percent style, no
+    green/red pos-neg font, on all three Excel surfaces (#218)."""
+
+    _STYLES = {"percent": "PCT", "pct_pos": "POS", "pct_neg": "NEG"}
+
+    def test_neutral_sets_are_subsets_of_their_pct_sets(self):
+        assert _BATCH_NEUTRAL_PCT_COLS <= _BATCH_PCT_COLS
+        assert _METRIC_NEUTRAL_PCT_METRICS <= _METRIC_PCT_METRICS
+        assert _SUMMARY_NEUTRAL_PCT_COLS <= _SUMMARY_PCT_COLS
+
+    def test_batch_neutral_set_matches_cf_uncolored_columns(self):
+        # Neutral-font columns are exactly the pct columns the CF colour-scale
+        # map also leaves uncolored - the two neutrality surfaces stay in sync.
+        assert _BATCH_NEUTRAL_PCT_COLS == _BATCH_PCT_COLS - set(_BATCH_CF_DIRECTIONS)
+
+    def test_metric_cell_neutral_positive_uses_plain_percent(self):
+        from unittest.mock import MagicMock
+
+        for metric in sorted(_METRIC_NEUTRAL_PCT_METRICS):
+            ws = MagicMock()
+            _write_metric_cell(ws, 1, 1, metric, 0.24, self._STYLES)
+            ws.write_number.assert_called_once_with(1, 1, 0.24, "PCT")
+
+    def test_metric_cell_directional_positive_keeps_green(self):
+        from unittest.mock import MagicMock
+
+        ws = MagicMock()
+        _write_metric_cell(ws, 1, 1, "Annualized Return (CAGR)", 0.10, self._STYLES)
+        ws.write_number.assert_called_once_with(1, 1, 0.10, "POS")
+
+    def test_summary_cell_neutral_positive_uses_plain_percent(self):
+        from unittest.mock import MagicMock
+
+        for col_name in sorted(_SUMMARY_NEUTRAL_PCT_COLS):
+            ws = MagicMock()
+            _write_summary_cell(ws, 1, 1, col_name, 0.74, None, self._STYLES)
+            ws.write_number.assert_called_once_with(1, 1, 0.74, "PCT")
+
+    def test_summary_cell_directional_negative_keeps_red(self):
+        from unittest.mock import MagicMock
+
+        ws = MagicMock()
+        _write_summary_cell(ws, 1, 1, "Max Drawdown", -0.21, None, self._STYLES)
+        ws.write_number.assert_called_once_with(1, 1, -0.21, "NEG")
 
 
 class TestBatchSummaryShortfallHighlight:
