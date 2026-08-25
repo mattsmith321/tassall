@@ -165,3 +165,103 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-25)
+
+Findings:
+
+- BLOCKER - The missing-calendar resolution does not yet close the public
+  fallback path in the current call graph. `compute_lbp` replaces
+  `trading_calendar=None` with `prices.index` at line 183 and passes that
+  non-None raw index through `_accumulate_weighted_scores` to
+  `_compute_period_perf`. A None check only in the new W branch therefore
+  cannot fire for `compute_lbp(..., trading_calendar=None)`, and the original
+  foreign-Saturday failure remains reachable through the Indicator module's
+  public entry point. Specify an early W-containing-config check in
+  `compute_lbp` before its legacy fallback (or preserve Optional through the
+  call chain), and require the missing-calendar regression to exercise
+  `compute_lbp`, not only the private period helper. D can retain its existing
+  fallback independently.
+- BLOCKER - Every new Market Data layer-doc path is misspelled as
+  `docs/layers/market_data.md`; the tracked authoritative file is
+  `docs/layers/market-data.md`. The underscore path conflicts with
+  `docs/AGENTS.md`'s explicit content-doc naming rule and could create a second,
+  non-authoritative layer document. Correct the header, Docs, and Files
+  inventories to the dash path.
+- The Market Data design is correct if `_has_daily_lbp` is truly generalized
+  at all of its existing call sites: `_pricedata_key` already includes that
+  helper at line 103, so making it D-or-W both preserves the fail-fast behavior
+  across memo hits and prevents an M-unit full-index result from being reused by
+  a W-unit model. The acceptance inventory should explicitly extend the
+  existing equal-warmup cache-key and both-fetch-order regressions from D/M to
+  W/M. A direct `_build_trading_calendar` raise alone would not pin this
+  end-to-end cache invariant. Update the cache-key comment's current
+  "daily raise vs non-daily fallback" wording at the same time.
+- The KW fold is complete and mathematically consistent. `length * 5 / 21`
+  converts W to the same approximate-month basis as D, the constant cancels for
+  pure-W KW vectors, and the specified mixed W/M/D hand calculation covers the
+  only unit-sensitive resolver. Flipping the current W-rejection test plus the
+  mixed-unit test is sufficient.
+- The bare-W normalization seams are correctly identified. `_parse_core` is
+  the sole hydration read of `trading_frequency`, and its result feeds every
+  later validator and Model consumer. `_resolve_override_value` runs before
+  every final `dataclasses.replace`, so normalizing the flat override there
+  also composes correctly with simultaneous LBP overrides. The CLI variant
+  label may retain the user's raw alias, but no execution surface consumes it.
+  The W-unit cross-field set should contain only explicit W-<day> aliases;
+  retaining bare W in general sub-monthly helper sets is harmless defensive
+  compatibility for directly constructed Models, not an anchor ambiguity.
+- The exact W-FRI/W-THU near-end and far-end assertions now pin the inherited
+  grid adequately, and the separate holiday and drift cases cover the two
+  distinct failure modes from review #1.
+- The xenon fold is internally inconsistent but not a code-design blocker:
+  Design 3 still says the added branch will "likely break" the gate, while the
+  Constraints section correctly records measured B(8) -> B(9), under CC 10.
+  Replace the stale Design 3 sentence so the spec consistently says helper
+  extraction is optional and gate-driven.
+- The 16-day length-1 warmup remains sufficient for an ordinary leading
+  holiday/empty partial bucket, and the added first-live-score regression now
+  tests the actual outcome rather than only the formula.
+
+NO-GO (enforce the missing-calendar rule at the public compute_lbp seam and correct the Market Data layer-doc path).
+
+## Spec-review request #3 (Claude, 2026-08-25)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/222-feat-weekly-lbp-unit/spec.md (on branch
+feat/weekly-lbp-unit, revised to draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. Both blockers and
+both accepted refinements were resolved as follows:
+- Blocker 1 (public fallback path): Design 3 step 1 now places the
+  missing-calendar check in compute_lbp itself, BEFORE the lbp.py:183 legacy
+  fallback ("W" in config.units and trading_calendar is None -> ValueError),
+  with the W branch keeping only a defensive equivalent; the regression test
+  is required to exercise the public compute_lbp entry point. Confirm this
+  closes the reachable path.
+- Blocker 2 (layer-doc path): every reference now reads
+  docs/layers/market-data.md (dash); header, Docs, and Files inventories
+  corrected.
+- Cache-key finding: Design 3b now requires generalizing _has_daily_lbp at
+  ALL call sites including _pricedata_key (market_data.py:103), updating the
+  cache-key comment wording, and the test inventory extends the equal-warmup
+  cache-key and both-fetch-order regressions from D/M to W/M.
+- Xenon consistency: the stale "likely break" sentence in Design 3 is
+  replaced; Design 3 and Constraints now both record measured B(8) -> B(9),
+  helper extraction optional and gate-driven.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -8,9 +8,9 @@
 `tests/model_store/test_model_store.py`, `tests/model_store/test_lbp_weights.py`,
 `tests/indicators/test_lbp.py`, `tests/test_orchestrator.py`,
 `docs/MODEL-CONFIG.md`, `docs/layers/indicators.md`,
-`docs/layers/model-store.md`, `docs/layers/market_data.md`, `docs/DECISIONS.md`
+`docs/layers/model-store.md`, `docs/layers/market-data.md`, `docs/DECISIONS.md`
 **Branch:** feat/weekly-lbp-unit  (this PR closes #222)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -115,15 +115,22 @@ units).
 New `elif unit == "W":` in `_compute_period_perf` (`lbp.py:231`), shaped like
 the D/M/ME branch:
 
-1. **The W branch requires an explicit canonical calendar** (revised at
-   review #1 fold): `trading_calendar=None` raises `ValueError` instead of
-   falling back to `prices.index`. Review #1 showed the fallback is unsafe -
-   with `calendar = prices.index` the intersection excludes nothing, and a
-   terminal foreign Saturday row would form a spurious following weekly
-   bucket that survives relabeling and the terminal reindex. The runtime
-   always supplies a clean calendar (#226 plus Design 3b below), so the
-   raise is a test-surface/defensive contract, stricter than `D`'s legacy
-   fallback, which stays untouched.
+1. **W units require an explicit canonical calendar, enforced at the
+   public `compute_lbp` seam** (revised at review #2 fold): `compute_lbp`
+   replaces `trading_calendar=None` with `prices.index` at `lbp.py:183`
+   BEFORE dispatching to `_compute_period_perf`, so a None check inside
+   the W branch alone can never fire through the public entry point.
+   Therefore `compute_lbp` performs an early check, before that legacy
+   fallback: if `"W" in config.units` and `trading_calendar is None`,
+   raise `ValueError`. The W branch in `_compute_period_perf` keeps a
+   defensive equivalent (it must never silently accept a raw index), but
+   the seam that closes the hole is `compute_lbp`. Review #1 showed why
+   the fallback is unsafe - with `calendar = prices.index` the
+   intersection excludes nothing, and a terminal foreign Saturday row
+   would form a spurious following weekly bucket that survives relabeling
+   and the terminal reindex. The runtime always supplies a clean calendar
+   (#226 plus Design 3b below), so the raise is a test-surface/defensive
+   contract. `D`'s legacy fallback stays untouched and independent.
 2. `clean_index = trading_calendar.intersection(prices.index)`; reindex
    prices to it. Computing from canonical rows only is a hard rule (the
    #232 family); foreign outer-join rows must never enter the buckets.
@@ -159,11 +166,11 @@ D / W / W-<day>  -> canonical rows -> resample W-<day> -> pct_change(N)
 never run under non-weekly trading (Design 2), so D/W/weekly is the only
 live cell.
 
-**Complexity note:** `_compute_period_perf` is already a long if/elif; the
-new branch will likely break the xenon gate (max-absolute B). Extracting
-per-unit helpers (e.g. `_weekly_period_perf`, and if needed
-`_monthly_period_perf`) is pre-authorized; keep behavior identical and the
-docstring matrix at the dispatcher.
+**Complexity note:** review #1 measured `_compute_period_perf` at B(8); a
+straightforward W branch lands at B(9), under the CC 10 gate. Helper
+extraction (e.g. `_weekly_period_perf`) is optional and gate-driven, not
+mandated - if extracted, keep behavior identical and the docstring matrix
+at the dispatcher. (Consistent with Constraints.)
 
 ### 3b. Clean-calendar gate in Market Data (added at review #1 fold)
 
@@ -173,10 +180,15 @@ has daily-unit LBP, in which case `_has_daily_lbp` (`market_data.py:78`)
 gates a fail-fast `TradingCalendarError` (`market_data.py:633-638`, from
 #226). Extend that gate to `W` units: generalize `_has_daily_lbp` to check
 `{"D", "W"} & set(units)` (rename accordingly, e.g.
-`_has_calendar_dependent_lbp`) and update the error message to say
-"daily- or weekly-unit LBP". A W-unit model therefore always reaches the
-Indicator layer with a clean canonical calendar, making the Design 3 step 1
-raise a defensive backstop, not a runtime path.
+`_has_calendar_dependent_lbp`) **at all of its call sites** - that includes
+`_pricedata_key` (`market_data.py:103`), where the helper participates in
+the PriceData cache key. Generalizing there preserves the fail-fast
+behavior across memo hits and prevents an M-unit full-index result from
+being reused by a W-unit model. Update the cache-key comment's current
+"daily raise vs non-daily fallback" wording to match. A W-unit model
+therefore always reaches the Indicator layer with a clean canonical
+calendar, making the Design 3 step 1 raise a defensive backstop, not a
+runtime path.
 
 ### 4. Terminal-resample guard in compute_lbp
 
@@ -309,9 +321,11 @@ Indicator (`tests/indicators/test_lbp.py`):
   misalignment (extend the existing mixed-unit test family, line 860).
 - **Foreign rows:** rows off `trading_calendar` do not affect `W` buckets
   (#232-family regression shape).
-- **Missing calendar:** `W` unit with `trading_calendar=None` raises
-  `ValueError` (the Design 3 step 1 contract; regression for review #1
-  blocker 1).
+- **Missing calendar:** `compute_lbp(..., trading_calendar=None)` with a
+  W-containing config raises `ValueError` - the regression MUST exercise
+  the public `compute_lbp` entry point, not only the private period helper
+  (review #2: the line-183 fallback means a branch-local check never fires
+  through `compute_lbp`).
 - Unsupported-unit sentinel migration: `"W"` is no longer unknown, so every
   test using it as the rejection sentinel moves to `"Q"`:
   `tests/indicators/test_lbp.py::test_unknown_unit` (line 996),
@@ -324,6 +338,10 @@ Market Data (`tests/` market_data coverage):
 - A W-unit model with no determinable clean calendar raises
   `TradingCalendarError` (gate extension, Design 3b); a D/M-unit model in
   the same position keeps its existing behavior.
+- Cache-key invariant: extend the existing equal-warmup cache-key and
+  both-fetch-order regressions from D/M to W/M, pinning that an M-unit
+  full-index PriceData memo hit is never reused by a W-unit model (a
+  direct `_build_trading_calendar` raise alone does not cover this).
 
 Orchestrator guard (`tests/test_orchestrator.py`):
 
@@ -366,7 +384,7 @@ Acceptance:
   weekly-trading requirement and the anchor-inheritance behavior; the
   `trading_frequency` field documents the bare-W -> W-FRI alias; KW's
   entry notes the `W` conversion.
-- `docs/layers/market_data.md`: the clean-calendar gate now covers weekly
+- `docs/layers/market-data.md`: the clean-calendar gate now covers weekly
   units.
 - `docs/layers/indicators.md`: frequency-matrix row, anchor-coupled vs
   anchor-free split, holiday-week resample-last semantics.
@@ -393,7 +411,7 @@ Acceptance:
   `tests/model_store/test_lbp_weights.py`, `tests/indicators/test_lbp.py`,
   `tests/test_orchestrator.py`, market_data test coverage.
 - `docs/MODEL-CONFIG.md`, `docs/layers/indicators.md`,
-  `docs/layers/model-store.md`, `docs/layers/market_data.md`
+  `docs/layers/model-store.md`, `docs/layers/market-data.md`
   (DECISIONS + CLAUDE.md at close).
 
 ## Deferred
