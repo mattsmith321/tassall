@@ -10,7 +10,7 @@
 `docs/MODEL-CONFIG.md`, `docs/layers/indicators.md`,
 `docs/layers/model-store.md`, `docs/layers/market-data.md`, `docs/DECISIONS.md`
 **Branch:** feat/weekly-lbp-unit  (this PR closes #222)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation; review #3, 2026-08-25)
 
 Read `docs/AGENTS.md` before touching any code.
 

@@ -265,3 +265,71 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-25)
+
+Findings:
+
+- Review #2 blocker 1 is fully resolved. The required early check at the
+  public `compute_lbp` seam runs before line 183 can replace None with the raw
+  price index, so mixed configs containing W cannot enter the unsafe fallback.
+  Keeping the equivalent private-branch check provides the direct-helper
+  backstop, while the unchanged D fallback preserves existing behavior.
+- The runtime path is closed end to end. Generalizing `_has_daily_lbp` to D-or-W
+  at every call site makes `_build_trading_calendar` fail before Indicator when
+  no clean calendar exists, and using that same predicate in `_pricedata_key`
+  prevents an earlier M-unit full-index memo from bypassing the gate. The
+  specified equal-warmup and both-fetch-order W/M regressions pin the cache
+  invariant rather than testing only the helper in isolation.
+- Review #2 blocker 2 is fully resolved. Every Market Data layer-doc reference
+  now targets the tracked `docs/layers/market-data.md`; the header, Docs, and
+  Files inventories comply with the repository's content-doc naming rule.
+- Bare-W normalization remains complete at the two effective input seams, and
+  the cross-field validator receives only the normalized Model value. The
+  explicit weekday set, override-composition cases, and normalization tests are
+  sufficient to keep pandas' W-SUN default out of execution.
+- KW's W conversion, the three unsupported-unit sentinel migrations, the exact
+  W-FRI/W-THU value assertions, holiday/far-end regressions, mixed-unit and
+  foreign-row coverage, first-live-score check, and retained monthly-native
+  guard form a complete acceptance inventory for the new behavior.
+- The complexity language is now consistent: B(8) -> B(9) remains within the
+  CC 10 gate, with extraction optional if implementation details change that
+  measurement. No layer-boundary, contract, registry, or deferred-scope
+  guardrail is violated.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-25)
+
+Repo access assumed. The spec at issues/222-feat-weekly-lbp-unit/spec.md is the
+source of truth.
+Follow the Implementation section's suggested order (model_store normalization/
+vocabulary/validator/warmup -> lbp_weights KW -> orchestrator override path ->
+market_data gate -> lbp.py W branch -> contracts docstring -> tests -> docs).
+Emphasis: the compute_lbp early missing-calendar check must land BEFORE the
+line-183 legacy fallback, and the _has_daily_lbp generalization must cover
+every call site including _pricedata_key. The acceptance-level honesty check
+(2 6 10 W vs 10 30 50 D allocation diff) is run and recorded at close by
+Claude/Matt - do not block on it; implement and verify the rest.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/weekly-lbp-unit (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
