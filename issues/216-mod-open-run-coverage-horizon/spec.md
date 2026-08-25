@@ -8,7 +8,7 @@ the cross-ticker data frontier instead of the (possibly far-future) `end_date`
 `docs/layers/market-data.md`
 **Prerequisite:** #215 (landed - supplies `Model.open_run`)
 **Branch:** mod/open-run-coverage-horizon  (this PR closes #216)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -56,7 +56,10 @@ Out of scope:
   End-Date asterisk / `_resolve_end_shortfall`).
 - Internal-gap detection and `DataCoverageError` behavior - untouched.
 - Leading gaps / `leading_asset_shortfalls` - untouched.
-- Closed-run trailing behavior - byte-for-byte unchanged records.
+- Closed-run trailing behavior - record contents per ticker unchanged.
+  (Emission order becomes deterministic via sorted traversal - see Design 7;
+  the previous set-traversal order was never deterministic, so nothing can
+  have depended on it.)
 - Excel code - no change; its `has_trailing` consumption is already correct.
 - Whole-feed staleness detection (see Design: accepted trade-off).
 
@@ -70,6 +73,16 @@ Decided with the owner (2026-08-25, recorded on #216):
    the price frame), considering only tickers with at least one valid row in
    the window. No notion of "today" enters Market Data; the check stays
    purely data-relative.
+   - **Empty frontier (review #1, finding 2):** when NO checked ticker has a
+     valid row in the window - every present ticker is all-NaN, or every
+     configured universe ticker is absent from the price frame - there is no
+     frontier. Horizon selection is skipped entirely and `_check_coverage`
+     returns only the no-valid-rows records already created (per Design 5);
+     `max()` is never called on an empty collection.
+   - **Single-ticker consequence (review #1, finding 5):** a valid
+     single-ticker open universe is necessarily clean - its own `last_valid`
+     IS the frontier. This is the intended consequence of the
+     uniform-staleness trade-off (Design 6) and is pinned by a test.
 
 2. **Comparison granularity is unchanged.** A ticker lags the horizon exactly
    when `_after_window_end(last_valid, freq, horizon)` is true - the existing
@@ -82,21 +95,31 @@ Decided with the owner (2026-08-25, recorded on #216):
    The `CoverageGap` docstring in contracts.py (currently "window_start \
    window_end: model.start_date / model.end_date") is updated to say
    `window_end` is the trailing horizon the gap was measured against:
-   `model.end_date` for closed runs, the cross-ticker frontier for open runs.
+   `model.end_date` for closed runs, the cross-ticker frontier for open-run
+   frontier-lag records - **with the explicit exception (review #1, finding
+   4) that a no-valid-rows record keeps `model.end_date` even on an open
+   run, because no frontier comparison occurs for it** (Design 5). The
+   field's inline comment on `window_end` is synchronized with the same
+   semantics; the prose block and the inline comment must not disagree.
    Do not add new fields; do not split contracts.py.
 
 4. **Unified log wording.** `_log_coverage_gaps` renders one message for both
    run kinds:
 
    `[LABEL] DATA GAP (trailing): TICKER data ends 2026-06-30, expected
-   through 2026-08-22 (2 month(s) short)`
+   through 2026-08-22 (53 day(s) behind)`
 
    i.e. replace "model end_date %s" with "expected through %s"; the value is
    the gap's `window_end` (which now carries the correct horizon either way).
    The `DATA GAP (trailing):` prefix is load-bearing (tests pin it via
-   substring; keep it verbatim). The months-short arithmetic is unchanged in
-   form but now computes against the record's `window_end`, which for open
-   runs is the frontier - so the count is honest.
+   substring; keep it verbatim).
+   The count switches from calendar-month subtraction to **calendar days**
+   (owner decision, review #1 finding 3):
+   `(window_end - data_end).days`, rendered `(N day(s) behind)`. The old
+   month arithmetic logged `0 month(s) short` for any sub-month lag, which
+   the new D/B and W-* frontier cases would make routine; days are honest at
+   every frequency with no extra branching. Large monthly-model gaps now
+   read as day counts - accepted.
 
 5. **The no-valid-rows case is horizon-independent.** A ticker with zero
    valid rows inside the window emits its trailing gap exactly as today,
@@ -109,6 +132,16 @@ Decided with the owner (2026-08-25, recorded on #216):
    honestly; per the established no-strict-coverage stance,
    flagged-but-kept noise would be worse. Do not add a staleness heuristic.
 
+7. **Deterministic emission order (review #1, finding 1).** The current loop
+   iterates the `universe_tickers` set, so record order was never
+   deterministic. The restructure iterates `sorted(universe_tickers)` and
+   emits ALL trailing records - no-valid-rows and frontier/end_date lag
+   alike - in that single traversal's encounter order, with the horizon
+   resolved before any lag record is materialized. Consequences: closed-run
+   record contents are unchanged per ticker; order becomes deterministic
+   (alphabetical), which nothing can have depended on; and the two record
+   kinds can never systematically reorder relative to each other.
+
 `docs/DECISIONS.md` gets a dated entry at close (see Docs); it supersedes
 nothing - it extends the #215 open-run decision to coverage diagnostics.
 
@@ -116,21 +149,25 @@ nothing - it extends the #215 open-run decision to coverage diagnostics.
 
 Single tier. Suggested shape (implementer may vary within the constraints):
 
-1. Restructure `_check_coverage` into two passes:
-   - Pass 1: for each universe ticker present in the frame, window/clip and
-     compute `first_valid` / `last_valid`; emit the no-valid-rows trailing
-     gap immediately (unchanged semantics); run `_scan_internal_gaps`
-     (unchanged). Collect `(ticker, first_valid, last_valid, windowed)` for
-     tickers with data.
-   - Between passes: `horizon = max(last_valid) if model.open_run else
-     model.end_date`.
-   - Pass 2: emit a trailing `CoverageGap` for each collected ticker with
-     `_after_window_end(last_valid, freq, horizon)`, with
-     `window_end=horizon`.
-   Note: on a closed run `horizon = model.end_date`, so pass 2 reproduces
-   today's records exactly (including `window_end`).
+1. Restructure `_check_coverage` into collect-then-emit form, preserving one
+   traversal order (Design 7):
+   - Collect pass, over `sorted(universe_tickers)` present in the frame:
+     window/clip, compute `first_valid` / `last_valid`, run
+     `_scan_internal_gaps` (unchanged). Record per ticker, in encounter
+     order, either a no-valid marker or `(first_valid, last_valid)`.
+   - Horizon: if `model.open_run` and at least one ticker has data,
+     `horizon = max(last_valid over tickers with data)`; if `open_run` and
+     none has data, skip lag emission entirely (empty frontier, Design 1);
+     else `horizon = model.end_date`.
+   - Emit pass, in the SAME encounter order: a no-valid marker becomes the
+     no-valid trailing record (`window_end=model.end_date`, Design 5); a
+     data ticker with `_after_window_end(last_valid, freq, horizon)` becomes
+     a lag record with `window_end=horizon`.
+   Note: on a closed run `horizon = model.end_date`, so emitted record
+   contents match today's exactly.
 2. `_log_coverage_gaps`: swap the message to the unified "expected through"
-   wording; no other logic change.
+   wording and the day-count parenthetical (Design 4); no other logic
+   change.
 3. contracts.py: update the `CoverageGap` docstring per Design 3. No field
    changes.
 
@@ -147,8 +184,20 @@ Market Data (`tests/market_data/test_coverage.py`):
 - Open run, D/B granularity: exact-date comparison against the frontier.
 - Open run, ticker with no valid rows in window: still emits its trailing
   gap (with `window_end == model.end_date`).
+- Open run, empty frontier both ways (review #1, finding 2): every present
+  ticker all-NaN in window -> only no-valid records, no error; every
+  configured universe ticker absent from the frame -> no records, no error.
+- Open run, valid single-ticker universe (review #1, finding 5): necessarily
+  clean - zero trailing gaps - pinning the Design 1 consequence.
+- Open run, present peers plus one configured-but-absent ticker (review #1,
+  finding 5): the absent ticker contributes nothing to the frontier and
+  emits no record; peers compare against the present tickers' frontier.
+- Closed run, mixed-kind ordering regression (review #1, finding 1): one
+  no-valid ticker plus one valid-but-trailing ticker; assert exact list
+  equality including order (well-defined under the sorted traversal,
+  Design 7).
 - Closed run: existing tests continue to pass unmodified - they are the
-  regression net proving closed-run records are unchanged (e.g.
+  regression net proving closed-run record contents are unchanged (e.g.
   `test_trailing_gap_data_end_is_correct` asserts
   `window_end == date(1999, 12, 31)`).
 - Construct open-run models via the existing test model factory with
@@ -157,7 +206,12 @@ Market Data (`tests/market_data/test_coverage.py`):
 
 Orchestrator (`tests/test_orchestrator.py`):
 - `_log_coverage_gaps` message assertion updated to the "expected through"
-  wording; keep asserting the `DATA GAP (trailing)` prefix.
+  wording and the day count; keep asserting the `DATA GAP (trailing)`
+  prefix.
+- Same-calendar-month sub-month lags (review #1, finding 3): a D/B gap of a
+  few days and a W-* gap of one ISO week, each with `data_end` and
+  `window_end` in the same calendar month, log an accurate nonzero
+  `(N day(s) behind)` count.
 
 Acceptance (manual, real CLI, part of the verification bar):
 - An open-ended run (blank `end_date`) on a current cache emits zero
@@ -175,7 +229,8 @@ Acceptance (manual, real CLI, part of the verification bar):
 - xenon gate: max-absolute B, CC <= 10. `_check_coverage` is already sizable;
   if the two-pass restructure pushes it past B, extract the frontier/pass-2
   emission into a module-level helper rather than inlining.
-- No behavior change for closed runs, byte-for-byte on the emitted records.
+- No content change to closed-run emitted records; emission order becomes
+  deterministic (sorted traversal, Design 7).
 - Message prefix `DATA GAP (trailing):` stays verbatim.
 - Plain hyphens in all new prose/messages, no em-dashes.
 
