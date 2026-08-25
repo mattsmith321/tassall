@@ -21,7 +21,7 @@ The resample strategy depends on source_frequency and indicator unit:
 
   native=ME, unit=M, trading=ME  → resample prices ME → pct_change(N) → done
   native=D,  unit=M, trading=ME  → canonical rows → resample BME → pct_change(N)
-  native=D,  unit=M, trading=W   → pct_change(N*21 days) on daily → resample W-FRI
+  native=D,  unit=M, trading=W   → pct_change(N*21) on canonical rows → resample W-FRI
   native=D,  unit=D, trading=ME  → pct_change(N days) on daily → resample ME
   native=D,  unit=D, trading=W   → pct_change(N days) on daily → resample W-FRI
 
@@ -250,7 +250,7 @@ def _compute_period_perf(
       ME / M  / ME  → pct_change(N) on ME-indexed prices     [trivial monthly]
       D  / M  / ME  → canonical rows → resample BME →        [reindex back to daily]
                        pct_change(N) → calendar-anchor buckets
-      D  / M  / W   → pct_change(N * 21) on daily prices     [*21 approximation]
+      D  / M  / W   → pct_change(N * 21) on canonical rows   [*21 approximation]
       D  / D  / ME  → pct_change(N) on daily prices
       D  / D  / W   → pct_change(N) on daily prices
 
@@ -268,11 +268,17 @@ def _compute_period_perf(
         if source_frequency == "ME":
             return prices.pct_change(periods=length)  # exact, no round-trip
         elif is_sub_monthly_trading:
-            # D/M/W: convert months to trading days, compute on daily prices.
-            # This is the correct and intended approach for sub-monthly rebalance
-            # on monthly-unit lookbacks (confirmed with PV author, 2019).
+            # D/M/W: convert months to trading days and count them on canonical
+            # trading-calendar rows, exactly like the daily-unit branch below.
+            # Counting on the raw outer-joined index lets foreign rows shrink
+            # the effective window (#232). The length * 21 convention itself is
+            # correct for sub-monthly rebalance on monthly-unit lookbacks
+            # (confirmed with PV author, 2019; empirically vs PV, 2026-08).
+            calendar = prices.index if trading_calendar is None else trading_calendar
+            clean = prices.reindex(calendar)
             periods = length * _TRADING_DAYS_PER_MONTH
-            return prices.pct_change(periods=periods)
+            perf = clean.pct_change(periods=periods)
+            return perf.reindex(prices.index, method="ffill")
         else:
             # D/M/ME: compute monthly returns from canonical trading-calendar rows,
             # then restore the original index for mixed-unit accumulation. BME keeps
