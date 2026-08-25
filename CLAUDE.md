@@ -69,7 +69,12 @@ addendum (never silently edit old entries).
   every BME bucket relabeled to its last canonical row - reverting to bare
   BME labels resurfaces the stale holiday-month-end scores (#203) - and its
   sub-monthly-trading window counts `length * 21` calendar rows, never raw
-  outer-join rows (#232).
+  outer-join rows (#232). **Weekly-unit LBP** is anchor-coupled: it buckets
+  canonical `trading_calendar` rows on the model's own weekly trading alias
+  (bare `W` normalizes to `W-FRI` at the input seams), requires a weekly
+  `trading_frequency` and an explicit calendar (`compute_lbp` rejects
+  `trading_calendar=None` for W configs before its legacy fallback), and
+  relabels every bucket to its last canonical row (#222).
   **Presentation does zero
   computation** — anything that needs calculating belongs in Analytics.
 - **`validate_frequency_compatibility(prices, model)`** is called
