@@ -5,6 +5,31 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-25] Sub-monthly monthly-unit LBP window counts trading-calendar rows
+
+**Decision:** The D/M/W branch (monthly-unit lookback under sub-monthly
+trading) reindexes prices to `PriceData.trading_calendar` before
+`pct_change(length * 21)` and forward-fills back to the input index - the same
+canonical-row basis the daily-unit branch has used since #223 and the D/M/ME
+branch since #203. The `length * 21` trading-day convention itself is
+unchanged (confirmed with the PV author in 2019 and re-confirmed empirically
+against PV in 2026-08: a clean 126-trading-day 6M window matches PV's weekly
+model on 890/892 offensive picks, vs 96.2% for true calendar months).
+
+**Why:** counting window rows on the raw outer-joined frame lets foreign rows
+shrink the effective window below `length * 21` trading days (#223-class
+contamination). Found by the #230 weekly PV parity reconciliation: 61/1491
+divergent weeks pre-fix, with 34/36 offensive-pick divergences reproduced
+exactly by raw-row counting; post-fix agreement is 1482/1491 with all 9
+residual weeks attributed to razor-thin possession-gate margins where PV's
+hardwired CASHX differs from Tassall's BIL/DTB3 chain (PV's risk-free side
+cannot be overridden, so this is the validation ceiling for gate-bearing
+sub-monthly models).
+
+This closes the calendar-contamination family across all three LBP window
+paths: D-unit (#223/#224), M-unit under monthly trading (#203), M-unit under
+sub-monthly trading (#232). Issue: #232 (fast-track, no spec).
+
 ## [2026-08-25] Monthly-unit LBP values and anchors use canonical calendar rows
 
 **Decision:** In the daily-source, monthly-unit, non-sub-monthly LBP path,

@@ -67,7 +67,9 @@ addendum (never silently edit old entries).
   calendar-mismatch contamination (#223). **Monthly-unit LBP** likewise
   derives its bucket values and anchors from `trading_calendar` rows with
   every BME bucket relabeled to its last canonical row - reverting to bare
-  BME labels resurfaces the stale holiday-month-end scores (#203).
+  BME labels resurfaces the stale holiday-month-end scores (#203) - and its
+  sub-monthly-trading window counts `length * 21` calendar rows, never raw
+  outer-join rows (#232).
   **Presentation does zero
   computation** — anything that needs calculating belongs in Analytics.
 - **`validate_frequency_compatibility(prices, model)`** is called

@@ -1752,3 +1752,36 @@ class TestCanonicalDailyCalendar:
         assert sparse.loc[december_anchor, "A"] == pytest.approx(11.0)
         assert sparse.loc[january_anchor, "A"] == pytest.approx(13.0 / 2.0 - 1.0)
         assert not np.allclose(full.values, sparse.values, equal_nan=True)
+
+    def test_submonthly_M_unit_counts_calendar_rows_not_raw_rows(self):
+        """D/M/W: foreign rows in the outer-join index must not shrink the window (#232)."""
+        genuine = pd.bdate_range("2020-01-01", "2021-06-30")
+        foreign = pd.date_range("2020-01-05", "2021-06-27", freq="W-SUN")
+        idx = genuine.union(foreign)
+        prices = pd.DataFrame({"A": np.linspace(100.0, 200.0, len(idx))}, index=idx)
+
+        result = _compute_period_perf(prices, 6, "M", "D", "W-FRI", genuine)
+
+        clean = prices.reindex(genuine)
+        expected = clean.pct_change(6 * 21)
+        naive = prices.pct_change(6 * 21)
+        probe = genuine[-1]
+        assert result.loc[probe, "A"] == expected.loc[probe, "A"]
+        assert result.loc[probe, "A"] != naive.loc[probe, "A"]
+
+    def test_submonthly_M_unit_clean_input_bit_identical(self):
+        """D/M/W on an already-clean index is unchanged by the #232 fix."""
+        idx = pd.bdate_range("2020-01-01", "2021-06-30")
+        prices = pd.DataFrame({"A": np.linspace(100.0, 200.0, len(idx))}, index=idx)
+
+        result = _compute_period_perf(prices, 6, "M", "D", "W-FRI", idx)
+        pd.testing.assert_frame_equal(result, prices.pct_change(6 * 21))
+
+    def test_submonthly_M_unit_none_calendar_fallback_unchanged(self):
+        """D/M/W with trading_calendar=None keeps the raw-index behavior."""
+        genuine = pd.bdate_range("2020-01-01", "2021-06-30")
+        idx = genuine.union(pd.DatetimeIndex(["2020-06-28", "2021-01-31"]))
+        prices = pd.DataFrame({"A": np.linspace(100.0, 200.0, len(idx))}, index=idx)
+
+        result = _compute_period_perf(prices, 6, "M", "D", "W-FRI", None)
+        pd.testing.assert_frame_equal(result, prices.pct_change(6 * 21))

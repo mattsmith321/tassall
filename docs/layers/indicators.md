@@ -129,7 +129,7 @@ row-by-row without misalignment.
 |--------|------|---------|----------|
 | ME | M | ME | `pct_change(N)` on ME-indexed prices (exact) |
 | D  | M | ME | canonical rows → resample **BME** → `pct_change(N)` → calendar-anchor each bucket → reindex back via ffill |
-| D  | M | W  | `pct_change(N × 21)` on daily prices |
+| D  | M | W  | reindex to `PriceData.trading_calendar` → `pct_change(N × 21)` → reindex back via ffill (#232) |
 | D  | D | ME/W | reindex to `PriceData.trading_calendar` → `pct_change(N)` → reindex back via ffill |
 
 - **Calendar-aware monthly buckets:** D/M/ME first sub-selects
