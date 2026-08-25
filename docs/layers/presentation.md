@@ -308,7 +308,7 @@ opt-in gate; non-baselined excluded sections are skipped anyway).
 | Flag | Effect |
 |---|---|
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
-| `--excel-summary` | one batch summary workbook; always auto-opens on the CLI |
+| `--excel-summary` | one batch summary workbook; always auto-opens on the CLI; auto-enabled in big-sweep mode (>= `BIG_SWEEP_THRESHOLD` runs, #189), where it replaces the inline Run Summary block |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
 | `--verify` | run only models with a valid `verify:` baseline, replace the console Run Summary with a compact PASS/FAIL block, and exit 1 on any mismatch or failed run; incompatible with `--set`, `--sweep`, and `--dry-run` |
 | `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; explicit model-level `lbp_lengths` tuple-sets `{t1, t2, ...}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
@@ -341,6 +341,22 @@ confirmation, so at the quiet default the path lines are suppressed. Diagnostic
 output uses `logging`: INFO provides the pipeline narrative and the workbook
 paths, DEBUG adds detailed plumbing/DataFrames/tracebacks, and WARNING or higher
 remains visible by default.
+
+Batch completion rendering is threshold-gated (#189). Below
+`BIG_SWEEP_THRESHOLD` (50) runs, each completion prints one `[k/total] label`
+line via `_render_run_completion`, and the inline Run Summary block follows the
+batch. At or above the threshold the batch flips to big-sweep mode as one
+package: `_BatchProgress` replaces the per-run lines with a compact rolling
+`[done/total] pct% - ~ETA left` indicator (thousands separators; ETA from the
+overall average completion rate, withheld for the first 10 completions), the
+inline Run Summary block is suppressed, and the consolidated summary workbook
+is auto-enabled with a one-line notice pointing at its path. Rendering is
+TTY-aware, checked once at batch start: interactive stdout gets one line
+updated in place via carriage return; redirected stdout gets a periodic
+printed line (every 5% of the batch or 30 seconds, whichever fires first).
+ERROR one-liners print immediately in both modes - in-place rendering breaks
+to a fresh line first so a failure is never overwritten. Both serial and
+parallel paths funnel through the same `_render_progress` dispatch.
 
 The console summary block is printed by `_print_summary_block` in
 `orchestrator.py`. It includes Status between Strategy and Variant and places

@@ -1581,7 +1581,9 @@ def main() -> None:
         action="store_true",
         help="Write one consolidated summary workbook for "
         "the whole batch, one row per run "
-        "(outputs/{batch_run_id}_Summary.xlsx). Always auto-opens",
+        "(outputs/{batch_run_id}_Summary.xlsx). Always auto-opens. "
+        "Auto-enabled for batches of 50+ runs, replacing the inline "
+        "Run Summary block",
     )
     parser.add_argument(
         "--sweep",

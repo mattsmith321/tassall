@@ -8,7 +8,8 @@ import os
 import pickle
 import subprocess
 import sys
-from collections.abc import MutableMapping
+import time
+from collections.abc import Callable, MutableMapping
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from datetime import date, datetime
@@ -250,7 +251,9 @@ class Orchestrator:
             excel_results:  Write presentation Excel for each run.
             excel_summary:  Write one consolidated summary workbook for the
                             whole batch after the loop completes
-                            (outputs/{batch_run_id}_Summary.xlsx).
+                            (outputs/{batch_run_id}_Summary.xlsx). Auto-enabled
+                            in big-sweep mode (>= BIG_SWEEP_THRESHOLD runs),
+                            where it replaces the inline Run Summary block.
             output_dir:     Output directory for Excel files.
             open_per_model: Open each written per-model workbook after the
                             batch. Defaults to False for API callers.
@@ -271,23 +274,33 @@ class Orchestrator:
         batch_run_id = f"batch_Results_{batch_timestamp}"
         logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
 
+        # Big-sweep mode (#189): swap per-run lines for the rolling indicator
+        # and the inline Run Summary block for the auto-enabled Excel summary.
+        big_sweep = len(runs) >= BIG_SWEEP_THRESHOLD
+        progress = _BatchProgress(len(runs)) if big_sweep else None
+
         # Never spawn more workers than tasks: a single-run batch (the most
         # common `tassall MODEL` invocation) stays serial and avoids the
         # multi-second spawn + Manager + re-import cost of a pool for one task.
         effective_workers = min(workers, len(runs))
-        if effective_workers <= 1:
-            summary_records, written_paths = self._run_batch_serial(
-                runs, config_dir, excel_dump, excel_results, output_dir
-            )
-        else:
-            summary_records, written_paths = self._run_batch_parallel(
-                runs,
-                config_dir,
-                excel_dump,
-                excel_results,
-                output_dir,
-                effective_workers,
-            )
+        try:
+            if effective_workers <= 1:
+                summary_records, written_paths = self._run_batch_serial(
+                    runs, config_dir, excel_dump, excel_results, output_dir, progress
+                )
+            else:
+                summary_records, written_paths = self._run_batch_parallel(
+                    runs,
+                    config_dir,
+                    excel_dump,
+                    excel_results,
+                    output_dir,
+                    effective_workers,
+                    progress,
+                )
+        finally:
+            if progress is not None:
+                progress.finish()
 
         scores = compute_batch_scores(summary_records)
         for record, score in zip(summary_records, scores, strict=True):
@@ -298,9 +311,10 @@ class Orchestrator:
             batch_run_id,
             output_dir,
             written_paths,
-            excel_summary,
+            excel_summary or big_sweep,
             open_per_model,
             open_summary,
+            inline_suppressed=big_sweep,
         )
 
         return summary_records
@@ -366,6 +380,7 @@ class Orchestrator:
         excel_dump: bool,
         excel_results: bool,
         output_dir: Path,
+        progress: "_BatchProgress | None" = None,
     ) -> tuple[list[RunSummaryRecord], list[Path]]:
         """Execute batch specs serially and render their ordered results."""
         records: list[RunSummaryRecord] = []
@@ -383,7 +398,7 @@ class Orchestrator:
             )
             records.append(record)
             written_paths.extend(paths)
-            _render_run_completion(run_index, total_runs, record)
+            _render_progress(progress, run_index, total_runs, record)
         return records, written_paths
 
     def _run_batch_parallel(
@@ -394,6 +409,7 @@ class Orchestrator:
         excel_results: bool,
         output_dir: Path,
         workers: int,
+        progress: "_BatchProgress | None" = None,
     ) -> tuple[list[RunSummaryRecord], list[Path]]:
         """Execute batch specs in spawned workers and reassemble in order."""
         mp_context = multiprocessing.get_context("spawn")
@@ -437,7 +453,7 @@ class Orchestrator:
                     for run_index, (record, paths) in enumerate(results, 1):
                         records.append(record)
                         written_paths.extend(paths)
-                        _render_run_completion(run_index, len(runs), record)
+                        _render_progress(progress, run_index, len(runs), record)
                 except BatchInfrastructureError as exc:
                     raise RuntimeError(
                         f"batch cache coordination failed: {exc}"
@@ -489,6 +505,7 @@ class Orchestrator:
         excel_summary: bool,
         open_per_model: bool,
         open_summary: bool,
+        inline_suppressed: bool = False,
     ) -> None:
         """Open unique per-model workbooks in write order, then the summary."""
         unique_paths = list(dict.fromkeys(written_paths))
@@ -505,6 +522,11 @@ class Orchestrator:
             summary_path = write_batch_summary(
                 summary_records, batch_run_id, output_dir
             )
+            if inline_suppressed:
+                print(
+                    f"Run Summary: {len(summary_records):,} runs - inline "
+                    f"summary suppressed; see {summary_path}"
+                )
             if open_summary:
                 _open_file(summary_path)
 
@@ -797,10 +819,124 @@ def _render_run_completion(
 ) -> None:
     """Render one ordered serial or parallel completion record."""
     width = len(str(total_runs))
-    label = record.model_name + (f" [{record.variant}]" if record.variant else "")
+    label = _run_label(record)
     print(f"[{run_index:>{width}}/{total_runs}] {label}")
     if record.failed:
         print(f"ERROR [{label}]: {record.error_msg}")
+
+
+def _run_label(record: RunSummaryRecord) -> str:
+    """Console label for one run: model name plus variant when present."""
+    return record.model_name + (f" [{record.variant}]" if record.variant else "")
+
+
+# Big-sweep mode (#189): at or above this run count the batch swaps per-run
+# completion lines for a rolling progress indicator and the inline Run Summary
+# block for the consolidated Excel summary workbook. Below it, output is the
+# unchanged small-batch behavior.
+BIG_SWEEP_THRESHOLD = 50
+
+_PROGRESS_WARMUP_RUNS = 10
+_PROGRESS_INTERVAL_SECONDS = 30.0
+_PROGRESS_INTERVAL_FRACTION = 0.05
+
+
+class _BatchProgress:
+    """Rolling progress/ETA indicator for big-sweep batches (#189).
+
+    Interactive terminals get one line updated in place via carriage return;
+    redirected output gets a periodic printed line instead (every
+    _PROGRESS_INTERVAL_FRACTION of the batch or _PROGRESS_INTERVAL_SECONDS,
+    whichever fires first). ERROR lines always print immediately on their own
+    line in both modes. The ETA uses the overall average completion rate since
+    batch start and is withheld for the first _PROGRESS_WARMUP_RUNS
+    completions to avoid a garbage estimate from too few data points.
+    """
+
+    def __init__(
+        self,
+        total_runs: int,
+        interactive: bool | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._total = total_runs
+        self._interactive = sys.stdout.isatty() if interactive is None else interactive
+        self._clock = clock
+        self._started = clock()
+        self._last_emit = self._started
+        self._completed = 0
+        self._emit_every = max(1, math.ceil(total_runs * _PROGRESS_INTERVAL_FRACTION))
+        self._line_length = 0
+
+    def update(self, record: RunSummaryRecord) -> None:
+        """Record one completion and refresh the indicator."""
+        self._completed += 1
+        if record.failed:
+            self._break_line()
+            print(f"ERROR [{_run_label(record)}]: {record.error_msg}")
+        if self._interactive:
+            self._render_in_place()
+        elif self._periodic_line_due():
+            self._print_periodic_line()
+
+    def finish(self) -> None:
+        """Terminate any active in-place line so later output starts fresh."""
+        self._break_line()
+
+    def _break_line(self) -> None:
+        if self._line_length:
+            print()
+            self._line_length = 0
+
+    def _periodic_line_due(self) -> bool:
+        if self._completed == self._total:
+            return True
+        if self._completed % self._emit_every == 0:
+            return True
+        return self._clock() - self._last_emit >= _PROGRESS_INTERVAL_SECONDS
+
+    def _render_in_place(self) -> None:
+        line = self._format_line()
+        # Pad with spaces so a shorter line fully overwrites the previous one.
+        print(f"\r{line.ljust(self._line_length)}", end="", flush=True)
+        self._line_length = len(line)
+
+    def _print_periodic_line(self) -> None:
+        print(self._format_line(), flush=True)
+        self._last_emit = self._clock()
+
+    def _format_line(self) -> str:
+        percent = 100.0 * self._completed / self._total
+        return (
+            f"[{self._completed:,}/{self._total:,}] "
+            f"{percent:.0f}% - {self._format_eta()}"
+        )
+
+    def _format_eta(self) -> str:
+        if self._completed == self._total:
+            return "done"
+        if self._completed < _PROGRESS_WARMUP_RUNS:
+            return "~-- left"
+        elapsed = self._clock() - self._started
+        remaining = elapsed / self._completed * (self._total - self._completed)
+        if remaining < 60.0:
+            return f"~{remaining:.0f} sec left"
+        if remaining < 5400.0:
+            return f"~{remaining / 60.0:.0f} min left"
+        return f"~{remaining / 3600.0:.1f} hr left"
+
+
+def _render_progress(
+    progress: _BatchProgress | None,
+    run_index: int,
+    total_runs: int,
+    record: RunSummaryRecord,
+) -> None:
+    """Dispatch one completion to per-run lines or the rolling indicator."""
+    if progress is None:
+        _render_run_completion(run_index, total_runs, record)
+    else:
+        progress.update(record)
 
 
 def _monthly_incompatible_tickers(prices: PriceData, model: Model) -> list[str]:
@@ -1575,8 +1711,14 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     Failed records: Model, Strategy, Status, Variant, then ERROR: <message>;
     the short row stops there, omitting Data Source and all metric fields.
 
-    The block is always printed even for a single-model run.
+    The block is always printed even for a single-model run, except in
+    big-sweep mode (#189): at or above BIG_SWEEP_THRESHOLD records the block
+    would be an unreadable wall of rows, so it is skipped - run_batch has
+    already written the consolidated summary workbook and printed a notice
+    line pointing at it.
     """
+    if len(records) >= BIG_SWEEP_THRESHOLD:
+        return
 
     def _finite(value: float, fmt: str) -> str:
         return format(value, fmt) if math.isfinite(value) else "n/a"
