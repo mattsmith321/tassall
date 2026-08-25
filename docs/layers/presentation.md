@@ -162,6 +162,16 @@ Trade Count plus annualized and average-per-period turnover. Unsupported
 strategy values and every benchmark value render `N/A`; trade count is an
 integer and turnover uses percentage formatting.
 
+Percent cells normally carry a green/red font for positive/negative values.
+Direction-neutral metrics are exempt: they render in the plain percent style
+with no pos/neg font, matching their "deliberately not editorialized" status
+in the batch colour-scale map (#218). The neutral sets are `Std Dev` and
+`Market Correlation` on the hub Performance Summary
+(`_SUMMARY_NEUTRAL_PCT_COLS`); both Standard Deviation variants, both
+Turnover variants, and `Market Correlation` on the Metrics sheet
+(`_METRIC_NEUTRAL_PCT_METRICS`); and `Stdev`, `Turnover`, and
+`US Mkt Correlation` on the batch Summary (`_BATCH_NEUTRAL_PCT_COLS`).
+
 **Possession tab:** row T₀ (last warmup period — indicators fired, nothing
 held yet) then one row per live period. Columns: Date, Possession, Asset,
 one LBP-score column per possession-universe output ticker (risk-free first,
@@ -260,7 +270,9 @@ removed 2026-07-19):
 - lower-is-better (green low): Score, Ulcer Index;
 - **deliberately uncolored:** Stdev, Trades, Turnover, and US Mkt Correlation
   (interpretation depends on the viewer's situation), plus all identity/
-  date columns and Initial Balance.
+  date columns and Initial Balance. The same neutrality applies to the
+  percent font: Stdev, Turnover, and US Mkt Correlation skip the green/red
+  pos-neg font and render in the plain percent style (#218).
 
 **Shortfall highlight:** a Start/End Date cell whose value carries the
 effective-window asterisk (`*2006-07-31` / `2026-04-30*` — see
@@ -466,8 +478,9 @@ that so far live only in code/spec docs:
   ABSOLUTE mode; membership/benchmark force-keeps. Metrics computation is
   never gated, only the tab.
 - **Batch scales use Excel's default palette, min/max-anchored** — distinct
-  from the zero-centred sign-CF pair; Stdev and US Mkt Correlation are
-  deliberately not editorialized.
+  from the zero-centred sign-CF pair; Stdev, Turnover, and US Mkt Correlation
+  are deliberately not editorialized, in both the colour scale and the
+  percent font (#218).
 - **Status highlighting is live and annotation-only** — benchmark rows use
   Neutral identity-cell shading, excluded tags use Bad status-cell shading,
   and neither changes which models run.
