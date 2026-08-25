@@ -341,17 +341,33 @@ only** (`Model.tickers` — the ASSET/PORTFOLIO traded list — plus possession 
 offensive + defensive; the benchmark and risk-free are exempt), clipped to
 `[start_date, end_date]`:
 
-- **Trailing gaps** (data ends early) are recorded on
-  `PriceData.coverage_gaps`; the Orchestrator warns and Excel highlights End
-  Date. Leading selectability is computed from indicator scores by Simulation.
+- **Trailing gaps** (data ends before the applicable horizon) are recorded on
+  `PriceData.coverage_gaps`; the Orchestrator warns with the calendar-day lag
+  and Excel highlights End Date. A closed run uses `model.end_date` as its
+  horizon. An open run uses the latest last-valid date among checked universe
+  tickers present in the price frame, excluding absent and no-valid tickers.
+  This cross-ticker frontier suppresses end-date noise while retaining warnings
+  for assets that lag their peers. A valid single-ticker open universe is its
+  own frontier, and a uniformly stale feed is therefore clean by design.
+  Leading selectability is computed from indicator scores by Simulation.
   (Summary-date `*` decoration is driven by the model-level effective window
   on `BacktestResult`, not by these per-ticker gaps — see
   `docs/layers/simulation.md`.)
-- **No valid rows in the window** — one trailing gap is emitted, carrying the
-  ticker's real data range when it has rows in the warmup region.
+- **No valid rows in the window** - one trailing gap is emitted, carrying the
+  ticker's real data range when it has rows in the warmup region. Its
+  `CoverageGap.window_end` remains `model.end_date`, including on an open run,
+  because no frontier comparison occurs. Ordinary open-run lag records carry
+  the frontier in `window_end`; closed-run records carry `model.end_date`. If
+  no checked ticker has a valid row, no frontier is computed and only these
+  no-valid records are returned. Configured tickers absent from the frame remain
+  silently excluded.
 - **Internal gaps** — a contiguous NaN run longer than 1.5× one trading period
   in calendar days raises `DataCoverageError`, aborting that model's run.
   Caught per-model in `Orchestrator.run_batch()` — batch continues.
+
+Coverage records are emitted in deterministic ticker order. Monthly horizon
+comparisons use year/month granularity, weekly comparisons use ISO year/week,
+and daily/business-day comparisons use exact dates.
 
 Inflation does not enter `_check_coverage()`. Analytics applies its separate,
 nonfatal leading/trailing contract from `observation_bounds`; the FRED CPI adapter

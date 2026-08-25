@@ -235,3 +235,50 @@ Verification bar before you report done:
 
 When done, append what changed and the test / gate results to this hand-off.md
 as a new ## entry at the end, and include that entry in your final commit.
+
+## Implementation result (Codex, 2026-08-25)
+
+Implemented the approved draft v2 spec on
+`mod/open-run-coverage-horizon`:
+
+- Restructured `_check_coverage` into deterministic sorted collection followed
+  by trailing-gap emission. Closed runs retain their per-ticker record contents;
+  open runs compare valid tickers against the maximum cross-ticker `last_valid`
+  frontier.
+- Added an extracted `_emit_trailing_gaps` helper so empty frontiers never call
+  `max()` and no-valid records retain `model.end_date` while ordinary open-run
+  lag records carry the frontier.
+- Changed Orchestrator trailing warnings to `expected through` plus exact
+  calendar-day lag wording.
+- Synchronized the `CoverageGap.window_end` contract prose and inline comment,
+  and documented the frontier, empty/single-ticker behavior, deterministic
+  order, and comparison granularities in the Market Data layer doc.
+- Added monthly, weekly, daily/business-day, no-valid, all-NaN, all-absent,
+  single-ticker, configured-but-absent, and deterministic closed-run tests.
+  Updated the spawned-worker warning test to use a genuinely closed run so it
+  continues to exercise worker warning propagation under the new open-run
+  semantics.
+
+Verification:
+
+- Targeted: `python -m pytest tests/market_data/test_coverage.py
+  tests/test_orchestrator.py -q` - 286 passed.
+- Full suite after final formatting: `python -m pytest tests/` - 2,193 passed,
+  1 skipped.
+- `python -m ruff format .` - clean after formatting; only the scoped Python
+  changes required formatting.
+- `python -m ruff check .` - passed.
+- `python -m mypy src/` - passed, 50 source files checked.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` -
+  passed. `_check_coverage` is B/CC 6 and `_emit_trailing_gaps` is B/CC 9.
+- `python -m pip_audit -r requirements.txt --desc` - no known vulnerabilities.
+- Real CLI, committed CUSTOM test data:
+  - Blank `end_date` open run: no `DATA GAP (trailing)` warning; generated
+    workbook End Date cells had no fill.
+  - Future `end_date=2026-12-31` open run: no trailing warning.
+  - Closed `end_date=2026-08-24` run: warning emitted with
+    `expected through 2026-08-24 (24 day(s) behind)`.
+  The temporary CLI config was removed; generated cache/output stayed in
+  gitignored runtime directories.
+
+Result: implementation complete; all required gates passed.

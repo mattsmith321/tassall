@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 ConfigKey = tuple[str, str, "date | None", "date | None", "ConfigKey | None"]
 RoleKey = tuple[ConfigKey, ...]
+_CoverageRow = tuple[str, date, date, bool]
 PriceDataKey = tuple[
     RoleKey,
     RoleKey,
@@ -775,6 +776,49 @@ def _scan_internal_gaps(
             )
 
 
+def _emit_trailing_gaps(
+    coverage_rows: list[_CoverageRow], model: Model, freq: str
+) -> list[CoverageGap]:
+    """Build trailing-gap records against the run's coverage horizon."""
+    valid_ends = [data_end for _, _, data_end, has_data in coverage_rows if has_data]
+    if model.open_run:
+        horizon = max(valid_ends) if valid_ends else None
+    else:
+        horizon = model.end_date
+
+    gaps: list[CoverageGap] = []
+    for ticker, data_start, data_end, has_data in coverage_rows:
+        if not has_data:
+            gaps.append(
+                CoverageGap(
+                    ticker=ticker,
+                    gap_type="trailing",
+                    data_start=data_start,
+                    data_end=data_end,
+                    window_start=model.start_date,
+                    window_end=model.end_date,
+                )
+            )
+        elif horizon is not None and _after_window_end(data_end, freq, horizon):
+            gaps.append(
+                CoverageGap(
+                    ticker=ticker,
+                    gap_type="trailing",
+                    data_start=data_start,
+                    data_end=data_end,
+                    window_start=model.start_date,
+                    window_end=horizon,
+                )
+            )
+            logger.debug(
+                "_check_coverage: %s trailing gap - data ends %s, horizon ends %s",
+                ticker,
+                data_end,
+                horizon,
+            )
+    return gaps
+
+
 def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]":
     """
     Check data coverage for model-universe tickers within [model.start_date, model.end_date].
@@ -830,9 +874,9 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
     period_days = _period_days_for_freq(freq)
     internal_threshold_days = math.ceil(period_days * 1.5)
 
-    gaps: list[CoverageGap] = []
+    coverage_rows: list[_CoverageRow] = []
 
-    for ticker in universe_tickers:
+    for ticker in sorted(universe_tickers):
         if ticker not in prices.columns:
             continue
 
@@ -842,7 +886,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
 
         valid = windowed.dropna()
         if valid.empty:
-            # No valid rows inside the window: emit the trailing price gap.
+            # No valid rows inside the window: collect the trailing price gap.
             # Use the ticker's actual data range when it has rows outside the window (e.g.
             # warmup-only data for an asset delisted before start_date);
             # fall back to window bounds for an entirely NaN column.
@@ -852,16 +896,7 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
             else:
                 ds = valid_full.index[0].date()
                 de = valid_full.index[-1].date()
-            gaps.append(
-                CoverageGap(
-                    ticker=ticker,
-                    gap_type="trailing",
-                    data_start=ds,
-                    data_end=de,
-                    window_start=model.start_date,
-                    window_end=model.end_date,
-                )
-            )
+            coverage_rows.append((ticker, ds, de, False))
             logger.debug(
                 "_check_coverage: %s has no valid rows in window %s..%s "
                 "(data range: %s..%s)",
@@ -876,30 +911,6 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
         first_valid = valid.index[0].date()
         last_valid = valid.index[-1].date()
 
-        # Trailing gap comparison is frequency-aware to avoid false positives from
-        # index convention mismatches.
-        # ME  : compare at (year, month) granularity
-        # W-* : compare at ISO week granularity
-        # D/B : compare exact dates
-        # Trailing gap
-        if _after_window_end(last_valid, freq, model.end_date):
-            gaps.append(
-                CoverageGap(
-                    ticker=ticker,
-                    gap_type="trailing",
-                    data_start=first_valid,
-                    data_end=last_valid,
-                    window_start=model.start_date,
-                    window_end=model.end_date,
-                )
-            )
-            logger.debug(
-                "_check_coverage: %s trailing gap — data ends %s, window ends %s",
-                ticker,
-                last_valid,
-                model.end_date,
-            )
-
         _scan_internal_gaps(
             windowed,
             first_valid,
@@ -909,5 +920,6 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
             period_days,
             freq,
         )
+        coverage_rows.append((ticker, first_valid, last_valid, True))
 
-    return gaps
+    return _emit_trailing_gaps(coverage_rows, model, freq)

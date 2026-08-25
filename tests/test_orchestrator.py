@@ -2756,6 +2756,42 @@ class TestRunIdFromHydratedModelName:
             if "DATA GAP (trailing)" in record.getMessage()
         )
         assert warning.levelno == logging.WARNING
+        assert warning.getMessage() == (
+            "[VFINX] DATA GAP (trailing): VFINX data ends 2020-03-31, "
+            "expected through 2020-04-30 (30 day(s) behind)"
+        )
+
+    @pytest.mark.parametrize(
+        ("data_end", "window_end", "days_behind"),
+        [
+            (date(2026, 8, 20), date(2026, 8, 24), 4),
+            (date(2026, 8, 21), date(2026, 8, 28), 7),
+        ],
+        ids=["daily", "weekly"],
+    )
+    def test_data_gap_warning_uses_nonzero_days_for_sub_month_lags(
+        self, caplog, data_end, window_end, days_behind
+    ):
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [
+            CoverageGap(
+                ticker="LAG",
+                gap_type="trailing",
+                data_start=date(2026, 8, 1),
+                data_end=data_end,
+                window_start=date(2026, 8, 1),
+                window_end=window_end,
+            )
+        ]
+        orch = object.__new__(Orchestrator)
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            orch._log_coverage_gaps(prices, "TEST")
+
+        assert (
+            f"expected through {window_end} ({days_behind} day(s) behind)"
+            in caplog.text
+        )
 
     def test_leading_warnings_are_logged_from_result_with_role_aware_messages(
         self, tmp_path, caplog
@@ -3532,7 +3568,7 @@ trading_frequency: ME\n
         try:
             records = Orchestrator(
                 cache_dir=tmp_path / "cache",
-                today=date(2026, 12, 31),
+                today=date(2027, 1, 1),
             ).run_batch(
                 [
                     RunSpec(
