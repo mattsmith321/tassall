@@ -150,3 +150,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-25)
+
+Findings:
+
+1. **Review #1 finding 1 is resolved.** Collecting and emitting against one
+   stored `sorted(universe_tickers)` encounter order prevents the mixed
+   no-valid/ordinary-lag reorder from the v1 shape. Closed-run record fields
+   remain identical per ticker, and the new exact-order mixed-kind regression
+   pins the deliberately alphabetical output. The deterministic traversal can
+   also determine which ticker's `DataCoverageError` appears first when several
+   tickers have significant internal gaps; the old set traversal made that
+   choice nondeterministic, so this is not a contractual regression, but the
+   broad statement that internal-gap behavior is "untouched" should be read as
+   unchanged detection/threshold semantics rather than unchanged error order.
+
+2. **Review #1 finding 2 is resolved.** The empty-frontier branch is now
+   explicit for both all-NaN and all-absent inputs, prevents `max()` on an empty
+   collection, retains no-valid records where applicable, and has tests for
+   both forms. The collect-then-emit implementation wording is sufficient even
+   though Design 1's phrase "records already created" technically refers to
+   markers that are materialized during the later emit pass.
+
+3. **Review #1 finding 3 is resolved.** Design 4, Implementation 2, and the
+   Orchestrator test requirements consistently use
+   `(window_end - data_end).days` and `(N day(s) behind)`. The same-month D/B
+   and W-* assertions cover the former zero-month defect, and the accepted
+   calendar-day rendering for monthly gaps requires no frequency information
+   in the Orchestrator.
+
+4. **Review #1 finding 4 is resolved.** Design 3 now distinguishes ordinary
+   open-run frontier-lag records from horizon-independent no-valid records and
+   explicitly requires both the `CoverageGap` prose and `window_end` inline
+   comment to agree. The file list and Constraint wording still call this
+   "docstring-only" while Design 3 also requires an inline-comment edit; this
+   is a minor terminology mismatch, not an implementation ambiguity - the
+   intended boundary is documentation/comment changes only, with no field or
+   dataclass changes.
+
+5. **The accepted edge cases and consumer boundary are now adequately
+   covered.** The single-ticker consequence and absent configured ticker each
+   have an explicit open-run test. No additional production consumer reads
+   `CoverageGap.window_end`: logging uses the value, while Excel only tests for
+   a trailing record's existence.
+
+6. **Minor prose qualification.** The Goal still says closed runs are
+   "unchanged" without qualification, although Design 4 intentionally changes
+   their warning wording/count and Design 7 intentionally makes their record
+   and warning order alphabetical. Scope, Design, Implementation, and
+   Constraints state the precise behavior consistently, so this does not block
+   implementation; the Goal sentence should be understood as unchanged
+   trailing-gap detection and per-ticker record contents.
+
+7. **The complexity guard remains workable.** Current `_check_coverage` is B
+   at CC 7. The specified helper-extraction escape hatch is adequate if the
+   collect/empty-frontier/emit branches would otherwise exceed B/10.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-25)
+
+Repo access assumed. The spec at issues/216-mod-open-run-coverage-horizon/spec.md
+is the source of truth.
+Single tier, on branch mod/open-run-coverage-horizon (already checked out; the
+spec and this log are its first commits). Commit on the branch; do not push -
+PR and merge are handled later. Emphasis: keep closed-run per-ticker record
+contents identical (the existing closed-run tests are the regression net and
+stay unmodified except the additions the spec lists), and watch the xenon
+budget on `_check_coverage` - use the spec's helper-extraction escape hatch
+rather than exceeding B/CC 10.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.

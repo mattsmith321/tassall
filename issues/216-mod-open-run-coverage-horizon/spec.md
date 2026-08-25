@@ -3,12 +3,14 @@
 **Type:** mod - trailing coverage-gap detection for open runs measures against
 the cross-ticker data frontier instead of the (possibly far-future) `end_date`
 **Files:** `src/tassall/market_data/market_data.py`,
-`src/tassall/orchestrator.py`, `src/tassall/contracts.py` (docstring only),
+`src/tassall/orchestrator.py`, `src/tassall/contracts.py`
+(documentation/comment changes only - docstring + inline comment, no field or
+dataclass changes),
 `tests/market_data/test_coverage.py`, `tests/test_orchestrator.py`,
 `docs/layers/market-data.md`
 **Prerequisite:** #215 (landed - supplies `Model.open_run`)
 **Branch:** mod/open-run-coverage-horizon  (this PR closes #216)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation; review #2 clean, prose nits folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -32,7 +34,9 @@ After this change, an open run measures trailing coverage against the
 **cross-ticker frontier** - the latest last-valid date among the checked
 universe tickers - so an all-current run is clean (no warnings, no yellow),
 while a ticker genuinely lagging its peers still warns and still highlights.
-Closed runs (explicit past `end_date`) are unchanged.
+Closed runs (explicit past `end_date`) keep unchanged trailing-gap detection
+and per-ticker record contents (their warning wording and the now-alphabetical
+record order change per Designs 4 and 7).
 
 Both noisy surfaces are pure consumers of the emitted `CoverageGap` records:
 fixing the emission in `_check_coverage` cleans up the log and the Excel
@@ -54,7 +58,10 @@ In scope:
 Out of scope:
 - Everything #215 covered (the `open_run` flag, booking the open period, the
   End-Date asterisk / `_resolve_end_shortfall`).
-- Internal-gap detection and `DataCoverageError` behavior - untouched.
+- Internal-gap detection and `DataCoverageError` behavior - untouched in
+  detection/threshold semantics. (Which ticker's error raises first when
+  several qualify becomes deterministic under the sorted traversal; the old
+  set order made that choice arbitrary, so nothing contractual changes.)
 - Leading gaps / `leading_asset_shortfalls` - untouched.
 - Closed-run trailing behavior - record contents per ticker unchanged.
   (Emission order becomes deterministic via sorted traversal - see Design 7;
@@ -77,8 +84,9 @@ Decided with the owner (2026-08-25, recorded on #216):
      valid row in the window - every present ticker is all-NaN, or every
      configured universe ticker is absent from the price frame - there is no
      frontier. Horizon selection is skipped entirely and `_check_coverage`
-     returns only the no-valid-rows records already created (per Design 5);
-     `max()` is never called on an empty collection.
+     returns only the no-valid-rows records (materialized in the emit pass,
+     per Design 5 and Implementation 1); `max()` is never called on an empty
+     collection.
    - **Single-ticker consequence (review #1, finding 5):** a valid
      single-ticker open universe is necessarily clean - its own `last_valid`
      IS the frontier. This is the intended consequence of the
@@ -223,9 +231,10 @@ Acceptance (manual, real CLI, part of the verification bar):
 
 ## Constraints
 
-- Hard rules in CLAUDE.md apply; in particular contracts.py is docstring-only
-  here, and Market Data remains the sole owner of coverage semantics
-  (consumers must not re-derive horizons).
+- Hard rules in CLAUDE.md apply; in particular the contracts.py touch is
+  documentation/comment changes only (docstring + `window_end` inline
+  comment, no field or dataclass changes), and Market Data remains the sole
+  owner of coverage semantics (consumers must not re-derive horizons).
 - xenon gate: max-absolute B, CC <= 10. `_check_coverage` is already sizable;
   if the two-pass restructure pushes it past B, extract the frontier/pass-2
   emission into a module-level helper rather than inlining.
