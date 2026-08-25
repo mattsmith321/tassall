@@ -1486,12 +1486,69 @@ class TestApplyOverrides:
             _apply_overrides(make_model(), overrides, self._store())
 
     def test_unknown_lbp_unit_override_fails_during_recompute(self):
-        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'W'"):
+        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'Q'"):
+            _apply_overrides(
+                make_model(),
+                {"lbp_units": ["Q"]},
+                self._store(),
+            )
+
+    def test_weekly_unit_model_rejects_monthly_frequency_override(self):
+        with pytest.raises(ModelError, match=r"default LBP units.*require a weekly"):
+            _apply_overrides(
+                make_model(trading_frequency="W-FRI", lbp_units=["W"]),
+                {"trading_frequency": "ME"},
+                self._store(),
+            )
+
+    def test_monthly_model_rejects_weekly_unit_override(self):
+        with pytest.raises(ModelError, match=r"default LBP units.*require a weekly"):
             _apply_overrides(
                 make_model(),
                 {"lbp_units": ["W"]},
                 self._store(),
             )
+
+    def test_weekly_model_accepts_weekly_unit_and_rederives_warmup(self):
+        result = _apply_overrides(
+            make_model(trading_frequency="W-THU"),
+            {"lbp_units": ["W"]},
+            self._store(),
+        )
+
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.units == ["W"]
+        assert result.warmup_days == 104
+
+    def test_combined_weekly_frequency_and_unit_override_is_accepted(self):
+        result = _apply_overrides(
+            make_model(),
+            {"trading_frequency": "W-THU", "lbp_units": ["W"]},
+            self._store(),
+        )
+
+        assert result.trading_frequency == "W-THU"
+        assert result.taa_config is not None
+        assert result.taa_config.default_lbp is not None
+        assert result.taa_config.default_lbp.units == ["W"]
+
+    def test_scalar_taa_override_path_rechecks_weekly_frequency(self):
+        with pytest.raises(ModelError, match=r"default LBP units.*require a weekly"):
+            _apply_overrides(
+                make_model(trading_frequency="W-FRI", lbp_units=["W"]),
+                {"trading_frequency": "ME", "possession_mode": "BREADTH"},
+                self._store(),
+            )
+
+    def test_bare_weekly_frequency_override_normalizes_to_friday(self):
+        result = _apply_overrides(
+            make_model(),
+            {"trading_frequency": "W"},
+            self._store(),
+        )
+
+        assert result.trading_frequency == "W-FRI"
 
     def test_empty_lbp_list_rejected_defensively(self):
         with pytest.raises(ValueError, match="empty list"):

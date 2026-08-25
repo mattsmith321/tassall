@@ -43,14 +43,16 @@ def _distribute_to_100(raw: list[float]) -> list[int]:
 
 
 def _months(length: int, unit: str) -> float:
-    """Convert one positive M or D lookback length to approximate months."""
+    """Convert one positive M, D, or W lookback length to approximate months."""
     if length <= 0:
         raise ValueError(f"KW lookback length must be positive (got {length})")
     if unit == "M":
         return float(length)
     if unit == "D":
         return length / _TRADING_DAYS_PER_MONTH
-    raise ValueError(f"unsupported KW unit {unit!r}; expected 'M' or 'D'")
+    if unit == "W":
+        return length * 5 / _TRADING_DAYS_PER_MONTH
+    raise ValueError(f"unsupported KW unit {unit!r}; expected 'M', 'D' or 'W'")
 
 
 def _raw_eq(lengths: list[int], units: list[str]) -> list[float]:

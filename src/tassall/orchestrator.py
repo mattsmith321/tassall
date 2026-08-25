@@ -55,6 +55,7 @@ from tassall.model_store.model_store import (
     ModelError,
     ModelStore,
     _finalize_open_run,
+    _normalize_trading_frequency,
     validate_model_status,
     validate_portfolio_trade_execution,
     validate_trade_execution,
@@ -976,6 +977,7 @@ def _resolve_override_value(
 ) -> Any:
     """Resolve one model override value to its contract-level type."""
     value = _resolve_trade_execution_value(model, key, value)
+    value = _resolve_string_override_value(model, key, value)
     if (
         key in _TICKER_LIST_FIELDS
         and isinstance(value, list)
@@ -987,8 +989,6 @@ def _resolve_override_value(
         ]
     elif key in _TICKER_SINGLE_FIELDS and isinstance(value, str):
         return model_store._parse_ticker(value, default_source=model.source)
-    elif key == "status" and isinstance(value, str):
-        return validate_model_status(model.name, value)
     return value
 
 
@@ -1003,6 +1003,17 @@ def _resolve_trade_execution_value(model: Model, key: str, value: Any) -> Any:
     return validate_trade_execution(model.name, value)
 
 
+def _resolve_string_override_value(model: Model, key: str, value: Any) -> Any:
+    """Normalize model override strings with field-specific vocabularies."""
+    if not isinstance(value, str):
+        return value
+    if key == "status":
+        return validate_model_status(model.name, value)
+    if key == "trading_frequency":
+        return _normalize_trading_frequency(value)
+    return value
+
+
 def _validate_trade_execution_override(model: Model) -> Model:
     """Reject execution timing unsupported by the PORTFOLIO strategy."""
     validate_portfolio_trade_execution(
@@ -1011,6 +1022,27 @@ def _validate_trade_execution_override(model: Model) -> Model:
         model.portfolio_config,
     )
     return model
+
+
+def _validate_weekly_unit_frequency_override(
+    model: Model, model_store: ModelStore
+) -> Model:
+    """Reject a final override combination with W units on a non-weekly grid."""
+    if model.taa_config is not None:
+        model_store._validate_weekly_unit_frequency(
+            model.name,
+            model.trading_frequency,
+            model.taa_config,
+        )
+    return model
+
+
+def _validate_model_overrides(model: Model, model_store: ModelStore) -> Model:
+    """Apply cross-field validators to one final override result."""
+    return _validate_weekly_unit_frequency_override(
+        _validate_trade_execution_override(model),
+        model_store,
+    )
 
 
 def _group_lbp_overrides(
@@ -1261,8 +1293,9 @@ def _apply_overrides(
 
     if not lbp_overrides and not taa_overrides:
         return _finalize_open_run(
-            _validate_trade_execution_override(
-                dataclasses.replace(model, **resolved_flat_overrides)
+            _validate_model_overrides(
+                dataclasses.replace(model, **resolved_flat_overrides),
+                model_store,
             ),
             model_store._today,
         )
@@ -1290,25 +1323,27 @@ def _apply_overrides(
 
     if not lbp_overrides:
         return _finalize_open_run(
-            _validate_trade_execution_override(
+            _validate_model_overrides(
                 dataclasses.replace(
                     model,
                     taa_config=new_taa,
                     **resolved_flat_overrides,
-                )
+                ),
+                model_store,
             ),
             model_store._today,
         )
 
     warmup_days = model_store._derive_warmup_days(new_taa)
     return _finalize_open_run(
-        _validate_trade_execution_override(
+        _validate_model_overrides(
             dataclasses.replace(
                 model,
                 taa_config=new_taa,
                 warmup_days=warmup_days,
                 **resolved_flat_overrides,
-            )
+            ),
+            model_store,
         ),
         model_store._today,
     )

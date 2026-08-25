@@ -163,9 +163,12 @@ def test_reversed_single_slot_is_no_op():
     assert resolve_weight_symbol("-EQ", [1], ["M"]) == [100]
 
 
-def test_kw_unsupported_unit_raises():
-    with pytest.raises(ValueError, match="unsupported KW unit"):
-        resolve_weight_symbol("KW", [1], ["W"])
+def test_kw_weekly_expected_vector():
+    assert resolve_weight_symbol("KW", [1, 3, 6], ["W"] * 3) == [67, 22, 11]
+
+
+def test_kw_mixed_weekly_monthly_daily_units():
+    assert resolve_weight_symbol("KW", [1, 1, 5], ["W", "M", "D"]) == [45, 11, 44]
 
 
 @pytest.mark.parametrize("length", [0, -1])

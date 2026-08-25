@@ -1697,6 +1697,7 @@ def _calendar_test_model(
         risk_free_ticker=TickerConfig(ticker="RF", source="CUSTOM"),
         benchmark_ticker=benchmark or TickerConfig(ticker="BM", source="CUSTOM"),
         inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
+        trading_frequency="W-FRI" if unit == "W" else "ME",
         indicators=["LBP"],
         taa_config=TaaConfig(
             default_lbp=LbpConfig(
@@ -1761,8 +1762,11 @@ class TestCanonicalTradingCalendar:
 
         assert result.equals(clean)
 
+    @pytest.mark.parametrize("unit", ["D", "W"])
     @pytest.mark.parametrize("benchmark_is_definer", [True, False])
-    def test_unsafe_benchmark_fails_fast(self, benchmark_is_definer):
+    def test_calendar_dependent_lbp_with_unsafe_benchmark_fails_fast(
+        self, benchmark_is_definer, unit
+    ):
         dirty = TickerConfig(
             ticker="ASSET",
             source="CUSTOM",
@@ -1777,7 +1781,7 @@ class TestCanonicalTradingCalendar:
                 backfill=TickerConfig(ticker="GC=F", source="YF"),
             )
         )
-        model = _calendar_test_model(offensive=dirty, benchmark=benchmark)
+        model = _calendar_test_model(unit=unit, offensive=dirty, benchmark=benchmark)
         index = pd.bdate_range("2020-01-27", "2020-02-07")
         native = {dirty.ticker: index, benchmark.ticker: index}
 
@@ -1854,21 +1858,24 @@ class TestCanonicalTradingCalendar:
 
         assert _pricedata_key(model) != _pricedata_key(changed)
 
-    @pytest.mark.parametrize("daily_first", [True, False])
-    def test_equal_warmup_daily_gate_is_cache_key_determinant(self, daily_first):
+    @pytest.mark.parametrize("calendar_unit", ["D", "W"])
+    @pytest.mark.parametrize("dependent_first", [True, False])
+    def test_equal_warmup_calendar_gate_is_cache_key_determinant(
+        self, calendar_unit, dependent_first
+    ):
         dirty = TickerConfig(
             ticker="ASSET",
             source="CUSTOM",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
-        daily = _calendar_test_model(unit="D", offensive=dirty)
+        dependent = _calendar_test_model(unit=calendar_unit, offensive=dirty)
         monthly = _calendar_test_model(unit="M", offensive=dirty)
-        assert daily.warmup_days == monthly.warmup_days == 62
-        assert _pricedata_key(daily) != _pricedata_key(monthly)
+        assert dependent.warmup_days == monthly.warmup_days == 62
+        assert _pricedata_key(dependent) != _pricedata_key(monthly)
 
         market_data = make_market_data(_calendar_price_map())
         first_model, second_model = (
-            (daily, monthly) if daily_first else (monthly, daily)
+            (dependent, monthly) if dependent_first else (monthly, dependent)
         )
         first = market_data.fetch(first_model)
         second = market_data.fetch(second_model)
@@ -1876,16 +1883,21 @@ class TestCanonicalTradingCalendar:
 
         assert first is not second
         expected = pd.bdate_range("2019-12-01", "2020-03-31")
-        assert by_name[daily.name].trading_calendar.equals(expected)
+        assert by_name[dependent.name].trading_calendar.equals(expected)
         assert by_name[monthly.name].trading_calendar.equals(expected)
         assert by_name[monthly.name].trading_calendar.equals(
-            by_name[daily.name].trading_calendar
+            by_name[dependent.name].trading_calendar
         )
         assert pd.Timestamp("2020-02-01") not in by_name[monthly.name].trading_calendar
-        assert pd.Timestamp("2020-02-01") not in by_name[daily.name].trading_calendar
+        assert (
+            pd.Timestamp("2020-02-01") not in by_name[dependent.name].trading_calendar
+        )
 
-    @pytest.mark.parametrize("daily_first", [True, False])
-    def test_unsafe_calendar_cache_preserves_daily_error(self, daily_first):
+    @pytest.mark.parametrize("calendar_unit", ["D", "W"])
+    @pytest.mark.parametrize("dependent_first", [True, False])
+    def test_unsafe_calendar_cache_preserves_dependent_error(
+        self, calendar_unit, dependent_first
+    ):
         dirty = TickerConfig(
             ticker="ASSET",
             source="CUSTOM",
@@ -1896,19 +1908,19 @@ class TestCanonicalTradingCalendar:
             source="CUSTOM",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
-        daily = _calendar_test_model(
-            unit="D", offensive=dirty, benchmark=unsafe_benchmark
+        dependent = _calendar_test_model(
+            unit=calendar_unit, offensive=dirty, benchmark=unsafe_benchmark
         )
         monthly = _calendar_test_model(
             unit="M", offensive=dirty, benchmark=unsafe_benchmark
         )
-        assert _pricedata_key(daily) != _pricedata_key(monthly)
+        assert _pricedata_key(dependent) != _pricedata_key(monthly)
 
         market_data = make_market_data(_calendar_price_map())
-        models = (daily, monthly) if daily_first else (monthly, daily)
+        models = (dependent, monthly) if dependent_first else (monthly, dependent)
         monthly_result = None
         for model in models:
-            if model is daily:
+            if model is dependent:
                 with pytest.raises(
                     TradingCalendarError, match="no clean trading calendar"
                 ):

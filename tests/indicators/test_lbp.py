@@ -154,7 +154,7 @@ def make_model(
         indicators=["LBP"],
         taa_config=taa,
         warmup_days=max(
-            (length + 1) * (31 if unit == "M" else 2)
+            (length + 1) * (31 if unit == "M" else 8 if unit == "W" else 2)
             for length, unit in zip(lengths, units, strict=True)
         ),
     )
@@ -170,6 +170,7 @@ def _lbp(prices, model: Model, universe: Universe, source_frequency: str):
         model,
         source_frequency=source_frequency,
         trading_frequency=model.trading_frequency,
+        trading_calendar=prices.index,
     )
 
 
@@ -463,6 +464,26 @@ class TestFrequencyMatrix:
         result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
         assert all(d.weekday() == 4 for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
+
+    def test_D_W_W_row(self):
+        """D/W/W: weekly boundary prices drive N-week returns."""
+        tickers = ["SPY", "EFA", "CASH"]
+        prices = make_daily_prices(tickers, n_days=80)
+        model = make_model(
+            offensive=["SPY", "EFA"],
+            risk_free="CASH",
+            lbp_lengths=[2],
+            lbp_units=["W"],
+            lbp_weights=[100],
+            trading_frequency="W-FRI",
+        )
+
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        expected = prices[["SPY", "EFA"]].resample("W-FRI").last().pct_change(2)
+
+        common = result.dropna().index.intersection(expected.dropna().index)
+        assert len(common) > 0
+        assert np.allclose(result.loc[common].values, expected.loc[common].values)
 
 
 # ---------------------------------------------------------------------------
@@ -878,6 +899,23 @@ class TestMultiPeriod:
         assert all(d.weekday() == 4 for d in result.index)
         assert set(result.columns) == {"SPY", "EFA"}
 
+    def test_mixed_W_M_units_W_trading(self):
+        prices = make_daily_prices(["SPY", "EFA", "CASH"], n_days=500)
+        model = make_model(
+            offensive=["SPY", "EFA"],
+            risk_free="CASH",
+            lbp_lengths=[6, 3],
+            lbp_units=["W", "M"],
+            lbp_weights=[50, 50],
+            trading_frequency="W-THU",
+        )
+
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+
+        assert all(date.weekday() == 3 for date in result.index)
+        assert set(result.columns) == {"SPY", "EFA"}
+        assert not result.dropna().empty
+
     def test_four_period_lbp_like_pv_model(self):
         """
         Exercises the kind of four-period LBP seen in real PV models
@@ -988,12 +1026,161 @@ class TestComputePeriodPerf:
         combined = perf_D * 0.5 + perf_M * 0.5
         assert combined.index.equals(prices.index)
 
+    @pytest.mark.parametrize(
+        ("trading_frequency", "near_date", "far_date"),
+        [
+            ("W-FRI", "2024-01-19", "2024-01-12"),
+            ("W-THU", "2024-01-18", "2024-01-11"),
+        ],
+    )
+    def test_weekly_unit_inherits_exact_grid_anchors(
+        self, trading_frequency, near_date, far_date
+    ):
+        index = pd.bdate_range("2024-01-01", "2024-01-19")
+        prices = pd.DataFrame(
+            {"SPY": np.square(np.arange(len(index), dtype=float) + 10.0)},
+            index=index,
+        )
+
+        result = _compute_period_perf(
+            prices,
+            1,
+            "W",
+            "D",
+            trading_frequency,
+            index,
+        )
+        near = pd.Timestamp(near_date)
+        far = pd.Timestamp(far_date)
+        expected = prices.loc[near, "SPY"] / prices.loc[far, "SPY"] - 1
+
+        assert np.isclose(result.loc[near, "SPY"], expected)
+
+    def test_holiday_friday_uses_thursday_close(self):
+        index = pd.bdate_range("2024-01-01", "2024-01-19").drop(
+            pd.Timestamp("2024-01-12")
+        )
+        prices = pd.DataFrame(
+            {"SPY": np.square(np.arange(len(index), dtype=float) + 10.0)},
+            index=index,
+        )
+
+        result = _compute_period_perf(prices, 1, "W", "D", "W-FRI", index)
+        holiday_week_close = pd.Timestamp("2024-01-11")
+        prior_week_close = pd.Timestamp("2024-01-05")
+        expected = (
+            prices.loc[holiday_week_close, "SPY"] / prices.loc[prior_week_close, "SPY"]
+            - 1
+        )
+
+        assert np.isclose(result.loc[holiday_week_close, "SPY"], expected)
+
+    def test_weekly_equals_five_day_multiple_without_holidays(self):
+        index = pd.bdate_range("2024-01-01", "2024-03-29")
+        prices = pd.DataFrame(
+            {"SPY": np.square(np.arange(len(index), dtype=float) + 10.0)},
+            index=index,
+        )
+
+        weekly = _compute_period_perf(prices, 2, "W", "D", "W-FRI", index)
+        daily = _compute_period_perf(prices, 10, "D", "D", "W-FRI", index)
+        week_last_rows = index[index.dayofweek == 4]
+
+        assert np.allclose(
+            weekly.loc[week_last_rows].values,
+            daily.loc[week_last_rows].values,
+            equal_nan=True,
+        )
+
+    def test_weekly_far_end_stays_aligned_across_midwindow_holiday(self):
+        index = pd.bdate_range("2024-01-01", "2024-01-19").drop(
+            pd.Timestamp("2024-01-10")
+        )
+        prices = pd.DataFrame(
+            {"SPY": np.square(np.arange(len(index), dtype=float) + 10.0)},
+            index=index,
+        )
+
+        weekly = _compute_period_perf(prices, 2, "W", "D", "W-FRI", index)
+        daily = _compute_period_perf(prices, 10, "D", "D", "W-FRI", index)
+        near = pd.Timestamp("2024-01-19")
+        far = pd.Timestamp("2024-01-05")
+        expected = prices.loc[near, "SPY"] / prices.loc[far, "SPY"] - 1
+
+        assert np.isclose(weekly.loc[near, "SPY"], expected)
+        assert not np.isclose(weekly.loc[near, "SPY"], daily.loc[near, "SPY"])
+
+    def test_foreign_rows_do_not_affect_weekly_buckets(self):
+        calendar = pd.bdate_range("2024-01-01", "2024-02-02")
+        clean = pd.DataFrame(
+            {"SPY": np.square(np.arange(len(calendar), dtype=float) + 10.0)},
+            index=calendar,
+        )
+        foreign_date = pd.Timestamp("2024-01-13")
+        dirty = clean.reindex(calendar.union(pd.DatetimeIndex([foreign_date])))
+        dirty.loc[foreign_date, "SPY"] = 1_000_000.0
+
+        expected = _compute_period_perf(clean, 1, "W", "D", "W-FRI", calendar)
+        actual = _compute_period_perf(dirty, 1, "W", "D", "W-FRI", calendar)
+
+        assert np.allclose(
+            actual.loc[calendar].values,
+            expected.values,
+            equal_nan=True,
+        )
+
+    def test_public_compute_rejects_weekly_unit_without_calendar(self):
+        prices = make_daily_prices(["SPY", "EFA", "CASH"], n_days=60)
+        model = make_model(
+            offensive=["SPY", "EFA"],
+            risk_free="CASH",
+            lbp_lengths=[2],
+            lbp_units=["W"],
+            lbp_weights=[100],
+            trading_frequency="W-FRI",
+        )
+        assert model.taa_config is not None
+
+        with pytest.raises(ValueError, match="explicit trading_calendar"):
+            compute_lbp(
+                prices,
+                model.taa_config.lbp(Universe.OFFENSIVE),
+                Universe.OFFENSIVE,
+                model,
+                source_frequency="D",
+                trading_frequency="W-FRI",
+            )
+
+    def test_weekly_warmup_supplies_first_live_score(self):
+        start = pd.Timestamp("2024-04-01")
+        model = replace(
+            make_model(
+                offensive=["SPY", "EFA"],
+                risk_free="CASH",
+                lbp_lengths=[10],
+                lbp_units=["W"],
+                lbp_weights=[100],
+                trading_frequency="W-FRI",
+            ),
+            start_date=start.date(),
+        )
+        prices = make_daily_prices(
+            ["SPY", "EFA", "CASH"],
+            n_days=len(pd.bdate_range(start - pd.Timedelta(days=88), "2024-04-05")),
+            start=(start - pd.Timedelta(days=88)).strftime("%Y-%m-%d"),
+        )
+
+        result = _lbp(prices, model, Universe.OFFENSIVE, source_frequency="D")
+        first_live = result.loc[result.index >= start].iloc[0]
+
+        assert first_live.notna().all()
+
     def test_unknown_unit_raises(self):
         """Unknown unit → ValueError."""
         tickers = ["SPY"]
         prices = make_daily_prices(tickers, n_days=100)
         with pytest.raises(ValueError, match="Unknown LBP unit"):
-            _compute_period_perf(prices, 5, "W", "D", "ME")
+            _compute_period_perf(prices, 5, "Q", "D", "ME")
 
     def test_weekend_month_end_carries_current_month_return(self):
         """

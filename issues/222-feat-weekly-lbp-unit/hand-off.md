@@ -333,3 +333,46 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-08-25)
+
+Changed:
+
+- Added `W` to the LBP unit vocabulary, normalized bare `trading_frequency: W`
+  to `W-FRI` at INI and CLI override seams, and enforced the explicit
+  `W-MON` through `W-FRI` cross-field rule after hydration and every override
+  composition path.
+- Added KW weekly conversion using `length * 5 / 21` approximate months and
+  weekly warmup derivation using `(length + 1) * 8` calendar days.
+- Added the Indicator weekly branch using the model's weekly alias verbatim,
+  canonical calendar rows, last-in-bucket anchors, N-week returns, and
+  same-index forward fill. Public `compute_lbp` now rejects a W-containing
+  configuration without an explicit trading calendar before the legacy
+  fallback. The terminal canonical-row guard now covers D and W.
+- Generalized the Market Data clean-calendar gate and PriceData cache-key
+  determinant from D-only to D/W.
+- Added regression coverage for parsing, validation contexts, all override
+  compositions, warmup, KW weights, exact W-FRI and W-THU anchors, Friday
+  holidays, D/W equivalence and holiday drift, mixed W/M units, foreign rows,
+  the public missing-calendar seam, first-live scoring, Market Data failure,
+  and both cache fetch orders. Unsupported-unit sentinels now use `Q`.
+- Updated `docs/MODEL-CONFIG.md` and the Indicator, Model Store, and Market Data
+  layer docs. Per the implementation request, the close-stage
+  `docs/DECISIONS.md` and `CLAUDE.md` updates and the allocation honesty check
+  remain for Claude/Matt.
+
+Verification:
+
+- `python -m ruff format .`: clean, 87 files unchanged on the final full run.
+- `python -m ruff check .`: passed.
+- `python -m mypy src/`: passed, 50 source files.
+- `python -m pytest tests/`: 2174 passed, 1 skipped.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/`:
+  passed. `_compute_period_perf` is B (10).
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- Real CLI: `.venv\\Scripts\\tassall.exe TDM-W --set lbp_lengths=2,6,10
+  --set lbp_units=W,W,W --set lbp_weights=EQ --excel-results` completed.
+  Run Summary: 1998-01-01 through 2026-08-25, final balance 9592, CAGR 8.18%,
+  max drawdown -29.25%.
+
+Implementation complete. No push, PR, merge, or main-branch action performed.

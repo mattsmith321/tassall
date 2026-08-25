@@ -96,7 +96,7 @@ the POSSESSION universe.
 ## LBP (Lookback Period) Indicator
 
 Weighted momentum across one or more lookback periods, each with a `length`,
-`unit` (`"M"` monthly / `"D"` daily — `"W"` is **not** supported and raises),
+`unit` (`"M"` monthly, `"D"` daily, or `"W"` weekly),
 and integer `weight` (weights sum to 100; divided by 100 inside
 `compute_lbp()`). There is no fixed cap on the number of periods, and units
 may be mixed within one LBP (e.g. `30D 60D 6M 250D`).
@@ -131,6 +131,7 @@ row-by-row without misalignment.
 | D  | M | ME | canonical rows → resample **BME** → `pct_change(N)` → calendar-anchor each bucket → reindex back via ffill |
 | D  | M | W  | reindex to `PriceData.trading_calendar` → `pct_change(N × 21)` → reindex back via ffill (#232) |
 | D  | D | ME/W | reindex to `PriceData.trading_calendar` → `pct_change(N)` → reindex back via ffill |
+| D  | W | W-<day> | canonical rows → resample on the model's weekly alias → `pct_change(N)` → relabel each bucket to its last canonical row → reindex back via ffill |
 
 - **Calendar-aware monthly buckets:** D/M/ME first sub-selects
   `PriceData.trading_calendar`, then forms BME buckets and computes monthly
@@ -160,10 +161,16 @@ row-by-row without misalignment.
   same-index invariant for mixed-unit LBPs; an injected period-end row carries
   the last genuine trading day's value and cross-sectional rank. After all
   mixed-unit accumulation and tie-breaking, a configuration containing a daily
-  unit is sub-selected to canonical rows before the final
+  or weekly unit is sub-selected to canonical rows before the final
   `resample(...).last()`, preventing a foreign weekend row from creating a
   spurious following weekly bucket. Monthly-only configurations do not take
   this sub-selection.
+- **Anchor-free versus anchor-coupled units:** `D` counts raw trading-day shifts
+  on the canonical calendar and is anchor-free. `M` and `W` are
+  anchor-coupled: monthly terms use the BME grid, while weekly terms inherit
+  the model's `W-MON` through `W-FRI` grid verbatim. A holiday-shortened week
+  uses its last canonical close, so a Friday holiday anchors that week on
+  Thursday. Weekly configurations require an explicit canonical calendar.
 
 ---
 
@@ -185,7 +192,7 @@ from OFFENSIVE and DEFENSIVE output (not ranked there).
 
 - Unknown indicator name in `model.indicators` → `ValueError`
   (supported: `LBP`; `DD` is reserved).
-- Unknown LBP unit → `ValueError` (`M` and `D` only).
+- Unknown LBP unit → `ValueError` (`M`, `D`, and `W` are supported).
 - All intermediate DataFrames (input prices, pre/post-mask scores, assembled
   output) log head/tail at DEBUG via `logging.getLogger("tassall.indicators")`
   — enable with the CLI `--debug` flag.
@@ -207,6 +214,9 @@ so far live only in code comments:
 - **Calendar-aware BME values and anchors** - D/M/ME derives both bucket values
   and anchor dates from canonical rows. The all-bucket relabel supersedes #202's
   terminal-only mechanism while retaining its same-month foreign-row guard.
+- **Weekly lookbacks inherit the rebalance anchor** - D/W/W-<day> forms weekly
+  buckets from canonical rows with the model's trading alias and relabels each
+  return to the last genuine row in its bucket.
 - **Single `lbp_score` column for both modes** — Signal doesn't branch on
   mode internals, it just sorts in the direction `LbpConfig.weighting` says.
 - **Tie-breaking is an Indicator concern (RANK mode)** — producing the

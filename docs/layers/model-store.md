@@ -168,6 +168,7 @@ in Windows filenames).
    to empty and is stored as a trimmed, unparsed raw string. Hydration never
    validates or consumes it, so malformed verification metadata cannot affect a
    normal backtest.
+   Bare `trading_frequency: W` is normalized to `W-FRI` during hydration.
    When `source_override` is present, it replaces the INI source before this
    step and is stripped and uppercased in `_hydrate`.
 4. **Strategy dispatch** on the `strategy` key:
@@ -177,7 +178,9 @@ in Windows filenames).
    - `XDM` / `BAA` — builds `TaaConfig` (possession mode + up to four
      `LbpConfig`s); `warmup_days` is the maximum conservative calendar-day
      span across **all** default and per-universe terms: `(length + 1) × 31`
-     for `M`, `(length + 1) × 2` for `D`. Unknown units raise `ModelError`.
+     for `M`, `(length + 1) × 2` for `D`, and `(length + 1) × 8` for
+     `W`. The weekly margin covers a leading holiday week or short first
+     bucket. Unknown units raise `ModelError`.
    - Anything else → `ModelError`, fail fast.
 5. Return the frozen-shape `Model`.
 
@@ -219,7 +222,8 @@ space-separated integer list or one of eight case-insensitive symbols:
 Symbols resolve to a concrete `list[int]` before normal LBP validation. `EQ`,
 `EX`, `LL`, `LS`, `BC`, `UC`, and `FL` depend only on the number of lookback
 lengths. `KW` depends on each length and unit, converting daily lengths with 21
-trading days per month. The final rounded `BC` and `UC` vectors can be slightly
+trading days per month and weekly lengths as `length * 5 / 21` months. The
+final rounded `BC` and `UC` vectors can be slightly
 asymmetric because the last slot absorbs the rounding remainder. Resolution
 applies to the default LBP config and to all three per-universe prefixes.
 
@@ -258,13 +262,20 @@ INI seeding and override-time rebuilding share the Model Store-owned
 and units, performs one dataclass replacement, and reuses `_validate_lbp`.
 Parsing and caller-specific error hints remain outside the helper. Therefore
 length/unit/weight counts must match, weights must sum to 100 exactly, and each
-`lbp_units` token must be `M` or `D` in both paths — `_validate_lbp` is the parse
+`lbp_units` token must be `M`, `D`, or `W` in both paths - `_validate_lbp` is the parse
 gate for the unit vocabulary, so an unknown unit is rejected there before warmup
 derivation. An unset CLI per-universe target seeds from the effective default,
 including a default changed in the same override batch. The rebuilt
 configuration also reuses `_derive_warmup_days`, so `Model.warmup_days`
 continues to reflect the effective unit-aware LBP configuration. The field is
 derived and cannot be supplied as a direct CLI or sweep override.
+
+A `W` unit also requires the final `trading_frequency` to be one of `W-MON`
+through `W-FRI`. Hydration validates the fully resolved INI model, and every
+return path from CLI override application validates the final composed model.
+This catches frequency-only, LBP-only, and combined overrides without rejecting
+a valid intermediate state. Bare `--set trading_frequency=W` normalizes to
+`W-FRI` before this cross-field check.
 
 INI hydration and weighting-alias application share
 `_normalize_and_validate_weighting`. Present values are stripped, uppercased,
@@ -479,6 +490,8 @@ so far live only in code/spec docs:
   span across default and per-universe LBP configs; 0 for buy-and-hold
   strategies. LBP CLI/sweep overrides rederive it after rebuilding the nested
   config; direct overrides are rejected.
+- **Weekly LBP is anchor-coupled** - `W` is accepted only with `W-MON` through
+  `W-FRI`; bare weekly frequency normalizes to Friday at both input seams.
 - **Backfill chains parse here, splice in Market Data** — the grammar,
   registry lookup, and recursion guard are Model Store concerns; the
   resulting `TickerConfig.backfill` chain is consumed by the Fetcher.
