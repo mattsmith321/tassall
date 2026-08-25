@@ -5,6 +5,53 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-25] Weekly LBP unit W, anchor-coupled to the trading frequency
+
+**Decision:** `lbp_units` accepts `W` - a rebalance-anchored week unit for
+weekly-trading models. The design points, all decided on #222 and its spec:
+
+- **Anchor inheritance.** `W` resamples canonical trading-calendar rows on
+  the model's own weekly `trading_frequency` alias verbatim, takes
+  `pct_change(N)`, and relabels each bucket to its last in-bucket canonical
+  row - so an N-week lookback's far end lands exactly on a prior
+  rebalance-date close, the property `M` gives monthly traders. `D` is
+  anchor-free; `W` and `M` are anchor-coupled.
+- **`W` requires a weekly trading frequency** (`W-MON`..`W-FRI`), enforced
+  at the INI parse gate and on every `--set` override composition path.
+  Under `ME` (or `D`/`B`) there is no week grid to inherit and the unit
+  degenerates into a weekday-matched D*5 alias, so it fails fast.
+- **Bare `trading_frequency: W` normalizes to `W-FRI`** at both input seams
+  (hydration and flat override), for all models - pandas' `W` = `W-SUN`
+  default is kept out of the contract, and a simple `W` stays available as
+  an ergonomic alias.
+- **W units require an explicit canonical calendar**: `compute_lbp` rejects
+  a W-containing config with `trading_calendar=None` before its legacy
+  raw-index fallback, and the Market Data clean-calendar fail-fast gate
+  (and the PriceData cache-key determinant) generalized from daily-only to
+  D-or-W (`_has_calendar_dependent_lbp`). `D`'s legacy fallback behavior
+  is unchanged.
+- **Warmup:** `(length + 1) * 8` calendar days per W term. **KW weights:**
+  a W term converts as `length * 5 / 21` approximate months, parallel to D.
+
+**Why:** grounded empirically before implementation (recorded on #222): on
+the SPY trading calendar 2000-2026, a 50-trading-day window's far end
+misses the week-aligned day at 97.6% of W-FRI rebalances (79% at 30D),
+drifting 1-5 days inconsistently - D-multiples measure a slightly different
+span at different dates. **Acceptance honesty check (2026-08-25):** TDM at
+W-FRI, `2 6 10 W` vs `10 30 50 D`, diverged on 141 of 2,583 common live
+rebalances (5.46%), spread evenly across all five decades; the D variant
+also goes live earlier (*1974-12-06 vs *1977-02-18) because row-counting
+and week-bucketing treat sparse 1970s backfill data differently. The unit
+is a genuinely distinct semantic, not a config alias. PV cannot express
+weekly lookbacks, so `W` has no external validation path (internal ceiling;
+see `docs/reference/pv-weekly-parity.md` conclusion 4).
+
+**Rejected:** `W` under monthly trading (redundant alias - fails fast);
+day-of-week variation as a sweep target (free via anchor inheritance, but
+high overfitting risk); a same-week bucket guard analogous to BME's
+same-month guard (anchors are in-bucket by construction once the canonical
+calendar is required). Issue: #222.
+
 ## [2026-08-25] PV parity program complete; CASHX near-tie residual is the weekly validation ceiling
 
 **Decision:** The #230 PV parity program (uploaded clean-spine `TAS*` data,

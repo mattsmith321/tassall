@@ -381,7 +381,7 @@ class LbpConfig:
     """
 
     lengths: list[int]
-    units: list[str]  # "M" or "D" per entry
+    units: list[str]  # "M", "D", or "W" per entry
     weights: list[int]  # must sum to 100
     weighting: str = "PERF"  # "PERF" or "RANK"
 

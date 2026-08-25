@@ -24,6 +24,8 @@ The resample strategy depends on source_frequency and indicator unit:
   native=D,  unit=M, trading=W   → pct_change(N*21) on canonical rows → resample W-FRI
   native=D,  unit=D, trading=ME  → pct_change(N days) on daily → resample ME
   native=D,  unit=D, trading=W   → pct_change(N days) on daily → resample W-FRI
+  native=D,  unit=W, trading=W-X → canonical rows → resample W-X → pct_change(N)
+                                     → relabel to last canonical row
 
 The *21 approximation for D/M/W is the correct and intended behaviour for
 sub-monthly rebalance on monthly-unit lookbacks (confirmed with PV author 2019).
@@ -171,7 +173,7 @@ def compute_lbp(
         source_frequency:  "D" or "ME" — the native frequency of the price data.
         trading_frequency: pandas offset alias (e.g. "ME").
         trading_calendar:  Canonical dates for daily-unit lookback counting
-                           and monthly-unit bucket values/anchors (#203).
+                           and monthly/weekly bucket values and anchors.
 
     Returns:
         DataFrame with a single-level column index of ticker names,
@@ -179,6 +181,9 @@ def compute_lbp(
         Column values are lbp_score floats — higher is better for PERF,
         lower is better for RANK.
     """
+    if "W" in config.units and trading_calendar is None:
+        raise ValueError("Weekly-unit LBP requires an explicit trading_calendar")
+
     weighting = config.weighting
     calendar = prices.index if trading_calendar is None else trading_calendar
 
@@ -208,10 +213,10 @@ def compute_lbp(
         tie_breaker_weight,
     )
 
-    # Daily-unit scores accumulate on the full input index so mixed units stay
+    # Calendar-dependent scores accumulate on the full input index so mixed units stay
     # aligned, but terminal buckets must be formed from canonical rows only.
     # Otherwise a foreign weekend row can create a spurious following W-FRI.
-    if "D" in config.units:
+    if {"D", "W"} & set(config.units):
         scores = scores.reindex(calendar)
 
     # Resample scores to trading_frequency (may already be at the right frequency
@@ -253,6 +258,8 @@ def _compute_period_perf(
       D  / M  / W   → pct_change(N * 21) on canonical rows   [*21 approximation]
       D  / D  / ME  → pct_change(N) on daily prices
       D  / D  / W   → pct_change(N) on daily prices
+      D  / W  / W-X → canonical rows → resample W-X → pct_change(N)
+                       → relabel buckets to last canonical row
 
     For the D/M/ME case: prices are first sub-selected to the trading calendar
     (falling back to the input index), resampled to BME buckets for the
@@ -321,9 +328,27 @@ def _compute_period_perf(
         perf = clean.pct_change(periods=length)
         return perf.reindex(prices.index, method="ffill")
 
+    elif unit == "W":
+        if trading_calendar is None:
+            raise ValueError("Weekly-unit LBP requires an explicit trading_calendar")
+        clean_index = trading_calendar.intersection(prices.index)
+        clean = prices.reindex(clean_index)
+        weekly_prices = clean.resample(trading_frequency).last()
+        weekly_perf = weekly_prices.pct_change(periods=length)
+
+        bucket_anchors = (
+            pd.Series(clean.index, index=clean.index)
+            .resample(trading_frequency)
+            .last()
+            .dropna()
+        )
+        weekly_perf = weekly_perf.loc[bucket_anchors.index]
+        weekly_perf.index = pd.DatetimeIndex(bucket_anchors.array)
+        return weekly_perf.reindex(prices.index, method="ffill")
+
     else:
         raise ValueError(
-            f"Unknown LBP unit: '{unit}'. Supported units: 'M' (monthly), 'D' (daily)."
+            f"Unknown LBP unit: '{unit}'. Supported units: 'M', 'D', and 'W'."
         )
 
 

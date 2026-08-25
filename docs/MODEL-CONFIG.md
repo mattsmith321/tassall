@@ -69,9 +69,9 @@ a field the strategy ignores, or missing one it requires. `Model.strategy`
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|
 | `source` | source registry key: `YF`, `FRED`, `PV`, `Tiingo`, … | `Tiingo` | Default source for ticker tokens lacking an explicit `SOURCE:` prefix. Per-ticker prefixes override it. Note the *dataclass* fallback is `YF`; the INI default is `Tiingo`. |
-| `trading_frequency` | pandas period alias; `ME` (month-end) | `ME` | The rebalance/decision cadence. `ME` is the standard, well-exercised value. Resampling to this frequency is owned by the Indicator layer (`docs/layers/indicators.md`); it must be compatible with the LBP lookback units (validated right after fetch). |
+| `trading_frequency` | pandas period alias; `ME` (month-end) | `ME` | The rebalance/decision cadence. Bare `W` is normalized to `W-FRI`; weekly `W` lookbacks require an explicit weekday alias from `W-MON` through `W-FRI`. Resampling to this frequency is owned by the Indicator layer (`docs/layers/indicators.md`). |
 | `trade_execution` | `signal_close` or `next_close` | `signal_close` | `signal_close` preserves exact legacy period-end-close behavior. `next_close` realizes returns at the next genuine per-ticker session while retaining period-calendar labels. Supported by ASSET and TAA models; PORTFOLIO requires `signal_close`. |
-| `off_calendar_sources` | space-separated `SOURCE\|SYMBOL` tokens | `FRED\|DTB3 YF\|GC=F` | Source-qualified chain segments that cannot define the canonical daily-unit LBP calendar. Each token must contain exactly one `\|` with non-empty sides; bare symbols and globs are rejected. The setting has no effect when the model has no daily-unit LBP. |
+| `off_calendar_sources` | space-separated `SOURCE\|SYMBOL` tokens | `FRED\|DTB3 YF\|GC=F` | Source-qualified chain segments that cannot define the canonical calendar used by daily- and weekly-unit LBP. Each token must contain exactly one `\|` with non-empty sides; bare symbols and globs are rejected. The setting has no effect when the model has neither unit. |
 | `num_assets` | int ≥ 1 | 1 | Top-N held **per universe** each period. With fewer than N eligible tickers, remaining slots stay empty (not an error). Most Dual-Momentum models are `1`. |
 | `start_date` | `YYYY-MM-DD` | `1998-01-01` | Simulation start. Rows before it are warmup (indicators still compute; see Simulation warmup truncation). Requesting earlier than the data supports flags an effective-window shortfall (asterisk in summary), it does not error. |
 | `end_date` | `YYYY-MM-DD` or blank | `2026-07-31` | Simulation end. Blank defaults to the latest available (see `docs/USAGE.md`). |
@@ -131,8 +131,8 @@ prefixed variants) drives the ranking scores. The **weight-symbol grammar**
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|
 | `lbp_lengths` | space-separated ints | — | One lookback per term (e.g. `1 3 6`). Must match `lbp_units`/`lbp_weights` in count. |
-| `lbp_units` | `M` or `D` per term | all `M` | Month or day for each length. Must be compatible with `trading_frequency`. |
-| `lbp_weights` | ints summing to 100, or a weight symbol | equal split (remainder to last) | Blend weights across the lookback terms. Absent → equal split summing to exactly 100. |
+| `lbp_units` | `M`, `D`, or `W` per term | all `M` | Month, trading day, or rebalance-anchored week for each length. `W` inherits the weekday from `trading_frequency` and requires `W-MON` through `W-FRI`. |
+| `lbp_weights` | ints summing to 100, or a weight symbol | equal split (remainder to last) | Blend weights across the lookback terms. Absent → equal split summing to exactly 100. For `KW`, a `W` term converts to approximate months as `length * 5 / 21`. |
 | `lbp_weighting` | `PERF`, `RANK` | `PERF` | `PERF` ranks by performance (higher score wins); `RANK` ranks by rank position (lower wins). Interacts with the possession gate (see BREADTH+RANK rejection above). |
 
 Per-universe overrides: a non-empty `possession_`, `offensive_`, or

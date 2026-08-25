@@ -111,14 +111,22 @@ def _finalize_open_run(model: Model, today: date) -> Model:
     return dataclasses.replace(model, open_run=model.end_date >= today)
 
 
+def _normalize_trading_frequency(value: str) -> str:
+    """Normalize the ergonomic bare weekly alias to an explicit Friday grid."""
+    return "W-FRI" if value == "W" else value
+
+
 # INI files that are never part of the scanned model index — they are
 # global support files (shared defaults and registries), not models.
 _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.ini"})
 
-# Supported LBP lookback units. "M" is calendar months, "D" is trading days.
+# Supported LBP lookback units. "M" is calendar months, "D" is trading days,
+# and "W" is rebalance-anchored weeks.
 # Validated at the parse gate (_validate_lbp); warmup derivation and the
 # Indicator layer both assume membership.
-_VALID_LBP_UNITS = frozenset({"M", "D"})
+_VALID_LBP_UNITS = frozenset({"M", "D", "W"})
+
+_WEEKLY_TRADING_FREQUENCIES = frozenset({"W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"})
 
 # Default scan roots when no explicit per-call config_dir is given. ModelStore
 # instances may replace both through application-config injection.
@@ -516,6 +524,11 @@ class ModelStore:
                 )
             taa_config = self._parse_taa_config(model_name, raw)
             portfolio_config = None
+            self._validate_weekly_unit_frequency(
+                model_name,
+                core["trading_frequency"],
+                taa_config,
+            )
             warmup_days = self._derive_warmup_days(taa_config)
         else:
             raise ModelError(
@@ -624,8 +637,8 @@ class ModelStore:
             possession_tickers=self._parse_ticker_list(
                 raw, "possession_tickers", source
             ),
-            trading_frequency=self._require_default(
-                raw, "trading_frequency", model_name
+            trading_frequency=_normalize_trading_frequency(
+                self._require_default(raw, "trading_frequency", model_name)
             ),
             num_assets=int(self._require_default(raw, "num_assets", model_name)),
             start_date=self._parse_date(raw, "start_date", model_name),
@@ -1055,6 +1068,9 @@ class ModelStore:
             length + 1 the indicator needs, with margin that grows with length
             and absorbs holiday clustering (verified against US market
             calendars 1980-2040).
+          - "W": (length + 1) * 8 days. Weeks span 7 calendar days; the
+            eighth day adds margin for a leading holiday week or short first
+            bucket.
 
         The max across all four universe configs is stored. Unit membership is
         already enforced by _validate_lbp; the else-branch is a defensive
@@ -1074,6 +1090,8 @@ class ModelStore:
                     spans.append((length + 1) * 31)
                 elif unit == "D":
                     spans.append((length + 1) * 2)
+                elif unit == "W":
+                    spans.append((length + 1) * 8)
                 else:
                     raise ModelError(f"Unsupported LBP unit {unit!r} for warmup")
         return max(spans, default=0)
@@ -1406,3 +1424,28 @@ class ModelStore:
                 f"Model '{model_name}': {context} lbp_units must be one of "
                 f"{sorted(_VALID_LBP_UNITS)} (got unsupported {bad_units})"
             )
+
+    def _validate_weekly_unit_frequency(
+        self,
+        model_name: str,
+        trading_frequency: str,
+        taa_config: TaaConfig,
+    ) -> None:
+        """Require every weekly-unit LBP to inherit an explicit weekday grid."""
+        if trading_frequency in _WEEKLY_TRADING_FREQUENCIES:
+            return
+
+        configs = (
+            ("default", taa_config.default_lbp),
+            ("possession", taa_config.possession_lbp),
+            ("offensive", taa_config.offensive_lbp),
+            ("defensive", taa_config.defensive_lbp),
+        )
+        for context, config in configs:
+            if config is not None and "W" in config.units:
+                raise ModelError(
+                    f"Model '{model_name}': {context} LBP units {config.units} "
+                    f"require a weekly trading_frequency, got "
+                    f"{trading_frequency!r}. Use W-MON through W-FRI, or use "
+                    "only D/M LBP units."
+                )

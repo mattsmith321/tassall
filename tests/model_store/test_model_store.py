@@ -1888,6 +1888,109 @@ class TestPerUniverseLbpOverrides:
 
         assert model.warmup_days == 403
 
+    def test_weekly_unit_parses_and_derives_warmup(self, tmp_path):
+        _write_ini(
+            tmp_path / "weekly.ini",
+            (
+                "[WEEKLY]\n"
+                "description: weekly unit\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "trading_frequency: W-FRI\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 10\n"
+                "lbp_units: W\n"
+                "lbp_weights: 100\n"
+            ),
+        )
+
+        model = make_model_store().load("WEEKLY", tmp_path)
+
+        assert model.taa_config.lbp(Universe.OFFENSIVE).units == ["W"]
+        assert model.warmup_days == 88
+
+    @pytest.mark.parametrize("unit", ["M", "W"])
+    def test_bare_weekly_frequency_normalizes_to_friday(self, tmp_path, unit):
+        _write_ini(
+            tmp_path / "bare-weekly.ini",
+            (
+                "[BARE]\n"
+                "description: bare weekly alias\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "trading_frequency: W\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 1\n"
+                f"lbp_units: {unit}\n"
+                "lbp_weights: 100\n"
+            ),
+        )
+
+        assert make_model_store().load("BARE", tmp_path).trading_frequency == "W-FRI"
+
+    @pytest.mark.parametrize("trading_frequency", ["ME", "D", "W-SAT", "W-SUN"])
+    def test_weekly_unit_requires_weekly_frequency(self, tmp_path, trading_frequency):
+        _write_ini(
+            tmp_path / "invalid-weekly.ini",
+            (
+                "[INVALID]\n"
+                "description: invalid weekly unit\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                f"trading_frequency: {trading_frequency}\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 1\n"
+                "lbp_units: W\n"
+                "lbp_weights: 100\n"
+            ),
+        )
+
+        with pytest.raises(ModelError, match=r"default LBP units.*require a weekly"):
+            make_model_store().load("INVALID", tmp_path)
+
+    def test_weekly_per_universe_unit_requires_weekly_frequency(self, tmp_path):
+        _write_ini(
+            tmp_path / "invalid-offensive-weekly.ini",
+            (
+                "[INVALID]\n"
+                "description: invalid weekly override\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "trading_frequency: ME\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 1\n"
+                "lbp_units: M\n"
+                "lbp_weights: 100\n"
+                "offensive_lbp_units: W\n"
+            ),
+        )
+
+        with pytest.raises(ModelError, match=r"offensive LBP units.*require a weekly"):
+            make_model_store().load("INVALID", tmp_path)
+
+    def test_mixed_weekly_warmup_uses_maximum_term(self, tmp_path):
+        _write_ini(
+            tmp_path / "mixed-weekly.ini",
+            (
+                "[MIXED]\n"
+                "description: mixed weekly warmup\n"
+                "strategy: XDM\n"
+                "indicators: LBP\n"
+                "trading_frequency: W-THU\n"
+                "offensive_tickers: SPY\n"
+                "defensive_tickers: AGG\n"
+                "lbp_lengths: 10 2 30\n"
+                "lbp_units: W M D\n"
+                "lbp_weights: 34 33 33\n"
+            ),
+        )
+
+        assert make_model_store().load("MIXED", tmp_path).warmup_days == 93
+
     def test_unknown_lbp_unit_fails_during_hydration(self, tmp_path):
         _write_ini(
             tmp_path / "unknown-unit.ini",
@@ -1899,12 +2002,12 @@ class TestPerUniverseLbpOverrides:
                 "offensive_tickers: SPY\n"
                 "defensive_tickers: AGG\n"
                 "lbp_lengths: 12\n"
-                "lbp_units: W\n"
+                "lbp_units: Q\n"
                 "lbp_weights: 100\n"
             ),
         )
 
-        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'W'"):
+        with pytest.raises(ModelError, match=r"lbp_units must be one of.*'Q'"):
             make_model_store().load("UNKNOWN", tmp_path)
 
     def test_incomplete_overrides_without_default_raises(self, tmp_path):

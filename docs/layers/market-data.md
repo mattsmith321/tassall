@@ -66,7 +66,7 @@ Fields this layer reads:
   `trading_frequency` and `trade_execution` (the derived calendar-day warmup
   span, coverage thresholds, and fixed execution horizon).
 - **Calendar fields** - effective TAA LBP units plus
-  `off_calendar_sources`, used to decide whether daily-unit LBP needs a
+  `off_calendar_sources`, used to decide whether daily- or weekly-unit LBP needs a
   constrained calendar and which source-qualified chain segments cannot define
   it.
 - `name` — logging only.
@@ -83,7 +83,7 @@ Orchestrator validates `source_frequencies` and native execution cadence;
 Simulation alone reads the execution frame and provenance; Presentation renders
 `source_tickers` (splice provenance) and `coverage_gaps` (date flags);
 Analytics reads `observation_bounds` for CPI coverage. Indicator consumes
-`trading_calendar` for daily-unit LBP window counting.
+`trading_calendar` for daily-unit LBP window counting and weekly bucket anchors.
 
 ---
 
@@ -150,15 +150,16 @@ windowed pre-join native index and emits `PriceData.trading_calendar`.
   native index. This is the normal clean-calendar path for ASSET and PORTFOLIO,
   which have no ranked TAA roles.
 - If the benchmark is also excluded or has no native dates, a model with any
-  effective daily-unit LBP raises `TradingCalendarError` without aborting its
-  batch. A non-daily model instead receives the full `prices.index`, preserving
-  its prior effective behavior when no safe calendar can be determined.
+  effective daily- or weekly-unit LBP raises `TradingCalendarError` without
+  aborting its batch. A model containing neither unit instead receives the full
+  `prices.index`, preserving its prior effective behavior when no safe calendar
+  can be determined.
 
-Both the resolved daily-unit gate and `off_calendar_sources` are members of the
+Both the resolved calendar-dependent-unit gate and `off_calendar_sources` are members of the
 assembled-`PriceData` cache key. The gate remains behavior-determining because
-it selects daily failure versus non-daily full-index fallback when no safe
-calendar exists; retaining it prevents a cached non-daily fallback from
-bypassing the daily error. Runtime `source_tickers` provenance is not used for
+it selects failure versus full-index fallback when no safe calendar exists;
+retaining it prevents a cached M-only fallback from bypassing a D/W error.
+Runtime `source_tickers` provenance is not used for
 this feature; it lacks source qualification and can be absent for same-symbol
 chains.
 
