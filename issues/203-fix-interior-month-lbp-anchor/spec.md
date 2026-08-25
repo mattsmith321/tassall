@@ -7,7 +7,7 @@ previous month's LBP score
 **Prerequisite:** #202 (terminal-bucket relabel) - landed; this supersedes its
 mechanism
 **Branch:** fix/interior-month-lbp-anchor  (this PR closes #203)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation; review #4, 2026-08-25)
 
 Read `docs/AGENTS.md` before touching any code.
 

@@ -270,3 +270,51 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-25)
+
+Findings:
+
+- Review #3's blocker is folded cleanly. Tests 4-5 now require 2024-06-30 to
+  carry the ffilled true-June score while explicitly rejecting the spurious
+  next-bucket value. That agrees with Design step 6 and with the existing #202
+  regression test that must remain unmodified.
+- The v4 diff is limited to that acceptance correction, the status bump, and
+  this re-review request. Reviews #1-#2's already-confirmed design, ownership,
+  guardrail, and test-contract corrections remain intact.
+- No correctness gap, missing acceptance criterion, scope conflict, or
+  layer-boundary violation remains that would block implementation.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-25)
+
+Repo access assumed. The spec at
+issues/203-fix-interior-month-lbp-anchor/spec.md is the source of truth.
+Emphasis: the two existing tests named in Tests point 8 are the ONLY existing
+tests you may modify (deliberately, per the spec); if any other test conflicts,
+stop and raise it in this hand-off.md rather than adjusting it. Your completion
+bar is spec tests 1-10 plus the gates below; the post-implementation validation
+block is session-side and not yours.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/interior-month-lbp-anchor (already created;
+  the issue folder is its first commit). Commit your implementation there with
+  a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
