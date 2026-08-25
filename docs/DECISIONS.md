@@ -5,6 +5,20 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-25] PV parity program complete; CASHX near-tie residual is the weekly validation ceiling
+
+**Decision:** The #230 PV parity program (uploaded clean-spine `TAS*` data,
+paired `PV-<core>`/`TAS-<core>` models) is the standing method for externally
+validating trading cadences, and its results are the accepted bar: monthly
+trading validates to the cent; weekly gate-bearing models validate to
+~1482/1491 with every residual week attributed to a bottom-quartile
+possession-gate margin where PV's hardwired CASHX differs from Tassall's
+BIL/DTB3 chain. PV cannot swap its risk-free side (its
+`absoluteMomentumAsset` selects the signal asset, not the cash proxy), so
+exact weekly parity is structurally unreachable and MUST NOT be chased; a
+divergence at a wide gate margin or in the offensive selection remains a bug.
+Permanent record: `docs/reference/pv-weekly-parity.md`. Issue: #230.
+
 ## [2026-08-25] Sub-monthly monthly-unit LBP window counts trading-calendar rows
 
 **Decision:** The D/M/W branch (monthly-unit lookback under sub-monthly

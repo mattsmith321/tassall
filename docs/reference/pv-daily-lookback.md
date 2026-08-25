@@ -64,6 +64,11 @@ effect is rarer than previously thought, see below).
   `MJS<ticker>` (e.g. `MJSVEU`). Uploading daily *price levels* (not returns)
   keeps PV's Model Signals panel working for the custom symbols, which is what
   exposed PV's internal daily-momentum values.
+- **Prefix convention change (2026-08-25):** new uploads use the `TAS<ticker>`
+  prefix (Tassall-origin) instead of `MJS*`; anything `TAS*` on PV is
+  guaranteed post-#226 clean-spine data, while `MJS*` series are legacy from
+  the pre-clean-calendar era. See `pv-weekly-parity.md` -> Standing rules for
+  the full naming system (prefix-swap pairing, pv-source/pv-target split).
 - **Monthly-unit** lookback models were already validated to the dollar against
   PV before this investigation (gate, selection, month-end anchoring, execution,
   compounding all match). Daily-unit window counting was the last unvalidated
