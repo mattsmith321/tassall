@@ -374,7 +374,9 @@ forward before the two series are spliced.
 - For `next_close`, the same unchanged call site checks genuine per-ticker
   observations from one period before `start_date` through `end_date`. Fewer
   than two pre-end observations or a native gap strictly greater than 10
-  calendar days raises `FrequencyCompatibilityError`. The full-history first
+  calendar days raises `FrequencyCompatibilityError`; the message leads with
+  the next_close-vs-data conflict and names the offending gap's dates and
+  size (#205). The full-history first
   post-end proof must also be within 10 days of the last pre-end observation.
   Genuine data exhaustion waives only that tail proof and defers to Simulation's
   trailing clip; it does not waive the two-observation pre-end minimum.

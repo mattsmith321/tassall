@@ -311,7 +311,10 @@ class TestExecutionCadenceCompatibility:
         prices = self._prices(model, spy_tail=tail_date)
 
         if should_raise:
-            with pytest.raises(FrequencyCompatibilityError, match="sparse"):
+            with pytest.raises(
+                FrequencyCompatibilityError,
+                match="11 days after its last pre-end close",
+            ):
                 Orchestrator.validate_frequency_compatibility(prices, model)
         else:
             Orchestrator.validate_frequency_compatibility(prices, model)
@@ -322,7 +325,9 @@ class TestExecutionCadenceCompatibility:
         assert prices.execution_prices is not None
         prices.execution_prices = prices.execution_prices.loc[:"2024-02-10"]
 
-        with pytest.raises(FrequencyCompatibilityError, match="sparse"):
+        with pytest.raises(
+            FrequencyCompatibilityError, match="post-end native observation"
+        ):
             Orchestrator.validate_frequency_compatibility(prices, model)
 
     def test_genuine_data_end_passes(self):
@@ -345,7 +350,10 @@ class TestExecutionCadenceCompatibility:
             spy_pre=["2023-12-31", "2024-01-31"],
         )
 
-        with pytest.raises(FrequencyCompatibilityError, match="pre-end native gap"):
+        with pytest.raises(
+            FrequencyCompatibilityError,
+            match="31-day gap in its native data from 2023-12-31 to 2024-01-31",
+        ):
             Orchestrator.validate_frequency_compatibility(prices, model)
 
     def test_leading_inception_gap_is_exempt(self):
@@ -370,7 +378,7 @@ class TestExecutionCadenceCompatibility:
             terminal={"SPY": "2024-03-01", "CASH": "2024-03-01"},
         )
 
-        with pytest.raises(FrequencyCompatibilityError, match="pre-end native gap"):
+        with pytest.raises(FrequencyCompatibilityError, match="gap in its native data"):
             Orchestrator.validate_frequency_compatibility(old_prices, old_model)
 
         daily_model = self._model(

@@ -865,15 +865,19 @@ def _execution_window_start(model: Model) -> "pd.Timestamp":
     return pd.Timestamp(model.start_date) - offset
 
 
-def _has_excessive_gap(index: "pd.DatetimeIndex") -> bool:
-    """Return whether consecutive observations exceed the cadence limit."""
+def _find_excessive_gap(
+    index: "pd.DatetimeIndex",
+) -> "tuple[pd.Timestamp, pd.Timestamp, int] | None":
+    """Return the first (start, end, days) gap beyond the cadence limit."""
     if len(index) < 2:
-        return False
-    return bool(
-        (
-            index.to_series().diff().dt.days.iloc[1:] > EXECUTION_MAX_NATIVE_GAP_DAYS
-        ).any()
-    )
+        return None
+    day_diffs = index.to_series().diff().dt.days.iloc[1:]
+    excessive = day_diffs[day_diffs > EXECUTION_MAX_NATIVE_GAP_DAYS]
+    if excessive.empty:
+        return None
+    gap_end = excessive.index[0]
+    gap_start = index[index.get_loc(gap_end) - 1]
+    return gap_start, gap_end, int(excessive.iloc[0])
 
 
 def _validate_ticker_execution_cadence(
@@ -884,31 +888,43 @@ def _validate_ticker_execution_cadence(
     """Validate pre-end cadence and the full-history post-end proof."""
     import pandas as pd
 
+    window_start = _execution_window_start(model)
     native = prices.native_observations.get(ticker, pd.Series(dtype=float))
     pre_end = native[
-        (native.index >= _execution_window_start(model))
-        & (native.index <= pd.Timestamp(model.end_date))
+        (native.index >= window_start) & (native.index <= pd.Timestamp(model.end_date))
     ]
     if len(pre_end) < EXECUTION_MIN_NATIVE_OBS:
         raise FrequencyCompatibilityError(
-            f"Model '{model.name}': ticker '{ticker}' has {len(pre_end)} genuine "
-            f"pre-end observations; at least {EXECUTION_MIN_NATIVE_OBS} are required "
-            "to establish daily execution cadence."
+            f"Model '{model.name}' requests next_close (daily) execution, but "
+            f"ticker '{ticker}' has only {len(pre_end)} native observations "
+            f"between {window_start.date()} and {model.end_date}; at least "
+            f"{EXECUTION_MIN_NATIVE_OBS} are required to establish daily cadence."
         )
-    if _has_excessive_gap(pd.DatetimeIndex(pre_end.index)):
+    gap = _find_excessive_gap(pd.DatetimeIndex(pre_end.index))
+    if gap is not None:
+        gap_start, gap_end, gap_days = gap
         raise FrequencyCompatibilityError(
-            f"Model '{model.name}': ticker '{ticker}' has a pre-end native gap "
-            f"greater than {EXECUTION_MAX_NATIVE_GAP_DAYS} calendar days."
+            f"Model '{model.name}' requests next_close (daily) execution, but "
+            f"ticker '{ticker}' has a {gap_days}-day gap in its native data "
+            f"from {gap_start.date()} to {gap_end.date()} (limit "
+            f"{EXECUTION_MAX_NATIVE_GAP_DAYS} calendar days) - data at that "
+            "point cannot supply a genuine next-day close. Gaps this size "
+            "usually mean the window reaches into a lower-frequency backfill "
+            "segment."
         )
 
     proof = prices.terminal_observations.get(ticker)
     if proof is None:
         return
-    sequence = pd.DatetimeIndex([pre_end.index[-1], proof])
-    if _has_excessive_gap(sequence):
+    last_close = pre_end.index[-1]
+    tail_days = (proof - last_close).days
+    if tail_days > EXECUTION_MAX_NATIVE_GAP_DAYS:
         raise FrequencyCompatibilityError(
-            f"Model '{model.name}': ticker '{ticker}' has a sparse execution tail "
-            f"with a native gap greater than {EXECUTION_MAX_NATIVE_GAP_DAYS} days."
+            f"Model '{model.name}' requests next_close (daily) execution, but "
+            f"ticker '{ticker}'s first post-end native observation "
+            f"({proof.date()}) is {tail_days} days after its last pre-end "
+            f"close ({last_close.date()}), exceeding the "
+            f"{EXECUTION_MAX_NATIVE_GAP_DAYS}-day daily-cadence limit."
         )
 
 
