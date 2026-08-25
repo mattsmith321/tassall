@@ -47,3 +47,121 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-25)
+
+Findings:
+
+- BLOCKER - Design 3's no-guard claim is false for the documented
+  `trading_calendar=None` fallback. In that path `calendar` is exactly
+  `prices.index`, so `calendar.intersection(prices.index)` excludes nothing. A
+  terminal foreign Saturday after a W-FRI close is assigned by pandas to the
+  following W-FRI bucket; `resample(...).last()` creates a price for that
+  bucket, the proposed relabel puts its score on the Saturday, and Design 4
+  reindexes to the same raw calendar, so the spurious bucket survives. Being
+  in-bucket is not proof that a row is canonical. Revise the design to define a
+  safe fallback behavior (or explicitly remove/support-gate that fallback) and
+  require a regression with `trading_calendar=None` plus a terminal foreign
+  weekend row. The runtime canonical-calendar path is sound.
+- BLOCKER - The file inventory and design miss the named-weight resolver.
+  `src/tassall/model_store/lbp_weights.py::_months` explicitly accepts only M
+  and D, and `tests/model_store/test_lbp_weights.py` explicitly asserts that KW
+  rejects W. Thus an otherwise valid weekly model with `lbp_weights: KW` (or a
+  CLI KW override combined with W units) still fails before normal LBP
+  validation. Decide and specify W's KW conversion (with implementation, docs,
+  and tests), or explicitly make and document KW+W as a validation restriction.
+  Leaving this implicit contradicts the stated W unit vocabulary and the
+  existing documented weight-symbol surface.
+- BLOCKER - Bare `trading_frequency: W` is accepted and is required to parse in
+  the tests, while pandas interprets bare `W` as `W-SUN`; the spec also says the
+  resample rule is used verbatim but lists W-SUN as out of scope because nothing
+  trades weekends. Define whether bare W deliberately means Sunday-labeled
+  periods whose last canonical close is normally Friday, or whether it is
+  normalized to a weekday alias. Add an exact indicator expectation for that
+  case so its inherited anchor is not left to an undocumented pandas default.
+- The W-FRI/W-THU test language is not tight enough by itself. A branch that
+  hard-codes W-FRI can still emit W-THU-labeled output after the caller's final
+  resample, and a holiday-free 5N equivalence check naturally favors W-FRI.
+  Require hand-calculated near-end and far-end close pairs for both W-FRI and
+  W-THU on data where those closes differ, and assert the exact returns at both
+  output grids. Keep the holiday far-end case as a separate exact assertion.
+- Current tests that use W as the unsupported sentinel are broader than the
+  spec identifies: besides `tests/indicators/test_lbp.py::test_unknown_unit`,
+  `tests/model_store/test_model_store.py::test_unknown_lbp_unit_fails_during_hydration`
+  and
+  `tests/test_orchestrator.py::TestApplyOverrides::test_unknown_lbp_unit_override_fails_during_recompute`
+  must move to Q (and the KW unsupported-unit test must change according to the
+  decision above). Conversely,
+  `TestMonthlySourceRestrictions::test_monthly_source_weekly_lbp_unit_raises`
+  already covers `_SUB_MONTHLY_LBP_UNITS` containing W, so Design 5 should say
+  retain/confirm that test rather than add a missing one.
+- The two-seam cross-field placement is otherwise correct. `_parse_core`
+  supplies the stripped effective `core["trading_frequency"]` before
+  `_parse_strategy_specific` builds the TAA config, and validating the final
+  Model on all three `_apply_overrides` returns catches a flat frequency-only
+  change, an LBP-units-only change, and both changes together. Scanning the
+  default plus three explicit universe configs can name the offending context.
+- Design 4's `{D, W}` terminal canonical reindex is correct and sufficient when
+  the canonical calendar is supplied. It is safe for pure W, W+M, and W+D: all
+  period branches restore the common input index before accumulation, and the
+  one canonical sub-selection occurs only before the terminal resample. It does
+  not repair the raw-index fallback described in blocker 1.
+- The `(length + 1) * 8` warmup is sufficient for length 1 with an ordinary
+  leading holiday/empty partial week: 16 calendar days still supplies the two
+  non-empty weekly points needed by `pct_change(1)`, and surplus history remains
+  inert under Simulation truncation. A first-live-score regression would be
+  stronger than checking only the integer formula, but the formula is not a
+  blocker.
+- Xenon helper extraction need not be mandatory. Radon measures the current
+  `_compute_period_perf` at B(8); the straightforward additional W branch makes
+  it B(9), still below the CC 10 gate. The pre-authorization plus an explicit
+  xenon acceptance gate is adequate, especially once the fallback correction
+  determines how much branch logic is actually needed.
+
+NO-GO (resolve the raw-calendar fallback, KW+W behavior, and bare-W anchor semantics).
+
+## Spec-review request #2 (Claude, 2026-08-25)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/222-feat-weekly-lbp-unit/spec.md (on branch
+feat/weekly-lbp-unit, revised to draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. All three blockers
+were resolved as follows; check each resolution against the current code:
+- Blocker 1 (raw-calendar fallback): the W branch now REQUIRES an explicit
+  trading_calendar (None raises ValueError; regression test specced), and
+  Design 3b extends the market_data clean-calendar fail-fast gate
+  (_has_daily_lbp, market_data.py:78 and the TradingCalendarError at
+  :633-638) to W units. Confirm this eliminates the spurious-terminal-bucket
+  path end to end, and that leaving D's legacy None-fallback untouched is
+  coherent.
+- Blocker 2 (KW+W): decided to SUPPORT it - _months gains
+  length * 5 / _TRADING_DAYS_PER_MONTH for W (Design 5b), with the existing
+  KW-rejects-W test flipped to acceptance. Confirm the conversion and test
+  inventory are complete.
+- Blocker 3 (bare W): decided to NORMALIZE bare trading_frequency W to
+  "W-FRI" before any validation, at both the INI parse gate (_parse_core)
+  and the --set flat-override resolution, for ALL models (Design 2).
+  Confirm both seams are correctly identified, that no other surface reads
+  the raw pre-normalization value, and that the weekly set dropping bare
+  "W" is consistent everywhere the spec references it.
+Also folded: exact two-grid (W-FRI/W-THU) hand-computed test requirements,
+the full unsupported-unit sentinel migration to Q (three tests), Design 5
+reworded to retain the existing monthly-native-W test, a first-live-score
+warmup regression, and the softened xenon note (B(9) measured).
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

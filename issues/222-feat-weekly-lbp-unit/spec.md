@@ -1,13 +1,16 @@
 # Weekly lookback unit (unit: W), anchor-coupled to trading frequency (#222)
 
 **Type:** feat - new LBP lookback unit `W` for weekly-trading models
-**Files:** `src/tassall/model_store/model_store.py`, `src/tassall/indicators/lbp.py`,
-`src/tassall/orchestrator.py`, `src/tassall/contracts.py` (docstring only),
-`tests/model_store/test_model_store.py`, `tests/indicators/test_lbp.py`,
-`tests/test_orchestrator.py`, `docs/MODEL-CONFIG.md`, `docs/layers/indicators.md`,
-`docs/layers/model-store.md`, `docs/DECISIONS.md`
+**Files:** `src/tassall/model_store/model_store.py`,
+`src/tassall/model_store/lbp_weights.py`, `src/tassall/indicators/lbp.py`,
+`src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`,
+`src/tassall/contracts.py` (docstring only),
+`tests/model_store/test_model_store.py`, `tests/model_store/test_lbp_weights.py`,
+`tests/indicators/test_lbp.py`, `tests/test_orchestrator.py`,
+`docs/MODEL-CONFIG.md`, `docs/layers/indicators.md`,
+`docs/layers/model-store.md`, `docs/layers/market_data.md`, `docs/DECISIONS.md`
 **Branch:** feat/weekly-lbp-unit  (this PR closes #222)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -37,6 +40,9 @@ In scope:
 - `W` accepted by the LBP unit vocabulary and the Indicator layer.
 - Fail-fast rule: `W` units require a weekly `trading_frequency`, enforced at
   the INI parse gate AND on the `--set` override path.
+- Bare `trading_frequency: W` normalized to `W-FRI` at parse/override time.
+- KW weight-symbol support for `W` terms (`length * 5 / 21` months).
+- Clean-calendar fail-fast gate extended from daily-unit to weekly-unit LBP.
 - Warmup derivation for `W` terms.
 - Test coverage for the existing monthly-native-source guard with `W` units
   (the guard itself already handles `W` - no code change).
@@ -63,13 +69,24 @@ is unchanged; `W` must always be explicit.
 
 ### 2. Cross-field rule: W requires weekly trading (decided)
 
-`unit: W` is valid only when `trading_frequency` is one of
-`{"W", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"}` - the same weekly set
-`_is_sub_monthly` (`lbp.py:330`) recognizes. Anything else fails fast with
-`ModelError`: under `ME` there is no week grid to inherit and "weeks back
-from period end" degenerates into a weekday-matched D*5 alias; under `D`/`B`
-trading the same applies. Decided on the issue (generalized from "reject
-under ME" during /write-spec).
+**Bare-W normalization (decided at review #1 fold):** bare
+`trading_frequency: W` is an ergonomic alias for `W-FRI` and is normalized
+to `"W-FRI"` once, before any validation - in `_parse_core` (INI path) and
+in the flat-override resolution of `_apply_overrides`
+(`--set trading_frequency=W`). Rationale: pandas reads bare `W` as `W-SUN`,
+an undocumented default; normalizing gives every downstream consumer
+(anchor inheritance, terminal resample, output labels) one explicit grid.
+The normalization applies to ALL models, not only W-unit ones. Behavior
+change note: a pre-existing bare-W model's output rows would relabel
+Sunday -> Friday with identical bucket contents (weekends hold no canonical
+rows); no committed config uses bare `W`, so this is theoretical.
+
+`unit: W` is then valid only when the (normalized) `trading_frequency` is
+one of `{"W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"}`. Anything else fails
+fast with `ModelError`: under `ME` there is no week grid to inherit and
+"weeks back from period end" degenerates into a weekday-matched D*5 alias;
+under `D`/`B` trading the same applies. Decided on the issue (generalized
+from "reject under ME" during /write-spec).
 
 Two enforcement seams, both required:
 
@@ -98,10 +115,18 @@ units).
 New `elif unit == "W":` in `_compute_period_perf` (`lbp.py:231`), shaped like
 the D/M/ME branch:
 
-1. `calendar = prices.index if trading_calendar is None else trading_calendar`
-2. `clean_index = calendar.intersection(prices.index)`; reindex prices to it.
-   Computing from canonical rows only is a hard rule (the #232 family);
-   foreign outer-join rows must never enter the buckets.
+1. **The W branch requires an explicit canonical calendar** (revised at
+   review #1 fold): `trading_calendar=None` raises `ValueError` instead of
+   falling back to `prices.index`. Review #1 showed the fallback is unsafe -
+   with `calendar = prices.index` the intersection excludes nothing, and a
+   terminal foreign Saturday row would form a spurious following weekly
+   bucket that survives relabeling and the terminal reindex. The runtime
+   always supplies a clean calendar (#226 plus Design 3b below), so the
+   raise is a test-surface/defensive contract, stricter than `D`'s legacy
+   fallback, which stays untouched.
+2. `clean_index = trading_calendar.intersection(prices.index)`; reindex
+   prices to it. Computing from canonical rows only is a hard rule (the
+   #232 family); foreign outer-join rows must never enter the buckets.
 3. `weekly_prices = clean.resample(trading_frequency).last()` - the
    `trading_frequency` alias is used **verbatim** as the resample rule; that
    IS the anchor inheritance. The parse gate guarantees it is weekly by the
@@ -112,11 +137,12 @@ the D/M/ME branch:
    `bucket_anchors` Series-resample-last-dropna pattern from the D/M/ME
    branch) so holiday-shortened weeks compare the last trading day's close -
    exactly the price a weekly rebalance trades on - and the value survives
-   the final reindex. Note for review: the BME branch's same-month guard
-   exists because a weekend month-end row joins the FOLLOWING month bucket;
-   weekly buckets are exact 7-day periods and the anchor is inside its bucket
-   by construction, so no same-week guard is needed once step 2 has excluded
-   foreign rows. Codex: scrutinize this claim.
+   the final reindex. No same-week guard analog of the BME same-month guard
+   is needed: with the canonical calendar now REQUIRED (step 1), buckets
+   form from canonical rows only and every anchor is inside its bucket by
+   construction (review #1 confirmed this holds on the clean-calendar path;
+   the unsafe raw-index fallback it flagged is eliminated by the step 1
+   raise).
 6. `return weekly_perf.reindex(prices.index, method="ffill")` - same-index
    contract preserved for mixed-unit accumulation (e.g. `W W W M`).
 
@@ -139,6 +165,19 @@ per-unit helpers (e.g. `_weekly_period_perf`, and if needed
 `_monthly_period_perf`) is pre-authorized; keep behavior identical and the
 docstring matrix at the dispatcher.
 
+### 3b. Clean-calendar gate in Market Data (added at review #1 fold)
+
+`market_data.py` builds the trading calendar and, when no clean calendar
+can be determined, falls back to the full outer-join index unless the model
+has daily-unit LBP, in which case `_has_daily_lbp` (`market_data.py:78`)
+gates a fail-fast `TradingCalendarError` (`market_data.py:633-638`, from
+#226). Extend that gate to `W` units: generalize `_has_daily_lbp` to check
+`{"D", "W"} & set(units)` (rename accordingly, e.g.
+`_has_calendar_dependent_lbp`) and update the error message to say
+"daily- or weekly-unit LBP". A W-unit model therefore always reaches the
+Indicator layer with a clean canonical calendar, making the Design 3 step 1
+raise a defensive backstop, not a runtime path.
+
 ### 4. Terminal-resample guard in compute_lbp
 
 Extend the pre-resample calendar reindex (`lbp.py:214`) from
@@ -153,7 +192,28 @@ weekend row cannot create a spurious following weekly bucket.
 `validate_frequency_compatibility` already rejects `W` units against
 monthly-native sources. Additionally, `W` requires weekly trading (Design 2),
 and monthly-native tickers already reject sub-monthly trading outright, so
-`W` can only ever see daily-native data. Add a covering test; change nothing.
+`W` can only ever see daily-native data. Change nothing; the existing test
+`TestMonthlySourceRestrictions::test_monthly_source_weekly_lbp_unit_raises`
+already covers this - retain and confirm it still passes once `W` joins the
+unit vocabulary (its match pattern must survive the vocabulary change).
+
+### 5b. KW weight-symbol support (added at review #1 fold; decided)
+
+The named-weight resolver `_months` (`lbp_weights.py:45-53`) converts
+lookback terms to approximate months for the KW (inverse-months) symbol and
+accepts only `M` and `D`, so `lbp_weights: KW` on a W-unit model fails
+before LBP validation. Support `W` there:
+
+```python
+if unit == "W":
+    return length * 5 / _TRADING_DAYS_PER_MONTH
+```
+
+A week is 5 trading days, so this is exactly parallel to `D`'s existing
+`length / _TRADING_DAYS_PER_MONTH`. Update the `_months` docstring and
+error message (`expected 'M', 'D' or 'W'`). The existing test asserting KW
+rejects `W` (`test_lbp_weights.py:168` area) flips to an acceptance test
+with hand-computed expected weights.
 
 ### 6. Warmup derivation (decided)
 
@@ -182,29 +242,41 @@ N-trading-day shifts on the canonical calendar); `W` and `M` are
 
 Single tier, suggested order:
 
-1. `model_store.py`: vocabulary, cross-field validator, warmup branch.
-2. `orchestrator.py`: override-path validation chaining.
-3. `lbp.py`: unit branch (+ helper extraction if the gate bites), terminal
-   guard, docstrings.
-4. `contracts.py` docstring touch.
-5. Tests.
-6. Docs (`MODEL-CONFIG.md`, layer docs; DECISIONS entry lands at close).
+1. `model_store.py`: bare-W normalization, vocabulary, cross-field
+   validator, warmup branch.
+2. `lbp_weights.py`: KW `W` conversion.
+3. `orchestrator.py`: override-path normalization + validation chaining.
+4. `market_data.py`: clean-calendar gate extension.
+5. `lbp.py`: unit branch (+ helper extraction if the gate bites), terminal
+   guard, calendar-required contract, docstrings.
+6. `contracts.py` docstring touch.
+7. Tests.
+8. Docs (`MODEL-CONFIG.md`, layer docs; DECISIONS entry lands at close).
 
 ## Tests
 
 Per `docs/AGENTS.md` -> Testing Conventions (shared fixtures in conftest,
 `np.allclose` for float frames, NaN by label).
 
-Model Store (`tests/model_store/test_model_store.py`):
+Model Store (`tests/model_store/test_model_store.py`,
+`tests/model_store/test_lbp_weights.py`):
 
-- `W` unit parses under `trading_frequency: W-FRI` (and bare `W`); LbpConfig
-  carries `"W"`.
+- `W` unit parses under `trading_frequency: W-FRI`; LbpConfig carries `"W"`.
+- Bare-W normalization: `trading_frequency: W` in the INI hydrates to
+  `Model.trading_frequency == "W-FRI"` (with and without `W` units).
 - `W` unit under `ME` -> `ModelError`; under `D` -> `ModelError`. Message
   names the universe context.
 - Per-universe override field (`offensive_lbp_units` etc.) with `W` obeys the
   same rule.
 - Warmup: a `W` term yields `(length + 1) * 8`; mixed-unit config takes the
   max across terms.
+- First-live-score regression: a weekly-trading W-unit model gets a
+  non-NaN score at its first rebalance on/after `start_date` (no warmup
+  starvation), not just the integer formula check.
+- KW: `resolve_weight_symbol("KW", ...)` with `W` units resolves to the
+  hand-computed `length * 5 / 21`-months inverse weights; mixed `W`/`M`/`D`
+  KW resolves consistently. The existing KW-rejects-W assertion is replaced
+  by this acceptance coverage.
 
 Override path (`tests/test_orchestrator.py` or the model_store override
 tests, wherever `_apply_overrides` coverage lives):
@@ -213,13 +285,20 @@ tests, wherever `_apply_overrides` coverage lives):
 - `ME` model + `--set` lbp_units to `W` -> error.
 - weekly model + `--set` lbp_units to `W` -> accepted, `warmup_days`
   rederived.
+- `--set trading_frequency=W` normalizes to `"W-FRI"` on the returned Model.
 
 Indicator (`tests/indicators/test_lbp.py`):
 
-- **Anchor inheritance:** `W-FRI` trading produces Friday-anchored buckets;
-  `W-THU` produces Thursday-anchored - same prices, shifted grid.
+- **Anchor inheritance (exact, both grids):** on data where Thursday and
+  Friday closes differ, assert the exact hand-computed near-end and
+  far-end close pair and the exact return for BOTH `W-FRI` and `W-THU`
+  grids, at each grid's own output labels. This pins the inherited anchor -
+  a branch hard-coding `W-FRI` must fail the `W-THU` case on the raw
+  numbers, not merely on output labels (review #1: label-only assertions
+  can pass after the caller's final resample).
 - **Holiday week:** a week whose Friday is a holiday scores from Thursday's
-  close (last canonical row), not NaN and not a stale value.
+  close (last canonical row), not NaN and not a stale value - a separate
+  exact assertion, not folded into the equivalence test.
 - **Equivalence sanity:** on a synthetic holiday-free calendar, an N-week `W`
   score equals the 5N-trading-day `D` score at week-last rows.
 - **Far-end alignment (the point of the unit):** with a holiday inside the
@@ -230,13 +309,28 @@ Indicator (`tests/indicators/test_lbp.py`):
   misalignment (extend the existing mixed-unit test family, line 860).
 - **Foreign rows:** rows off `trading_calendar` do not affect `W` buckets
   (#232-family regression shape).
-- Update `test_unknown_unit` (`test_lbp.py:996`): `"W"` is no longer
-  unknown - use a genuinely unsupported unit (e.g. `"Q"`).
+- **Missing calendar:** `W` unit with `trading_calendar=None` raises
+  `ValueError` (the Design 3 step 1 contract; regression for review #1
+  blocker 1).
+- Unsupported-unit sentinel migration: `"W"` is no longer unknown, so every
+  test using it as the rejection sentinel moves to `"Q"`:
+  `tests/indicators/test_lbp.py::test_unknown_unit` (line 996),
+  `tests/model_store/test_model_store.py::test_unknown_lbp_unit_fails_during_hydration`,
+  and
+  `tests/test_orchestrator.py::TestApplyOverrides::test_unknown_lbp_unit_override_fails_during_recompute`.
+
+Market Data (`tests/` market_data coverage):
+
+- A W-unit model with no determinable clean calendar raises
+  `TradingCalendarError` (gate extension, Design 3b); a D/M-unit model in
+  the same position keeps its existing behavior.
 
 Orchestrator guard (`tests/test_orchestrator.py`):
 
-- Monthly-native ticker + `W` LBP unit -> `FrequencyCompatibilityError`
-  (covers the existing `_SUB_MONTHLY_LBP_UNITS` membership).
+- Retain and confirm the existing
+  `TestMonthlySourceRestrictions::test_monthly_source_weekly_lbp_unit_raises`
+  (it already covers `_SUB_MONTHLY_LBP_UNITS` containing `W`); verify its
+  expectations survive `W` becoming a valid vocabulary unit.
 
 Acceptance:
 
@@ -253,8 +347,11 @@ Acceptance:
 
 ## Constraints
 
-- xenon complexity gate: max-absolute B, CC <= 10. `_compute_period_perf` is
-  the known risk; helper extraction pre-authorized (Design 3).
+- xenon complexity gate: max-absolute B, CC <= 10. Review #1 measured
+  `_compute_period_perf` at B(8); a straightforward W branch lands at B(9),
+  under the gate. Helper extraction stays pre-authorized (not mandated) if
+  the final branch logic pushes past it; the xenon acceptance gate is the
+  arbiter.
 - Layer boundaries: resampling stays Indicator-owned; `shift(1)` untouched
   (Allocation); warmup truncation untouched (Simulation); no computation in
   Presentation.
@@ -266,7 +363,11 @@ Acceptance:
 ## Docs
 
 - `docs/MODEL-CONFIG.md`: `lbp_units` field gains `W` with the
-  weekly-trading requirement and the anchor-inheritance behavior.
+  weekly-trading requirement and the anchor-inheritance behavior; the
+  `trading_frequency` field documents the bare-W -> W-FRI alias; KW's
+  entry notes the `W` conversion.
+- `docs/layers/market_data.md`: the clean-calendar gate now covers weekly
+  units.
 - `docs/layers/indicators.md`: frequency-matrix row, anchor-coupled vs
   anchor-free split, holiday-week resample-last semantics.
 - `docs/layers/model-store.md`: unit vocabulary, warmup formula, the new
@@ -279,14 +380,21 @@ Acceptance:
 
 ## Files
 
-- `src/tassall/model_store/model_store.py` - vocabulary, validator, warmup.
-- `src/tassall/orchestrator.py` - override-path validation chaining.
-- `src/tassall/indicators/lbp.py` - `W` branch, terminal guard, docstrings.
+- `src/tassall/model_store/model_store.py` - bare-W normalization,
+  vocabulary, validator, warmup.
+- `src/tassall/model_store/lbp_weights.py` - KW `W` conversion.
+- `src/tassall/orchestrator.py` - override-path normalization + validation
+  chaining.
+- `src/tassall/market_data/market_data.py` - clean-calendar gate extension.
+- `src/tassall/indicators/lbp.py` - `W` branch, terminal guard,
+  calendar-required contract, docstrings.
 - `src/tassall/contracts.py` - `LbpConfig.units` docstring note only.
-- `tests/model_store/test_model_store.py`, `tests/indicators/test_lbp.py`,
-  `tests/test_orchestrator.py`.
+- `tests/model_store/test_model_store.py`,
+  `tests/model_store/test_lbp_weights.py`, `tests/indicators/test_lbp.py`,
+  `tests/test_orchestrator.py`, market_data test coverage.
 - `docs/MODEL-CONFIG.md`, `docs/layers/indicators.md`,
-  `docs/layers/model-store.md` (DECISIONS + CLAUDE.md at close).
+  `docs/layers/model-store.md`, `docs/layers/market_data.md`
+  (DECISIONS + CLAUDE.md at close).
 
 ## Deferred
 
@@ -294,7 +402,7 @@ Acceptance:
   option (recorded in `docs/reference/pv-weekly-parity.md`, conclusion 4).
 - `W` under monthly trading - rejected by design, not deferred.
 - `W-SAT` / `W-SUN` trading aliases - not in the weekly set; nothing trades
-  weekends.
+  weekends. Bare `W` is NOT deferred: it normalizes to `W-FRI` (Design 2).
 - Day-of-week variation as a sweep/optimization target - deliberately out
   (high overfitting risk, low signal).
 - Bimonthly/quarterly trading; multiple-asset holding; dynamic stock
