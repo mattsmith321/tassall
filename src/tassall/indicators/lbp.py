@@ -20,7 +20,7 @@ The output of this module is always indexed at trading_frequency.
 The resample strategy depends on source_frequency and indicator unit:
 
   native=ME, unit=M, trading=ME  → resample prices ME → pct_change(N) → done
-  native=D,  unit=M, trading=ME  → resample prices ME → pct_change(N) → done
+  native=D,  unit=M, trading=ME  → canonical rows → resample BME → pct_change(N)
   native=D,  unit=M, trading=W   → pct_change(N*21 days) on daily → resample W-FRI
   native=D,  unit=D, trading=ME  → pct_change(N days) on daily → resample ME
   native=D,  unit=D, trading=W   → pct_change(N days) on daily → resample W-FRI
@@ -170,7 +170,8 @@ def compute_lbp(
         model:             Model (used for ticker scope resolution only).
         source_frequency:  "D" or "ME" — the native frequency of the price data.
         trading_frequency: pandas offset alias (e.g. "ME").
-        trading_calendar:  Canonical dates for daily-unit lookback counting.
+        trading_calendar:  Canonical dates for daily-unit lookback counting
+                           and monthly-unit bucket values/anchors (#203).
 
     Returns:
         DataFrame with a single-level column index of ticker names,
@@ -245,18 +246,21 @@ def _compute_period_perf(
     This ensures mixed-unit LBPs (e.g. 30D + 12M) can be safely added
     together row-by-row without index misalignment.
 
-    Frequency matrix (decided 2026-03):
+    Frequency matrix (decided 2026-03; D/M/ME anchoring revised 2026-08, #203):
       ME / M  / ME  → pct_change(N) on ME-indexed prices     [trivial monthly]
-      D  / M  / ME  → pct_change(N) on internally-resampled  [reindex back to daily]
-                       ME prices, then reindexed to daily
+      D  / M  / ME  → canonical rows → resample BME →        [reindex back to daily]
+                       pct_change(N) → calendar-anchor buckets
       D  / M  / W   → pct_change(N * 21) on daily prices     [*21 approximation]
       D  / D  / ME  → pct_change(N) on daily prices
       D  / D  / W   → pct_change(N) on daily prices
 
-    For the D/M/ME case: prices are resampled to ME for the pct_change
-    computation (so we get true calendar-month returns, not approximate),
-    then the result is reindexed back to the original daily index using
-    forward-fill so it can be accumulated with daily-unit periods.
+    For the D/M/ME case: prices are first sub-selected to the trading calendar
+    (falling back to the input index), resampled to BME buckets for the
+    pct_change computation (true calendar-month returns, not approximate),
+    and every bucket is relabeled to its last in-bucket canonical row (with a
+    same-month guard dropping cross-month fallback buckets) before the result
+    is reindexed back to the original daily index using forward-fill so it can
+    be accumulated with daily-unit periods.
     """
     is_sub_monthly_trading = _is_sub_monthly(trading_frequency)
 
@@ -270,65 +274,36 @@ def _compute_period_perf(
             periods = length * _TRADING_DAYS_PER_MONTH
             return prices.pct_change(periods=periods)
         else:
-            # ME/M/ME and D/M/ME:
-            # Resample to one price per calendar month, compute N-month returns,
-            # then reindex back to the original daily index so this result can be
-            # accumulated with daily-unit periods in the same weighted LBP sum.
-            # The caller's final resample("ME").last() selects the month-end value,
-            # so the output of THIS function is always ultimately indexed at calendar
-            # month-ends regardless of what intermediate dates we use here.
+            # D/M/ME: compute monthly returns from canonical trading-calendar rows,
+            # then restore the original index for mixed-unit accumulation. BME keeps
+            # ordinary weekend month-ends on the preceding business weekday, but it
+            # is not exchange-aware: its label can still be a holiday or a future
+            # date in an incomplete terminal month. Relabel every bucket to its last
+            # canonical row so the value survives the final reindex.
             #
-            # WHY "BME" (last business weekday of month) NOT "ME" (last calendar
-            # day):
-            #
-            # Trading tickers do not have rows for weekends. When a calendar
-            # month-end falls on a weekend - e.g. 2009-10-31 (Saturday) - that
-            # date is not a trading date.
-            #
-            # resample("ME").last() produces output indexed at calendar month-ends,
-            # correctly capturing the last trading day's PRICE VALUE (resample
-            # includes all days up to and including the anchor, so Oct 30 Friday
-            # is the last row in the Oct bucket, and its price is taken). However,
-            # the INDEX DATE is 2009-10-31 - a date that does not exist in
-            # prices.index.
-            #
-            # When pct_change() is applied and the result is reindexed back to
-            # prices.index via ffill, Oct 31 cannot be matched, so the ffill
-            # propagates the PREVIOUS month's (September's) return value across
-            # every trading day in October. The caller's final resample("ME").last()
-            # then reads October's last trading day (Oct 30) - which still holds
-            # September's return. The LBP score for October is one month stale.
-            #
-            # This silent off-by-one affects weekend month-ends. The wrong Gate 1
-            # decisions that result can cause large performance divergence between
-            # daily-source and monthly-source models running identical logic.
-            #
-            # resample("BME").last() fixes the ordinary weekend case by anchoring
-            # at the preceding business weekday. It does not use an exchange
-            # calendar, so a BME anchor can still be absent when that weekday is
-            # an exchange holiday. It is also in the future for an incomplete
-            # terminal month. In either terminal case, pct_change already contains
-            # the correct partial or true-close value, but the future/absent label
-            # cannot survive the reindex back to the input dates.
-            #
-            # prices.index is an outer-joined, multi-source index and can also
-            # contain foreign calendar month-end rows after the month's BME
-            # weekday. Pandas assigns such a row to the NEXT BME bucket. Therefore
-            # the terminal relabel requires BOTH a later anchor and the same year
-            # and month as the last input date. The month guard rejects that
-            # spurious next-month bucket. Only the terminal bucket is corrected;
-            # absent anchors on interior buckets are tracked separately in #203.
-            monthly_prices = prices.resample("BME").last()
+            # A foreign weekend month-end in the full outer-joined price index is
+            # assigned to the following BME bucket. Clean calendars exclude it. In
+            # the full-index fallback, the same-month guard below drops that
+            # cross-month bucket instead of letting it overwrite the true month.
+            calendar = prices.index if trading_calendar is None else trading_calendar
+            clean_index = calendar.intersection(prices.index)
+            clean = prices.reindex(clean_index)
+            monthly_prices = clean.resample("BME").last()
             monthly_perf = monthly_prices.pct_change(periods=length)
-            if len(prices.index):
-                last_date = prices.index[-1]
-                anchor = monthly_perf.index[-1]
-                same_month = (anchor.year, anchor.month) == (
-                    last_date.year,
-                    last_date.month,
-                )
-                if anchor > last_date and same_month:
-                    monthly_perf = monthly_perf.rename(index={anchor: last_date})
+
+            bucket_anchors = (
+                pd.Series(clean.index, index=clean.index)
+                .resample("BME")
+                .last()
+                .dropna()
+            )
+            anchor_dates = pd.DatetimeIndex(bucket_anchors.array)
+            same_month = (bucket_anchors.index.year == anchor_dates.year) & (
+                bucket_anchors.index.month == anchor_dates.month
+            )
+            valid_buckets = bucket_anchors.index[same_month]
+            monthly_perf = monthly_perf.loc[valid_buckets]
+            monthly_perf.index = anchor_dates[same_month]
             # Reindex to original index, forward-filling monthly values to daily dates.
             return monthly_perf.reindex(prices.index, method="ffill")
 
