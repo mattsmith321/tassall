@@ -5,6 +5,33 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-25] Big-sweep mode: threshold-gated batch console output
+
+**Decision:** Batch console rendering is gated by one constant,
+`BIG_SWEEP_THRESHOLD` (50 runs). Below it, output is the unchanged
+small-batch behavior (per-run `[k/total] label` lines, inline Run Summary
+block). At or above it the batch flips to big-sweep mode as one package:
+a TTY-aware rolling progress/ETA indicator (`_BatchProgress`) replaces the
+per-run lines - in-place carriage-return updates on an interactive
+terminal, throttled periodic lines (every 5% or 30 s) when redirected -
+the inline Run Summary is suppressed, and the consolidated `--excel-summary`
+workbook is auto-enabled with a notice line pointing at its path. ETA uses
+the overall average completion rate with a 10-run warm-up floor. ERROR
+one-liners print immediately in both modes. Decided on #189, following the
+38,760-run sweep that motivated #162's chunksize cap.
+
+Supporting decisions:
+- **Rejected: requiring `--excel-summary` on large batches.** Failing fast
+  at launch is safe (run count is known upfront) but pure friction; the
+  workbook is one small gitignored file, so auto-enable costs nothing and
+  a sweep always ends with a usable summary.
+- **Rejected: EWMA ETA smoothing.** Sweep runs are near-homogeneous, so
+  the overall average is naturally smooth and self-correcting; EWMA adds a
+  tuning knob with no customer.
+- **Rejected: a verbose flag to keep per-run lines on big sweeps.** Per-run
+  detail already lives in the summary workbook; `--debug`/`--info` remain
+  logging-level flags only.
+
 ## [2026-08-25] Open-run coverage horizon: trailing gaps measure against the cross-ticker data frontier
 
 **Decision:** For an open run (`Model.open_run`, i.e. `end_date >= today`),
