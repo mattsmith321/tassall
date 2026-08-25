@@ -2190,7 +2190,11 @@ def _set_hub_column_widths(ws: Any, ticker_shift: int) -> None:
     """Set shared summary, annual, and monthly hub-table column widths."""
     ws.set_column(0, 0, 20)  # Name / Year / Date
     if ticker_shift:
-        ws.set_column(1, 1, 10)  # Ticker (new)
+        # Physical column 1 is shared with the never-shifted Performance
+        # Summary, whose Start Date lives there: a worksheet column has one
+        # width, so it gets 14 (not the ~10 a ticker needs) to keep
+        # YYYY-MM-DD dates un-clipped and match unshifted tabs (#210).
+        ws.set_column(1, 1, 14)  # Ticker (new) / summary Start Date
     ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)  # Inflation / Return
     ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)  # Return / Cumulative
     ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)  # Cumulative / Compound
