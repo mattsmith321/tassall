@@ -693,6 +693,14 @@ class TestHubColumnWidths:
             assert len(matching) == 1
             assert matching[0].width > 14
 
+        # Physical column 1 (1-based 2) holds the never-shifted summary's
+        # Start Date on every tab - and also the monthly Ticker column when
+        # ticker_shift == 1. It must stay wide enough for a YYYY-MM-DD date
+        # on both paths (#210).
+        start_date_dims = [dim for dim in dimensions if dim.min <= 2 <= dim.max]
+        assert len(start_date_dims) == 1
+        assert start_date_dims[0].width > 14
+
         assert not any(dim.min <= 16 <= dim.max for dim in dimensions)
         loaded.close()
 
