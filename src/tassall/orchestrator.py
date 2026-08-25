@@ -588,19 +588,15 @@ class Orchestrator:
         """Log trailing price-coverage warnings for a fetched price set."""
         for gap in prices.coverage_gaps:
             if gap.gap_type == "trailing":
-                months_short = (
-                    (gap.window_end.year - gap.data_end.year) * 12
-                    + gap.window_end.month
-                    - gap.data_end.month
-                )
+                days_behind = (gap.window_end - gap.data_end).days
                 logger.warning(
                     "[%s] DATA GAP (trailing): %s data ends %s, "
-                    "model end_date %s (%d month(s) short)",
+                    "expected through %s (%d day(s) behind)",
                     label,
                     gap.ticker,
                     gap.data_end,
                     gap.window_end,
-                    months_short,
+                    days_behind,
                 )
 
     def _log_leading_asset_shortfalls(self, result: BacktestResult, label: str) -> None:

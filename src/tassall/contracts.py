@@ -157,7 +157,11 @@ class CoverageGap:
 
     data_start / data_end: actual first / last non-NaN dates within the
     simulation window (not the full history).
-    window_start / window_end: model.start_date / model.end_date.
+    window_start: model.start_date.
+    window_end: the trailing horizon used for comparison - model.end_date for
+    closed runs and the cross-ticker data frontier for open-run lag records.
+    A no-valid-rows record retains model.end_date because it has no frontier
+    comparison.
     """
 
     ticker: str
@@ -165,7 +169,7 @@ class CoverageGap:
     data_start: date  # first non-NaN date within simulation window
     data_end: date  # last non-NaN date within simulation window
     window_start: date  # model.start_date
-    window_end: date  # model.end_date
+    window_end: date  # closed/no-valid: model.end_date; open lag: data frontier
     gap_start: date | None = None  # internal gaps only: first NaN date
     gap_end: date | None = None  # internal gaps only: last NaN date
     gap_days: int = 0  # internal gaps only: calendar days in gap

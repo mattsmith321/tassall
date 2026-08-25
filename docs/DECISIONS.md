@@ -5,6 +5,36 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-25] Open-run coverage horizon: trailing gaps measure against the cross-ticker data frontier
+
+**Decision:** For an open run (`Model.open_run`, i.e. `end_date >= today`),
+Market Data's trailing coverage-gap detection (`_check_coverage`) measures
+each universe ticker against the **cross-ticker frontier** - the latest
+last-valid date among the checked tickers present in the price frame -
+instead of the (possibly far-future) `model.end_date`. An all-current open
+run is therefore clean (no `DATA GAP (trailing)` warnings, no Excel yellow
+End-Date highlighting), while a ticker genuinely lagging its peers still
+warns and highlights. Closed runs keep `model.end_date` as their horizon,
+with per-ticker record contents unchanged. Decided on #216; extends #215's
+open-run decision from the shortfall asterisk to the coverage diagnostics,
+and completes #136's "market frontier vs stale asset" question.
+
+Supporting decisions:
+- **Gap records carry the horizon actually used** in
+  `CoverageGap.window_end` (frontier for open-run lag records; a
+  no-valid-rows record keeps `model.end_date` since no frontier comparison
+  occurs). The warning message is unified to horizon-neutral wording with a
+  calendar-day count: `data ends X, expected through Y (N day(s) behind)` -
+  the old month arithmetic logged `0 month(s) short` for sub-month lags.
+- **Emission order is deterministic** (sorted ticker traversal, replacing
+  the never-deterministic set order), so mixed no-valid/lag record order is
+  stable and testable.
+- **Rejected: whole-feed staleness detection.** With every ticker at the
+  same stale edge (e.g. an unrefreshed cache), an open run is clean by
+  design - the reported End Date already shows the stale edge honestly, and
+  per the no-strict-coverage stance, flagged-but-kept noise is worse. A
+  valid single-ticker open universe is likewise necessarily clean.
+
 ## [2026-08-25] Weekly LBP unit W, anchor-coupled to the trading frequency
 
 **Decision:** `lbp_units` accepts `W` - a rebalance-anchored week unit for

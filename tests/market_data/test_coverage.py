@@ -20,12 +20,13 @@ Coverage rules under test:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, TickerConfig
+from tassall.contracts import CoverageGap, Model, TickerConfig
 from tassall.market_data import DataCoverageError
 from tassall.market_data.market_data import _check_coverage
 
@@ -187,6 +188,200 @@ class TestTrailingGap:
         tickers = {g.ticker for g in trailing}
         assert "SPY" in tickers
         assert "IEF" in tickers
+
+
+class TestOpenRunFrontier:
+    def test_all_tickers_at_same_frontier_are_clean(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame({"SPY": range(6), "IEF": range(6)}, index=idx)
+        model = replace(
+            _model(start=date(2026, 1, 1), end=date(2026, 12, 31)),
+            open_run=True,
+        )
+
+        assert _check_coverage(prices, model) == []
+
+    def test_monthly_lag_uses_frontier_as_window_end(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame(
+            {"SPY": range(6), "IEF": [*range(5), float("nan")]}, index=idx
+        )
+        model = replace(
+            _model(start=date(2026, 1, 1), end=date(2026, 12, 31)),
+            open_run=True,
+        )
+
+        gaps = _check_coverage(prices, model)
+
+        assert len(gaps) == 1
+        assert gaps[0].ticker == "IEF"
+        assert gaps[0].data_end == date(2026, 5, 31)
+        assert gaps[0].window_end == date(2026, 6, 30)
+
+    def test_weekly_comparison_uses_iso_week_granularity(self):
+        idx = pd.DatetimeIndex(
+            ["2026-08-07", "2026-08-14", "2026-08-21", "2026-08-27", "2026-08-28"]
+        )
+        prices = pd.DataFrame(
+            {
+                "FRONT": range(5),
+                "SAME_WEEK": [0, 1, 2, 3, float("nan")],
+                "LAG": [0, 1, 2, float("nan"), float("nan")],
+            },
+            index=idx,
+        )
+        model = replace(
+            _model(
+                start=date(2026, 8, 1),
+                end=date(2026, 12, 31),
+                offensive=["FRONT", "SAME_WEEK"],
+                defensive=["LAG"],
+                freq="W-FRI",
+            ),
+            open_run=True,
+        )
+
+        gaps = _check_coverage(prices, model)
+
+        assert [gap.ticker for gap in gaps] == ["LAG"]
+        assert gaps[0].data_end == date(2026, 8, 21)
+        assert gaps[0].window_end == date(2026, 8, 28)
+
+    def test_daily_comparison_uses_exact_date(self):
+        idx = pd.DatetimeIndex(["2026-08-20", "2026-08-21", "2026-08-24"])
+        prices = pd.DataFrame(
+            {"FRONT": range(3), "LAG": [0, 1, float("nan")]}, index=idx
+        )
+        model = replace(
+            _model(
+                start=date(2026, 8, 20),
+                end=date(2026, 12, 31),
+                offensive=["FRONT"],
+                defensive=["LAG"],
+                freq="B",
+            ),
+            open_run=True,
+        )
+
+        gaps = _check_coverage(prices, model)
+
+        assert [gap.ticker for gap in gaps] == ["LAG"]
+        assert gaps[0].data_end == date(2026, 8, 21)
+        assert gaps[0].window_end == date(2026, 8, 24)
+
+    def test_no_valid_ticker_keeps_model_end_date(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame({"SPY": range(6), "EMPTY": [float("nan")] * 6}, index=idx)
+        model = replace(
+            _model(
+                start=date(2026, 1, 1),
+                end=date(2026, 12, 31),
+                offensive=["SPY"],
+                defensive=["EMPTY"],
+            ),
+            open_run=True,
+        )
+
+        gaps = _check_coverage(prices, model)
+
+        assert [gap.ticker for gap in gaps] == ["EMPTY"]
+        assert gaps[0].window_end == model.end_date
+
+    def test_all_nan_frontier_returns_only_no_valid_records(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame(
+            {"SPY": [float("nan")] * 6, "IEF": [float("nan")] * 6}, index=idx
+        )
+        model = replace(
+            _model(start=date(2026, 1, 1), end=date(2026, 12, 31)),
+            open_run=True,
+        )
+
+        gaps = _check_coverage(prices, model)
+
+        assert [gap.ticker for gap in gaps] == ["IEF", "SPY"]
+        assert all(gap.window_end == model.end_date for gap in gaps)
+
+    def test_all_absent_frontier_is_clean(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame({"OTHER": range(6)}, index=idx)
+        model = replace(
+            _model(start=date(2026, 1, 1), end=date(2026, 12, 31)),
+            open_run=True,
+        )
+
+        assert _check_coverage(prices, model) == []
+
+    def test_valid_single_ticker_is_its_own_frontier(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame({"ONLY": range(6)}, index=idx)
+        model = replace(
+            _asset_model(
+                start=date(2026, 1, 1),
+                end=date(2026, 12, 31),
+                tickers=["ONLY"],
+            ),
+            open_run=True,
+        )
+
+        assert _check_coverage(prices, model) == []
+
+    def test_absent_ticker_does_not_contribute_to_frontier(self):
+        idx = pd.date_range("2026-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame(
+            {"FRONT": range(6), "LAG": [*range(5), float("nan")]}, index=idx
+        )
+        model = replace(
+            _asset_model(
+                start=date(2026, 1, 1),
+                end=date(2026, 12, 31),
+                tickers=["FRONT", "LAG", "ABSENT"],
+            ),
+            open_run=True,
+        )
+
+        gaps = _check_coverage(prices, model)
+
+        assert [gap.ticker for gap in gaps] == ["LAG"]
+        assert gaps[0].window_end == date(2026, 6, 30)
+
+
+class TestDeterministicCoverageOrder:
+    def test_closed_run_mixed_gap_kinds_are_alphabetical(self):
+        idx = pd.date_range("1998-01-31", periods=24, freq="ME")
+        prices = pd.DataFrame(
+            {
+                "A_EMPTY": [float("nan")] * 24,
+                "B_LAG": [*range(12), *([float("nan")] * 12)],
+                "C_FULL": range(24),
+            },
+            index=idx,
+        )
+        model = _asset_model(
+            start=date(1998, 1, 1),
+            end=date(1999, 12, 31),
+            tickers=["C_FULL", "B_LAG", "A_EMPTY"],
+            strategy="PORTFOLIO",
+        )
+
+        assert _check_coverage(prices, model) == [
+            CoverageGap(
+                ticker="A_EMPTY",
+                gap_type="trailing",
+                data_start=date(1998, 1, 1),
+                data_end=date(1998, 1, 1),
+                window_start=date(1998, 1, 1),
+                window_end=date(1999, 12, 31),
+            ),
+            CoverageGap(
+                ticker="B_LAG",
+                gap_type="trailing",
+                data_start=date(1998, 1, 31),
+                data_end=date(1998, 12, 31),
+                window_start=date(1998, 1, 1),
+                window_end=date(1999, 12, 31),
+            ),
+        ]
 
 
 class TestLeadingRemoved:
