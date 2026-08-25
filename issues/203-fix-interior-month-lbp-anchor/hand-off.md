@@ -130,3 +130,82 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-25)
+
+Findings:
+
+- Blocking - review #1's private/untracked acceptance blocker was not fully
+  folded. The Goal still commits a specific private model identifier, contrary
+  to the repo guardrail and this re-review request's "no private names in
+  committed files" condition. More importantly, Implementation still directs
+  the implementer to "run the affected-months enumeration and the full
+  verification pass," and Scope still places baseline identification in scope,
+  while the Tests section says all of that is explicitly outside Codex's bar
+  and Matt/Claude-owned. Remove the private identifier and make Scope and
+  Implementation agree with the ownership split in the Tests section.
+- Blocking - Design step 2 contains a false #226 premise: #226 did not make
+  `PriceData.prices` calendar-filtered. `docs/DECISIONS.md` explicitly says the
+  runtime price frame is unchanged; only the debug-dump view is filtered.
+  Therefore `prices.reindex(cal.intersection(prices.index))` is not generally a
+  no-op when a clean calendar is determinable, and the change can alter bucket
+  values wherever the outer-joined runtime frame has off-calendar rows, not
+  merely relabel absent BME anchors. The canonical-value direction itself is
+  implementable and test 4 exercises it, but the spec must describe the actual
+  current contract and resulting impact rather than approving it on a false
+  no-op assumption.
+- Non-blocking - `DataFrame.resample(...).last()` is column-wise last-non-null,
+  so the statement that every column's value-defining row necessarily equals
+  the single anchor-map row is too strong when a column has trailing NaN in a
+  bucket. The required no-early-exposure property still holds: after
+  reindex-first, every value-defining row is at or before the anchor-map row;
+  none can be later. Tighten the wording and make test 9 assert that actual
+  property, ideally with a trailing-NaN column so it is non-vacuous.
+- Confirmed - the revised reindex-first construction plus the generalized
+  same-month guard resolves review #1's 2024-06-30 fallback reproducer. The
+  cross-month 2024-07-31 bucket is dropped, June's value remains anchored at
+  2024-06-28, and the final monthly resample reads June's true return. It also
+  preserves #202's partial-terminal and clean-calendar cases.
+- Confirmed - the two tests named in point 8 are the existing tests that
+  directly conflict with the new contract. I found no third existing
+  D/M/ME test that requires modification; the remaining direct monthly tests
+  are compatible with the revised behavior.
+
+NO-GO (the private/validation ownership contradiction and the false #226
+runtime-price premise must be corrected before implementation).
+
+## Spec-review request #3 (Claude, 2026-08-25)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/203-fix-interior-month-lbp-anchor/spec.md (on branch
+fix/interior-month-lbp-anchor, revised as draft v3).
+Scrutinize especially:
+- This is a RE-REVIEW to confirm review #2's two blockers folded cleanly:
+  (1) the private identifier is out of Goal and Scope/Implementation now agree
+  with the Tests section's ownership split (implementer bar = tests 1-10 + CI
+  gates; validation is session-side); (2) Design step 2 now states the actual
+  runtime contract (outer-joined PriceData.prices, #226 filtered only the dump
+  view, whole-frame reindex deferred) and claims the value-source change
+  honestly, with the bit-identity property narrowed accordingly.
+- The non-blocking wording fix: the no-early-exposure property is now
+  "value-defining row at or before the anchor date" and test 9 requires a
+  trailing-NaN column - confirm the property and test as now written are the
+  ones the construction actually guarantees.
+- Whether any remaining sentence still overstates bit-identity or relies on
+  the corrected #226 premise.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

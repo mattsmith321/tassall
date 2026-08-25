@@ -7,7 +7,7 @@ previous month's LBP score
 **Prerequisite:** #202 (terminal-bucket relabel) - landed; this supersedes its
 mechanism
 **Branch:** fix/interior-month-lbp-anchor  (this PR closes #203)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -25,8 +25,9 @@ index. The ffill cannot place it, the month's last trading day inherits the
 previous month's value, and the caller's `resample(trading_frequency).last()`
 emits a score that is silently one month stale.
 
-Confirmed decision-level impact (#230 PV parity run, 2026-08-24): model
-`PV-Super-Six-ETF-DLBP-MTF` diverged from PV in exactly 2 of 343 months -
+Confirmed decision-level impact (#230 PV parity run, 2026-08-24): the #230
+monthly parity model (see that issue) diverged from PV in exactly 2 of 343
+months -
 2010-06 (signal 2010-05-31, Memorial Day) and 2013-04 (signal 2013-03-31,
 Easter Sunday with Good Friday 03-29) - both reproduced exactly as this bug,
 costing 13.7% of final balance. PV computed the correct windows; Tassall did
@@ -40,8 +41,11 @@ terminal-only relabel.
 ## Scope
 
 - In: the D/M/ME branch of `_compute_period_perf` (`lbp.py` ~302-333); its
-  tests; indicator-layer docs; a DECISIONS addendum; identification of `verify:`
-  baselines invalidated by the corrected history.
+  tests; indicator-layer docs; a DECISIONS addendum.
+- Session-side after implementation (Matt/Claude, not the implementer):
+  affected-month enumeration, PV parity golden re-run, `--verify` sweep and
+  baseline regeneration (see the post-implementation validation block under
+  Tests).
 - Out: the sub-monthly path (`D/M/W`, `length * 21` approximation - untouched);
   the ME-source early return (`lbp.py:264-265` - untouched, unaffected by
   construction); presentation; #222 (weekly lookback unit).
@@ -59,16 +63,26 @@ branch (`lbp.py:335-341`): values and labels both come from canonical rows.
    (same fallback the D branch uses at `lbp.py:338`).
 2. `clean = prices.reindex(cal.intersection(prices.index))` - bucket values are
    formed from canonical rows only, exactly as the D branch computes on
-   calendar-reindexed prices. (Post-#226, `prices` is already
-   calendar-filtered whenever a clean calendar is determinable, so this
-   reindex is a no-op on clean inputs.)
+   calendar-reindexed prices (#223). NOTE the actual current contract: the
+   runtime `PriceData.prices` frame is still the outer-joined multi-source
+   frame - #226 calendar-filtered only the debug-dump view and explicitly
+   DEFERRED the whole-frame reindex (see its `docs/DECISIONS.md` entry). This
+   step is therefore a genuine value-source change, not just a relabel: any
+   bucket whose last in-bucket row was a forward-filled off-calendar row
+   previously took its value (and pct_change endpoints) from that foreign row,
+   and now takes them from the last canonical row. That is the decided
+   direction (canonical rows only, matching the D branch and the #226 standing
+   rule), scoped to the M-unit LBP computation - it does NOT lift the deferred
+   whole-frame reindex repo-wide.
 3. `monthly = clean.resample("BME").last()`; `monthly_perf =
    monthly.pct_change(length)`.
 4. Build the per-bucket anchor map: for each BME bucket, the last date of
    `clean.index` falling inside that bucket (mechanically: resample a
-   self-indexed Series of `clean.index` with `"BME"`, `.last()`). Because the
-   value in step 3 came from that same last row, **the label is the
-   value-defining row's date by construction** - no intra-month look-ahead is
+   self-indexed Series of `clean.index` with `"BME"`, `.last()`).
+   `resample(...).last()` is column-wise last-non-null, so a column with
+   trailing in-bucket NaN takes its value from an earlier row than the anchor
+   date - therefore the guarantee is: **every column's value-defining row is at
+   or before the anchor date**, never after it. No intra-month look-ahead is
    possible.
 5. **Same-month guard, generalized from #202:** a bucket relabels only when
    the target date's `(year, month)` equals the BME anchor's `(year, month)`.
@@ -92,15 +106,18 @@ canonical rows only, per the #226 standing rule
 
 Properties, each of which the tests below pin:
 
-- **Ordinary months and weekend month-ends are bit-identical to today on clean
-  inputs.** There `clean == prices` and the BME anchor IS the last in-bucket
-  trading day, so values, labels, and ffill placement are all unchanged.
+- **Bit-identity where the old path was already correct:** for buckets
+  containing no off-calendar rows and whose BME anchor exists in the index,
+  values, labels, and ffill placement are all unchanged. Buckets whose last
+  in-bucket row was an off-calendar (forward-filled foreign) row change
+  deliberately - value from the last canonical row instead (Design step 2) -
+  and the realized impact is bounded by the post-implementation verify sweep.
 - **Holiday-anchor months are fixed.** The May-2010 bucket's value anchors at
   05-28 (present in the index); the ffill places it; the caller's final
   resample reads May's own value.
-- **No early exposure.** Every bucket's label equals the date of the row that
-  produced its value (step 4), so no daily row ever carries information from a
-  later price row in the mixed-unit accumulation frame.
+- **No early exposure.** Every column's value-defining row is at or before the
+  bucket's anchor date (step 4), so no daily row ever carries information from
+  a later price row in the mixed-unit accumulation frame.
 - **The foreign-row hazard is closed in BOTH calendar modes.** With a clean
   calendar, foreign rows never enter `clean`, so the spurious bucket does not
   exist. In the `trading_calendar=None` fallback, the spurious cross-month
@@ -124,8 +141,11 @@ the point of the fix. ME-source models must not change.
 ## Implementation
 
 Single tier. Suggested order: rewrite the D/M/ME branch + comment; adapt/extend
-tests; run the affected-months enumeration and the full verification pass
-(below); docs.
+tests; docs. The implementer's completion bar is tests 1-10 plus the CI gate
+set - nothing more. The post-implementation validation block below is
+Matt/Claude-owned, session-side, after the implementation lands; it is not an
+implementer step and must not pull private or untracked artifacts into the
+branch.
 
 ## Tests
 
@@ -167,9 +187,11 @@ Unit (in `tests/indicators/test_lbp.py`, synthetic calendars):
    No other existing test may be modified; if implementation finds another
    test in conflict, stop and raise it rather than adjusting it silently.
 9. **No-early-exposure assertion:** for a sparse calendar whose last in-bucket
-   date precedes later non-calendar price rows, assert every daily row of the
-   M-unit output equals a value computable from prices up to and including
-   that row's date (label == value-defining row per Design step 4).
+   date precedes later non-calendar price rows, AND including a column with
+   trailing in-bucket NaN (so the column-wise last-non-null case is
+   non-vacuous), assert every column's value at each daily row is computable
+   from that column's prices at or before that row's date (value-defining row
+   <= anchor row per Design step 4).
 10. **ME-source pin:** `source_frequency="ME"` path output is unchanged (early
     return; assert equality with plain `pct_change`).
 
@@ -207,8 +229,11 @@ implementation lands, with results recorded on the PR / hand-off:
 - `docs/layers/indicators.md`: month-bucket anchoring semantics (calendar-aware
   values and anchors, all buckets) and the explicit contract change: the
   monthly-unit branch is no longer calendar-blind.
-- `docs/DECISIONS.md`: addendum recording the generalization and narratively
-  superseding the #202 terminal-only mechanism.
+- `docs/DECISIONS.md`: addendum recording (a) the generalization, narratively
+  superseding the #202 terminal-only mechanism, and (b) the M-unit
+  canonical-value change and its relation to the #226 entry's deferred
+  whole-frame reindex (scoped delivery inside the M-unit LBP computation; the
+  repo-wide deferral stands - do not edit the old entry).
 - The `lbp.py` block comment rewrite (in-code doc).
 - At close: refresh the CLAUDE.md guardrail sentence about daily-unit LBP and
   the trading calendar to also cover monthly-unit anchoring.
