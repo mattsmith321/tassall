@@ -196,7 +196,11 @@ mismatch or failed run exits 1. Excel output flags remain available.
 ## Console Verbosity
 
 The built-in default log level is **WARNING** (`quiet` in `tassall.toml`): normal runs show the per-model heartbeat,
-the final Run Summary, the batch "N workbook(s) written" note, and any warnings or error one-liners. Per-workbook
+the final Run Summary, the batch "N workbook(s) written" note, and any warnings or error one-liners. Batches of 50+
+runs flip to big-sweep mode: the per-run heartbeat lines are replaced by a compact rolling progress/ETA indicator
+(updated in place on an interactive terminal, periodic lines when redirected), the inline Run Summary is suppressed,
+and the batch summary workbook is written as if `--excel-summary` were passed, with a notice line pointing at it.
+Error one-liners always print immediately in both modes. Per-workbook
 "written -> path" confirmations are INFO-level (with auto-open the file appearing is the confirmation), so they are
 hidden at the quiet default. Diagnostic logging is opt-in:
 
@@ -539,7 +543,7 @@ resolved later against that run's effective lengths and units.
 | `--debug` | DEBUG-level logging |
 | `--excel-dump` | Layer audit DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; Market Data tabs use the trading-calendar view and `prices_off_calendar` preserves omitted price rows; auto-opens only for single or individually named model targets |
 | `--excel-results` | Presentation workbook -> `output/{model}_Results_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
-| `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI |
+| `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI; auto-enabled for batches of 50+ runs, replacing the inline Run Summary |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 

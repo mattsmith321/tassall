@@ -47,9 +47,11 @@ from tassall.market_data.fetcher import Fetcher
 from tassall.market_data.market_data import MarketData
 from tassall.model_store.model_store import ModelError
 from tassall.orchestrator import (
+    BIG_SWEEP_THRESHOLD,
     FrequencyCompatibilityError,
     Orchestrator,
     _apply_overrides,
+    _BatchProgress,
     _build_summary_record,
     _collect_debug_sheets,
     _dump_debug_excel,
@@ -57,6 +59,7 @@ from tassall.orchestrator import (
     _open_file,
     _print_summary_block,
     _print_verify_block,
+    _render_progress,
     _resolve_chunksize,
     _run_spec_in_worker,
     compare_baseline,
@@ -1960,6 +1963,177 @@ class TestPrintSummaryBlock:
         )
         _print_summary_block([record])
         assert ",n/a,n/a" in capsys.readouterr().out
+
+    def test_suppressed_at_big_sweep_threshold(self, capsys):
+        ok = _make_summary_records()[0]
+        records = [replace(ok, variant=str(i)) for i in range(BIG_SWEEP_THRESHOLD)]
+        _print_summary_block(records)
+        assert capsys.readouterr().out == ""
+
+    def test_printed_just_below_big_sweep_threshold(self, capsys):
+        ok = _make_summary_records()[0]
+        records = [replace(ok, variant=str(i)) for i in range(BIG_SWEEP_THRESHOLD - 1)]
+        _print_summary_block(records)
+        assert "=== Run Summary ===" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# _BatchProgress — big-sweep rolling progress/ETA indicator (#189)
+# ---------------------------------------------------------------------------
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class TestBatchProgress:
+    def test_interactive_updates_in_place_without_newline(self, capsys):
+        progress = _BatchProgress(100, interactive=True, clock=_FakeClock())
+        ok = _make_summary_records()[0]
+        progress.update(ok)
+        progress.update(ok)
+        out = capsys.readouterr().out
+        assert "\n" not in out
+        assert "\r[1/100] 1% - ~-- left" in out
+        assert out.endswith("\r[2/100] 2% - ~-- left")
+
+    def test_interactive_pads_shorter_line_to_overwrite_previous(self, capsys):
+        clock = _FakeClock()
+        progress = _BatchProgress(20, interactive=True, clock=clock)
+        ok = _make_summary_records()[0]
+        # 1 run per 5 sec: at 18 done the ETA is "~10 sec left"; at 19 done it
+        # shrinks to "~5 sec left", one character shorter than the prior line.
+        for i in range(1, 19):
+            clock.now = i * 5.0
+            progress.update(ok)
+        capsys.readouterr()
+        clock.now = 95.0
+        progress.update(ok)
+        assert capsys.readouterr().out == "\r[19/20] 95% - ~5 sec left "
+
+    def test_error_breaks_line_and_counter_resumes(self, capsys):
+        progress = _BatchProgress(100, interactive=True, clock=_FakeClock())
+        ok, bad = _make_summary_records()
+        progress.update(ok)
+        progress.update(bad)
+        out = capsys.readouterr().out
+        assert "\nERROR [BROKEN]: boom\n" in out
+        assert out.endswith("\r[2/100] 2% - ~-- left")
+
+    def test_finish_terminates_active_line_once(self, capsys):
+        progress = _BatchProgress(100, interactive=True, clock=_FakeClock())
+        progress.update(_make_summary_records()[0])
+        progress.finish()
+        progress.finish()
+        assert capsys.readouterr().out.count("\n") == 1
+
+    def test_noninteractive_emits_periodic_lines_by_fraction(self, capsys):
+        clock = _FakeClock()
+        progress = _BatchProgress(1000, interactive=False, clock=clock)
+        ok = _make_summary_records()[0]
+        # 2 runs/sec (under the 30-sec throttle): the 5% mark (run 50) emits
+        # the only line, ETA from the overall rate (950 left = ~8 min).
+        for i in range(1, 51):
+            clock.now = i * 0.5
+            progress.update(ok)
+        lines = [line for line in capsys.readouterr().out.splitlines() if line]
+        assert lines == ["[50/1,000] 5% - ~8 min left"]
+
+    def test_noninteractive_time_throttle_fires_between_fractions(self, capsys):
+        clock = _FakeClock()
+        progress = _BatchProgress(1000, interactive=False, clock=clock)
+        ok = _make_summary_records()[0]
+        clock.now = 1.0
+        progress.update(ok)
+        clock.now = 31.0
+        progress.update(ok)
+        lines = [line for line in capsys.readouterr().out.splitlines() if line]
+        assert lines == ["[2/1,000] 0% - ~-- left"]
+
+    def test_noninteractive_error_prints_immediately(self, capsys):
+        progress = _BatchProgress(1000, interactive=False, clock=_FakeClock())
+        progress.update(_make_summary_records()[1])
+        out = capsys.readouterr().out
+        assert out == "ERROR [BROKEN]: boom\n"
+
+    def test_eta_warmup_then_seconds_then_done(self, capsys):
+        clock = _FakeClock()
+        progress = _BatchProgress(60, interactive=False, clock=clock)
+        ok = _make_summary_records()[0]
+        for i in range(1, 61):
+            clock.now = float(i)
+            progress.update(ok)
+        lines = [line for line in capsys.readouterr().out.splitlines() if line]
+        assert lines[0] == "[3/60] 5% - ~-- left"
+        assert "[57/60] 95% - ~3 sec left" in lines
+        assert lines[-1] == "[60/60] 100% - done"
+
+    def test_eta_hours_format(self, capsys):
+        clock = _FakeClock()
+        progress = _BatchProgress(10_000, interactive=False, clock=clock)
+        ok = _make_summary_records()[0]
+        # 10 sec/run: the throttle emits at run 12 (elapsed 120 sec), where
+        # 9,988 runs left at 10 sec/run is ~27.7 hr.
+        for i in range(1, 13):
+            clock.now = i * 10.0
+            progress.update(ok)
+        lines = [line for line in capsys.readouterr().out.splitlines() if line]
+        assert lines[-1] == "[12/10,000] 0% - ~27.7 hr left"
+
+    def test_default_interactive_follows_stdout_isatty(self, capsys):
+        # capsys replaces stdout with a non-tty stream.
+        assert _BatchProgress(100)._interactive is False
+
+
+class TestRenderProgress:
+    def test_without_progress_prints_per_run_line(self, capsys):
+        _render_progress(None, 1, 100, _make_summary_records()[0])
+        assert capsys.readouterr().out == "[  1/100] TDM\n"
+
+    def test_with_progress_uses_rolling_indicator(self, capsys):
+        progress = _BatchProgress(100, interactive=True, clock=_FakeClock())
+        _render_progress(progress, 1, 100, _make_summary_records()[0])
+        out = capsys.readouterr().out
+        assert out.startswith("\r[1/100]")
+        assert "TDM\n" not in out
+
+
+class TestBigSweepBatch:
+    """run_batch flips to big-sweep mode at BIG_SWEEP_THRESHOLD runs (#189)."""
+
+    def _run(self, tmp_path, n_runs):
+        orch = _make_batch_cache_test_orchestrator()
+        orch.market_data = MagicMock()
+        record = _make_summary_records()[0]
+
+        def fake_run_one_spec(spec, *args, **kwargs):
+            return replace(record, variant=spec.variant), []
+
+        orch._run_one_spec = fake_run_one_spec
+        runs = [RunSpec(model_name="TDM", variant=str(i)) for i in range(n_runs)]
+        return orch.run_batch(runs, output_dir=tmp_path)
+
+    def test_big_sweep_suppresses_per_run_lines_and_writes_summary(
+        self, tmp_path, capsys
+    ):
+        records = self._run(tmp_path, BIG_SWEEP_THRESHOLD)
+        out = capsys.readouterr().out
+        assert len(records) == BIG_SWEEP_THRESHOLD
+        assert "] TDM [" not in out  # no per-run completion lines
+        assert f"[{BIG_SWEEP_THRESHOLD}/{BIG_SWEEP_THRESHOLD}] 100% - done" in out
+        assert "inline summary suppressed; see" in out
+        assert list(tmp_path.glob("*_Summary.xlsx"))  # auto-enabled workbook
+
+    def test_small_batch_keeps_per_run_lines_and_no_workbook(self, tmp_path, capsys):
+        self._run(tmp_path, 3)
+        out = capsys.readouterr().out
+        assert "[1/3] TDM [0]" in out
+        assert "inline summary suppressed" not in out
+        assert not list(tmp_path.glob("*_Summary.xlsx"))
 
 
 class TestVerifyBaseline:
