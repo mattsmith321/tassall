@@ -7,7 +7,7 @@ previous month's LBP score
 **Prerequisite:** #202 (terminal-bucket relabel) - landed; this supersedes its
 mechanism
 **Branch:** fix/interior-month-lbp-anchor  (this PR closes #203)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -52,42 +52,64 @@ terminal-only relabel.
 -> `pct_change(length)` -> rename the terminal anchor to `prices.index[-1]` iff
 `anchor > last_date and same_month` (#202) -> `reindex(prices.index, ffill)`.
 
-**New code** - replace the terminal-relabel block with a whole-index relabel:
+**New code** - replace the whole D/M/ME resample construction, mirroring the D
+branch (`lbp.py:335-341`): values and labels both come from canonical rows.
 
 1. Let `cal = prices.index if trading_calendar is None else trading_calendar`
    (same fallback the D branch uses at `lbp.py:338`).
-2. Build the per-bucket anchor map: for each BME bucket, the last date in
-   `cal ∩ prices.index` falling inside that bucket. (Mechanically: resample a
-   self-indexed Series of those dates with `"BME"` and take `.last()`; the
-   intersection guards the contaminated-fallback case where `cal` and
-   `prices.index` can disagree.)
-3. Relabel `monthly_perf`'s index through that map. Buckets with no in-bucket
-   calendar date map to NaT and are dropped.
-4. `reindex(prices.index, method="ffill")` as today.
+2. `clean = prices.reindex(cal.intersection(prices.index))` - bucket values are
+   formed from canonical rows only, exactly as the D branch computes on
+   calendar-reindexed prices. (Post-#226, `prices` is already
+   calendar-filtered whenever a clean calendar is determinable, so this
+   reindex is a no-op on clean inputs.)
+3. `monthly = clean.resample("BME").last()`; `monthly_perf =
+   monthly.pct_change(length)`.
+4. Build the per-bucket anchor map: for each BME bucket, the last date of
+   `clean.index` falling inside that bucket (mechanically: resample a
+   self-indexed Series of `clean.index` with `"BME"`, `.last()`). Because the
+   value in step 3 came from that same last row, **the label is the
+   value-defining row's date by construction** - no intra-month look-ahead is
+   possible.
+5. **Same-month guard, generalized from #202:** a bucket relabels only when
+   the target date's `(year, month)` equals the BME anchor's `(year, month)`.
+   A spurious cross-month bucket (a foreign next-month row assigned forward by
+   BME in the `cal = prices.index` fallback) fails the guard and is dropped -
+   the same net behavior as today's silent label death. Buckets with no
+   in-bucket date drop likewise.
+6. `reindex(prices.index, method="ffill")` as today.
+
+The old terminal-relabel block (`lbp.py:323-331`) is deleted, not kept
+alongside: its `anchor > last_date and same_month` special case is subsumed by
+steps 4-5 (the terminal bucket's last canonical row is the partial month's last
+trading date, and it passes the same-month guard).
+
+**Contract change, stated explicitly:** the monthly-unit branch was previously
+calendar-blind (an existing test pins "monthly-unit ignores calendar"); it is
+now calendar-aware, like the D branch - bucket values and anchor dates derive
+from `cal ∩ prices.index`. This is the decided direction, not an accident:
+canonical rows only, per the #226 standing rule
+(`docs/reference/pv-daily-lookback.md` section 2).
 
 Properties, each of which the tests below pin:
 
-- **Ordinary months and weekend month-ends are bit-identical to today.** There
-  the BME anchor IS the last in-bucket trading day: prior to the reindex the
-  relabel only moves labels, never values, and for those buckets the ffill
-  placement is unchanged.
-- **Holiday-anchor months are fixed.** The May-2010 bucket's value relabels
-  from 05-31 (absent) to 05-28 (present); the ffill places it; the caller's
-  final resample reads May's own value.
-- **#202's terminal behavior is subsumed.** The terminal bucket's last
-  in-bucket calendar date is the last trading date of the partial month, so the
-  in-flight score lands exactly as #202 arranged. The `anchor > last_date and
-  same_month` guard block is deleted, not kept alongside.
-- **The foreign-row hazard is closed, not reopened.** The long comment at
-  `lbp.py:314-320` documents outer-join indices carrying foreign (non-calendar)
-  month-end rows that pandas assigns to the NEXT BME bucket. Today that
-  spurious bucket's label dies silently in the reindex. A naive
-  last-*observation* relabel would instead land it on the foreign row and
-  poison the month; the last-*calendar-date* relabel gives that bucket no label
-  (no calendar date falls in it) and drops it - same net behavior as today.
-- **`trading_calendar=None` degrades gracefully** to last-observation
-  relabeling via the `cal = prices.index` fallback, which still strictly
-  dominates the status quo (labels always exist in the index).
+- **Ordinary months and weekend month-ends are bit-identical to today on clean
+  inputs.** There `clean == prices` and the BME anchor IS the last in-bucket
+  trading day, so values, labels, and ffill placement are all unchanged.
+- **Holiday-anchor months are fixed.** The May-2010 bucket's value anchors at
+  05-28 (present in the index); the ffill places it; the caller's final
+  resample reads May's own value.
+- **No early exposure.** Every bucket's label equals the date of the row that
+  produced its value (step 4), so no daily row ever carries information from a
+  later price row in the mixed-unit accumulation frame.
+- **The foreign-row hazard is closed in BOTH calendar modes.** With a clean
+  calendar, foreign rows never enter `clean`, so the spurious bucket does not
+  exist. In the `trading_calendar=None` fallback, the spurious cross-month
+  bucket exists but fails the same-month guard and drops (review #1's 2024-06
+  reproducer: genuine rows through Fri 06-28 plus a foreign Sun 06-30 row must
+  yield June's true return at 06-28, nothing at 06-30's spurious bucket).
+- **#202's terminal behavior is preserved** via the generalized guard, for both
+  the in-flight partial month and the spurious trailing-bucket shape #202's
+  month guard defended against.
 
 The block comment at `lbp.py:281-320` must be rewritten to describe the new
 anchoring (keep the WHY-BME history short; the "guaranteed to exist" claim it
@@ -117,36 +139,58 @@ Unit (in `tests/indicators/test_lbp.py`, synthetic calendars):
    (index ends 03/28 Thu... use the 2013 shape: 03/31 Sunday, 03/29 Friday
    absent). Same assertion.
 3. **Bit-identity regression:** ordinary month-end and weekend month-end
-   (Sat/Sun 10/31 shape) produce byte-identical output to the pre-change
-   expected values already asserted by existing tests - the existing D/M/ME
-   tests must pass unmodified.
-4. **Foreign-row spurious bucket:** outer-join index containing a weekend
-   month-end foreign row after the month's last trading day, with a clean
-   `trading_calendar` passed: the month's score is computed from the trading
-   row, the spurious next-bucket value is dropped, nothing lands on the foreign
-   date.
-5. **Terminal in-flight month:** #202's existing tests pass unmodified (the
-   relabel replacement preserves terminal behavior).
-6. **`trading_calendar=None` fallback:** holiday-anchor month still fixed via
-   last-observation relabel.
-7. **ME-source pin:** `source_frequency="ME"` path output is unchanged (early
-   return; assert equality with plain `pct_change`).
+   (Sat/Sun 10/31 shape) on clean inputs produce byte-identical output to the
+   pre-change expected values. Existing D/M/ME tests pass unmodified EXCEPT the
+   two named in point 8 below, whose expected values encode the old contract.
+4. **Foreign-row spurious bucket, clean calendar:** outer-join index containing
+   a weekend month-end foreign row after the month's last trading day, with a
+   clean `trading_calendar` passed: the month's score is computed from the
+   trading row, the spurious next-bucket value is dropped, nothing lands on the
+   foreign date.
+5. **Foreign-row spurious bucket, fallback (review #1 reproducer):** same shape
+   with `trading_calendar=None` (genuine rows through Fri 2024-06-28, foreign
+   Sun 2024-06-30 row): June's score at 06-28 is June's true return; the
+   spurious bucket is dropped by the same-month guard; nothing lands on 06-30.
+6. **Terminal in-flight month:** #202's existing terminal-behavior tests pass
+   unmodified (the generalized guard preserves both the in-flight and
+   spurious-trailing-bucket cases).
+7. **`trading_calendar=None` fallback, holiday month:** holiday-anchor month
+   still fixed via the fallback path.
+8. **Existing tests that MUST change (deliberately, named here per review #1):**
+   - `TestTerminalBucketRelabel::test_interior_absent_anchor_remains_stale`
+     pins the stale interior behavior this fix removes - flip it to assert the
+     corrected (in-month) value and rename it accordingly.
+   - `TestCanonicalDailyCalendar::test_monthly_unit_ignores_calendar_with_fixed_11_month_oracle`
+     pins the old calendar-blind contract - replace it with a test of the new
+     contract (monthly-unit values/anchors derive from the calendar) with a
+     recomputed oracle.
+   No other existing test may be modified; if implementation finds another
+   test in conflict, stop and raise it rather than adjusting it silently.
+9. **No-early-exposure assertion:** for a sparse calendar whose last in-bucket
+   date precedes later non-calendar price rows, assert every daily row of the
+   M-unit output equals a value computable from prices up to and including
+   that row's date (label == value-defining row per Design step 4).
+10. **ME-source pin:** `source_frequency="ME"` path output is unchanged (early
+    return; assert equality with plain `pct_change`).
 
-Acceptance (manual, recorded in the PR / hand-off):
+Post-implementation validation - **explicitly NOT part of Codex's completion
+bar** (review #1: these depend on private configs and untracked artifacts that
+Codex must not read or name). Codex's bar is tests 1-10 above plus the CI gate
+set. The following are owned by Matt and Claude session-side after the
+implementation lands, with results recorded on the PR / hand-off:
 
-8. **Affected-month enumeration:** script the list of months in 1998-2026 whose
-   BME anchor is absent from the NYSE trading calendar; record it and the
-   per-model realized-metric before/after diff for models carrying monthly-unit
-   windows on daily sources.
-9. **PV parity golden:** re-run `PV-Super-Six-ETF-DLBP-MTF` and reconcile
-   against the 2026-08-24 PV export (`Model_Backtest_20260825020642.xlsx`,
-   method as in the #203 issue comment / #230): expect 343/343 months holding
-   the same asset and balances matching to the cent.
-10. **Verify sweep:** `--verify` across all baselined models. Expected: all
-    ME-source (pv-source.ini) models pass untouched; daily-source models with
-    M-unit windows may fail and get their baselines regenerated deliberately,
-    with the before/after diff recorded (private-config baselines are
-    regenerated by Matt).
+- **Affected-month enumeration:** script the list of months in 1998-2026 whose
+  BME anchor is absent from the NYSE trading calendar; record it and the
+  per-model realized-metric before/after diff for models carrying monthly-unit
+  windows on daily sources.
+- **PV parity golden:** re-run the #230 monthly parity model and reconcile
+  against the 2026-08-24 PV export (method as in the #203 issue comment):
+  expect 343/343 months holding the same asset and balances matching to the
+  cent.
+- **Verify sweep:** `--verify` across all baselined models. Expected: all
+  ME-source models pass untouched; daily-source models with M-unit windows may
+  fail and get their baselines regenerated deliberately, with the before/after
+  diff recorded (private-config baselines are regenerated by Matt).
 
 ## Constraints
 
@@ -161,7 +205,8 @@ Acceptance (manual, recorded in the PR / hand-off):
 ## Docs
 
 - `docs/layers/indicators.md`: month-bucket anchoring semantics (calendar-aware
-  relabel, all buckets).
+  values and anchors, all buckets) and the explicit contract change: the
+  monthly-unit branch is no longer calendar-blind.
 - `docs/DECISIONS.md`: addendum recording the generalization and narratively
   superseding the #202 terminal-only mechanism.
 - The `lbp.py` block comment rewrite (in-code doc).
