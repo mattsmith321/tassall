@@ -170,7 +170,8 @@ def compute_lbp(
         model:             Model (used for ticker scope resolution only).
         source_frequency:  "D" or "ME" — the native frequency of the price data.
         trading_frequency: pandas offset alias (e.g. "ME").
-        trading_calendar:  Canonical dates for daily-unit lookback counting.
+        trading_calendar:  Canonical dates for daily-unit lookback counting
+                           and monthly-unit bucket values/anchors (#203).
 
     Returns:
         DataFrame with a single-level column index of ticker names,
@@ -245,18 +246,21 @@ def _compute_period_perf(
     This ensures mixed-unit LBPs (e.g. 30D + 12M) can be safely added
     together row-by-row without index misalignment.
 
-    Frequency matrix (decided 2026-03):
+    Frequency matrix (decided 2026-03; D/M/ME anchoring revised 2026-08, #203):
       ME / M  / ME  → pct_change(N) on ME-indexed prices     [trivial monthly]
-      D  / M  / ME  → pct_change(N) on internally-resampled  [reindex back to daily]
-                       ME prices, then reindexed to daily
+      D  / M  / ME  → canonical rows → resample BME →        [reindex back to daily]
+                       pct_change(N) → calendar-anchor buckets
       D  / M  / W   → pct_change(N * 21) on daily prices     [*21 approximation]
       D  / D  / ME  → pct_change(N) on daily prices
       D  / D  / W   → pct_change(N) on daily prices
 
-    For the D/M/ME case: prices are resampled to ME for the pct_change
-    computation (so we get true calendar-month returns, not approximate),
-    then the result is reindexed back to the original daily index using
-    forward-fill so it can be accumulated with daily-unit periods.
+    For the D/M/ME case: prices are first sub-selected to the trading calendar
+    (falling back to the input index), resampled to BME buckets for the
+    pct_change computation (true calendar-month returns, not approximate),
+    and every bucket is relabeled to its last in-bucket canonical row (with a
+    same-month guard dropping cross-month fallback buckets) before the result
+    is reindexed back to the original daily index using forward-fill so it can
+    be accumulated with daily-unit periods.
     """
     is_sub_monthly_trading = _is_sub_monthly(trading_frequency)
 
