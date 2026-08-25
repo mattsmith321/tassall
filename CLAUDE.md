@@ -64,7 +64,11 @@ addendum (never silently edit old entries).
   **Daily-unit LBP** counts `PriceData.trading_calendar` (the Market
   Data-owned canonical trading day set), never the raw outer-join index —
   reverting the daily branch to bare `pct_change` reintroduces the
-  calendar-mismatch contamination (#223). **Presentation does zero
+  calendar-mismatch contamination (#223). **Monthly-unit LBP** likewise
+  derives its bucket values and anchors from `trading_calendar` rows with
+  every BME bucket relabeled to its last canonical row - reverting to bare
+  BME labels resurfaces the stale holiday-month-end scores (#203).
+  **Presentation does zero
   computation** — anything that needs calculating belongs in Analytics.
 - **`validate_frequency_compatibility(prices, model)`** is called
   immediately after `market_data.fetch()` in the Orchestrator — never move
