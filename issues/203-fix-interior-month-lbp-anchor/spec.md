@@ -7,7 +7,7 @@ previous month's LBP score
 **Prerequisite:** #202 (terminal-bucket relabel) - landed; this supersedes its
 mechanism
 **Branch:** fix/interior-month-lbp-anchor  (this PR closes #203)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -165,12 +165,18 @@ Unit (in `tests/indicators/test_lbp.py`, synthetic calendars):
 4. **Foreign-row spurious bucket, clean calendar:** outer-join index containing
    a weekend month-end foreign row after the month's last trading day, with a
    clean `trading_calendar` passed: the month's score is computed from the
-   trading row, the spurious next-bucket value is dropped, nothing lands on the
-   foreign date.
+   trading row and anchored there; the spurious next-bucket value is dropped;
+   the foreign date's row carries the ffilled true-month score (Design step 6
+   forward-fills onto the full `prices.index`), and specifically does NOT
+   receive the spurious next-bucket value.
 5. **Foreign-row spurious bucket, fallback (review #1 reproducer):** same shape
    with `trading_calendar=None` (genuine rows through Fri 2024-06-28, foreign
-   Sun 2024-06-30 row): June's score at 06-28 is June's true return; the
-   spurious bucket is dropped by the same-month guard; nothing lands on 06-30.
+   Sun 2024-06-30 row): June's score anchors at 06-28 with June's true return;
+   the spurious bucket is dropped by the same-month guard; 06-30 carries the
+   ffilled true-June score and NOT the spurious next-bucket value - consistent
+   with the existing #202 regression test
+   (`test_foreign_weekend_calendar_row_does_not_relabel_next_bucket`), which
+   asserts 06-30 equals June's true return and must pass unmodified (test 6).
 6. **Terminal in-flight month:** #202's existing terminal-behavior tests pass
    unmodified (the generalized guard preserves both the in-flight and
    spurious-trailing-bucket cases).

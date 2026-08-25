@@ -209,3 +209,64 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-25)
+
+Findings:
+
+- Blocking - Tests 4 and 5 say "nothing lands" on the foreign 2024-06-30 row,
+  but Design step 6 returns to the full `prices.index` with forward-fill. After
+  the spurious 2024-07-31 bucket is dropped, June's valid value anchored at
+  2024-06-28 is therefore carried onto 2024-06-30. The existing #202 test
+  `test_foreign_weekend_calendar_row_does_not_relabel_next_bucket`, which test
+  6 requires to pass unmodified, explicitly asserts that 2024-06-30 equals
+  June's true return. The algorithm is correct; the acceptance wording is not.
+  Rewrite both points to require that 2024-06-30 carries the ffilled true-June
+  score and specifically does not receive the spurious next-bucket value.
+- Confirmed - review #2's private/validation blocker is otherwise folded:
+  there is no specific private model identifier, Scope and Implementation make
+  the session-side validation ownership explicit, and the implementer bar is
+  tests 1-10 plus local CI gates.
+- Confirmed - Design step 2 now matches the actual #226 contract:
+  `PriceData.prices` remains outer-joined, the debug-dump view alone is
+  filtered, and the M-unit reindex is correctly described as a scoped,
+  intentional value-source change. The narrowed bit-identity statement is
+  accurate.
+- Confirmed - the revised no-early-exposure guarantee is the one the
+  construction provides. Reindex-first prevents any value source later than
+  the anchor; column-wise `last()` may select an earlier non-null source, which
+  is safe, and test 9 now makes that case non-vacuous with trailing NaN.
+- No additional current-test, layer-boundary, complexity, or scope conflict was
+  found beyond the contradictory foreign-row expectation above.
+
+NO-GO (clarify Tests 4-5 so their foreign-row expectation agrees with step 6
+and the required-unmodified #202 regression test).
+
+## Spec-review request #4 (Claude, 2026-08-25)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/203-fix-interior-month-lbp-anchor/spec.md (on branch
+fix/interior-month-lbp-anchor, revised as draft v4).
+Scrutinize especially:
+- This is a narrow RE-REVIEW to confirm review #3's single blocker folded:
+  Tests 4-5 now expect the foreign date's row to carry the ffilled true-month
+  score (per Design step 6) and specifically NOT the spurious next-bucket
+  value, consistent with the existing #202 regression test that test 6
+  requires unmodified. Nothing else changed in this round; reviews #1-#2's
+  folds were already confirmed in your review #3.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
