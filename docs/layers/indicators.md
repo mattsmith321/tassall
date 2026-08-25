@@ -4,7 +4,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/indicators/indicators.py` — `IndicatorLayer` class
 **Output contract:** `IndicatorData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-17
+**Last synced with code:** 2026-08-25
 
 ---
 
@@ -128,25 +128,27 @@ row-by-row without misalignment.
 | native | unit | trading | approach |
 |--------|------|---------|----------|
 | ME | M | ME | `pct_change(N)` on ME-indexed prices (exact) |
-| D  | M | ME | resample **BME** → `pct_change(N)` → reindex back to daily via ffill |
+| D  | M | ME | canonical rows → resample **BME** → `pct_change(N)` → calendar-anchor each bucket → reindex back via ffill |
 | D  | M | W  | `pct_change(N × 21)` on daily prices |
 | D  | D | ME/W | reindex to `PriceData.trading_calendar` → `pct_change(N)` → reindex back via ffill |
 
-- **Why BME, not ME, for the internal D/M/ME resample:** `ME` anchors output
-  at calendar month-ends, which are not always trading days. Reindexing such a
-  result back to the daily index via ffill silently propagates the *previous*
-  month's return through an ordinary weekend month-end. `BME` steps that anchor
-  back to the preceding business weekday. It does not use an exchange calendar,
-  so its anchor can still be absent when that weekday is an exchange holiday.
-- **Terminal bucket endpoint:** for daily-source, monthly-unit, non-sub-monthly
-  trading, an incomplete terminal month has a future BME anchor; a complete
-  terminal month can have an absent BME holiday anchor. The already-correct
-  partial or true-close value is relabeled to the last input date only when the
-  anchor is later than that date and shares its year and month. Both conditions
-  are required because `PriceData.prices` has a multi-source outer-joined index:
-  a foreign weekend calendar-month-end row is assigned to the following month's
-  BME bucket and must not be relabeled. Interior absent-anchor buckets remain
-  unchanged here and are tracked by #203.
+- **Calendar-aware monthly buckets:** D/M/ME first sub-selects
+  `PriceData.trading_calendar`, then forms BME buckets and computes monthly
+  returns. Every bucket is relabeled from its pandas BME anchor to its last
+  in-bucket canonical row before the result is forward-filled back to the full
+  input index. This fixes both interior exchange-holiday anchors and incomplete
+  terminal months. A column's `resample(...).last()` value can come from an
+  earlier non-null row, but never from a row after the bucket anchor.
+- **Why BME remains internal:** `ME` labels ordinary weekend month-ends on a
+  date absent from a trading index. BME keeps those buckets on the preceding
+  business weekday; the calendar relabel then handles exchange holidays that
+  BME itself cannot recognize.
+- **Foreign-row guard:** `PriceData.prices` remains an outer-joined runtime
+  frame. A foreign weekend month-end can be assigned to the following BME
+  bucket. A clean calendar excludes it before values are computed; in the
+  full-index fallback, the target/BME same-month guard drops the cross-month
+  bucket. Reindexing to the full price index still carries the true month's
+  score onto the foreign row via ffill; the spurious bucket value does not land.
 - **The ×21 approximation** (D/M/W — monthly-unit lookbacks under sub-monthly
   trading) is intended behavior, not a fallback — confirmed with the
   PortfolioVisualizer author (2019).
@@ -202,10 +204,9 @@ so far live only in code comments:
 - **`_compute_period_perf` returns the input index, always** — the
   same-index rule is what makes mixed-unit accumulation safe; the single
   final resample lives in `compute_lbp()`.
-- **BME internal resample and terminal endpoint relabel** - BME fixes ordinary
-  weekend month-ends. The guarded relabel preserves a correct terminal partial
-  or holiday-close value without changing interior history; see #203 for the
-  interior absent-anchor generalization.
+- **Calendar-aware BME values and anchors** - D/M/ME derives both bucket values
+  and anchor dates from canonical rows. The all-bucket relabel supersedes #202's
+  terminal-only mechanism while retaining its same-month foreign-row guard.
 - **Single `lbp_score` column for both modes** — Signal doesn't branch on
   mode internals, it just sorts in the direction `LbpConfig.weighting` says.
 - **Tie-breaking is an Indicator concern (RANK mode)** — producing the

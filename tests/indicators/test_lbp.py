@@ -953,6 +953,17 @@ class TestComputePeriodPerf:
         assert result_weekly.index.equals(result_direct.index)
         assert np.allclose(result_weekly.values, result_direct.values, equal_nan=True)
 
+    def test_ME_source_is_plain_pct_change(self):
+        idx = pd.date_range("2020-01-31", periods=6, freq="ME")
+        prices = pd.DataFrame(
+            {"SPY": [100.0, 105.0, 110.0, 121.0, 127.0, 140.0]},
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 2, "M", "ME", "ME")
+
+        pd.testing.assert_frame_equal(result, prices.pct_change(2))
+
     def test_D_unit_uses_direct_pct_change(self):
         """Unit=D → pct_change(N) on daily prices regardless of trading frequency."""
         tickers = ["SPY", "CASH"]
@@ -1188,7 +1199,7 @@ class TestTerminalBucketRelabel:
         expected_june = june_ltd / may_end - 1
         assert np.isclose(result.loc["2024-06-30", "SPY"], expected_june)
 
-    def test_interior_absent_anchor_remains_stale(self):
+    def test_interior_absent_anchor_uses_true_close(self):
         holiday = pd.Timestamp("2021-05-31")
         idx = pd.bdate_range("2021-01-04", "2021-06-30").difference([holiday])
         prices = pd.DataFrame(
@@ -1197,13 +1208,80 @@ class TestTerminalBucketRelabel:
         )
 
         result = _compute_period_perf(prices, 1, "M", "D", "ME")
-        old = _compute_period_perf_without_terminal_relabel(prices, 1, "M", "D", "ME")
 
-        pd.testing.assert_frame_equal(result, old)
         apr_end = pd.Timestamp("2021-04-30")
         mar_end = pd.Timestamp("2021-03-31")
+        may_end = pd.Timestamp("2021-05-28")
+        expected_may = prices.loc[may_end, "SPY"] / prices.loc[apr_end, "SPY"] - 1
         stale_april = prices.loc[apr_end, "SPY"] / prices.loc[mar_end, "SPY"] - 1
-        assert result.loc["2021-05-28", "SPY"] == stale_april
+        assert result.loc[may_end, "SPY"] == expected_may
+        assert result.loc[may_end, "SPY"] != stale_april
+
+    def test_interior_good_friday_anchor_uses_true_close(self):
+        good_friday = pd.Timestamp("2013-03-29")
+        idx = pd.bdate_range("2013-01-02", "2013-04-30").difference([good_friday])
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 140.0, len(idx))},
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME")
+
+        jan_end = pd.Timestamp("2013-01-31")
+        feb_end = pd.Timestamp("2013-02-28")
+        mar_end = pd.Timestamp("2013-03-28")
+        expected_march = prices.loc[mar_end, "SPY"] / prices.loc[feb_end, "SPY"] - 1
+        stale_february = prices.loc[feb_end, "SPY"] / prices.loc[jan_end, "SPY"] - 1
+        assert result.loc[mar_end, "SPY"] == expected_march
+        assert result.loc[mar_end, "SPY"] != stale_february
+
+    def test_clean_calendar_drops_foreign_weekend_bucket(self):
+        calendar = pd.bdate_range("2024-01-02", "2024-06-28")
+        foreign_date = pd.Timestamp("2024-06-30")
+        idx = calendar.union(pd.DatetimeIndex([foreign_date]))
+        prices = pd.DataFrame(
+            {"SPY": np.linspace(100.0, 160.0, len(idx))},
+            index=idx,
+        )
+        prices.loc[foreign_date, "SPY"] = prices.loc["2024-06-28", "SPY"]
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME", calendar)
+
+        expected_june = (
+            prices.loc["2024-06-28", "SPY"] / prices.loc["2024-05-31", "SPY"] - 1
+        )
+        assert result.loc["2024-06-28", "SPY"] == expected_june
+        assert result.loc[foreign_date, "SPY"] == expected_june
+        assert result.loc[foreign_date, "SPY"] != 0.0
+
+    def test_sparse_calendar_never_exposes_later_rows(self):
+        idx = pd.DatetimeIndex(
+            [
+                "2020-01-10",
+                "2020-01-20",
+                "2020-01-31",
+                "2020-02-10",
+                "2020-02-20",
+                "2020-02-28",
+            ]
+        )
+        calendar = pd.DatetimeIndex(
+            ["2020-01-10", "2020-01-20", "2020-02-10", "2020-02-20"]
+        )
+        prices = pd.DataFrame(
+            {
+                "A": [100.0, 110.0, 999.0, 120.0, 130.0, 9999.0],
+                "B": [90.0, 100.0, 999.0, 120.0, np.nan, 9999.0],
+            },
+            index=idx,
+        )
+
+        result = _compute_period_perf(prices, 1, "M", "D", "ME", calendar)
+
+        expected = pd.Series({"A": 130.0 / 110.0 - 1, "B": 120.0 / 100.0 - 1})
+        assert result.loc[:"2020-02-19"].isna().all().all()
+        assert np.allclose(result.loc["2020-02-20"].values, expected.values)
+        assert np.allclose(result.loc["2020-02-28"].values, expected.values)
 
     def test_empty_input_stays_empty(self):
         prices = pd.DataFrame(index=pd.DatetimeIndex([]), columns=["SPY"])
@@ -1654,7 +1732,7 @@ class TestCanonicalDailyCalendar:
             equal_nan=True,
         )
 
-    def test_monthly_unit_ignores_calendar_with_fixed_11_month_oracle(self):
+    def test_monthly_unit_uses_calendar_with_fixed_11_month_oracle(self):
         index = pd.bdate_range("2020-01-01", "2021-12-31")
         month_numbers = pd.Series(
             pd.PeriodIndex(index, freq="M").astype(int), index=index
@@ -1663,10 +1741,14 @@ class TestCanonicalDailyCalendar:
         prices = pd.DataFrame({"A": month_numbers.astype(float)}, index=index)
 
         full = _compute_period_perf(prices, 11, "M", "D", "ME", index)
-        sparse = _compute_period_perf(prices, 11, "M", "D", "ME", index[::7])
+        calendar = index[::7]
+        sparse = _compute_period_perf(prices, 11, "M", "D", "ME", calendar)
 
-        assert np.allclose(full.values, sparse.values, equal_nan=True)
-        assert full.loc[pd.Timestamp("2020-12-31"), "A"] == pytest.approx(11.0)
-        assert full.loc[pd.Timestamp("2021-12-31"), "A"] == pytest.approx(
-            24.0 / 13.0 - 1.0
-        )
+        december_anchor = calendar[calendar.to_period("M") == "2020-12"][-1]
+        january_anchor = calendar[calendar.to_period("M") == "2021-01"][-1]
+        before_december_anchor = index[index.get_loc(december_anchor) - 1]
+
+        assert sparse.loc[before_december_anchor, "A"] != 11.0
+        assert sparse.loc[december_anchor, "A"] == pytest.approx(11.0)
+        assert sparse.loc[january_anchor, "A"] == pytest.approx(13.0 / 2.0 - 1.0)
+        assert not np.allclose(full.values, sparse.values, equal_nan=True)

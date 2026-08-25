@@ -5,6 +5,31 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-25] Monthly-unit LBP values and anchors use canonical calendar rows
+
+**Decision:** In the daily-source, monthly-unit, non-sub-monthly LBP path,
+Indicator first sub-selects `PriceData.trading_calendar`, forms BME buckets from
+those canonical rows, computes the configured monthly `pct_change`, and
+relabels every bucket to its last in-bucket canonical date before restoring the
+full input index by forward fill. A target relabels only when its year and month
+match the pandas BME label; this drops cross-month buckets created by trailing
+foreign rows in the full-index fallback.
+
+**Why:** BME understands weekdays but not exchange holidays. An absent BME
+anchor caused an interior month's correct return to die during reindexing, so
+the caller selected the previous month's stale score. Deriving values and
+anchors from the same canonical frame fixes those holiday buckets and prevents
+information from a later off-calendar row from being exposed at an earlier
+anchor. The final reindex may carry the true-month score onto a foreign row, but
+the spurious next-bucket value never lands there.
+
+This narratively supersedes #202's terminal-only endpoint relabel with the same
+rule generalized to every monthly bucket. It also delivers canonical value
+selection specifically inside M-unit LBP; #226's deferral of a repo-wide
+`PriceData.prices` reindex remains unchanged.
+
+Spec: `issues/203-fix-interior-month-lbp-anchor/spec.md`. Issue: #203.
+
 ## [2026-08-24] Trading calendar is built for every model; debug dump presents the calendar view
 
 **Decision:** Market Data attempts the clean `trading_calendar` construction for

@@ -318,3 +318,39 @@ Git / GH boundary - Claude owns all of this, not you:
   a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-25)
+
+Implemented the approved v4 spec on `fix/interior-month-lbp-anchor`.
+
+Changes:
+
+- D/M/ME LBP now forms monthly values from `trading_calendar` rows, relabels
+  every BME bucket to its last canonical row, and drops cross-month fallback
+  buckets with the generalized #202 same-month guard.
+- Added synthetic coverage for Memorial Day, Good Friday, a clean-calendar
+  foreign weekend row, the full-index fallback, sparse-calendar no-early-
+  exposure with a trailing-NaN column, and the ME-source early-return pin.
+- Deliberately revised only the two existing tests authorized by spec point 8;
+  all other existing tests were left unchanged.
+- Updated the Indicator layer documentation and added the #203 decision
+  addendum, including the scoped relationship to #202 and #226.
+
+Verification:
+
+- Focused indicator suite: `69 passed`.
+- Full requested suite: `2139 passed, 1 skipped` (`python -m pytest tests/ -q`).
+- CI-exact suite: `2167 passed, 1 skipped` (`python -m pytest -q`).
+- Runtime CLI: `.venv\Scripts\tassall.exe TDM --set
+  start_date=2024-01-01 --set end_date=2024-12-31` completed successfully and
+  produced a Run Summary.
+- `python -m ruff format .`: clean (`87 files left unchanged` on final pass).
+- `python -m ruff check .`: passed.
+- `python -m mypy src/`: passed (`50 source files`).
+- Xenon gate: passed (`--max-absolute B --max-modules B --max-average A`);
+  `_compute_period_perf` is B (7).
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- Issue-scoped `git diff --check`: passed.
+
+Post-implementation parity, affected-month enumeration, verify sweep, and
+baseline regeneration remain Matt/Claude-owned as specified and were not run.
