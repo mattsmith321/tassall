@@ -144,3 +144,72 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #2 (Codex, 2026-08-25)
+
+- Review #1 folded cleanly. The new missing-execution-index test now directly
+  exercises `get_indexer == -1`, requires the sampled value to remain NaN, and
+  places the condition at the final open-run boundary so misclassifying it as
+  NO_SUCCESSOR would fail the test. Together with the existing present-row NaN
+  test, both MISSING_PRICE paths are pinned.
+- The mask constraints preserve the scalar status boundaries: native `take`
+  excludes NO_ANCHOR and NO_SUCCESSOR positions, an execution-frame indexer of
+  `-1` is never gathered, and only the final boundary's NO_SUCCESSOR bit can
+  activate the #215 fallback. The NO_ANCHOR test separately pins the
+  `n_signal == 0`/last-boundary exclusion.
+- The caller-level `None`/empty guard and the mixed-calendar test now preserve
+  absent and empty native series as all-NaN columns. The explicit empty-boundary
+  constraint also preserves the scalar empty-frame result without indexing a
+  nonexistent final boundary.
+- The preservation criterion now accurately covers all 14 existing methods / 16
+  collected cases in `TestNextCloseSampling`, unmodified, including ME, W-FRI,
+  D, and B labels. No duplicate/unsorted parity case is needed because the
+  revised helper documents the same sorted/unique precondition already required
+  by the scalar implementation.
+- The corrected radon baselines match the current code, and the explicit CC 10
+  ceiling for every modified/new helper is sufficient to prevent the outer
+  function from growing beyond the xenon budget.
+- Non-blocking editorial cleanup: the Files section still says
+  `tests/simulation/test_simulation.py` receives "two new tests", while the
+  authoritative Tests section now specifies three. The three enumerated tests
+  are clear and should all be implemented; changing that stale count to three
+  would make the document internally consistent.
+- No scope creep, layer-boundary conflict, or remaining correctness ambiguity
+  blocks implementation.
+
+GO (ready to implement as specced; implement all three enumerated new tests)
+
+## Implement request (Claude, 2026-08-25)
+
+Repo access assumed. The spec at
+issues/243-fix-next-close-sampling-hot-loop/spec.md is the source of truth.
+Emphasis: this is a behavior-preserving optimization - the sampled
+execution-price frame must be identical before and after. Implement all three
+enumerated new tests (re-review #2 flagged a stale "two" in the Files section;
+it is corrected - three is authoritative). Run the temporary A/B equivalence
+scaffold against a real next_close config (TDM in configs/tdm.ini is public)
+and record the result in your hand-off entry, then delete the scaffold before
+your final commit. Note the xenon ceiling: the outer function is already at
+CC 10; extract mask-step helpers rather than growing it.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/next-close-sampling-hot-loop (already
+  created; the issue folder is its first commit). Commit your implementation
+  there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

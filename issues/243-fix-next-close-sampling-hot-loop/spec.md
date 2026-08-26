@@ -5,7 +5,8 @@ next_close run ~20-30x more expensive than signal_close
 **Files:** `src/tassall/simulation/simulation.py`,
 `tests/simulation/test_simulation.py`, `docs/layers/simulation.md`
 **Branch:** fix/next-close-sampling-hot-loop  (this PR closes #243)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation; re-review #2 clean, editorial
+count fix folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -196,7 +197,7 @@ Acceptance criteria:
   `_execution_price_for_boundary` (:653) with the per-ticker vectorized
   helper; rework the inner loop of `_compute_execution_period_prices` (:679);
   remove `_ExecutionPriceStatus` if nothing else references it.
-- `tests/simulation/test_simulation.py` - two new tests in
+- `tests/simulation/test_simulation.py` - three new tests in
   `TestNextCloseSampling`.
 - `docs/layers/simulation.md` - mechanics wording.
 
