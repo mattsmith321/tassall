@@ -5,7 +5,7 @@ next_close run ~20-30x more expensive than signal_close
 **Files:** `src/tassall/simulation/simulation.py`,
 `tests/simulation/test_simulation.py`, `docs/layers/simulation.md`
 **Branch:** fix/next-close-sampling-hot-loop  (this PR closes #243)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -103,8 +103,20 @@ Per ticker:
 - For positions valid so far: `execution_dates = native.index.take(...)`;
   one `execution_prices.index.get_indexer(execution_dates)` per ticker;
   MISSING_PRICE mask: indexer `== -1` or the gathered value is NaN.
+- `take` and all value gathering MUST be restricted to positions that are
+  neither NO_ANCHOR nor NO_SUCCESSOR; in particular a `-1` from `get_indexer`
+  marks MISSING_PRICE and must never be used as a gather position.
 - Fill a float result array (NaN default) from the gathered values; apply the
   open-run fallback to the last boundary iff its NO_SUCCESSOR mask bit is set.
+- The caller-level `None`/empty guard on `native_observations.get(ticker)` in
+  `_compute_execution_period_prices` is retained as-is, so the helper never
+  receives a `None` or empty series and absent/empty tickers keep their
+  all-NaN columns unchanged.
+- Empty boundaries: when the signal period index is empty, the helper returns
+  an empty float result without touching the last-boundary fallback logic
+  (the scalar path currently returns an empty sampled frame; preserve that).
+  A design constraint, not a test - empty signal frames are outside validated
+  runtime inputs.
 
 Assumption this rests on (true today, assembled by Market Data): each
 `native_observations` series has a sorted, unique `DatetimeIndex`, and
@@ -116,11 +128,11 @@ calendar-shift alternative is recorded on #243.
 
 ## Tests
 
-Existing tests are the equivalence anchor: the four `TestNextCloseSampling`
-tests (`tests/simulation/test_simulation.py`, native-session advance,
-stale-price refusal, open-run fallback cases) call
-`_compute_execution_period_prices` directly and MUST pass unmodified. Do not
-edit them.
+Existing tests are the equivalence anchor: `TestNextCloseSampling`
+(`tests/simulation/test_simulation.py`) currently holds 14 test methods (16
+collected cases) spanning the sampler and its downstream clipping, with ME,
+W-FRI, D, and B period labels represented. EVERY pre-existing test in the
+class MUST remain unmodified and pass. Do not edit them.
 
 Add to `TestNextCloseSampling`, synthetic fixtures in the existing house
 style:
@@ -130,14 +142,25 @@ style:
    boundary samples NaN; and with `open_run=True`, a last boundary whose
    status is NO_ANCHOR (not NO_SUCCESSOR) does NOT receive the
    signal-price fallback.
-2. **Multi-ticker independence on mixed calendars.** Two or more tickers with
-   different native calendars (one missing a session the other has) in one
-   frame: each column's samples match the single-ticker expectation;
-   one ticker's masks must not bleed into another's columns.
+2. **Missing execution index stays NaN and is excluded from the open-run
+   fallback.** A ticker whose genuine native successor date is absent from
+   `execution_prices.index` (the `get_indexer == -1` branch, distinct from
+   the existing present-row-NaN-value case): the boundary samples NaN; and
+   with `open_run=True`, that condition as the final boundary does NOT
+   receive the NO_SUCCESSOR signal-price fallback. Without this case an
+   implementation could gather position `-1` or misclassify the missing row
+   and still pass the suite.
+3. **Multi-ticker independence on mixed calendars.** Tickers with different
+   native calendars (one missing a session the other has) in one frame,
+   plus one ticker absent from `native_observations` and one with an empty
+   series: each populated column's samples match the single-ticker
+   expectation, the absent/empty tickers keep all-NaN columns, and one
+   ticker's masks must not bleed into another's columns.
 
 Acceptance criteria:
 
-- Full suite green; the four existing sampler tests unmodified.
+- Full suite green; every pre-existing `TestNextCloseSampling` test
+  unmodified.
 - Temporary A/B scaffold (deleted before merge, result recorded on the PR):
   build `PriceData` + `Model` for a real next_close config (`TDM` in
   `configs/tdm.ini` is next_close and public), run old and new sampler
@@ -153,10 +176,11 @@ Acceptance criteria:
 - Hard rules in CLAUDE.md untouched: no contracts.py changes, no layer-boundary
   moves; the execution tail stays a separate Market Data surface; signal frames
   unbounded by this change.
-- xenon gate: max-absolute rank B, CC <= 10.
-  `_compute_execution_period_prices` is currently rank B (CC 6); the new
-  per-ticker helper must also stay within budget - extract mask steps if
-  needed.
+- xenon gate: max-absolute rank B, CC <= 10. Current radon baseline:
+  `_compute_execution_period_prices` is B (CC 10) - already AT the ceiling -
+  and `_execution_price_for_boundary` is A (CC 5). Every modified or new
+  helper must stay at CC <= 10; extract mask steps into small helpers as
+  needed rather than growing the outer function.
 - Plain hyphens in prose/comments/log strings, no em-dashes.
 
 ## Docs
