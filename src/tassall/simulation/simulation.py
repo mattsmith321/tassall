@@ -68,11 +68,12 @@ period returns.
 
 from __future__ import annotations
 
-import enum
 import logging
 from datetime import date
 
+import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from tassall.contracts import (
     COL_KEY_DEFENSIVE,
@@ -642,38 +643,44 @@ def _compute_period_prices(
     return prices.resample(trading_frequency).last()
 
 
-class _ExecutionPriceStatus(enum.Enum):
-    """Reason a strict execution-boundary sample has no usable price."""
-
-    NO_ANCHOR = enum.auto()
-    NO_SUCCESSOR = enum.auto()
-    MISSING_PRICE = enum.auto()
-
-
-def _execution_price_for_boundary(
+def _execution_prices_for_ticker(
     native: pd.Series,
     signal_end: pd.Timestamp,
-    boundary: pd.Timestamp,
+    boundaries: pd.DatetimeIndex,
     execution_prices: pd.DataFrame,
+    signal_period_prices: pd.DataFrame,
     ticker: str,
-) -> float | _ExecutionPriceStatus:
-    """Return one ticker's next genuine-session price for a period boundary."""
-    signal_native = native[native.index <= signal_end]
-    anchor_pos = signal_native.index.searchsorted(boundary, side="right") - 1
-    if anchor_pos < 0:
-        return _ExecutionPriceStatus.NO_ANCHOR
-    anchor = signal_native.index[anchor_pos]
-    native_pos = native.index.get_indexer([anchor])[0]
-    execution_pos = native_pos + 1
-    if execution_pos >= len(native):
-        return _ExecutionPriceStatus.NO_SUCCESSOR
-    execution_date = native.index[execution_pos]
-    if execution_date not in execution_prices.index:
-        return _ExecutionPriceStatus.MISSING_PRICE
-    value = execution_prices.at[execution_date, ticker]
-    if pd.isna(value):
-        return _ExecutionPriceStatus.MISSING_PRICE
-    return float(value)
+    open_run: bool,
+) -> NDArray[np.float64]:
+    """
+    Sample all boundaries for one ticker.
+
+    Native and execution indexes must be sorted, unique DatetimeIndex instances.
+    """
+    samples = np.full(len(boundaries), np.nan, dtype=float)
+    if boundaries.empty:
+        return samples
+
+    n_signal = native.index.searchsorted(signal_end, side="right")
+    anchor_positions = native.index.searchsorted(boundaries, side="right") - 1
+    anchor_positions = np.minimum(anchor_positions, n_signal - 1)
+    no_anchor = anchor_positions < 0
+    execution_positions = anchor_positions + 1
+    no_successor = execution_positions >= len(native)
+
+    valid_positions = np.flatnonzero(~no_anchor & ~no_successor)
+    execution_dates = native.index.take(execution_positions[valid_positions])
+    execution_rows = execution_prices.index.get_indexer(execution_dates)
+    present = execution_rows >= 0
+    sample_positions = valid_positions[present]
+    execution_rows = execution_rows[present]
+    values = execution_prices[ticker].to_numpy()[execution_rows]
+    usable = pd.notna(values)
+    samples[sample_positions[usable]] = np.asarray(values[usable], dtype=float)
+
+    if open_run and no_successor[-1]:
+        samples[-1] = float(signal_period_prices.at[boundaries[-1], ticker])
+    return samples
 
 
 def _compute_execution_period_prices(
@@ -688,6 +695,7 @@ def _compute_execution_period_prices(
         prices.prices, model.trading_frequency
     )
     boundaries = signal_period_prices.index
+    assert isinstance(boundaries, pd.DatetimeIndex)
     sampled = pd.DataFrame(
         float("nan"),
         index=boundaries,
@@ -699,22 +707,15 @@ def _compute_execution_period_prices(
         native = prices.native_observations.get(ticker)
         if native is None or native.empty:
             continue
-        for boundary in boundaries:
-            sample = _execution_price_for_boundary(
-                native,
-                signal_end,
-                pd.Timestamp(boundary),
-                prices.execution_prices,
-                ticker,
-            )
-            if (
-                model.open_run
-                and boundary == boundaries[-1]
-                and sample is _ExecutionPriceStatus.NO_SUCCESSOR
-            ):
-                sample = float(signal_period_prices.at[boundary, ticker])
-            if isinstance(sample, float):
-                sampled.at[boundary, ticker] = sample
+        sampled[ticker] = _execution_prices_for_ticker(
+            native,
+            signal_end,
+            boundaries,
+            prices.execution_prices,
+            signal_period_prices,
+            ticker,
+            model.open_run,
+        )
     return sampled
 
 

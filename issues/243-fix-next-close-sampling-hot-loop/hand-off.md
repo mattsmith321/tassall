@@ -213,3 +213,37 @@ Git / GH boundary - Claude owns all of this, not you:
   there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-27)
+
+- Replaced the per-(ticker, boundary) scalar sampler and status enum with a
+  per-ticker vectorized helper. It computes the signal prefix once, searches all
+  boundaries together, gathers only valid native successors and present
+  execution-frame rows, preserves the distinct NO_ANCHOR / NO_SUCCESSOR /
+  MISSING_PRICE outcomes as masks, and applies the #215 fallback only for a
+  final-boundary NO_SUCCESSOR.
+- Retained the caller-level absent/empty native guard and empty-boundary result.
+  The helper documents the existing sorted, unique DatetimeIndex precondition.
+- Added all three specified regressions: final open-run NO_ANCHOR, missing
+  execution-index (`get_indexer == -1`) without fallback, and independent mixed
+  native calendars including absent and empty ticker provenance. All 14
+  pre-existing `TestNextCloseSampling` methods remained unmodified.
+- Updated `docs/layers/simulation.md` to document per-ticker vectorized boundary
+  sampling without changing execution semantics.
+- Temporary real-data A/B scaffold (deleted before commit): public
+  `tdm.ini:TDM-NC`, 379 boundaries x 5 tickers, old and new frames passed
+  `pd.testing.assert_frame_equal(..., check_exact=True)`. Three direct scalar
+  calls took 0.620698s; three vectorized calls had 0.012s cumulative sampler
+  time. Three complete serial backtests succeeded in 0.972957s, with sampler
+  cumulative time 0.012595s (1.295% of total, below the 5% target).
+- Runtime verification: `.venv\Scripts\tassall.exe tdm.ini:TDM-NC --workers 1`
+  completed successfully and printed the TDM-NC run summary.
+- Verification gates: `python -m ruff format .` clean after formatting the two
+  changed Python files; `python -m ruff check .` passed; strict
+  `python -m mypy src/` passed (50 source files); `python -m pytest tests/`
+  passed (2212 passed, 1 skipped); xenon passed at max-absolute B / max-modules
+  B / max-average A, with `_compute_execution_period_prices` B (CC 6) and
+  `_execution_prices_for_ticker` A (CC 4); `python -m pip_audit -r
+  requirements.txt --desc` reported no known vulnerabilities.
+- Existing unrelated config, documentation, spreadsheet, and reference-output
+  worktree changes were preserved and excluded from this implementation.
