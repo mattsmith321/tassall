@@ -413,3 +413,46 @@ per-file adjudication, which does not fit the Codex request model). No Codex
 implement request follows; next Codex-facing artifact, if any, would be a fix
 request. Tier 1 started with Matt's explicit go, including the private
 `tassall-lab` repo creation.
+
+## Implementation report (Claude, 2026-08-28)
+
+Implemented per spec GO v4, all four tiers complete.
+
+- Tier 1: private repo github.com/mattsmith321/tassall-lab created and seeded
+  (116 files, initial commit 62b4c4f pushed with Matt's go): full config
+  catalog (10 public + 12 ex-private INIs, zero collisions), custom_data
+  copies, PV (76) / LZP (1) data, adapted pv-refresh + open-issue skills,
+  CLAUDE.md, tassall.toml, cache copy. Workbench sort adjudicated with Matt
+  (notes.md, AssetBackfills.xlsx, Top-20, Model_Backtest -> lab;
+  ARCHITECTURE/CHEATSHEET edits -> public commits; output/reference 160M
+  archive -> lab output/, promotion left to Matt).
+- Tier 2: migration manifest (93 gitignored files) SHA-1-verified source vs
+  lab, committed as lab docs/migration-manifest.md. Lab runs verified
+  (MJS-Sixth-Sense-Best + Excel to lab output/, SAVINGS via lab custom_data,
+  PV/LZP registry wiring). Parity: byte-identical summaries both roots
+  (pinned window + --force-refresh; a transient 2e-4 US-Mkt-Correlation delta
+  was cache vintage, eliminated by aligned fetch).
+- Tier 3: engine-side sources deleted after verification (configs/private/,
+  data/custom/); personal docs retired; public configs re-scoped to frozen
+  no-key examples (defaults source YF + blank end_date finalized with
+  MODEL-CONFIG.md update; tdm.ini paper-faithful possession SPY restored;
+  adm.ini EP lineage kept, tuned variants stripped; assets.ini HEAD minus
+  pv-refresh/CASHX block; riskfree.ini YF = BIL>; banking.ini benchmark
+  suppression + 2008 floor). Seven-root hydration assertion PASS (TDM 8
+  nodes, SAVINGS 5; no PV/LZP/TIINGO; FRED inflation-only). No-key runs PASS
+  (TIINGO key unset, --force-refresh). pv-refresh skill + stale settings
+  permission removed. CLAUDE.md, USAGE.md (Workspaces section), DECISIONS.md
+  addendum written. Tree clean (criterion 4). Privacy path check PASS
+  (criterion 6a).
+- Tier 4: Claude project memory split-copied to the lab project key
+  (16 research/preference memories + lab MEMORY.md + lab open-threads).
+
+DEVIATION from spec (approved by Matt in-session): the spec asserted the test
+suite would be unchanged, but four integration tests pinned the committed
+example configs as fixtures (riskfree YF chain, TDM backfill chains, TIINGO
+default source, riskfree override path). Their assertions were updated to the
+new frozen no-key examples (commit a0c5aee); engine source untouched. Suite:
+2212 passed, 1 skipped. CI gates (ruff format/check, mypy, xenon) green.
+
+Remaining before merge: Matt's full-diff privacy review (criterion 6b) at
+/close-issue.
