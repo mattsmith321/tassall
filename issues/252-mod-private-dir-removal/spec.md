@@ -6,11 +6,13 @@
 `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`,
 `src/tassall/presentation/cli.py`, `tassall.toml`, `.gitignore`, `CLAUDE.md`,
 `docs/AGENTS.md`, `docs/USAGE.md`, `docs/layers/model-store.md`,
-`docs/DECISIONS.md`, tests (5 files). No lab-repo work (it never declared the
-key).
+`docs/DECISIONS.md`, `docs/reference/pv-weekly-parity.md`,
+`utilities/sync_assets.py`, `utilities/README.md`, tests (6 files incl.
+`utilities/tests/test_sync_assets.py`). No lab-repo work (it never declared
+the key).
 **Prerequisite:** #246 and #251 (both merged). Last of the `[paths]` chain.
 **Branch:** mod/private-dir-removal  (this PR closes #252)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -27,10 +29,15 @@ removal leaves `[paths]` at exactly `output_dir`, `cache_dir`, `config_dir`,
 `data_dir`, and completes the #246 vocabulary cleanup: after this change
 "private" appears nowhere in the engine's live surface.
 
-**Pure removal (decided):** `config_dir` scanning stays top-level-only - no
-compensating recursion (that would be an unrequested behavior change). An
-in-place user keeping personal models drops untracked `.ini` files into
-`configs/`; a one-line USAGE note says so.
+**Pure removal (decided):** the `private_dir` scan path is deleted with no
+compensating behavior change. Precisely, `config_dir` scanning today has TWO
+distinct paths, and BOTH are preserved exactly as they are: the
+constructor-configured/default scope stays top-level `glob()`, and explicit
+per-call `config_dir` overrides stay recursive `rglob()` (in `_build_index`
+and `_resolve_file`; pinned by
+`TestResolveAll::test_includes_nested_subdirectories`). This spec does not
+authorize touching either. An in-place user keeping personal models drops
+untracked `.ini` files into `configs/`; a one-line USAGE note says so.
 
 ## Scope
 
@@ -55,6 +62,9 @@ rework); the lab repo; historical `docs/DECISIONS.md` entries and
 | `src/tassall/presentation/cli.py` | BOTH pass-throughs: `_create_orchestrator()` (1191) and the direct `ModelStore(...)` construction (1647); the `--all` help text "every scanned config/private file" (1520) becomes "every scanned config file" |
 | `tassall.toml` | `private_dir = "configs/private"` line removed |
 | `.gitignore` | `# Private configs (proprietary models)` block + `configs/private/` entry removed |
+| `utilities/sync_assets.py` | the recursive `config_dir` scan's skip of any ancestor directory named `private` (121-125) is removed - no private trees exist to skip |
+| `utilities/tests/test_sync_assets.py` | the private-tree half of the scan test (88-117) is removed; the source-resolution assertions in the same test are PRESERVED as config-only coverage |
+| `utilities/README.md` | the `configs/private/` exclusion prose (9-10) is removed |
 
 Migration semantics (established #246/#251 mechanism): a stale `private_dir`
 in an older `tassall.toml` is warned as unknown and ignored; a sibling
@@ -80,11 +90,21 @@ rules because their object no longer exists.
 - `tests/test_orchestrator.py`: `test_configured_model_roots_are_forwarded_to_store`
   becomes config-dir-only (`ModelStore` called with `config_dir` + `today`);
   `OrchestratorConfig` fixtures drop the field.
-- `tests/model_store/test_model_store.py`: fixtures/tests exercising the
-  private scan, `_file_label` private-prefix expectations, and any
-  private-dir kwargs - private-scan behavior tests are deleted (the behavior
-  is gone), resolution tests keep their config-dir halves.
-- `tests/model_store/test_riskfree.py`: any `private_dir` kwarg drops.
+- `tests/model_store/test_model_store.py`: delete only tests whose SUBJECT
+  is the private scan; tests that merely contain private scaffolding keep
+  their config-only halves. Named retentions (private setup/assertions or
+  kwargs removed, the rest preserved):
+  `test_default_scan_defaults_and_backfills_share_configured_roots`,
+  `test_per_call_config_dir_changes_scan_only`,
+  `test_missing_lookup_names_configured_scope`,
+  `test_global_default_inheritance_matches_hydration`. The plain
+  `_file_label` basename test stays; only the private-prefix special-case
+  test goes.
+- `tests/model_store/test_riskfree.py`: any `private_dir` kwarg drops;
+  `test_riskfree_ini_is_skipped_by_both_scan_paths` keeps its config-dir
+  half (retention rule above).
+- `utilities/tests/test_sync_assets.py`: per the inventory row - the
+  private-tree skip assertions go, the source-resolution assertions stay.
 - `tests/presentation/test_cli_sweep.py`: toml fixture line, expected
   `Orchestrator`/`ModelStore` kwargs, the `_file_label` doc comment (~13)
   and `test_private_file_keeps_private_prefix` (864-865) - deleted with the
@@ -108,13 +128,22 @@ commit conventions in `docs/AGENTS.md`; branch commits stay engine-side.
    set as before minus nothing (no private dir existed on disk).
 3. **Stale-key migration test** proves `private_dir` in an older toml is
    warned and ignored.
-4. **Static check:** case-insensitive grep for `private` over the live
-   surface - `src/`, `tests/`, `tassall.toml`, `.gitignore`, `CLAUDE.md`,
-   `docs/AGENTS.md`, `docs/USAGE.md`, `docs/layers/` - returns only: the
-   prescribed stale-key migration mentions (test + USAGE migration line),
-   and `docs/layers/model-store.md` historical/deferred passages updated per
-   Docs (no live claim that a private scan exists). Excluded as
-   intentionally historical: `issues/**`, `docs/DECISIONS.md`.
+4. **Static check (two parts, both over the live surface** - `src/`,
+   `tests/`, `utilities/` (excluding `utilities/specs/`, historical),
+   `tassall.toml`, `.gitignore`, `CLAUDE.md`, `docs/AGENTS.md`,
+   `docs/USAGE.md`, `docs/layers/`, `docs/reference/`**):**
+   (a) a grep for the removed ENGINE vocabulary - `private_dir`,
+   `configs/private`, `configs\private` - returns only the prescribed
+   stale-key migration mentions (the focused test + the USAGE migration
+   line); (b) a case-insensitive grep for `private` is REVIEWED by hand:
+   ordinary-language uses survive (e.g. CLAUDE.md and USAGE calling
+   tassall-lab the private sibling repo - intended, the workspace privacy
+   story remains), but no present-tense claim of a private scan, private
+   config root, or private-tree special-casing may remain.
+   `docs/reference/pv-weekly-parity.md:74` (describes a model stanza as
+   living in the private configs) is reworded to say the lab catalog.
+   Excluded as intentionally historical: `issues/**` (incl. legacy specs),
+   `utilities/specs/`, `docs/DECISIONS.md`.
 5. Lab regression: one MJS smoke run from `tassall-lab/` (its toml never
    declared the key; the run proves nothing engine-side broke the lab).
 
@@ -139,6 +168,8 @@ commit conventions in `docs/AGENTS.md`; branch commits stay engine-side.
   the deferred DB-migration note (508) reword to the post-removal reality
   (historical references to the former scheme may remain as history, but no
   present-tense claim of a private scan survives).
+- `utilities/README.md`: exclusion prose removal (inventory row);
+  `docs/reference/pv-weekly-parity.md`: one-word reword per acceptance 4.
 - `docs/DECISIONS.md`: addendum - completes the `[paths]` cleanup arc
   (#246 -> #251 -> #252), records the pure-removal decision and the
   in-place-untracked-files story; narratively supersedes the private-dir

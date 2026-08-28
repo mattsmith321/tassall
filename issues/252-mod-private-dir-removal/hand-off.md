@@ -47,3 +47,103 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-28)
+
+Findings:
+
+- Blocking - the removal inventory and acceptance grep omit a live private-tree
+  implementation in `utilities/`. `utilities/sync_assets.py:121-125` recursively
+  scans `config_dir` and explicitly skips any ancestor directory named
+  `private`; `utilities/tests/test_sync_assets.py:88-117` pins that behavior,
+  and `utilities/README.md:9-10` documents `configs/private/` as an exclusion.
+  Implementing the current spec would therefore leave both private-specific
+  behavior and live prose in the repository while claiming the term and scan
+  path are gone. Add those three live files to scope and to the acceptance grep
+  (the accepted files under `utilities/specs/` may be explicitly classified as
+  historical), and preserve the source-resolution assertions in the utility
+  test when removing only its private-tree half.
+- Blocking - acceptance criterion 4 is internally unsatisfiable as written.
+  Its case-insensitive `private` grep includes `CLAUDE.md:19` and
+  `docs/USAGE.md:89`, which call `tassall-lab` the private sibling repo, but the
+  allowed-remainder list names neither. The Design section also says the
+  workspace privacy story remains, so those ordinary-language references are
+  evidently intended to survive. Either narrow the static pattern to the
+  removed engine vocabulary or explicitly allow/reword these two occurrences.
+  The same live-surface audit must include `docs/reference/`, where
+  `docs/reference/pv-weekly-parity.md:74` still describes a model stanza as
+  private but is absent from both inventory and grep scope.
+- Blocking ambiguity - the pure-removal constraint describes `config_dir`
+  scanning as uniformly top-level-only, but current behavior has two distinct
+  paths. The constructor-configured/default scope uses top-level `glob()`;
+  explicit per-call `config_dir` overrides use recursive `rglob()` in both
+  `_build_index` and `_resolve_file`, and
+  `TestResolveAll::test_includes_nested_subdirectories` pins that recursion.
+  State explicitly that default configured scanning remains top-level-only and
+  per-call override scanning remains recursive, so the source-of-truth spec
+  cannot be read as authorizing removal of the latter behavior.
+- Test-plan clarification required - do not delete whole tests merely because
+  they currently contain empty/private scaffolding. Retain the config-only
+  coverage in `test_default_scan_defaults_and_backfills_share_configured_roots`,
+  `test_per_call_config_dir_changes_scan_only`,
+  `test_missing_lookup_names_configured_scope`,
+  `test_global_default_inheritance_matches_hydration`, and
+  `test_riskfree_ini_is_skipped_by_both_scan_paths`; remove their private
+  setup/assertions or kwargs only. The plain `_file_label` basename test also
+  remains valid while only the private-prefix special-case test is deleted.
+- The enumerated engine touchpoints otherwise match the current post-#251
+  code. The two contract fields, five Orchestrator positions, both CLI wiring
+  sites, `_default_scan_files` call sites, scope text, hard-rule sentence
+  boundaries, committed TOML/default assertions, and stale-key migration shape
+  are correctly identified. No layer-boundary or registry-key conflict was
+  found.
+
+NO-GO (resolve the live utility/reference omissions, the impossible grep
+allowlist, and the two-scan-path ambiguity before implementation)
+
+## Spec-review request #2 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/252-mod-private-dir-removal/spec.md (on branch
+mod/private-dir-removal, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. All findings were
+accepted; what changed in v2:
+- utilities/ live private-tree added to inventory, Files header, tests, and
+  the acceptance surface: sync_assets.py private-ancestor skip removed,
+  its test keeps the source-resolution assertions (private half only goes),
+  utilities/README.md exclusion prose removed; utilities/specs/ classified
+  historical.
+- Acceptance criterion 4 rebuilt as two parts: (a) a mechanical grep for the
+  removed engine vocabulary (private_dir, configs/private) with only the
+  prescribed migration mentions allowed; (b) a hand-reviewed
+  case-insensitive pass where ordinary-language uses survive (tassall-lab
+  as "the private sibling repo" in CLAUDE.md/USAGE) but no present-tense
+  private-scan/root/special-casing claim may remain; docs/reference/ added
+  to the surface with pv-weekly-parity.md:74 reworded to the lab catalog.
+- The pure-removal constraint now states the two distinct config_dir scan
+  paths explicitly (default top-level glob; per-call override recursive
+  rglob, pinned by TestResolveAll::test_includes_nested_subdirectories) and
+  that neither may be touched.
+- The test plan names the five retained tests whose private halves are
+  stripped (four in test_model_store.py plus
+  test_riskfree_ini_is_skipped_by_both_scan_paths) and keeps the plain
+  _file_label basename test.
+Verify the folds are complete and consistent with current code and that no
+new contradiction was introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
