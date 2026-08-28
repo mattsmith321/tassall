@@ -10,7 +10,7 @@ repo, not in this PR): `pyproject.toml`, `src/tassall_user_sources/`,
 `tests/`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #70 (merged, PR #249). Sequenced before #251 and #252.
 **Branch:** mod/user-sources-extraction  (this PR closes #246)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -216,7 +216,11 @@ tassall-user-sources`, or verify never installed**):**
    deliberate `PV|CASHX` reference fails fast with the unregistered-source
    error (existing behavior).
 
-**Gate B - plugin behavior (package installed, from `tassall-lab/`):**
+**Transition (the one reinstall):** `pip install -e ../tassall-lab` - the
+single reinstall of the cycle; the venv stays in this installed state from
+here on.
+
+**Gate B - plugin behavior (package now installed, from `tassall-lab/`):**
 3. Lab suite green (`pytest` from the lab root).
 4. **Runtime, installed:** `tassall MJS-Sixth-Sense-Best` (regression) plus
    one run that demonstrably fetches through the `PV` source and caches to
@@ -225,12 +229,12 @@ tassall-user-sources`, or verify never installed**):**
 5. **Env override:** `TASSALL_PV_DIR` pointing at a temp copy is honored
    (covered by a lab unit test; a manual spot-check is optional).
 
-**Gate C - handed-back state (final reinstall):**
-6. `pip install -e ../tassall-lab` restores the package, then the engine
-   registry tests (preferably the full engine suite) run green **with the
-   package installed** - proving the hermetic absence test holds in the
-   real development environment - plus a lab smoke run. The shared research
-   venv is handed back installed, never absent.
+**Gate C - handed-back state (validation only, no further install steps):**
+6. In the same installed state Gate B ran in, the engine registry tests
+   (preferably the full engine suite) run green **with the package
+   installed** - proving the hermetic absence test holds in the real
+   development environment - plus a lab smoke run. The shared research venv
+   is handed back installed, never absent.
 
 **Static checks (any time after Tier 2):**
 7. Engine repo contains no `sources/private/` directory, and the **live

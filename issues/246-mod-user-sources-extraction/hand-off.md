@@ -284,3 +284,69 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-28)
+
+Findings:
+
+1. **BLOCKING - the ordered gates still contradict the promised single
+   reinstall.** Gate A uninstalls the package. Gate B immediately requires the
+   package installed but contains no reinstall step. Gate C then says "final
+   reinstall," even though Gate B could only have run if a reinstall had already
+   occurred. Put the one `pip install -e ../tassall-lab` transition explicitly
+   between Gates A and B; Gate B then exercises the newly installed package, and
+   Gate C validates/retains that same installed state without reinstalling again.
+   This yields the stated one uninstall/reinstall cycle and makes the ordered
+   procedure executable literally.
+
+2. **The hermetic absence-test design is sound.** In current Python behavior,
+   planting `sys.modules["tassall_user_sources"] = None` makes the `from
+   tassall_user_sources import register_user_sources` statement raise
+   `ModuleNotFoundError` with `exc.name == "tassall_user_sources"` even if the
+   distribution is installed; `monkeypatch` restores the prior module state.
+   Patching `builtins.__import__` narrowly would also work. The fake installed
+   path and inner-dependency propagation case remain correct, and the final
+   installed-state registry run closes the environment-hermeticity gap from v2.
+
+3. **All requested consistency folds are otherwise complete.** `_KNOWN_KEYS`,
+   the signature plus single production `build_registry()` call, the one CLI
+   construction site/two fields, `utilities/README.md`, the FRED prerequisite,
+   and both static live-surface greps now match current code and the intended
+   post-change surface. The stale-key behavior, deliberate no-dependency lab
+   contract, registry keys, layer boundary, and #251/#252 sequencing remain
+   internally consistent. No additional test or scope gap surfaced.
+
+NO-GO - move the single reinstall transition between Gates A and B and make Gate
+C validation-only; then the spec is ready to implement.
+
+## Spec-review request #4 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/246-mod-user-sources-extraction/spec.md (on branch
+mod/user-sources-extraction, now at draft v4).
+Scrutinize especially:
+This is a re-review to confirm review #3 folded cleanly. The single blocker
+was accepted; what changed in v4 (procedural only):
+- The one reinstall transition (`pip install -e ../tassall-lab`) now sits
+  explicitly between Gates A and B; Gate B exercises the newly installed
+  package; Gate C is validation-only in that same installed state (no
+  further install steps). One uninstall/reinstall cycle, literally
+  executable in order.
+Verify the fold is complete and that the acceptance procedure is now
+internally consistent end to end.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
