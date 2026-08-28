@@ -10,7 +10,7 @@ repo, not in this PR): `pyproject.toml`, `src/tassall_user_sources/`,
 `tests/`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #70 (merged, PR #249). Sequenced before #251 and #252.
 **Branch:** mod/user-sources-extraction  (this PR closes #246)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -107,11 +107,11 @@ and describe the optional package by name.
 
 `AppConfig` (`contracts.py:76`) and `OrchestratorConfig` (`contracts.py:99`)
 drop `pv_dir` and `lzp_dir`. `config.py` drops the two `_DEFAULTS` entries
-(`data/custom/PV`, `data/custom/LZP`), the two `_PATH_KEYS` names, and the
+(`data/custom/PV`, `data/custom/LZP`), the two `_KNOWN_KEYS` names, and the
 two `_path_value` loads. `Orchestrator.__init__` drops the two parameters
-and attributes; both `build_registry(...)` call sites and the
-`OrchestratorConfig` construction/consumption (incl. `from_config()`) drop
-the fields. `cli.py` drops the two field pass-throughs at the one
+and attributes; the one `build_registry(...)` call there and the
+`build_registry` signature itself, plus the `OrchestratorConfig`
+construction/consumption (incl. `from_config()`), drop the fields. `cli.py` drops the two field pass-throughs at the one
 `_create_orchestrator()` call - the only CLI construction site. Root
 `tassall.toml` drops the two `[paths]` lines. A stale `paths.pv_dir`/
 `paths.lzp_dir` left in a user's `tassall.toml` is **warned and ignored**
@@ -159,9 +159,14 @@ package.
 Post-move, engine CI has no `tassall_user_sources` installed, so **absence
 is the suite's normal state**:
 
-- `tests/market_data/test_registry.py` seam tests are rewritten: (a) assert
-  `build_registry()` returns no `"PV"`/`"LZP"` keys and raises nothing when
-  the module is absent (the guard exercising reality); (b) verify the
+- `tests/market_data/test_registry.py` seam tests are rewritten: (a) the
+  absence case is **hermetic**: it forces the named import to raise
+  `ModuleNotFoundError(..., name="tassall_user_sources")` regardless of what
+  is ambiently installed (import-machinery patch, mirroring the injected
+  paths), then asserts `build_registry()` returns no `"PV"`/`"LZP"` keys and
+  raises nothing - the test must stay green in the handed-back venv where
+  the real package IS installed (real absence is proven by acceptance gate
+  A, not by this unit test); (b) verify the
   installed path by injecting a fake `tassall_user_sources` module into
   `sys.modules` via `monkeypatch` whose `register_user_sources` is observed
   to receive and mutate the exact registry; (c) the narrow-guard test: the
@@ -198,36 +203,47 @@ is the suite's normal state**:
 
 ## Tests / Acceptance
 
-1. **Engine suite green with the package UNINSTALLED** (`pip uninstall
-   tassall-user-sources` or a venv state check first) - proves the engine
-   stands alone. Full CI gate set green in the same state.
-2. **Lab suite green** (`pytest` from the lab root, package installed).
-3. **Runtime, installed:** from `tassall-lab/`, a PV-consuming run works,
-   e.g. `tassall TDM-Best --set "source=PV"`-style or simpler: a model
-   whose riskfree resolves `PV = CASHX` with source override PV - concretely
-   the spec designates: `tassall MJS-Sixth-Sense-Best` (regression) plus one
-   run that demonstrably fetches through the `PV` source and caches to
+Run as three ordered gates - the uninstalled checks complete before the
+final reinstall, so there is exactly one uninstall/reinstall cycle:
+
+**Gate A - engine standalone (package UNINSTALLED:** `pip uninstall
+tassall-user-sources`, or verify never installed**):**
+1. Full engine suite green and full CI gate set green.
+2. **Runtime, absent:** from `tassall/`, `tassall TDM` runs - the #70
+   example model: YF market sources plus the documented FRED inflation
+   chain, so `FRED_API_KEY` must be set (its absence is a known unrelated
+   failure, not a seam failure) - and `build_registry` logs no error; a
+   deliberate `PV|CASHX` reference fails fast with the unregistered-source
+   error (existing behavior).
+
+**Gate B - plugin behavior (package installed, from `tassall-lab/`):**
+3. Lab suite green (`pytest` from the lab root).
+4. **Runtime, installed:** `tassall MJS-Sixth-Sense-Best` (regression) plus
+   one run that demonstrably fetches through the `PV` source and caches to
    `.tassall_cache/PV/` (exact model chosen at implementation from the lab
    catalog; verify the cache dir gets touched).
-4. **Runtime, absent:** from `tassall/` (package not installed in the
-   engine-only check state), `tassall TDM` runs (YF-only example, #70) and
-   `build_registry` logs no error; a deliberate `PV|CASHX` reference fails
-   fast with the unregistered-source error (existing behavior).
 5. **Env override:** `TASSALL_PV_DIR` pointing at a temp copy is honored
    (covered by a lab unit test; a manual spot-check is optional).
-6. Engine repo contains no `sources/private/` directory, and the **live
-   product surface** contains no `pv_dir`/`lzp_dir` reference: the check is
-   a grep over `src/`, `tests/`, root `tassall.toml`, `CLAUDE.md`,
-   `docs/USAGE.md`, `docs/AGENTS.md`, `docs/layers/`, and
-   `utilities/README.md` returning nothing. Explicitly excluded as
-   intentionally historical: `issues/**` (permanent spec/hand-off artifacts,
-   including this issue's own), `issues/legacy-specs/**`, and
+
+**Gate C - handed-back state (final reinstall):**
+6. `pip install -e ../tassall-lab` restores the package, then the engine
+   registry tests (preferably the full engine suite) run green **with the
+   package installed** - proving the hermetic absence test holds in the
+   real development environment - plus a lab smoke run. The shared research
+   venv is handed back installed, never absent.
+
+**Static checks (any time after Tier 2):**
+7. Engine repo contains no `sources/private/` directory, and the **live
+   product surface** is clean under two greps over `src/`, `tests/`, root
+   `tassall.toml`, `CLAUDE.md`, `docs/USAGE.md`, `docs/AGENTS.md`,
+   `docs/layers/`, and `utilities/README.md`: (a) no `pv_dir`/`lzp_dir`
+   reference; (b) no stale vocabulary - `private source`, `private-source`,
+   `sources/private`, `register_private_sources` (catches current prose
+   like the CUSTOM registration comment). Explicitly excluded as
+   intentionally historical: `issues/**` (permanent spec/hand-off
+   artifacts, including this issue's own), `issues/legacy-specs/**`, and
    `docs/DECISIONS.md` (old entries plus this change's own narrative
    addendum).
-7. After the engine-only uninstalled gate (criterion 1), the lab package is
-   **reinstalled** (`pip install -e ../tassall-lab`) and a lab smoke run
-   passes - the shared research venv is handed back in the installed state,
-   never the absent one.
 
 ## Constraints
 
@@ -267,7 +283,9 @@ Engine (this PR):
 - `src/tassall/contracts.py` - `AppConfig`, `OrchestratorConfig` field drops
 - `src/tassall/config.py` - defaults/keys/loads drops
 - `src/tassall/orchestrator.py` - params/attrs/pass-throughs drops
-- `src/tassall/presentation/cli.py` - two pass-through sites
+- `src/tassall/presentation/cli.py` - two field pass-throughs at the one
+  `_create_orchestrator()` call
+- `utilities/README.md` - live vocabulary line (45)
 - `tassall.toml` - two `[paths]` lines
 - `tests/market_data/test_registry.py` - seam tests rewritten
 - `tests/market_data/test_private_sources.py` - deleted (moves to lab)

@@ -179,3 +179,108 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-28)
+
+Findings:
+
+1. **BLOCKING - the real-absence unit test conflicts with the required final
+   installed environment.** The proposed `test_registry.py` absence case calls
+   `build_registry()` against whatever is actually installed and asserts that
+   `PV`/`LZP` are absent. Criterion 7 then deliberately hands the shared venv
+   back with `tassall-user-sources` installed. From that point onward, an ordinary
+   engine test run in the intended development environment will import the real
+   package and fail the absence assertion. Keep criterion 1's genuinely
+   uninstalled full-suite/runtime gate to prove standalone operation, but make
+   the unit test hermetic: force the named import to raise
+   `ModuleNotFoundError(..., name="tassall_user_sources")` regardless of ambient
+   installation, just as the other seam paths are injected. After criterion 7,
+   run at least the registry tests (preferably the engine suite) once with the
+   package installed so the handed-back state is itself verified green.
+
+2. **The installed/uninstalled acceptance order should be explicit.** Criterion
+   4 also requires the package-absent state, so it must run before criterion 7's
+   final reinstall. State that the engine-only gate comprises criteria 1 and 4,
+   followed by the installed lab/runtime/env checks and the final installed-state
+   engine check. As numbered now, "after criterion 1" can cause a reinstall
+   before criterion 4 and another avoidable uninstall/reinstall cycle.
+
+3. **Several review-#1 wording folds remain incomplete, though the intended
+   edits are discoverable.** `config.py` has `_KNOWN_KEYS`, not `_PATH_KEYS`.
+   Production code has one `build_registry(...)` call in `Orchestrator.__init__`
+   plus the function definition/signature, not "both build_registry call sites."
+   The Files list still says `cli.py` has "two pass-through sites" even though
+   the corrected design text accurately says two fields at one call, and that
+   list omits the newly scoped `utilities/README.md`. Correct these so the spec's
+   detailed inventory is internally consistent.
+
+4. **The absent runtime's `TDM` description is imprecise.** TDM's market source
+   is YF, but `configs/defaults.ini` always collects the FRED CPI inflation chain;
+   the #70 decision likewise calls the free FRED key a documented requirement.
+   Call this "YF plus the documented FRED inflation source" and name the
+   `FRED_API_KEY` prerequisite, rather than "YF-only," so the acceptance run is
+   reproducible and a missing FRED key is not mistaken for a user-source-seam
+   failure.
+
+5. **The vocabulary rename would benefit from a live-surface assertion.** The
+   design correctly requires `market_data/__init__.py` docstrings/comments to
+   change, and the Docs scope now includes `utilities/README.md`, but criterion 6
+   checks only `pv_dir`/`lzp_dir`. Add a companion grep over the same live roots
+   for `private source`, `private-source`, `sources/private`, and
+   `register_private_sources`; this catches stale current prose such as the
+   existing CUSTOM comment while still excluding historical issue/decision
+   text.
+
+6. **All substantive review-#1 resolutions otherwise folded cleanly.** The live
+   product grep roots make criterion 6 satisfiable; the no-dependency choice is
+   now explicit and internally reasoned for this single-owner editable-install
+   workflow; stale TOML keys are correctly specified as warned and ignored with
+   a focused test; fake-module mutation and inner-dependency propagation are
+   precise; `utilities/README.md` is in Docs; and #251/#252 boundaries remain
+   intact. No layer-boundary or registry-key conflict was introduced.
+
+NO-GO - revise blocking finding 1 before implementation; fold findings 2-5 for
+a clean, reproducible acceptance plan.
+
+## Spec-review request #3 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/246-mod-user-sources-extraction/spec.md (on branch
+mod/user-sources-extraction, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. All findings were
+accepted; what changed in v3:
+- The registry absence unit test is now hermetic: it forces the named import
+  to raise ModuleNotFoundError(name="tassall_user_sources") regardless of
+  ambient installation, and must stay green in the handed-back venv where
+  the real package is installed; real absence is proven by acceptance Gate A
+  only.
+- Acceptance restructured into three ordered gates (A: engine standalone
+  uninstalled - suite, CI gates, runtime-absent TDM with FRED_API_KEY named
+  as the documented prerequisite; B: installed lab suite/runtime/env checks;
+  C: final reinstall + engine registry tests green with the package
+  installed + lab smoke), one uninstall/reinstall cycle total, plus static
+  checks with a companion vocabulary grep (private source / private-source /
+  sources/private / register_private_sources) over the same live roots.
+- Wording consistency fixes: _KNOWN_KEYS (not _PATH_KEYS); the one
+  build_registry call in Orchestrator.__init__ plus the function signature;
+  Files list now says two field pass-throughs at the one
+  _create_orchestrator() call and includes utilities/README.md.
+Verify the folds are complete and consistent with current code and that no
+new contradiction was introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
