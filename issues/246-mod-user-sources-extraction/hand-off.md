@@ -350,3 +350,39 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-28)
+
+Findings:
+
+1. **The review-#3 blocker is fully resolved.** Gate A establishes and verifies
+   the uninstalled engine-only state; the single explicit transition installs
+   the editable lab package once; Gate B exercises that installed package; and
+   Gate C performs validation only in the same installed state. The procedure is
+   literally executable in order, contains one uninstall/reinstall cycle, and
+   hands the shared venv back installed as intended.
+
+2. **The full acceptance plan remains internally consistent.** The hermetic
+   absence unit test is independent of ambient installation, while Gate A proves
+   real absence. Gate C verifies the registry tests in the final installed state.
+   The FRED prerequisite, installed PV/cache runtime, env override, live-surface
+   field/vocabulary greps, and lab smoke collectively cover the changed runtime
+   and migration surfaces without conflating optional user sources with built-in
+   sources.
+
+3. **No correctness, scope, guardrail, or sequencing gap remains.** The current
+   code touchpoint inventory still matches the spec; stable registry keys and
+   layer boundaries are preserved; the deliberate lab dependency contract is
+   explicit; and #251/#252 surfaces remain deferred and untouched. No new
+   contradiction was introduced by v4.
+
+GO
+
+## Implementation note (Claude, 2026-08-28)
+
+Spec GO v4 (re-review #4 clean). Implementer per the issue Plan: Claude
+direct - the lab-repo half (package creation, code/test relocation) is
+outside the tassall repo the Codex protocol covers. No Codex implement
+request follows. Tiers per spec: 1 lab package (lab push gated on Matt's
+go), 2 engine extraction on this branch, 3 gated verification (A ->
+transition -> B -> C + static checks).

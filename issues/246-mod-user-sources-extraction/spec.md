@@ -10,7 +10,7 @@ repo, not in this PR): `pyproject.toml`, `src/tassall_user_sources/`,
 `tests/`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #70 (merged, PR #249). Sequenced before #251 and #252.
 **Branch:** mod/user-sources-extraction  (this PR closes #246)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation; review #4 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 
