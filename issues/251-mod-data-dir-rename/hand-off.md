@@ -240,3 +240,72 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-28)
+
+Findings:
+
+- **Blocking - the corrected lab move command is not executable under the
+  repository's Windows/PowerShell workflow.** `git mv -n
+  'custom_data/*.csv' data/` fails with `fatal: bad source,
+  source=custom_data/*.csv`; PowerShell passes the wildcard literally and
+  `git mv` does not expand it. Use explicit sources instead, for example
+  `git mv custom_data/CASH.csv custom_data/CD.csv
+  custom_data/CHECKING.csv custom_data/SAVINGS.csv data/`. The equivalent
+  dry-run resolves exactly to the four intended `data/*.csv` destinations.
+  Update Scope and the lab sequence to state the executable command.
+
+- **Blocking consistency cleanup - the spec header still advertises the
+  original bad lab command.** The `Files` summary at line 10 still says lab
+  `git mv custom_data data`, which contradicts the non-empty-destination
+  correction in Scope and would create `data/custom_data/`. Replace that
+  shorthand with the explicit per-file move description/command above.
+
+- The engine Implementation summary still says assert `data/` is
+  "file-empty", while the corrected Scope requires no entries of any kind,
+  including hidden entries and directories. Although "per the Scope
+  sequence" points to the stronger rule, make the parenthetical agree so the
+  requested fold is unambiguous.
+
+- The documentation fold is now complete: all four live `data/custom/`
+  passages are enumerated, the architecture and layer-doc conventions are
+  aligned, and the direct stale-path check will catch them independently of
+  the gitignored-language check. The earlier invariant, force-refresh smoke,
+  stale-key test, engine layout/history assertions, and #252 boundary remain
+  sound.
+
+NO-GO (replace the non-expanding lab wildcard and remove the remaining contradictory move/emptiness summaries)
+
+## Spec-review request #4 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/251-mod-data-dir-rename/spec.md (on branch
+mod/data-dir-rename, now at draft v4).
+Scrutinize especially:
+This is a re-review to confirm review #3 folded cleanly. All three items were
+accepted; what changed in v4 (wording/executable-command fixes only):
+- The lab move is now the explicit per-file command (git mv
+  custom_data/CASH.csv custom_data/CD.csv custom_data/CHECKING.csv
+  custom_data/SAVINGS.csv data/) with the PowerShell no-glob rationale;
+  the header Files line no longer advertises the old directory-rename
+  shorthand for the lab.
+- The engine Implementation parenthetical now matches Scope's emptiness bar
+  (no entries of any kind, including hidden).
+Verify the folds are complete and the spec is internally consistent end to
+end.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

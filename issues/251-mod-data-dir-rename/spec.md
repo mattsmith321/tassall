@@ -7,10 +7,11 @@
 `src/tassall/presentation/cli.py`, `tassall.toml`, `.gitignore`, `CLAUDE.md`,
 `docs/AGENTS.md`, `docs/USAGE.md`, `docs/layers/market-data.md`,
 `docs/DECISIONS.md`, `configs/banking.ini`, tests; lab (separate repo, not in
-this PR): `git mv custom_data data`, `tassall.toml`, `CLAUDE.md`
+this PR): explicit per-file `git mv` of the four CSVs into the existing
+`data/`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #246 (merged, PR #253). Sequenced before #252.
 **Branch:** mod/data-dir-rename  (this PR closes #251)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -47,8 +48,10 @@ tracked CUSTOM CSVs move to `data/` and the config key renames to match:
 
 **Out (lab repo, done alongside, not in this PR):** the lab's `data/` is
 NON-empty (`PV/`, `LZP/`, `scraped/`), so the engine's remove-then-rename
-sequence does not apply there - instead `git mv custom_data/*.csv data/`
-(the four files individually, into the existing directory), then remove the
+sequence does not apply there - instead the explicit per-file command
+(PowerShell passes wildcards literally and `git mv` does not expand them, so
+no glob): `git mv custom_data/CASH.csv custom_data/CD.csv
+custom_data/CHECKING.csv custom_data/SAVINGS.csv data/`, then remove the
 empty `custom_data/`; assert the tracked destinations are exactly the four
 `data/*.csv` beside the existing subdirs, no nested `data/custom_data/`.
 Lab `tassall.toml` sets `data_dir = "data"`; lab CLAUDE.md layout note.
@@ -133,11 +136,12 @@ All current-code expectations rename mechanically:
 ## Implementation
 
 1. **Engine (this branch):** the move per the Scope sequence (assert
-   `data/` file-empty, rmdir, then `git mv custom_data data`); apply the
-   rename inventory; `.gitignore`; docs; tests.
-2. **Lab (alongside):** per the Scope lab sequence - move the four CSVs
-   individually into the existing non-empty `data/`, remove the empty
-   `custom_data/`, assert the exact destinations; `tassall.toml`
+   `data/` has no entries of any kind including hidden ones, rmdir, then
+   `git mv custom_data data`); apply the rename inventory; `.gitignore`;
+   docs; tests.
+2. **Lab (alongside):** per the Scope lab sequence - the explicit
+   per-file `git mv` of the four CSVs into the existing non-empty `data/`,
+   remove the empty `custom_data/`, assert the exact destinations; `tassall.toml`
    `data_dir = "data"`; CLAUDE.md layout note. Push on the owner's go.
 3. **Verify** (below).
 
