@@ -345,3 +345,34 @@ GO (ready to implement as specced)
 Spec GO v4 (re-review #4 clean). Implementer per the issue Plan: Claude
 direct (lab follow-through outside the Codex protocol). No Codex implement
 request follows. Lab push gated on Matt's go.
+
+## Implementation report (Claude, 2026-08-28)
+
+Implemented per spec GO v4, all acceptance criteria green.
+
+- Engine: data/ verified zero entries, rmdir, git mv custom_data data
+  (exactly the four data/*.csv renames, no nesting). Full rename applied
+  (config/contracts/registry/custom_source/orchestrator/cli/toml);
+  .gitignore drops the blanket data/ line; CLAUDE.md + AGENTS.md hard-rule
+  triples updated; docs updated incl. all four data/custom passages
+  (ARCHITECTURE tree line + BYOD bullet, market-data BYOD bullet +
+  cache-section line); banking.ini comment; USAGE surface gains data_dir +
+  extended migration note; DECISIONS addendum. Tests renamed globally +
+  sibling stale-key test (warning, old-attribute absence, default
+  fallback).
+- Verification: suite 2205 green; ruff/mypy/xenon/pip-audit green (one
+  formatting fix folded); no-key `tassall SAVINGS --force-refresh` resolves
+  data/SAVINGS.csv from the engine root; git log --follow traces
+  data/SAVINGS.csv to its #72 origin; tracked destinations exactly the four
+  data/*.csv; custom_data live-surface grep returns only the prescribed
+  migration mentions; data-gitignored grep returns only true statements;
+  data/custom grep empty.
+- Lab: explicit per-file git mv of the four CSVs into the existing data/
+  (beside PV/, LZP/, scraped/ - no nesting), custom_data/ removed,
+  tassall.toml data_dir = "data", CLAUDE.md layout line; SAVINGS
+  --force-refresh with a cleared CUSTOM cache + MJS byte-identical smoke;
+  pushed (lab main 7868c62).
+
+One implementation slip fixed in-flight: the first insertion of the
+stale-key test broke a string literal (caught immediately by collection);
+corrected before any commit.
