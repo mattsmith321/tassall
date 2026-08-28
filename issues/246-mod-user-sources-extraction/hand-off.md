@@ -386,3 +386,45 @@ outside the tassall repo the Codex protocol covers. No Codex implement
 request follows. Tiers per spec: 1 lab package (lab push gated on Matt's
 go), 2 engine extraction on this branch, 3 gated verification (A ->
 transition -> B -> C + static checks).
+
+## Implementation report (Claude, 2026-08-28)
+
+Implemented per spec GO v4, all tiers complete, all gates green.
+
+- Tier 1 (lab): tassall_user_sources package created in tassall-lab
+  (pyproject with deliberate zero deps, src layout; PV/LZP adapters moved
+  with KEY convention + _paths.resolve_data_dir; adapter tests moved/renamed
+  + registration/env-override/KEY tests). Lab suite 13 green. Lab
+  tassall.toml dropped pv_dir/lzp_dir; lab CLAUDE.md install step. Pushed
+  (lab main 2d4576e).
+- Tier 2 (engine): sources/private/ and test_private_sources.py deleted;
+  seam rewritten (optional import of tassall_user_sources,
+  register_user_sources(registry), narrow guard on the new name; user-
+  sources vocabulary); pv_dir/lzp_dir stripped from AppConfig,
+  OrchestratorConfig, config.py, Orchestrator, cli.py, root tassall.toml;
+  seam tests rewritten hermetic (sys.modules None-plant / fake module /
+  inner-MNFE propagation); stale-key warn-and-ignore test added; field
+  expectations dropped in test_config/test_orchestrator/test_cli_sweep;
+  docs (USAGE surface + Optional User Sources section, market-data layer
+  doc incl. a CLI-resolution line the spec had not enumerated,
+  utilities/README vocabulary, DECISIONS addendum).
+- Gate A (uninstalled): engine suite 2204 green; ruff/mypy/xenon/pip-audit
+  green (one unused-import fix folded); `tassall TDM --force-refresh` ran
+  YF+FRED; `--set "benchmark_ticker=PV|CASHX"` failed fast with the
+  unregistered-source error.
+- Transition: single `pip install -e ../tassall-lab`.
+- Gate B (installed, lab CWD): lab suite 13 green; MJS-Sixth-Sense-Best
+  byte-identical regression (363125 / 0.2283 / -0.1308 / 5.7914); PV fetch
+  resolved lab data/PV and cached .tassall_cache/PV/CASHX.csv; env override
+  covered by lab unit test.
+- Gate C (same installed state): full engine suite 2204 green (hermetic
+  seam tests hold with the real package installed) + lab smoke run. Venv
+  handed back installed.
+- Static checks: no sources/private/ dir; live-surface greps clean except
+  the two spec-prescribed mentions (the USAGE migration line and the
+  test_config stale-key test, both of which exist to name the removed keys)
+  and gitignored egg-info build metadata.
+
+No spec deviations beyond one addition in spec spirit: the
+docs/layers/market-data.md line 187 CLI-resolution sentence also referenced
+pv_dir/lzp_dir and was updated (caught by the criterion-7 grep).
