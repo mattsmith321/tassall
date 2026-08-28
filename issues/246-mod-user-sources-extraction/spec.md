@@ -10,7 +10,7 @@ repo, not in this PR): `pyproject.toml`, `src/tassall_user_sources/`,
 `tests/`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #70 (merged, PR #249). Sequenced before #251 and #252.
 **Branch:** mod/user-sources-extraction  (this PR closes #246)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -110,19 +110,22 @@ drop `pv_dir` and `lzp_dir`. `config.py` drops the two `_DEFAULTS` entries
 (`data/custom/PV`, `data/custom/LZP`), the two `_PATH_KEYS` names, and the
 two `_path_value` loads. `Orchestrator.__init__` drops the two parameters
 and attributes; both `build_registry(...)` call sites and the
-`OrchestratorConfig` construction/consumption drop the fields. `cli.py`
-drops the two `app_config` pass-throughs (both call sites). Root
-`tassall.toml` drops the two `[paths]` lines. An unknown `pv_dir` key left
-in a user's `tassall.toml` is tolerated exactly as any other unknown key is
-today (loader overlays known keys only - verify while implementing; if
-unknown keys error instead, note it in the USAGE migration line).
+`OrchestratorConfig` construction/consumption (incl. `from_config()`) drop
+the fields. `cli.py` drops the two field pass-throughs at the one
+`_create_orchestrator()` call - the only CLI construction site. Root
+`tassall.toml` drops the two `[paths]` lines. A stale `paths.pv_dir`/
+`paths.lzp_dir` left in a user's `tassall.toml` is **warned and ignored**
+(verified against current code: `load_app_config()` calls `_warn_unknown()`
+then constructs `AppConfig` from known keys only, so dropping the names from
+the known-keys set makes them ordinary unknown keys); the USAGE migration
+line says exactly that, and a focused test pins it (Tests).
 
 ### Lab package (out-of-PR, alongside)
 
 ```
 tassall-lab/
-  pyproject.toml            # name tassall-user-sources, src layout, no deps
-                            # beyond the engine's already-installed stack
+  pyproject.toml            # name tassall-user-sources, src layout;
+                            # DECLARES NO DEPENDENCIES on purpose (below)
   src/tassall_user_sources/
     __init__.py             # register_user_sources(registry); KEY-driven
                             # path resolution (data/<KEY>, TASSALL_<KEY>_DIR)
@@ -137,8 +140,19 @@ Install: `pip install -e ../tassall-lab` once into the shared venv (joins the
 engine's editable install). The lab's `tassall.toml` drops its `pv_dir`/
 `lzp_dir` lines (the plugin's CWD defaults are exactly the lab layout). Lab
 tests run with `pytest` from the lab root. The moved sources import engine
-modules (`tassall.market_data.sources.base_source` etc.) - fine, the engine
-is a hard dependency of the plugin, never the reverse.
+modules (`tassall.market_data.sources.base_source` etc.) - the engine is a
+hard runtime dependency of the plugin, never the reverse.
+
+**Dependency contract (decided):** the distribution deliberately declares
+NO dependencies. The engine exists only as a local editable install, not on
+any index, so declaring `tassall` would send a fresh `pip install -e` to
+PyPI to resolve the name - where it could match an unrelated package.
+Instead the engine-first install order is a documented prerequisite: a
+comment in `pyproject.toml` states it, and the lab `CLAUDE.md` install step
+reads "install the engine editable first, then this package". A venv holding
+the package without the engine has no `tassall` CLI at all, so the mistake is
+self-evident at first use - acceptable for a single-owner, never-distributed
+package.
 
 ### Tests (engine side)
 
@@ -149,14 +163,22 @@ is the suite's normal state**:
   `build_registry()` returns no `"PV"`/`"LZP"` keys and raises nothing when
   the module is absent (the guard exercising reality); (b) verify the
   installed path by injecting a fake `tassall_user_sources` module into
-  `sys.modules` (or `patch`) whose `register_user_sources` is observed to
-  receive the registry; (c) keep the narrow-guard test: a fake module whose
-  import raises an unrelated `ModuleNotFoundError` (e.g. its own missing
-  dependency) still propagates.
+  `sys.modules` via `monkeypatch` whose `register_user_sources` is observed
+  to receive and mutate the exact registry; (c) the narrow-guard test: the
+  fake's `register_user_sources` raises
+  `ModuleNotFoundError(..., name="some_inner_dependency")` and the exception
+  propagates (the registration call sits inside the engine's `try` block; a
+  planted module's import body never executes, so the raise must come from
+  the call).
 - `tests/market_data/test_private_sources.py` moves to the lab (renamed
   `test_user_sources.py`); no engine test imports the adapters afterward.
 - Tests referencing `pv_dir`/`lzp_dir` fields (`test_config.py`,
-  `test_orchestrator.py`, CLI tests) drop those expectations.
+  `test_orchestrator.py`, `tests/presentation/test_cli_sweep.py`) drop those
+  expectations, and `test_config.py` gains a focused stale-key test: a
+  `tassall.toml` still carrying `paths.pv_dir`/`paths.lzp_dir` loads fine,
+  with the keys warned as unknown and ignored (pins the migration promise;
+  verified against current code - `load_app_config()` runs `_warn_unknown()`
+  then constructs `AppConfig` from known keys only).
 - Everything that merely uses `PV|`/`LZP|` token strings against mocks
   (model store, riskfree, allocation, analytics, excel tests) is unaffected
   and must stay green unmodified - a canary that the string contracts held.
@@ -193,9 +215,19 @@ is the suite's normal state**:
    fast with the unregistered-source error (existing behavior).
 5. **Env override:** `TASSALL_PV_DIR` pointing at a temp copy is honored
    (covered by a lab unit test; a manual spot-check is optional).
-6. Engine repo contains no `sources/private/` directory and no
-   `pv_dir`/`lzp_dir` reference outside history/legacy specs and the
-   DECISIONS narrative.
+6. Engine repo contains no `sources/private/` directory, and the **live
+   product surface** contains no `pv_dir`/`lzp_dir` reference: the check is
+   a grep over `src/`, `tests/`, root `tassall.toml`, `CLAUDE.md`,
+   `docs/USAGE.md`, `docs/AGENTS.md`, `docs/layers/`, and
+   `utilities/README.md` returning nothing. Explicitly excluded as
+   intentionally historical: `issues/**` (permanent spec/hand-off artifacts,
+   including this issue's own), `issues/legacy-specs/**`, and
+   `docs/DECISIONS.md` (old entries plus this change's own narrative
+   addendum).
+7. After the engine-only uninstalled gate (criterion 1), the lab package is
+   **reinstalled** (`pip install -e ../tassall-lab`) and a lab smoke run
+   passes - the shared research venv is handed back in the installed state,
+   never the absent one.
 
 ## Constraints
 
@@ -220,6 +252,9 @@ is the suite's normal state**:
   "private -> user" vocabulary decision and the key-driven convention;
   narratively supersedes the private-package language in the [2026-08-28]
   #70 entry - never edit that entry).
+- `utilities/README.md:45`: the live phrase "local/private-source-only
+  symbols" becomes "user-source-only symbols" (current prose, not
+  historical).
 - `CLAUDE.md`: the `trade_execution`/hard-rules text does not reference the
   private package; verify and touch only if a stale mention surfaces.
 - Lab `CLAUDE.md`: install step + the package's home.
