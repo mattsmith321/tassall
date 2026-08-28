@@ -27,8 +27,6 @@ class TestLoadAppConfig:
 [paths]
 output_dir = "custom/output"
 cache_dir = "custom/cache"
-pv_dir = "custom/pv"
-lzp_dir = "custom/lzp"
 custom_data_dir = "custom/custom_data"
 config_dir = "custom/configs"
 private_dir = "custom/private"
@@ -48,8 +46,6 @@ workers = 4
 
         assert config.output_dir == Path("custom/output")
         assert config.cache_dir == Path("custom/cache")
-        assert config.pv_dir == Path("custom/pv")
-        assert config.lzp_dir == Path("custom/lzp")
         assert config.custom_data_dir == Path("custom/custom_data")
         assert config.config_dir == Path("custom/configs")
         assert config.private_dir == Path("custom/private")
@@ -172,13 +168,27 @@ enabled = true
         for field in (
             "output_dir",
             "cache_dir",
-            "pv_dir",
-            "lzp_dir",
             "custom_data_dir",
             "config_dir",
             "private_dir",
         ):
             assert isinstance(getattr(config, field), Path)
+
+    def test_removed_source_path_keys_warn_and_ignore(self, tmp_path, caplog):
+        # #246 migration promise: stale pv_dir/lzp_dir entries in an existing
+        # tassall.toml load fine - warned as unknown keys and ignored.
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[paths]\noutput_dir = "kept"\npv_dir = "stale/pv"\nlzp_dir = "stale/lzp"\n',
+        )
+
+        config = load_app_config(path)
+
+        assert config.output_dir == Path("kept")
+        assert not hasattr(config, "pv_dir")
+        assert not hasattr(config, "lzp_dir")
+        assert "pv_dir" in caplog.text
+        assert "lzp_dir" in caplog.text
 
     def test_default_discovery_reads_cwd_only(self, tmp_path, monkeypatch):
         _write_toml(
@@ -208,8 +218,6 @@ def test_committed_toml_has_exact_app_config_defaults():
             "cache_dir": ".tassall_cache",
             "config_dir": "configs",
             "private_dir": "configs/private",
-            "pv_dir": "data/custom/PV",
-            "lzp_dir": "data/custom/LZP",
             "custom_data_dir": "custom_data",
         },
         "cache": {"max_age_hours": 12},

@@ -42,7 +42,7 @@ A candidate must use conventional ticker syntax and occur with the public
 `YF`/`TIINGO` source after model defaults are resolved.
 A bare ticker that resolves no non-empty source from any config tier is a hard
 error rather than silently assuming `YF`.
-The utility excludes local/private-source-only symbols, FRED series, cash
+The utility excludes local/user-source-only symbols, FRED series, cash
 placeholders, index syntax such as `^NDX`, and futures syntax such as `GC=F`.
 This intentionally conservative definition can be widened incrementally.
 

@@ -42,8 +42,8 @@ src/tassall/market_data/
         tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
         fredapi_source.py     ← FRED (FRED_API_KEY env var)
         custom_source.py      ← CUSTOM (tracked date,return CSVs in custom_data/)
-        private/              ← tracked PV/LZP adapters; user data is gitignored
-                                 register_private_sources(registry, ...)
+                              (PV/LZP user-source adapters live in the optional
+                               tassall_user_sources package, outside this repo)
 ```
 
 ---
@@ -184,10 +184,11 @@ construction details, session-cache/cache-path internals, splice diagnostics,
 and source-adapter fetch details. Coverage problems and unavailable configured
 source credentials remain WARNING so they are visible at the quiet default.
 
-The CLI resolves `cache_dir`, `cache.max_age_hours`, `pv_dir`, and `lzp_dir`
+The CLI resolves `cache_dir`, `cache.max_age_hours`, and `custom_data_dir`
 once from the optional CWD `tassall.toml`, then injects them through
-`Orchestrator` into `Fetcher` and the local-file source constructors.
-Market-data code does not discover or read application configuration itself.
+`Orchestrator` into `Fetcher` and the CUSTOM source constructor.
+Market-data code does not discover or read application configuration itself;
+user sources resolve their own data dirs (KEY convention above).
 
 ---
 
@@ -201,12 +202,15 @@ Market-data code does not discover or read application configuration itself.
 | `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
 | `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
 | `CUSTOM` | `CustomSource`             | `custom_data_dir` (tracked, default `custom_data/`) |
-| `PV`, `LZP` | tracked local-file adapters | configured workbook directories |
+| `PV`, `LZP` | optional user-source adapters (`tassall_user_sources` package) | package installed; data dir `data/<KEY>` from CWD or `TASSALL_<KEY>_DIR` |
 
-Missing API keys log a warning and omit the source (not an error). The tracked
-PV and LZP adapters register via
-`sources/private/__init__.py::register_private_sources(registry, pv_dir,
-lzp_dir)`; their user-supplied workbook data remains gitignored. Registry keys
+Missing API keys log a warning and omit the source (not an error). The PV and
+LZP adapters live in the separately installed `tassall_user_sources` package;
+`build_registry()` imports it optionally and calls its
+`register_user_sources(registry)` - each source class declares its registry
+KEY, which drives its CWD-relative data-dir default and env override, and the
+Fetcher caches per key with no extra plumbing. Absence of the package means
+those keys do not resolve (a `PV|...` token then fails fast). Registry keys
 are **stable external contracts** (INI prefixes, cache directory names) —
 never rename them.
 
@@ -234,12 +238,12 @@ CUSTOM-backed models run on a clean checkout). A file may be monthly or daily;
 per-ticker via `frequency_for()`. Consumers include `[SAVINGS]` and `[CD]`
 (tracked rate histories) plus `[CHECKING]` and `[CASH]` (all-zero monthly
 returns, producing flat indexes at 1.0). `CUSTOM|CASH` is the literal 0% asset;
-it is distinct from the renamed private PV money-market series `PV|CASHX`.
+it is distinct from the PV money-market series `PV|CASHX`.
 PV/LZP workbooks are exported without a stylesheet default style, so openpyxl
 emits a benign `UserWarning: Workbook contains no default style` on every read.
-Both adapters wrap their `pd.read_excel`/`pd.ExcelFile` calls in
-`sources/private/_excel.py::quiet_openpyxl_default_style()`, which filters only
-that one message — genuine openpyxl warnings still surface.
+Both adapters wrap their Excel reads in the package's
+`quiet_openpyxl_default_style()`, which filters only that one message —
+genuine openpyxl warnings still surface.
 
 Each adapter extends `BaseSource` and declares:
 - `source_frequency` — `"D"` (default) or `"ME"`; monthly-native adapters
@@ -255,8 +259,9 @@ Each adapter extends `BaseSource` and declares:
 - `_fetch_raw(ticker)` — the only method a new adapter must implement.
 - `source_name` — auto-derived from the class name (`YFinanceSource` → `"YFinance"`).
 
-**Adding a source** = one adapter class + one `build_registry()` entry (or a
-`register_private_sources` line for private ones).
+**Adding a source** = one adapter class + one `build_registry()` entry (or,
+for user sources, a class with a `KEY` attribute added to
+`tassall_user_sources.register_user_sources()`).
 
 ---
 

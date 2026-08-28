@@ -19,8 +19,6 @@ class AppConfigError(ValueError):
 _DEFAULTS = AppConfig(
     output_dir=Path("output"),
     cache_dir=Path(".tassall_cache"),
-    pv_dir=Path("data/custom/PV"),
-    lzp_dir=Path("data/custom/LZP"),
     custom_data_dir=Path("custom_data"),
     config_dir=Path("configs"),
     private_dir=Path("configs/private"),
@@ -34,8 +32,6 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
         {
             "output_dir",
             "cache_dir",
-            "pv_dir",
-            "lzp_dir",
             "custom_data_dir",
             "config_dir",
             "private_dir",
@@ -160,8 +156,6 @@ def load_app_config(path: Path | None = None) -> AppConfig:
             config_path,
         ),
         cache_dir=_path_value(paths, "cache_dir", _DEFAULTS.cache_dir, config_path),
-        pv_dir=_path_value(paths, "pv_dir", _DEFAULTS.pv_dir, config_path),
-        lzp_dir=_path_value(paths, "lzp_dir", _DEFAULTS.lzp_dir, config_path),
         custom_data_dir=_path_value(
             paths,
             "custom_data_dir",

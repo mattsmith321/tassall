@@ -4,15 +4,18 @@ tests/market_data/test_registry.py
 Unit tests for tassall.market_data.build_registry() and build_fetcher().
 
 build_registry() gates the TIINGO and FRED sources on their API-key
-environment variables; YF is always present. Tracked local-file adapters are
-registered with their configured data roots.
+environment variables; YF is always present. User sources (PV, LZP) come
+from the optional tassall_user_sources package; the seam tests here are
+hermetic - they inject or block the module themselves, so they pass whether
+or not the real package is installed.
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
-from unittest.mock import patch
+from types import ModuleType
 
 import pytest
 
@@ -23,35 +26,72 @@ from tassall.market_data.sources.yfinance_source import YFinanceSource
 
 
 class TestBuildRegistry:
-    def test_private_data_dirs_are_forwarded(self, monkeypatch, tmp_path):
+    def test_absent_user_sources_package_is_tolerated(self, monkeypatch):
+        # Hermetic absence: planting None makes the named import raise
+        # ModuleNotFoundError with exc.name == "tassall_user_sources" even if
+        # the real distribution is installed. Real absence is proven by the
+        # #246 acceptance Gate A, not here.
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         monkeypatch.delenv("FRED_API_KEY", raising=False)
-        pv_dir = tmp_path / "pv"
-        lzp_dir = tmp_path / "lzp"
+        monkeypatch.setitem(sys.modules, "tassall_user_sources", None)
 
-        with patch(
-            "tassall.market_data.sources.private.register_private_sources"
-        ) as register:
-            registry = build_registry(pv_dir=pv_dir, lzp_dir=lzp_dir)
+        registry = build_registry()
 
-        register.assert_called_once_with(
-            registry,
-            pv_dir=pv_dir,
-            lzp_dir=lzp_dir,
-        )
+        assert "PV" not in registry
+        assert "LZP" not in registry
+        assert "YF" in registry
+
+    def test_installed_user_sources_receive_the_registry(self, monkeypatch):
+        monkeypatch.delenv("TIINGO_API_KEY", raising=False)
+        monkeypatch.delenv("FRED_API_KEY", raising=False)
+        fake = ModuleType("tassall_user_sources")
+        seen = []
+
+        def register_user_sources(registry):
+            seen.append(registry)
+            registry["PV"] = object()
+
+        fake.register_user_sources = register_user_sources
+        monkeypatch.setitem(sys.modules, "tassall_user_sources", fake)
+
+        registry = build_registry()
+
+        assert seen == [registry]
+        assert "PV" in registry
+
+    def test_inner_missing_dependency_propagates(self, monkeypatch):
+        # The narrow guard suppresses only true package absence; a missing
+        # dependency INSIDE an installed package must stay loud. The raise
+        # comes from the registration call (inside the engine's try block) -
+        # a planted module's import body never executes.
+        monkeypatch.delenv("TIINGO_API_KEY", raising=False)
+        monkeypatch.delenv("FRED_API_KEY", raising=False)
+        fake = ModuleType("tassall_user_sources")
+
+        def register_user_sources(registry):
+            raise ModuleNotFoundError(
+                "No module named 'some_inner_dependency'",
+                name="some_inner_dependency",
+            )
+
+        fake.register_user_sources = register_user_sources
+        monkeypatch.setitem(sys.modules, "tassall_user_sources", fake)
+
+        with pytest.raises(ModuleNotFoundError):
+            build_registry()
 
     def test_startup_plumbing_logs_at_debug(self, monkeypatch, caplog):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         monkeypatch.delenv("FRED_API_KEY", raising=False)
+        fake = ModuleType("tassall_user_sources")
+        fake.register_user_sources = lambda registry: None
+        monkeypatch.setitem(sys.modules, "tassall_user_sources", fake)
 
-        with (
-            patch("tassall.market_data.sources.private.register_private_sources"),
-            caplog.at_level(logging.DEBUG, logger="tassall.market_data"),
-        ):
+        with caplog.at_level(logging.DEBUG, logger="tassall.market_data"):
             build_registry()
 
         levels = {record.getMessage(): record.levelno for record in caplog.records}
-        assert levels["Private sources registered."] == logging.DEBUG
+        assert levels["User sources registered."] == logging.DEBUG
         registry_message = next(
             message
             for message in levels

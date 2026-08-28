@@ -86,8 +86,6 @@ class AppConfig:
 
     output_dir: Path
     cache_dir: Path
-    pv_dir: Path
-    lzp_dir: Path
     custom_data_dir: Path
     config_dir: Path
     private_dir: Path
@@ -105,8 +103,6 @@ class OrchestratorConfig:
     max_cache_age_hours: int
     config_dir: Path
     private_dir: Path
-    pv_dir: Path
-    lzp_dir: Path
     custom_data_dir: Path
     today: date
 

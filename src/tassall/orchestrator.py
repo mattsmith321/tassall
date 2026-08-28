@@ -121,8 +121,6 @@ class Orchestrator:
         max_cache_age_hours: int = 12,
         config_dir: Path = Path("configs"),
         private_dir: Path = Path("configs/private"),
-        pv_dir: Path = Path("data/custom/PV"),
-        lzp_dir: Path = Path("data/custom/LZP"),
         custom_data_dir: Path = Path("custom_data"),
         today: date | None = None,
     ) -> None:
@@ -131,8 +129,6 @@ class Orchestrator:
         self._max_cache_age_hours = max_cache_age_hours
         self._config_dir = Path(config_dir)
         self._private_dir = Path(private_dir)
-        self._pv_dir = Path(pv_dir)
-        self._lzp_dir = Path(lzp_dir)
         self._custom_data_dir = Path(custom_data_dir)
         self._today = today if today is not None else date.today()
         self.model_store = ModelStore(
@@ -142,8 +138,6 @@ class Orchestrator:
         )
 
         self._registry = build_registry(
-            pv_dir=self._pv_dir,
-            lzp_dir=self._lzp_dir,
             custom_data_dir=self._custom_data_dir,
         )
         fetcher = build_fetcher(
@@ -169,8 +163,6 @@ class Orchestrator:
             max_cache_age_hours=self._max_cache_age_hours,
             config_dir=self._config_dir,
             private_dir=self._private_dir,
-            pv_dir=self._pv_dir,
-            lzp_dir=self._lzp_dir,
             custom_data_dir=self._custom_data_dir,
             today=self._today,
         )
@@ -184,8 +176,6 @@ class Orchestrator:
             max_cache_age_hours=config.max_cache_age_hours,
             config_dir=config.config_dir,
             private_dir=config.private_dir,
-            pv_dir=config.pv_dir,
-            lzp_dir=config.lzp_dir,
             custom_data_dir=config.custom_data_dir,
             today=config.today,
         )
