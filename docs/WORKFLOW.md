@@ -145,8 +145,10 @@ Rules:
 
 - The folder is **committed on the feature branch** and **kept permanently**
   after close - it is the decision and review audit trail (squash-merge makes
-  the churn free). Specs under the old scheme (`docs/specs/`, through 2026-08)
-  are frozen in place; the folder scheme applies from #206 onward.
+  the churn free). Specs under the old scheme (dated flat files,
+  through 2026-08) are content-frozen and live in `issues/legacy-specs/`
+  (moved from `docs/specs/`, #248); the folder scheme applies from #206
+  onward.
 - The **GitHub issue body remains the state machine** (decisions, routing,
   pointers). `hand-off.md` is stage-level working notes between the agents, not
   a second authority.
