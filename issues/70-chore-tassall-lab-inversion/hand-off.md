@@ -166,3 +166,115 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-28)
+
+Findings:
+
+- Blocking - the prescribed `configs/riskfree.ini` example is invalid under
+  the current registry grammar. `RiskFreeRegistry._validate_mapping()` rejects
+  a source prefix on the primary mapping value, and the existing test suite
+  explicitly treats `YF = YF|BIL` as invalid. The source is supplied by the
+  mapping key and `_rewrite_riskfree_token()` adds it during hydration. To
+  suppress the backfill registry while remaining YF-only, the file entry must
+  be `YF = BIL>`, not the spec's example `YF|BIL>`. Correct the prescription
+  and its config comment so implementation does not fail at Model Store
+  construction.
+
+- Blocking - the no-key designated-model graph still has no prescribed
+  solution for inflation. `MarketData._collect_configs()` always collects
+  `model.inflation_ticker`, but the spec's "every collected role" list omits
+  both `model.tickers` and inflation, and the current global default is the
+  explicit `FRED|CPIAUCSL>FRED|CPIAUCNS` chain. With `FRED_API_KEY` unset,
+  `build_registry()` omits FRED and Fetcher fails on the missing registry key;
+  the narrow nominal fallback catches only `FileNotFoundError`, not that
+  missing-source failure. Therefore the required real no-key TDM and banking
+  runs cannot succeed merely by cleaning universe, risk-free, and benchmark
+  nodes. Specify a semantically acceptable no-key inflation configuration for
+  each designated example (or deliberately revise the no-FRED/no-key bar),
+  include `model.tickers` and `inflation_ticker` in the enumerated roles, and
+  require the hydration assertion to traverse them and all recursive tails.
+
+- Blocking - Tier 1 still contradicts the new migration-manifest safety gate.
+  It says to **move** PV/LZP data before recording the manifest and before the
+  lab commit exists, while criterion 7 requires the manifest to be verified
+  against that lab commit before any engine-side source copy is deleted.
+  Change Tier 1 to copy PV/LZP into the lab, create the lab commit, verify the
+  source-versus-commit manifest, and only then remove the engine copies in
+  Tier 3. The parity run must likewise be captured before deletion or performed
+  while both copies still exist; as currently sequenced, Tier 2 cannot run the
+  same private model from the original tassall paths after Tier 1 has moved its
+  data away.
+
+- Confirmed - the CUSTOM fold is complete and preserves both personas. The lab
+  now declares and tracks `custom_data/`, copies the four tracked engine CSVs,
+  points `custom_data_dir` at the lab-local copy, and leaves the public copies
+  unchanged. The added CUSTOM-backed acceptance run exercises the corrected
+  path.
+
+- Confirmed - the `pv-refresh` fold is complete. The deletion now includes the
+  stale `.claude/settings.json` permission and the active
+  `configs/assets.ini` instruction, with `docs/notes.md` handled by its
+  adjudicated disposition and historical audit references intentionally left
+  untouched.
+
+- Confirmed - the privacy review, migration inventory concept, and explicit-go
+  gates are correctly added. The full-diff human review closes the tracked-path
+  privacy gap, and both GitHub repo creation and lab push now wait for Matt's
+  explicit approval.
+
+- Test-strengthening note - run the no-key acceptance commands with an empty
+  lab/public cache or `--force-refresh`; otherwise a populated cache weakens
+  the fresh-clone claim. The recursive hydration assertion remains the primary
+  proof that prohibited source nodes are absent.
+
+- No engine or layer change is needed to resolve these findings. CWD app-config
+  discovery, relative output/cache paths, the absent-private-dir scan guard,
+  and the unchanged public `custom_data/`, `.gitignore`, root `tassall.toml`,
+  and `configs/test/` remain consistent with the repository guardrails.
+
+NO-GO (use the valid source-less risk-free mapping, resolve the always-collected inflation source for no-key runs, and copy/verify before deleting PV/LZP data).
+
+## Spec-review request #3 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/70-chore-tassall-lab-inversion/spec.md (on branch
+chore/tassall-lab-inversion, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. All findings were
+accepted (the inflation resolution chose the review's revise-the-bar option,
+per Matt); what changed in v3:
+- riskfree.ini prescription corrected to the file's grammar: `YF = BIL>`
+  (mapping key supplies the source; source-qualified values rejected by
+  _rewrite_riskfree_token()).
+- The behavior bar is now "no private sources, no optional market-data keys;
+  the free FRED key is the one documented requirement". The public
+  defaults.ini keeps the FRED|CPIAUCSL>FRED|CPIAUCNS inflation chain; FRED
+  nodes are permitted in the inflation role only; the enumerated collected
+  roles now include model.tickers and inflation_ticker, and the hydration
+  assertion must traverse all roles and recursive tails. Acceptance runs use
+  only FRED_API_KEY, with empty cache or --force-refresh. Making inflation
+  optional/suppressible is recorded as deferred (Matt's likely future
+  direction).
+- Tier sequencing corrected: Tier 1 is copy-only (nothing moved or deleted);
+  Tier 2 verifies manifest-vs-lab-commit and runs the parity spot-check while
+  both copies exist; engine-side gitignored source deletion happens only in
+  Tier 3 after that verification.
+Verify each fold is complete and consistent with the current code, and that no
+new contradiction was introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

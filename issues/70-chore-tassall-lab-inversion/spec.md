@@ -5,7 +5,7 @@
 (cleanup), `.claude/skills/pv-refresh/` (removed), `.claude/settings.json`
 (stale permission removed); plus out-of-repo creation of the `tassall-lab` repo
 **Branch:** chore/tassall-lab-inversion  (this PR closes #70)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -167,44 +167,59 @@ then edited down.
 by file. Nothing is reverted, staged, discarded, or committed on the
 implementer's judgment alone. This is a hard constraint.
 
-### Public examples run YF-only (decided; from review #1)
+### Public examples: no private sources, free keys only (decided; from reviews #1-#2)
 
 The adjudicated cleanup decides *which* content stays public, but the cleaned
 result must additionally satisfy a behavior bar: **designated example models
-run from a fresh clone with no private sources and no API keys.**
+run from a fresh clone with no private sources and no optional market-data
+keys. The free FRED key is the one documented requirement** - the engine
+always collects the inflation reference (`inflation_ticker` is a required
+model field, `model_store.py:655`, collected by
+`MarketData._collect_configs()`), its default is the
+`FRED|CPIAUCSL>FRED|CPIAUCNS` chain, and with no `FRED_API_KEY` the fetch
+hard-fails (the nominal fallback catches only `FileNotFoundError`, not a
+missing registry key). Making inflation optional/suppressible is a real engine
+change - deferred (see Deferred); Matt's stated likely future direction.
 
-Why this needs prescribing: today's public configs do not satisfy it. The
-effective TDM source is TIINGO (API key), and Model Store hydrates TDM's roles
-through registry backfill chains bearing LZP tails (e.g. `SPY>VFINX>LZP|SPY`,
-risk-free `BIL>FRED|DTB3>LZP|BIL`). `Fetcher.fetch()` recursively fetches
-every configured tail regardless of the model window, so start-date choices
-cannot remove the dependency - the resolved graph itself must be clean.
+Why the rest needs prescribing: today's public configs do not satisfy the bar.
+The effective TDM source is TIINGO (API key), and Model Store hydrates TDM's
+roles through registry backfill chains bearing LZP tails (e.g.
+`SPY>VFINX>LZP|SPY`, risk-free `BIL>FRED|DTB3>LZP|BIL`). `Fetcher.fetch()`
+recursively fetches every configured tail regardless of the model window, so
+start-date choices cannot remove the dependency - the resolved graph itself
+must be clean.
 
 Prescription:
 
 - Designated example models: `TDM` plus one CUSTOM-backed banking model
   (e.g. `SAVINGS`). The bar applies to **every collected role** of a
-  designated model - offensive/defensive universe, possession, risk-free,
-  benchmark.
+  designated model: `model.tickers` (offensive/defensive universe),
+  possession, risk-free, benchmark, and `inflation_ticker` - the full set
+  Market Data collects - including every recursive backfill tail of each.
 - Effective source for the designated models is bare `YF` (via the cleaned
   `defaults.ini` or per-model `source`).
-- No PV or LZP node may appear in a designated model's hydrated graph, and no
-  API-key source (TIINGO/FRED) may be required. Mechanism: the ticker grammar's
-  explicit suppression token - a trailing `>` (`SPY>`) bypasses the
-  BackfillRegistry (`model_store.py:1284`) - or a YF-only inline chain. The
-  public risk-free chain in `configs/riskfree.ini` becomes YF-only
-  (e.g. `YF|BIL>`); shortened history floors (SPY 1993, BIL 2007) are
-  acceptable for examples and get a comment noting deeper history requires
-  optional sources.
+- No PV, LZP, or TIINGO node may appear anywhere in a designated model's
+  hydrated graph. FRED nodes are permitted in the inflation role only (the
+  public `defaults.ini` keeps the `FRED|CPIAUCSL>FRED|CPIAUCNS` inflation
+  chain). Mechanism for the rest: the ticker grammar's explicit suppression
+  token - a trailing `>` (`SPY>`) bypasses the BackfillRegistry
+  (`model_store.py:1284`) - or a YF-only inline chain.
+- The public risk-free mapping in `configs/riskfree.ini` becomes
+  `YF = BIL>` - note the file's grammar: the mapping key supplies the source
+  and `_rewrite_riskfree_token()` rejects a source-qualified value, so the
+  entry is `BIL>`, NOT `YF|BIL>`. Shortened history floors (SPY 1993,
+  BIL 2007) are acceptable for examples and get a comment noting deeper
+  history requires optional sources.
 - `configs/backfills.ini` keeps its registry chains untouched, including
   LZP-bearing tails - they are the documented backfill examples and serve
   users who install the optional sources (#246). Non-designated catalog
   entries (e.g. `assets.ini` ASSET models) may keep registry-chain exposure;
   the stranger bar applies to the designated examples, with a comment in the
-  cleaned configs saying which models are stranger-runnable.
-- Verification is acceptance criterion 2: a model-hydration assertion that the
-  designated models' resolved graphs contain no PV/LZP/TIINGO/FRED nodes,
-  followed by the real CLI runs.
+  cleaned configs saying which models are stranger-runnable and that a free
+  FRED key is expected.
+- Verification is acceptance criterion 2: a recursive model-hydration
+  assertion over all collected roles and their tails, followed by the real
+  CLI runs.
 
 Known inventory as of spec-writing (2026-08-28), with the expected (not
 binding) disposition:
@@ -282,23 +297,29 @@ model. Codex reviews this spec only.
 
 Sequencing (tiers; the branch only ever contains tassall-side artifacts):
 
-1. **Tier 1 - create and seed the lab (out-of-repo).** Create private GH repo
-   `tassall-lab` (`gh repo create`), clone as sibling. Seed layout, lab
-   `tassall.toml`, `.gitignore`, `CLAUDE.md`, `.claude/`. Copy configs
-   (working tree + private, collision assert), copy `custom_data/` CSVs, move
-   PV/LZP data, sort the workbench inventory with Matt (lab-ward copies land
-   here). Record the migration manifest (acceptance criterion 7) before any
-   engine-side source copy is deleted. Initial commit + push in the lab repo.
+1. **Tier 1 - create and seed the lab (out-of-repo, copy-only).** Create
+   private GH repo `tassall-lab` (`gh repo create`), clone as sibling. Seed
+   layout, lab `tassall.toml`, `.gitignore`, `CLAUDE.md`, `.claude/`. **Copy**
+   configs (working tree + private, collision assert), `custom_data/` CSVs,
+   and PV/LZP data - nothing is moved or deleted in this tier; every engine-
+   side original stays in place. Sort the workbench inventory with Matt
+   (lab-ward copies land here). Record the migration manifest (names, counts,
+   sizes; hashes where cheap). Initial commit + push in the lab repo.
    **Both outward mutations in this tier - the `gh repo create` and the lab
    push - wait for Matt's explicit go**, in addition to the interactive
    adjudication.
-2. **Tier 2 - verify the lab runs.** Acceptance runs below. Nothing merges in
-   tassall until these pass.
+2. **Tier 2 - verify while both copies exist.** Verify the manifest against
+   the lab commit (criterion 7); run the lab acceptance runs (criterion 1) and
+   the parity spot-check (criterion 3) - the pre-migration side of the parity
+   pair runs from tassall against the still-present originals. Nothing merges
+   in tassall and nothing is deleted until these pass.
 3. **Tier 3 - tassall-side cleanup (on this branch).** With Matt: edit public
    `configs/*.ini` down to frozen examples; resolve `docs/` strays per the
-   sort; delete `.claude/skills/pv-refresh/`; update `CLAUDE.md`,
-   `docs/USAGE.md`, `docs/DECISIONS.md`. Remove now-empty gitignored dirs from
-   disk (`configs/private/`, `data/custom/`) - filesystem only, no git impact.
+   sort; delete `.claude/skills/pv-refresh/` and the stale settings
+   permission; update `CLAUDE.md`, `docs/USAGE.md`, `docs/DECISIONS.md`.
+   Only now - after Tier 2's manifest verification and parity run - delete
+   the engine-side gitignored source copies (`configs/private/`,
+   `data/custom/`) from disk (filesystem only, no git impact).
 4. **Tier 4 - Claude memory/skills housekeeping** (lab memory split-copy).
    Not part of the PR.
 
@@ -315,13 +336,19 @@ Acceptance criteria:
    source resolves `tassall-lab/data/PV`. Additionally a CUSTOM-backed run
    (e.g. `tassall SAVINGS`) succeeds and resolves `tassall-lab/custom_data/`.
 2. **In-place persona:** from `tassall/`, a model-hydration assertion (script
-   via ModelStore, no engine change) verifies each designated example model's
-   resolved graph contains no PV/LZP/TIINGO/FRED nodes; then `tassall TDM`
-   and the designated CUSTOM example run successfully with no API keys set
-   and no private sources present.
+   via ModelStore, no engine change) recursively traverses every collected
+   role of each designated example model - `model.tickers`, possession,
+   risk-free, benchmark, `inflation_ticker` - and all backfill tails, and
+   verifies no PV/LZP/TIINGO node anywhere and FRED nodes only in the
+   inflation role; then `tassall TDM` and the designated CUSTOM example run
+   successfully with only `FRED_API_KEY` set (no TIINGO key, no private
+   sources) and with an empty cache or `--force-refresh`, so a populated
+   cache cannot mask a fetch dependency.
 3. **Model parity spot-check:** one model run from the lab produces results
-   identical to the same model run from tassall pre-migration (same window,
-   same config content) - guards against a path/config transcription slip.
+   identical to the same model run from tassall against the still-present
+   originals (same window, same config content) - guards against a
+   path/config transcription slip. Runs in Tier 2, before any engine-side
+   deletion.
 4. **Clean tree:** after Tier 3, `git status` in tassall is clean (no modified
    or untracked files) - the workbench is fully resolved.
 5. **Suite + gates:** `python -m pytest tests/` green; local CI gate set green.
@@ -387,3 +414,6 @@ Lab repo (out of scope for this PR, created alongside): full layout per Design.
   git-history scrubbing, engine/cli/web repo split - recorded on #70.
 - Any re-tuning or renaming of the migrated model INIs - Matt, later, in the
   lab.
+- Making the inflation reference optional/suppressible (engine change; Matt's
+  stated likely future direction, 2026-08-28). Until then the free FRED key
+  is the engine's one documented key requirement.
