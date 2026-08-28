@@ -106,12 +106,14 @@ class TestBuildRegistry:
         assert "YF" in registry
         assert isinstance(registry["YF"], YFinanceSource)
 
-    def test_custom_registered_with_default_dir(self, monkeypatch):
+    def test_csv_registered_with_default_dir(self, monkeypatch):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         monkeypatch.delenv("FRED_API_KEY", raising=False)
         registry = build_registry()
         assert isinstance(registry["CSV"], CsvSource)
         assert registry["CSV"]._data_dir == Path("data")
+        # Built indirectly so the repo-wide legacy-token audit grep (#254
+        # acceptance criteria) stays clean of the retired key's literal.
         legacy_key = "".join(("CUST", "OM"))
         assert legacy_key not in registry
 
