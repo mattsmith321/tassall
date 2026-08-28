@@ -117,3 +117,37 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-28)
+
+- Renamed `custom_source.py`/`CustomSource` to `csv_source.py`/`CsvSource` and
+  replaced the built-in registry key with `CSV` without a `CUSTOM` alias.
+  `CsvSource` keeps `data_dir` as the application root and appends `CSV/` when
+  resolving ticker files.
+- Moved the four tracked return-series files to `data/CSV/` with `git mv`, and
+  updated the banking/test model configs to use `CSV` source tokens.
+- Renamed and updated the source tests, nested every temporary CSV fixture under
+  `{root}/CSV/`, added a direct root-path contract test, and updated registry,
+  market-data, orchestrator, integration, model-store, and CLI-sweep coverage.
+  The registry test confirms the removed legacy key is absent.
+- Updated `CLAUDE.md`, repo/usage/architecture guidance, and the authoritative
+  market-data layer documentation. Added the required append-only
+  `docs/DECISIONS.md` entry recording the owner-authorized stable-key rename,
+  lack of an alias, new data layout, and cache behavior.
+- Legacy-token/path audit: the acceptance grep finds target legacy names only in
+  `docs/DECISIONS.md`; old loose `data/{ticker}.csv` references likewise remain
+  only in historical decision entries.
+- Verification:
+  - Targeted affected suite: 1,011 passed.
+  - Full suite: 2,206 passed, 1 skipped (`python -m pytest tests/ -v`).
+  - Ruff format check: 82 files already formatted; ruff check: clean.
+  - Mypy strict check: clean across 46 source files.
+  - Xenon (`--max-absolute B --max-modules B --max-average A`): clean.
+  - Pip-audit: no known vulnerabilities.
+  - `tassall SAVINGS --info`: exit 0; log showed
+    `No cache: CSV / SAVINGS - fetching`, and
+    `.tassall_cache/CSV/SAVINGS.csv` was populated.
+- Removed the spec-authorized engine-workspace `.tassall_cache/CUSTOM/`
+  directory after resolving and verifying its exact path. It was ignored cache
+  data and is recoverable by re-fetching; the lab counterpart remains out of
+  scope and untouched.

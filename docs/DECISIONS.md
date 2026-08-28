@@ -5,6 +5,24 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-28] CUSTOM source renamed to CSV at every layer (#254)
+
+**Decision:** Rename the tracked return-series adapter from `CustomSource` to
+`CsvSource`, its module from `custom_source.py` to `csv_source.py`, and its
+registry key from `CUSTOM` to `CSV`. The owner explicitly authorized this break
+from the stable-source-key rule. No `CUSTOM` compatibility alias remains, so
+stale model tokens fail fast through the existing unregistered-source error.
+
+**Data layout:** The four tracked return-series files move from the `data/` root
+to `data/CSV/`. Application `data_dir` keeps its existing root semantics;
+`CsvSource` appends its own `CSV/` key segment. Disk caching remains keyed by the
+model's source token and therefore naturally moves to `.tassall_cache/CSV/`;
+old `CUSTOM/` cache entries are not migrated.
+
+This entry narratively supersedes the source, class, module, and loose-file
+naming in the 2026-07-22 CUSTOM-source decision and the 2026-08-28 `data/`
+follow-up. Their historical text remains unchanged.
+
 ## [2026-08-28] Dedicated private model root removed (#252)
 
 **Decision:** Remove `private_dir` from application and worker configuration,

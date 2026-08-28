@@ -51,7 +51,7 @@ from tassall.market_data.market_data import (
     _pricedata_key,
 )
 from tassall.market_data.sources.base_source import BaseSource
-from tassall.market_data.sources.custom_source import CustomSource
+from tassall.market_data.sources.csv_source import CsvSource
 from tassall.presentation.excel import ExcelPresenter
 from tassall.signals.signals import SignalLayer
 from tassall.simulation.simulation import SimulationLayer
@@ -1165,7 +1165,7 @@ class TestInflationFetchDegradation:
     def test_inflation_only_missing_file_is_nonfatal(self, basic_model, caplog):
         model = replace(
             basic_model,
-            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM"),
+            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CSV"),
         )
         market_data = MarketData(fetcher=self._missing_fetcher("MISSING_INFLATION"))
         with caplog.at_level(logging.WARNING):
@@ -1185,12 +1185,12 @@ class TestInflationFetchDegradation:
         registry = {
             "YF": ordinary_source,
             "FRED": ordinary_source,
-            "CUSTOM": CustomSource(data_dir=tmp_path / "empty-custom-data"),
+            "CSV": CsvSource(data_dir=tmp_path / "empty-csv-data"),
         }
         fetcher = Fetcher(registry=registry, cache_dir=tmp_path / "cache")
         model = replace(
             basic_model,
-            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM"),
+            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CSV"),
         )
 
         result = MarketData(fetcher=fetcher, registry=registry).fetch(model)
@@ -1210,7 +1210,7 @@ class TestInflationFetchDegradation:
         assert inflation.isna().all()
 
     def test_shared_real_role_missing_file_still_raises(self, basic_model):
-        missing_inflation = TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM")
+        missing_inflation = TickerConfig(ticker="MISSING_INFLATION", source="CSV")
         model = replace(
             basic_model,
             inflation_ticker=missing_inflation,
@@ -1415,7 +1415,7 @@ class TestPriceDataBatchMemo:
                 backfill=TickerConfig(
                     ticker="VFINX",
                     source="YF",
-                    backfill=TickerConfig(ticker="OLD_SPY", source="CUSTOM"),
+                    backfill=TickerConfig(ticker="OLD_SPY", source="CSV"),
                 ),
             )
         elif determinant == "risk_free":
@@ -1534,7 +1534,7 @@ class TestPriceDataBatchMemo:
     def test_optional_missing_inflation_result_is_cached(self, basic_model):
         model = replace(
             basic_model,
-            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM"),
+            inflation_ticker=TickerConfig(ticker="MISSING_INFLATION", source="CSV"),
         )
         market_data = MarketData(
             fetcher=TestInflationFetchDegradation._missing_fetcher("MISSING_INFLATION")
@@ -1546,7 +1546,7 @@ class TestPriceDataBatchMemo:
         assert second is first
 
     def test_inflation_required_state_is_part_of_role_key(self, basic_model):
-        inflation = TickerConfig(ticker="MISSING_INFLATION", source="CUSTOM")
+        inflation = TickerConfig(ticker="MISSING_INFLATION", source="CSV")
         optional_model = replace(basic_model, inflation_ticker=inflation)
         required_model = replace(
             optional_model,
@@ -1694,9 +1694,9 @@ def _calendar_test_model(
         strategy="XDM",
         offensive_tickers=[offensive or TickerConfig(ticker="ASSET", source="YF")],
         defensive_tickers=[],
-        risk_free_ticker=TickerConfig(ticker="RF", source="CUSTOM"),
-        benchmark_ticker=benchmark or TickerConfig(ticker="BM", source="CUSTOM"),
-        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
+        risk_free_ticker=TickerConfig(ticker="RF", source="CSV"),
+        benchmark_ticker=benchmark or TickerConfig(ticker="BM", source="CSV"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CSV"),
         trading_frequency="W-FRI" if unit == "W" else "ME",
         indicators=["LBP"],
         taa_config=TaaConfig(
@@ -1735,10 +1735,10 @@ def _calendar_price_map() -> dict[str, pd.DataFrame]:
 class TestCanonicalTradingCalendar:
     def test_source_qualified_chain_matching_and_primary_detection(self):
         yf_segment = TickerConfig(ticker="GC=F", source="YF")
-        other_segment = TickerConfig(ticker="GC=F", source="CUSTOM")
+        other_segment = TickerConfig(ticker="GC=F", source="CSV")
         same_symbol_chain = TickerConfig(
             ticker="GLD",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GLD", source="YF"),
         )
         exclusions = {"YF|GC=F", "YF|GLD"}
@@ -1750,7 +1750,7 @@ class TestCanonicalTradingCalendar:
     def test_off_calendar_definer_uses_safe_benchmark_fallback(self):
         dirty = TickerConfig(
             ticker="ASSET",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         model = _calendar_test_model(offensive=dirty)
@@ -1769,15 +1769,15 @@ class TestCanonicalTradingCalendar:
     ):
         dirty = TickerConfig(
             ticker="ASSET",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         benchmark = (
-            TickerConfig(ticker=dirty.ticker, source="CUSTOM")
+            TickerConfig(ticker=dirty.ticker, source="CSV")
             if benchmark_is_definer
             else TickerConfig(
                 ticker="BM",
-                source="CUSTOM",
+                source="CSV",
                 backfill=TickerConfig(ticker="GC=F", source="YF"),
             )
         )
@@ -1821,12 +1821,12 @@ class TestCanonicalTradingCalendar:
     def test_non_daily_without_safe_calendar_returns_full_index(self):
         dirty = TickerConfig(
             ticker="ASSET",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         unsafe_benchmark = TickerConfig(
             ticker="BM",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         model = _calendar_test_model(
@@ -1865,7 +1865,7 @@ class TestCanonicalTradingCalendar:
     ):
         dirty = TickerConfig(
             ticker="ASSET",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         dependent = _calendar_test_model(unit=calendar_unit, offensive=dirty)
@@ -1900,12 +1900,12 @@ class TestCanonicalTradingCalendar:
     ):
         dirty = TickerConfig(
             ticker="ASSET",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         unsafe_benchmark = TickerConfig(
             ticker="BM",
-            source="CUSTOM",
+            source="CSV",
             backfill=TickerConfig(ticker="GC=F", source="YF"),
         )
         dependent = _calendar_test_model(

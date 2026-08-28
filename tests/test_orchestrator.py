@@ -7,7 +7,7 @@ Specifically covers frequency compatibility validation —
 the cross-layer check that runs post-fetch before indicators.
 
 Most market data I/O is mocked. Spawn integration tests use only committed
-CUSTOM data and temporary caches; no test requires network access.
+CSV data and temporary caches; no test requires network access.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def _test_init_worker(
 
     assert orchestrator_module._WORKER_ORCHESTRATOR is not None
     registry = orchestrator_module._WORKER_ORCHESTRATOR._registry
-    registry["CUSTOM"] = _CountingSourceSpy(registry["CUSTOM"], call_log)
+    registry["CSV"] = _CountingSourceSpy(registry["CSV"], call_log)
     _TEST_BARRIER = barrier
     _TEST_PID_SET = pid_set
 
@@ -774,13 +774,13 @@ class TestApplyOverrides:
         from tassall.presentation.cli import _parse_set_arg
 
         model = make_model()
-        key, value = _parse_set_arg("inflation_ticker=CUSTOM|CPI")
+        key, value = _parse_set_arg("inflation_ticker=CSV|CPI")
         result = _apply_overrides(
             model,
             {key: value},
             self._store(),
         )
-        assert result.inflation_ticker == TickerConfig(ticker="CPI", source="CUSTOM")
+        assert result.inflation_ticker == TickerConfig(ticker="CPI", source="CSV")
 
     def test_ticker_override_consults_backfill_registry(self):
         """Documented behavior: overrides resolve via ModelStore's full token
@@ -2722,7 +2722,7 @@ class TestSourceOverrideRunBatch:
             "ticker: SPY>\n"
             "risk_free_ticker: SPY>\n"
             "benchmark_ticker: SPY>\n"
-            "inflation_ticker: CUSTOM|MISSING_INFLATION\n"
+            "inflation_ticker: CSV|MISSING_INFLATION\n"
             "start_date: 2020-01-01\n"
             "end_date: 2020-03-31\n",
             encoding="utf-8",
@@ -2738,15 +2738,15 @@ class TestSourceOverrideRunBatch:
         pv_source = MagicMock()
         pv_source.fetch.return_value = frame
         pv_source.frequency_for.return_value = "D"
-        custom_source = MagicMock()
-        custom_source.fetch.side_effect = FileNotFoundError(
+        csv_source = MagicMock()
+        csv_source.fetch.side_effect = FileNotFoundError(
             "MISSING_INFLATION fixture omitted"
         )
-        custom_source.frequency_for.return_value = "ME"
+        csv_source.frequency_for.return_value = "ME"
 
         with patch(
             "tassall.orchestrator.build_registry",
-            return_value={"YF": yf_source, "PV": pv_source, "CUSTOM": custom_source},
+            return_value={"YF": yf_source, "PV": pv_source, "CSV": csv_source},
         ):
             orch = Orchestrator(cache_dir=tmp_path / "cache")
             self._fake_downstream(orch)
@@ -3544,8 +3544,8 @@ class TestSpawnedParallelBatch:
             today=date(2022, 12, 31),
         )
         if force_refresh:
-            cached = orchestrator._registry["CUSTOM"].fetch("CASH")
-            CacheUtil.save(cache_dir / "CUSTOM" / "CASH.csv", cached)
+            cached = orchestrator._registry["CSV"].fetch("CASH")
+            CacheUtil.save(cache_dir / "CSV" / "CASH.csv", cached)
 
         tasks = [
             (
@@ -3589,55 +3589,56 @@ class TestSpawnedParallelBatch:
             assert all(not record.failed for record, _ in results)
 
     def test_parallel_matches_serial_including_failure(self, tmp_path):
-        data_dir = tmp_path / "custom-data"
-        data_dir.mkdir()
+        data_dir = tmp_path / "csv-data"
+        csv_dir = data_dir / "CSV"
+        csv_dir.mkdir(parents=True)
         for ticker in ("CASH", "SAVINGS", "CHECKING"):
-            source = Path("data") / f"{ticker}.csv"
-            (data_dir / source.name).write_text(
+            source = Path("data") / "CSV" / f"{ticker}.csv"
+            (csv_dir / source.name).write_text(
                 source.read_text(encoding="utf-8"), encoding="utf-8"
             )
-        (data_dir / "BAD.csv").write_text(
+        (csv_dir / "BAD.csv").write_text(
             "date,return\n2020-01-31,not-a-number\n", encoding="utf-8"
         )
         model_file = tmp_path / "parallel-models.ini"
         model_file.write_text(
             """[Backfill]\n
 strategy: ASSET\n
-description: Recursive CUSTOM backfill\n
-source: CUSTOM\n
+description: Recursive CSV backfill\n
+source: CSV\n
 start_date: 2020-01-01\n
 end_date: 2022-12-31\n
 start_balance: 10000\n
-ticker: CUSTOM|CASH>CUSTOM|SAVINGS>CUSTOM|CHECKING\n
-risk_free_ticker: CUSTOM|CASH\n
-benchmark_ticker: CUSTOM|CASH\n
-inflation_ticker: CUSTOM|CASH\n
+ticker: CSV|CASH>CSV|SAVINGS>CSV|CHECKING\n
+risk_free_ticker: CSV|CASH\n
+benchmark_ticker: CSV|CASH\n
+inflation_ticker: CSV|CASH\n
 trading_frequency: ME\n
 \n
 [Optional-Inflation]\n
 strategy: ASSET\n
-description: Missing optional CUSTOM inflation\n
-source: CUSTOM\n
+description: Missing optional CSV inflation\n
+source: CSV\n
 start_date: 2020-01-01\n
 end_date: 2022-12-31\n
 start_balance: 10000\n
-ticker: CUSTOM|CASH\n
-risk_free_ticker: CUSTOM|CASH\n
-benchmark_ticker: CUSTOM|CASH\n
-inflation_ticker: CUSTOM|ABSENT\n
+ticker: CSV|CASH\n
+risk_free_ticker: CSV|CASH\n
+benchmark_ticker: CSV|CASH\n
+inflation_ticker: CSV|ABSENT\n
 trading_frequency: ME\n
 \n
 [Fatal-Inflation]\n
 strategy: ASSET\n
-description: Invalid CUSTOM inflation\n
-source: CUSTOM\n
+description: Invalid CSV inflation\n
+source: CSV\n
 start_date: 2020-01-01\n
 end_date: 2022-12-31\n
 start_balance: 10000\n
-ticker: CUSTOM|CASH\n
-risk_free_ticker: CUSTOM|CASH\n
-benchmark_ticker: CUSTOM|CASH\n
-inflation_ticker: CUSTOM|BAD\n
+ticker: CSV|CASH\n
+risk_free_ticker: CSV|CASH\n
+benchmark_ticker: CSV|CASH\n
+inflation_ticker: CSV|BAD\n
 trading_frequency: ME\n
 """,
             encoding="utf-8",
@@ -3760,13 +3761,13 @@ class TestWorkerConstruction:
             "[Open]\n"
             "strategy: ASSET\n"
             "description: Open-ended today test\n"
-            "source: CUSTOM\n"
+            "source: CSV\n"
             "start_date: 2020-01-01\n"
             "end_date:\n"
             "start_balance: 10000\n"
             "ticker: CASH\n"
-            "risk_free_ticker: CUSTOM|CASH\n"
-            "benchmark_ticker: CUSTOM|CASH\n"
+            "risk_free_ticker: CSV|CASH\n"
+            "benchmark_ticker: CSV|CASH\n"
             "trading_frequency: ME\n",
             encoding="utf-8",
         )

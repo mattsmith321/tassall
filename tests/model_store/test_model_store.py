@@ -312,10 +312,10 @@ class TestTickerParsing:
         assert tc.source == "FRED"
         assert tc.ticker == "DTB3"
 
-    def test_custom_savings_token(self):
-        # The [SAVINGS] model's ticker: CUSTOM|SAVINGS
-        tc = self.store._parse_ticker("CUSTOM|SAVINGS", "YF")
-        assert tc.source == "CUSTOM"
+    def test_csv_savings_token(self):
+        # The [SAVINGS] model's ticker: CSV|SAVINGS
+        tc = self.store._parse_ticker("CSV|SAVINGS", "YF")
+        assert tc.source == "CSV"
         assert tc.ticker == "SAVINGS"
         assert tc.backfill is None
 

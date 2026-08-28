@@ -146,8 +146,8 @@ tassall/                          ← repo root
 │
 ├── configs/                      ← model INI configs; full layout and resolution
 │                                   scope in docs/layers/model-store.md
-├── data/                         ← tracked CUSTOM return-series CSVs (date,return);
-│                                   user-source data lives in workspaces (data/<KEY>)
+├── data/                         ← tracked data root; CSV return series live in CSV/
+│                                   (date,return); user sources use workspace data/<KEY>
 └── output/                       ← backtest results, Excel exports (gitignored)
 ```
 

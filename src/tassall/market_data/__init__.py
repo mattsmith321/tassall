@@ -40,7 +40,7 @@ from tassall.market_data.market_data import (
     TradingCalendarError,
 )
 from tassall.market_data.sources.base_source import BaseSource
-from tassall.market_data.sources.custom_source import CustomSource
+from tassall.market_data.sources.csv_source import CsvSource
 from tassall.market_data.sources.fredapi_source import FredApiSource
 from tassall.market_data.sources.tiingo_source import TiingoSource
 from tassall.market_data.sources.yfinance_source import YFinanceSource
@@ -67,7 +67,7 @@ def build_registry(
     own data dir from its registry KEY.
 
     Args:
-        data_dir: Optional root for tracked CUSTOM return-series CSVs.
+        data_dir: Optional root for tracked CSV return-series files.
 
     Returns:
         dict mapping source key strings to BaseDataSource instances.
@@ -77,12 +77,10 @@ def build_registry(
     # YF: no API key required
     registry["YF"] = YFinanceSource()
 
-    # CUSTOM: tracked local-file loader for our own committed return series.
+    # CSV: tracked local-file loader for our own committed return series.
     # No API key; ships with the engine, so registered here rather than as an
     # optional user source.
-    registry["CUSTOM"] = (
-        CustomSource() if data_dir is None else CustomSource(data_dir=data_dir)
-    )
+    registry["CSV"] = CsvSource() if data_dir is None else CsvSource(data_dir=data_dir)
 
     # TIINGO: API key required
     tiingo_key = os.environ.get("TIINGO_API_KEY")

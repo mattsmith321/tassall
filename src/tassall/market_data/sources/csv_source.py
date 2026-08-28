@@ -1,26 +1,26 @@
 """
-custom_source.py — CUSTOM data source for our own committed return series.
+csv_source.py — CSV data source for our own committed return series.
 
 Reads plain CSV files of per-period returns and synthesizes an adj_close price
 index via cumulative product — the same technique the PV/LZP sources use, but in
 a simple CSV format and tracked in the repo.
 
 File layout expected:
-    data/{ticker}.csv               (header: date,return)
+    data/CSV/{ticker}.csv           (header: date,return)
 
 'return' is a per-period simple return (decimal, e.g. 0.0018 = 0.18%). adj_close
 is synthesized as cumprod(1 + return), starting at 1 + return[0]. Only adj_close
 is available — no OHLCV.
 
 Unlike PV/LZP data, these files are non-proprietary and tracked (data/ is
-not gitignored), so CUSTOM-backed models run on a clean checkout.
+not gitignored), so CSV-backed models run on a clean checkout.
 
 Frequency (monthly vs daily) is a property of each file, inferred from the median
 spacing of its dates and reported per-ticker via frequency_for(). The class-level
 source_frequency is left at the daily default so BaseSource._normalize does not
 snap dates — each file's dates are authoritative as written.
 
-Cache: like PV/LZP, CUSTOM files pass through the normal disk/session cache, so
+Cache: like PV/LZP, CSV files pass through the normal disk/session cache, so
 hand-edits to a CSV appear only after cache expiry (12h) or with --force-refresh.
 """
 
@@ -41,11 +41,11 @@ logger = logging.getLogger(__name__)
 _MONTHLY_MIN_GAP_DAYS = 20
 
 
-class CustomSource(BaseSource):
+class CsvSource(BaseSource):
     """
     Data source backed by local CSV files of per-period returns.
 
-    Each ticker maps to a single CSV at ``{data_dir}/{ticker}.csv`` with a
+    Each ticker maps to a single CSV at ``{data_dir}/CSV/{ticker}.csv`` with a
     ``date,return`` header. See the module docstring for the format and the
     cumprod → adj_close synthesis.
     """
@@ -99,37 +99,36 @@ class CustomSource(BaseSource):
 
     def _read_returns(self, ticker: str) -> pd.DataFrame:
         """Read, validate, and sort the ``date,return`` CSV for a ticker."""
-        file_path = self._data_dir / f"{ticker}.csv"
+        file_path = self._data_dir / "CSV" / f"{ticker}.csv"
         if not file_path.exists():
             raise FileNotFoundError(
-                f"CustomSource: no data file found for '{ticker}'. "
-                f"Expected: {file_path}"
+                f"CsvSource: no data file found for '{ticker}'. Expected: {file_path}"
             )
 
-        logger.debug("CustomSource: reading %s", file_path)
+        logger.debug("CsvSource: reading %s", file_path)
         raw = pd.read_csv(file_path)
 
         cols = {str(c).strip().lower(): c for c in raw.columns}
         if "date" not in cols or "return" not in cols:
             raise ValueError(
-                f"CustomSource: '{ticker}' CSV must have 'date' and 'return' "
+                f"CsvSource: '{ticker}' CSV must have 'date' and 'return' "
                 f"columns; got {list(raw.columns)}"
             )
         raw = raw.rename(columns={cols["date"]: "date", cols["return"]: "return"})
 
         raw["date"] = pd.to_datetime(raw["date"], errors="coerce")
         if raw["date"].isna().any():
-            raise ValueError(f"CustomSource: '{ticker}' has unparseable date value(s)")
+            raise ValueError(f"CsvSource: '{ticker}' has unparseable date value(s)")
 
         raw["return"] = pd.to_numeric(raw["return"], errors="coerce")
         if not np.isfinite(raw["return"].to_numpy()).all():
             raise ValueError(
-                f"CustomSource: '{ticker}' has non-finite or missing return value(s)"
+                f"CsvSource: '{ticker}' has non-finite or missing return value(s)"
             )
 
         raw = raw.set_index("date").sort_index()
         if raw.index.has_duplicates:
-            raise ValueError(f"CustomSource: '{ticker}' has duplicate dates")
+            raise ValueError(f"CsvSource: '{ticker}' has duplicate dates")
 
         return raw[["return"]]
 
