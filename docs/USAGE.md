@@ -31,8 +31,10 @@ only way to run from the command line.
 
 TASSALL reads non-secret operational settings from `tassall.toml` in the
 process CWD. Discovery is CWD-only and relative paths remain CWD-relative, so
-run `tassall` from the repository root. A missing file uses built-in defaults;
-a malformed or wrongly typed present file stops with a clean error.
+the directory you run from IS the run root: any directory holding a
+`tassall.toml` (plus the configs and data it points at) is a valid workspace -
+the repository root is simply the default one. A missing file uses built-in
+defaults; a malformed or wrongly typed present file stops with a clean error.
 
 The operational surface is:
 
@@ -67,6 +69,24 @@ loop. Windows values are capped at the process-pool platform limit of 61.
 Non-integer TOML values are configuration errors; non-positive TOML values warn
 and fall back to automatic selection. `--workers` is rejected with `--verify`,
 which remains serial.
+
+### Workspaces (run roots)
+
+Because discovery is CWD-based, two working styles fall out naturally:
+
+- **In place** - clone the repo, activate the venv, run from the repo root.
+  The repo is a complete workspace with example configs you can edit freely.
+- **Separate workspace** - keep a directory outside the repo with its own
+  `tassall.toml`, `configs/`, data dirs, `output/`, and cache, and run from
+  there with the same venv-installed `tassall` command. Useful when you also
+  commit to the engine repo and want your research (personal model INIs,
+  proprietary data, outputs) out of its working tree. The engine never writes
+  to or copies configs, so a workspace's catalog is fully its own; when the
+  INI schema changes, workspace configs are updated by hand (validation fails
+  fast on stale fields).
+
+The maintainer's own research workspace is the private sibling repo
+`tassall-lab` (see `docs/DECISIONS.md`).
 
 ---
 
