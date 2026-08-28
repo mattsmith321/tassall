@@ -98,7 +98,7 @@ class BaseSource(ABC):
         Report the data frequency ("D" or "ME") for a specific ticker.
 
         Defaults to the source-level ``source_frequency``. Sources that serve
-        tickers of mixed frequency (e.g. CUSTOM, whose files may be monthly or
+        tickers of mixed frequency (e.g. CSV, whose files may be monthly or
         daily) override this to report per-ticker. MarketData uses it to populate
         PriceData.source_frequencies.
         """

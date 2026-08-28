@@ -147,8 +147,8 @@ live in the layer docs. These are the rules that apply everywhere:
   (`"XDM"`, ...) and source keys (`"YF"`, `"FRED"`, `"PV"`, ...) are never
   renamed. Class names are internal.
 - **`.tassall_cache/` and `output/`** — fully gitignored; never commit
-  files from them. **`data/`** is tracked: it holds the CUSTOM return-series
-  CSVs (user-source data lives in workspaces).
+  files from them. **`data/`** is tracked: it holds CSV return-series files
+  under `data/CSV/` (user-source data lives in workspaces).
 - **Naming (code)** — `snake_case` source files/functions, `PascalCase`
   dataclasses, `UPPER_CASE` constants/registry keys, no `camelCase` anywhere.
   Doc-filename casing is separate (see "Type Vocabulary & Naming"). Full

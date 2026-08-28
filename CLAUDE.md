@@ -98,8 +98,8 @@ addendum (never silently edit old entries).
   unregistered key must fail fast.
 - **`.tassall_cache/` and `output/`** are fully gitignored — never commit
   their contents. **`data/`** is the
-  tracked home of the CUSTOM return-series CSVs (user-source data lives in
-  workspaces, not here).
+  tracked home of CSV return-series files under `data/CSV/` (user-source data
+  lives in workspaces, not here).
 - **Naming** — `snake_case` source files/functions, `PascalCase` dataclasses,
   `UPPER_CASE` constants/registry keys. No `camelCase` anywhere. Content docs
   use lowercase kebab-case (see `docs/AGENTS.md` → "Type Vocabulary & Naming").

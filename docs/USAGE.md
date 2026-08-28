@@ -57,8 +57,9 @@ workers = 4  # optional; omit for half the CPU count (minimum 1)
 
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
-`backfills.ini`; `data_dir` locates the tracked CUSTOM return-series CSVs
-(default `data/`). Secrets remain in their existing environment variables.
+`backfills.ini`; `data_dir` is the root containing tracked CSV return-series
+files under `CSV/` (default `data/`). Secrets remain in their existing
+environment variables.
 Stale keys from older `tassall.toml` files are warned as unknown and ignored:
 `pv_dir`/`lzp_dir` (moved out with the user-sources package - see "Optional
 user sources" below), `custom_data_dir` (renamed to `data_dir`), and

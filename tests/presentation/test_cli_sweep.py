@@ -295,7 +295,7 @@ class TestExpandSweeps:
     def test_expanded_specs_are_picklable(self):
         specs = _expand_sweeps(
             "TDM",
-            ["lbp_lengths=[1-2]", "source={CUSTOM,PV}"],
+            ["lbp_lengths=[1-2]", "source={CSV,PV}"],
             base_overrides={"start_date": date(2020, 1, 1)},
         )
 
@@ -833,8 +833,8 @@ class TestCoerceValueTickerFields:
         assert isinstance(val, str)
 
     def test_inflation_ticker_explicit_source_returns_str(self):
-        val = _coerce_value("inflation_ticker", "CUSTOM|CPI")
-        assert val == "CUSTOM|CPI"
+        val = _coerce_value("inflation_ticker", "CSV|CPI")
+        assert val == "CSV|CPI"
         assert isinstance(val, str)
 
     def test_numeric_fields_unaffected(self):
@@ -930,10 +930,10 @@ class TestTickerBraceSweep:
 
 class TestTickerSingleFieldBrace:
     def test_inflation_ticker_preserves_explicit_sources(self):
-        specs = _expand_sweeps("TDM", ["inflation_ticker={CUSTOM|CPI,CUSTOM|ALT_CPI}"])
+        specs = _expand_sweeps("TDM", ["inflation_ticker={CSV|CPI,CSV|ALT_CPI}"])
         assert [spec.overrides["inflation_ticker"] for spec in specs] == [
-            "CUSTOM|CPI",
-            "CUSTOM|ALT_CPI",
+            "CSV|CPI",
+            "CSV|ALT_CPI",
         ]
 
     def test_bare_single_ticker_is_rejected(self):

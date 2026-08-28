@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from tassall.market_data.sources.custom_source import CustomSource
+from tassall.market_data.sources.csv_source import CsvSource
 from tassall.model_store.model_store import ModelError, ModelStore
 
 
@@ -233,8 +233,8 @@ class TestRiskFreeIntegration:
 
     def test_cash_asset_loads_and_committed_csv_is_flat(self) -> None:
         model = ModelStore().load("CASH")
-        prices = CustomSource(data_dir=Path("data")).fetch("CASH")
+        prices = CsvSource(data_dir=Path("data")).fetch("CASH")
 
-        assert model.tickers[0].source == "CUSTOM"
+        assert model.tickers[0].source == "CSV"
         assert model.tickers[0].ticker == "CASH"
         assert np.allclose(prices["adj_close"].to_numpy(), 1.0)

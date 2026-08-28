@@ -41,7 +41,7 @@ src/tassall/market_data/
         yfinance_source.py    ← YF  (no API key)
         tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
         fredapi_source.py     ← FRED (FRED_API_KEY env var)
-        custom_source.py      ← CUSTOM (tracked date,return CSVs in data/)
+        csv_source.py         ← CSV (tracked date,return CSVs in data/CSV/)
                               (PV/LZP user-source adapters live in the optional
                                tassall_user_sources package, outside this repo)
 ```
@@ -163,7 +163,7 @@ Runtime `source_tickers` provenance is not used for
 this feature; it lacks source qualification and can be absent for same-symbol
 chains.
 
-A missing file-backed `CUSTOM` inflation ticker is caught narrowly and logged so
+A missing file-backed `CSV` inflation ticker is caught narrowly and logged so
 nominal execution can continue. If the same `(ticker, source)` is independently
 required by a traded, universe, risk-free, or benchmark role, the exception still
 propagates. The default CPI series is live FRED data, not a file. An empty FRED
@@ -186,7 +186,7 @@ source credentials remain WARNING so they are visible at the quiet default.
 
 The CLI resolves `cache_dir`, `cache.max_age_hours`, and `data_dir`
 once from the optional CWD `tassall.toml`, then injects them through
-`Orchestrator` into `Fetcher` and the CUSTOM source constructor.
+`Orchestrator` into `Fetcher` and the CSV source constructor.
 Market-data code does not discover or read application configuration itself;
 user sources resolve their own data dirs (KEY convention above).
 
@@ -201,7 +201,7 @@ user sources resolve their own data dirs (KEY convention above).
 | `YF`     | `YFinanceSource`           | nothing                   |
 | `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
 | `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
-| `CUSTOM` | `CustomSource`             | `data_dir` (tracked, default `data/`) |
+| `CSV`    | `CsvSource`                | `data_dir` (tracked root, default `data/`; files under `CSV/`) |
 | `PV`, `LZP` | optional user-source adapters (`tassall_user_sources` package) | package installed; data dir `data/<KEY>` from CWD or `TASSALL_<KEY>_DIR` |
 
 Missing API keys log a warning and omit the source (not an error). The PV and
@@ -229,15 +229,15 @@ inline because CPI has a fixed FRED head and the backfill registry stores only a
 tail while taking the primary source from the consuming token. A FRED key and
 network access are required for real metrics.
 
-`CUSTOM` loads our own **committed** return series from
-`{data_dir}/{ticker}.csv` (header `date,return`; `return` = per-period
+`CSV` loads our own **committed** return series from
+`{data_dir}/CSV/{ticker}.csv` (header `date,return`; `return` = per-period
 simple return, decimal). It synthesizes `adj_close` as `cumprod(1 + return)` —
 the same technique as PV/LZP, but CSV-format and tracked in the repo (so
-CUSTOM-backed models run on a clean checkout). A file may be monthly or daily;
-`CustomSource` infers the frequency from the median date spacing and reports it
+CSV-backed models run on a clean checkout). A file may be monthly or daily;
+`CsvSource` infers the frequency from the median date spacing and reports it
 per-ticker via `frequency_for()`. Consumers include `[SAVINGS]` and `[CD]`
 (tracked rate histories) plus `[CHECKING]` and `[CASH]` (all-zero monthly
-returns, producing flat indexes at 1.0). `CUSTOM|CASH` is the literal 0% asset;
+returns, producing flat indexes at 1.0). `CSV|CASH` is the literal 0% asset;
 it is distinct from the PV money-market series `PV|CASHX`.
 PV/LZP workbooks are exported without a stylesheet default style, so openpyxl
 emits a benign `UserWarning: Workbook contains no default style` on every read.
@@ -251,7 +251,7 @@ Each adapter extends `BaseSource` and declares:
   month-end by `BaseSource._normalize()` automatically — adapters must NOT
   do this themselves.
 - `frequency_for(ticker)` — optional per-ticker override of `source_frequency`,
-  for adapters that serve tickers of mixed frequency (e.g. `CUSTOM`). Defaults
+  for adapters that serve tickers of mixed frequency (e.g. `CSV`). Defaults
   to `source_frequency`; `MarketData` reads it (not the class attribute) when
   building `PriceData.source_frequencies`.
 - `api_key_required` — bool, default `True`.
@@ -330,7 +330,7 @@ Three levels:
   Manager dictionary used as a set records successfully refreshed keys, so
   waiting workers load the first replacement instead of refreshing it again.
   The marker is scoped to one `run_batch()` invocation. Never writes to the
-  CUSTOM/user-source data roots (`data/`, `data/<KEY>`); the PriceData memo
+  CSV/user-source data roots (`data/CSV/`, `data/<KEY>`); the PriceData memo
   does not alter these Fetcher semantics.
 - A very long parallel batch can cross a cache staleness threshold. A worker
   that already holds a session snapshot retains it, while another worker may

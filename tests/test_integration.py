@@ -95,7 +95,7 @@ def _make_model() -> Model:
         defensive_tickers=[_with_monthly_backfill("DEF")],
         risk_free_ticker=_with_monthly_backfill("RF"),
         benchmark_ticker=offensive,
-        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CSV"),
         indicators=["LBP"],
         taa_config=TaaConfig(
             default_lbp=LbpConfig(
@@ -135,7 +135,7 @@ def test_monthly_backfill_remains_complete_through_daily_lbp_pipeline(
     registry = {
         "DAILY": _make_frequency_source(daily_frames, "D"),
         "MONTHLY": _make_frequency_source(monthly_frames, "ME"),
-        "CUSTOM": _make_frequency_source({"CPI": monthly_frames["CPI"]}, "ME"),
+        "CSV": _make_frequency_source({"CPI": monthly_frames["CPI"]}, "ME"),
     }
     market_data = MarketData(
         fetcher=Fetcher(registry=registry, cache_dir=tmp_path),
@@ -257,7 +257,7 @@ def _make_stale_asset_model() -> Model:
         trading_frequency="ME",
         risk_free_ticker=TickerConfig(ticker="LIVE", source="YF"),
         benchmark_ticker=TickerConfig(ticker="LIVE", source="YF"),
-        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CSV"),
     )
 
 
@@ -277,7 +277,7 @@ def _make_mixed_portfolio_model() -> Model:
         num_assets=2,
         risk_free_ticker=TickerConfig(ticker="LIVE", source="YF"),
         benchmark_ticker=TickerConfig(ticker="LIVE", source="YF"),
-        inflation_ticker=TickerConfig(ticker="CPI", source="CUSTOM"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CSV"),
         portfolio_config=PortfolioConfig(weights=[50, 50], rebalance_frequency="ME"),
     )
 

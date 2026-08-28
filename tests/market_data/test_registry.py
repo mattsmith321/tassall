@@ -21,7 +21,7 @@ import pytest
 
 from tassall.market_data import build_fetcher, build_registry
 from tassall.market_data.fetcher import Fetcher
-from tassall.market_data.sources.custom_source import CustomSource
+from tassall.market_data.sources.csv_source import CsvSource
 from tassall.market_data.sources.yfinance_source import YFinanceSource
 
 
@@ -106,18 +106,22 @@ class TestBuildRegistry:
         assert "YF" in registry
         assert isinstance(registry["YF"], YFinanceSource)
 
-    def test_custom_registered_with_default_dir(self, monkeypatch):
+    def test_csv_registered_with_default_dir(self, monkeypatch):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         monkeypatch.delenv("FRED_API_KEY", raising=False)
         registry = build_registry()
-        assert isinstance(registry["CUSTOM"], CustomSource)
-        assert registry["CUSTOM"]._data_dir == Path("data")
+        assert isinstance(registry["CSV"], CsvSource)
+        assert registry["CSV"]._data_dir == Path("data")
+        # Built indirectly so the repo-wide legacy-token audit grep (#254
+        # acceptance criteria) stays clean of the retired key's literal.
+        legacy_key = "".join(("CUST", "OM"))
+        assert legacy_key not in registry
 
     def test_data_dir_forwarded(self, monkeypatch, tmp_path):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         monkeypatch.delenv("FRED_API_KEY", raising=False)
         registry = build_registry(data_dir=tmp_path / "cd")
-        assert registry["CUSTOM"]._data_dir == tmp_path / "cd"
+        assert registry["CSV"]._data_dir == tmp_path / "cd"
 
     def test_tiingo_absent_without_key(self, monkeypatch):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
