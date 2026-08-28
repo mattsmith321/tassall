@@ -42,7 +42,7 @@ python -m pip freeze > requirements.txt  # snapshot current env
 
 ```powershell
 # Run all tests in repo (includes utilities/)
-python -m pytest -v 
+python -m pytest -v
 
 # Run all src/ tests (excludes utilities/)
 python -m pytest tests/ -v
