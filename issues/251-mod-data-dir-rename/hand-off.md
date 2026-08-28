@@ -155,3 +155,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-28)
+
+Findings:
+
+- **Blocking - the engine move fold is correct, but the lab move still has
+  the same nesting defect.** V2 says the lab's four CSVs join the existing
+  `data/` beside `PV/`, `LZP/`, and `scraped/`, yet both Scope and
+  Implementation still prescribe `git mv custom_data data`. Because that
+  destination already exists and is non-empty, the command produces
+  `data/custom_data/*.csv`, not `data/*.csv`; the lab cannot use the engine's
+  remove-empty-destination sequence. Specify moving the four tracked CSVs
+  directly into the existing lab `data/`, then removing the empty
+  `custom_data/`, and add the lab equivalent of the exact-destinations/no-
+  nested-directory assertion. No lab contents were inspected; this follows
+  directly from the layout stated in the spec.
+
+- **Blocking - the authoritative-doc inventory is still incomplete.** In
+  addition to the two passages added in v2, `docs/ARCHITECTURE.md:432` still
+  assigns deferred BYOD/BYOT files to `data/custom/`, and
+  `docs/layers/market-data.md:333` says force-refresh never touches
+  `data/custom/`. V2 itself declares that path stale and replaces the future
+  convention with user-source `data/<KEY>`, so leaving these passages would
+  make the architecture summary disagree with the authoritative layer doc and
+  retain a misleading obsolete source path in the cache section. Add both
+  touchpoints to Docs and Files. Also add a direct live-surface check for
+  `data/custom/`; neither the `custom_data` check nor the gitignored-language
+  patterns catch occurrences that do not mention `gitignored`.
+
+- The engine-side correction otherwise folds cleanly. The current ignored
+  `data/` has zero entries, and the specified verify-empty, remove, then
+  directory-rename sequence avoids `data/custom_data/`; the exact four-file
+  acceptance assertion closes the layout check. Implementation should treat
+  "empty" as no entries (including hidden entries), not merely no regular
+  files, before removal.
+
+- The revised invariant is consistent with current code: engine runtime
+  writes target `.tassall_cache/` and `output/`, while CUSTOM and optional
+  user-source readers may resolve under `data/`. The no-carve consequence is
+  explicit, and the two hard-rule occurrences remain correctly scoped for
+  update.
+
+- The `--force-refresh` engine/lab smoke criteria now exercise the source
+  instead of allowing a CUSTOM cache hit to mask a bad rename. The sibling
+  stale-key test is also specified with the required warning, removed-attribute,
+  and new-default assertions. The code/test rename inventory remains complete,
+  and `private_dir` remains untouched for #252.
+
+NO-GO (correct the lab move and include every live `data/custom/` documentation reference and check)
+
+## Spec-review request #3 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/251-mod-data-dir-rename/spec.md (on branch
+mod/data-dir-rename, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. Both blockers were
+accepted; what changed in v3:
+- Lab move corrected for its non-empty data/: the four CSVs move
+  individually into the existing directory (`git mv custom_data/*.csv
+  data/`), then the empty custom_data/ is removed; a lab exact-destinations
+  assertion added (acceptance 8). The engine sequence gains the
+  no-entries-at-all (incl. hidden) emptiness bar before removal.
+- Doc inventory extended with the two further data/custom passages
+  (ARCHITECTURE.md ~432 deferred BYOD bullet; market-data.md ~333
+  cache-section force-refresh line), and the stale-language acceptance check
+  now includes a direct grep for data/custom over the live doc surface.
+Verify the folds are complete and consistent with current code and that no
+new contradiction was introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -10,7 +10,7 @@
 this PR): `git mv custom_data data`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #246 (merged, PR #253). Sequenced before #252.
 **Branch:** mod/data-dir-rename  (this PR closes #251)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -33,9 +33,10 @@ tracked CUSTOM CSVs move to `data/` and the config key renames to match:
 - Move the 4 tracked CSVs (CASH, CD, CHECKING, SAVINGS) to `data/` with
   history preserved. Sequence matters: `data/` already exists on disk (empty,
   currently ignored), so a bare `git mv custom_data data` would nest into
-  `data/custom_data/`. First assert `data/` contains no files, remove the
-  empty directory, then `git mv custom_data data` (verified: `git mv -n`
-  then reports `data/*.csv` destinations).
+  `data/custom_data/`. First assert `data/` has NO entries at all
+  (including hidden ones, not merely no regular files), remove the empty
+  directory, then `git mv custom_data data` (verified: `git mv -n` then
+  reports `data/*.csv` destinations).
 - Remove the blanket `data/` line from `.gitignore` - no engine runtime
   output writer targets `data/` (the precise invariant, Design), so no carve
   is needed; `data/` becomes an ordinary tracked directory.
@@ -44,10 +45,13 @@ tracked CUSTOM CSVs move to `data/` and the config key renames to match:
 - CLAUDE.md / AGENTS.md hard-rule update; docs; tests; stale-key migration
   test.
 
-**Out (lab repo, done alongside, not in this PR):** lab
-`git mv custom_data data` (CSVs join `data/` beside `PV/`, `LZP/`,
-`scraped/`), lab `tassall.toml` sets `data_dir = "data"`, lab CLAUDE.md
-layout note.
+**Out (lab repo, done alongside, not in this PR):** the lab's `data/` is
+NON-empty (`PV/`, `LZP/`, `scraped/`), so the engine's remove-then-rename
+sequence does not apply there - instead `git mv custom_data/*.csv data/`
+(the four files individually, into the existing directory), then remove the
+empty `custom_data/`; assert the tracked destinations are exactly the four
+`data/*.csv` beside the existing subdirs, no nested `data/custom_data/`.
+Lab `tassall.toml` sets `data_dir = "data"`; lab CLAUDE.md layout note.
 
 **Out entirely:** any CUSTOM source behavior change (loading, frequency
 inference, registry key); `private_dir` (#252, next in the chain);
@@ -131,7 +135,9 @@ All current-code expectations rename mechanically:
 1. **Engine (this branch):** the move per the Scope sequence (assert
    `data/` file-empty, rmdir, then `git mv custom_data data`); apply the
    rename inventory; `.gitignore`; docs; tests.
-2. **Lab (alongside):** `git mv custom_data data`; `tassall.toml`
+2. **Lab (alongside):** per the Scope lab sequence - move the four CSVs
+   individually into the existing non-empty `data/`, remove the empty
+   `custom_data/`, assert the exact destinations; `tassall.toml`
    `data_dir = "data"`; CLAUDE.md layout note. Push on the owner's go.
 3. **Verify** (below).
 
@@ -156,12 +162,16 @@ All current-code expectations rename mechanically:
    preserved), and the tracked destinations are exactly `data/CASH.csv`,
    `data/CD.csv`, `data/CHECKING.csv`, `data/SAVINGS.csv` - no nested
    `data/custom_data/`.
-7. **Stale-language check:** a grep for `data/` + gitignored claims
-   (`data.*gitignored`, `gitignored.*data/`) over the live doc surface
-   (`CLAUDE.md`, `docs/AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/USAGE.md`,
-   `docs/layers/`) returns only true statements (cache/output); the two
-   known stale passages (ARCHITECTURE.md repo-tree line, market-data.md
-   deferred-BYOD bullet) are updated per Docs.
+7. **Stale-language check:** over the live doc surface (`CLAUDE.md`,
+   `docs/AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/USAGE.md`,
+   `docs/layers/`): (a) a grep for `data/` + gitignored claims
+   (`data.*gitignored`, `gitignored.*data/`) returns only true statements
+   (cache/output); (b) a direct grep for `data/custom` returns nothing -
+   catching the four known stale passages (ARCHITECTURE tree line + BYOD
+   bullet; market-data BYOD bullet + cache-section line) and any others.
+8. **Lab layout assertion:** lab tracked destinations are exactly the four
+   `data/*.csv` beside `PV/`, `LZP/`, `scraped/`; no `data/custom_data/`;
+   `custom_data/` gone.
 
 ## Constraints
 
@@ -182,12 +192,17 @@ All current-code expectations rename mechanically:
   "fetched + user-supplied market data (gitignored)" - it becomes the
   tracked home of the CUSTOM return-series CSVs (user-source data lives in
   workspaces per the user-sources convention).
+- `docs/ARCHITECTURE.md` (~432): the Deferred BYOD/BYOT bullet still assigns
+  future files to `data/custom/` - reword to the user-sources `data/<KEY>`
+  convention, matching the layer doc.
 - `docs/layers/market-data.md`: tree line (44), CLI-resolution line (187),
   adapter table row (204), CUSTOM section path (233), and the deferred
   BYOD/BYOT bullet (~448): "files in `data/custom/` (gitignored)" is stale
   twice over (the path and the ignore) - reword to the tracked-root policy:
   future user-supplied data rides the user-sources `data/<KEY>` convention
-  (workspace-tracked, or untracked in-place).
+  (workspace-tracked, or untracked in-place). Also the cache section (~333):
+  "force-refresh never touches `data/custom/`" names the obsolete path -
+  reword to the current reader roots (`data/`, user-source dirs).
 - `configs/banking.ini`: header comment path `custom_data/<TICKER>.csv` ->
   `data/<TICKER>.csv`.
 - `docs/DECISIONS.md`: short addendum (rename + rationale: the historical
