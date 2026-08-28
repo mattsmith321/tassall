@@ -119,10 +119,6 @@ def collect_occurrences(config_dir: Path, assets_file: Path) -> list[TickerOccur
     occurrences: list[TickerOccurrence] = []
 
     for path in sorted(config_dir.rglob("*.ini")):
-        if "private" in {
-            part.lower() for part in path.relative_to(config_dir).parts[:-1]
-        }:
-            continue
         if path.resolve() == assets_resolved:
             continue
         if path.name.lower() in SUPPORT_FILENAMES:

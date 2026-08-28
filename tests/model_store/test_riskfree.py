@@ -178,7 +178,6 @@ class TestRiskFreeIntegration:
 
     def test_riskfree_ini_is_skipped_by_both_scan_paths(self, tmp_path: Path) -> None:
         support_dir = tmp_path / "support"
-        private_dir = tmp_path / "private"
         _write(
             support_dir / "riskfree.ini",
             "[RISK_FREE]\nYF = BIL>FRED|DTB3\n",
@@ -187,7 +186,7 @@ class TestRiskFreeIntegration:
             support_dir / "models.ini",
             "[REAL]\nstrategy: ASSET\ndescription: real\nticker: SPY\n",
         )
-        store = ModelStore(config_dir=support_dir, private_dir=private_dir)
+        store = ModelStore(config_dir=support_dir)
 
         assert store.resolve_all() == [(real, "REAL")]
 

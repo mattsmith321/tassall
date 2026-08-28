@@ -50,8 +50,7 @@ Its inputs are:
   (grammar in § "Resolution" below), plus an optional `config_dir` scope.
 - **INI files on disk** — `config_dir/defaults.ini` (global baseline),
   `config_dir/backfills.ini` (backfill registry), and the model files in the
-  configured `config_dir` and `private_dir` roots (layout in
-  § "Config File Layout" below).
+  configured `config_dir` (layout in § "Config File Layout" below).
 - **Risk-free registry** - built-in source mappings plus optional
   `config_dir/riskfree.ini` overrides.
 
@@ -73,13 +72,11 @@ field docs live in their class docstrings in `src/tassall/contracts.py`:
 ## Resolution — Multi-Section Grammar
 
 Since 2026-07, resolution is scan-and-index, not filename matching. On first
-lookup, `ModelStore` scans every top-level `config_dir/*.ini` plus every
-`*.ini` under `private_dir` (skipping `defaults.ini`, `backfills.ini`, and
-`riskfree.ini`; the
-top-level scan is deliberately non-recursive), indexes every non-DEFAULT
-`[SECTION]`, and caches the index per scan scope for the instance's
-lifetime. The default roots are `configs/` and `configs/private/`, injected by
-the CLI from `tassall.toml`.
+lookup, `ModelStore` scans every top-level `config_dir/*.ini` (skipping
+`defaults.ini`, `backfills.ini`, and `riskfree.ini`; the scan is deliberately
+non-recursive), indexes every non-DEFAULT `[SECTION]`, and caches the index per
+scan scope for the instance's lifetime. The default root is `configs/`,
+injected by the CLI from `tassall.toml`.
 
 Target grammar (all case-insensitive):
 
@@ -365,8 +362,6 @@ configs/
   *.ini             ← committed; purpose-scoped multi-section model files
                        (assets.ini, portfolios.ini, tdm.ini, adm.ini,
                         baa.ini) plus standalone single-model files
-  private/          ← gitignored; one file per model (kept for future DB-row
-                       migration + gitignore hygiene); included in the scan
   test/             ← committed {STRATEGY}-TEST.ini; EXCLUDED from default
                        resolution scope; loaded via tests/fixtures.py
 ```
@@ -435,12 +430,11 @@ so far live only in code/spec docs:
 - **Scan-and-index resolution (2026-07)** — supersedes the strict
   one-file-per-model mapping for committed model files; purpose-scoped
   multi-section files reduce file sprawl. "One giant INI with all models"
-  remains rejected. `configs/private/` keeps one file per model.
+  remains rejected.
 - **Flat `configs/` layout (2026-07)** — the former `configs/reference/`
   subfolder was dissolved; committed model files live directly in
   `configs/`, whose default scan is non-recursive so `configs/test/` (and
   any future subfolder) stays out of default resolution scope.
-  `configs/private/` is still scanned recursively.
 - **One parser instance per file** — file-local `[DEFAULT]` must never leak
   across files; never batch multiple model files into one `ConfigParser`.
 - **Configured INI owns shared ModelStore defaults** - default-owned keys resolve
@@ -505,5 +499,6 @@ so far live only in code/spec docs:
 - **DecisionProfile** — define decision switches/levers separately from model
   definitions so one model can run multiple ways without duplicate INI
   sections. Not started.
-- **Model registry / DB migration** — `configs/private/`'s one-file-per-model
-  shape is deliberately preserved as a future DB-row mapping.
+- **Model registry / DB migration** — replace the file-backed model catalog
+  with a registry or database when its operational value justifies the added
+  machinery. Not started.

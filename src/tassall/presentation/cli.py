@@ -1092,9 +1092,6 @@ def _encode_target(file_path: Path, section_name: str) -> str:
 
 def _file_label(file_path: Path) -> str:
     """Short, human-readable source-file label for disambiguation in output."""
-    parts = file_path.as_posix().split("/")
-    if "private" in parts:
-        return "private/" + file_path.name
     return file_path.name
 
 
@@ -1188,7 +1185,6 @@ def _create_orchestrator(
         force_refresh=args.force_refresh,
         max_cache_age_hours=app_config.cache_max_age_hours,
         config_dir=app_config.config_dir,
-        private_dir=app_config.private_dir,
         data_dir=app_config.data_dir,
     )
 
@@ -1517,7 +1513,7 @@ def main() -> None:
     parser.add_argument(
         "--all",
         action="store_true",
-        help="Run every non-excluded model in every scanned config/private file",
+        help="Run every non-excluded model in every scanned config file",
     )
     parser.add_argument(
         "--with-excluded",
@@ -1644,7 +1640,6 @@ def main() -> None:
 
     store = ModelStore(
         config_dir=app_config.config_dir,
-        private_dir=app_config.private_dir,
     )
     if args.verify:
         _run_verify_mode(args, parser, store, app_config)

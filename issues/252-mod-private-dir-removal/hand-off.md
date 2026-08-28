@@ -292,3 +292,44 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-28)
+
+Changed:
+
+- Removed `private_dir` from `AppConfig`, `OrchestratorConfig`, config loading,
+  Orchestrator worker wiring, both CLI construction paths, root TOML, and
+  ModelStore construction/default scanning/error text.
+- Removed the recursive second scan root while preserving both `config_dir`
+  behaviors exactly: constructor/default scans still use top-level `glob()`,
+  and explicit per-call overrides still use recursive `rglob()` in both index
+  construction and filename resolution.
+- Simplified `_file_label` to the basename contract and removed the repository
+  utility's directory-name special case. Retained all specified config-only,
+  support-file, source-resolution, and basename test coverage; added the
+  stale-key warning/ignore test.
+- Removed the gitignore convention and updated CLAUDE.md, AGENTS.md, USAGE,
+  Model Store layer docs, the parity reference, utility README, and the
+  architectural decision log to the post-removal behavior.
+
+Verification:
+
+- Acceptance vocabulary grep: only the prescribed `private_dir` migration
+  test and USAGE line remain. Hand-reviewed `private` grep: only those
+  migration mentions and the intended tassall-lab ordinary-language lines
+  remain. Both ModelStore per-call `rglob()` sites are unchanged.
+- `python -m ruff format --check .`: 82 files already formatted.
+- `python -m ruff check .`: passed.
+- `python -m mypy src/`: passed, 46 source files.
+- Affected tests: 923 passed.
+- `python -m pytest tests/ -q`: 2205 passed, 1 skipped.
+- Xenon (`max-absolute B`, `max-modules B`, `max-average A`): passed.
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- `git diff --check`: passed.
+- Engine runtime: `tassall TDM --force-refresh` passed; `tassall --all
+  --dry-run` resolved the expected 8 models.
+- Lab runtime: the requested bare `MJS` section is absent from the current lab
+  catalog; the current `configs/mjs.ini` target `MJS-Canary` was used for the
+  MJS smoke run and passed.
+
+Implementation complete. No push, PR, merge, or main-branch action performed.

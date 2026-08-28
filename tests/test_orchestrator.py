@@ -510,19 +510,17 @@ class TestOrchestratorCallsValidation:
 
         build.assert_called_once_with(data_dir=data_dir)
 
-    def test_configured_model_roots_are_forwarded_to_store(self, tmp_path):
+    def test_configured_model_root_is_forwarded_to_store(self, tmp_path):
         config_dir = tmp_path / "models"
-        private_dir = tmp_path / "private-models"
         with (
             patch("tassall.orchestrator.ModelStore") as store_class,
             patch("tassall.orchestrator.build_registry", return_value={}),
             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
         ):
-            Orchestrator(config_dir=config_dir, private_dir=private_dir)
+            Orchestrator(config_dir=config_dir)
 
         store_class.assert_called_once_with(
             config_dir=config_dir,
-            private_dir=private_dir,
             today=ANY,
         )
 
@@ -3778,7 +3776,6 @@ class TestWorkerConstruction:
             force_refresh=False,
             max_cache_age_hours=12,
             config_dir=Path("configs"),
-            private_dir=tmp_path / "private",
             data_dir=Path("data"),
             today=fixed_today,
         )

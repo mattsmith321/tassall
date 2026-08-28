@@ -5,9 +5,6 @@
 .tassall_cache/
 output/
 
-# Private configs (proprietary models)
-configs/private/
-
 # Python bytecode
 __pycache__/
 *.py[cod]

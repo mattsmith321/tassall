@@ -1068,15 +1068,13 @@ _CONFIGURED_DEFAULTS = (
 )
 
 
-class TestConfiguredModelRoots:
+class TestConfiguredModelRoot:
     def test_default_scan_defaults_and_backfills_share_configured_roots(
         self,
         tmp_path,
     ):
         config_dir = tmp_path / "models"
-        private_dir = tmp_path / "private-models"
         config_dir.mkdir()
-        private_dir.mkdir()
         _write_ini(config_dir / "defaults.ini", _CONFIGURED_DEFAULTS)
         _write_ini(
             config_dir / "backfills.ini",
@@ -1086,27 +1084,17 @@ class TestConfiguredModelRoots:
             config_dir / "standard.ini",
             "[STANDARD]\nstrategy: ASSET\ndescription: standard\ntickers: SPY\n",
         )
-        private = _write_ini(
-            private_dir / "private.ini",
-            "[PRIVATE]\nstrategy: ASSET\ndescription: private\ntickers: VOO\n",
-        )
+        store = ModelStore(config_dir=config_dir)
 
-        store = ModelStore(config_dir=config_dir, private_dir=private_dir)
-
-        assert set(store.resolve_all()) == {
-            (private, "PRIVATE"),
-            (standard, "STANDARD"),
-        }
+        assert store.resolve_all() == [(standard, "STANDARD")]
         model = store.load("STANDARD")
         assert model.source == "FRED"
         assert model.tickers[0].backfill.ticker == "VFINX"
 
     def test_per_call_config_dir_changes_scan_only(self, tmp_path):
         config_dir = tmp_path / "support"
-        private_dir = tmp_path / "private-models"
         override_dir = tmp_path / "override-models"
         config_dir.mkdir()
-        private_dir.mkdir()
         override_dir.mkdir()
         _write_ini(config_dir / "defaults.ini", _CONFIGURED_DEFAULTS)
         _write_ini(
@@ -1118,7 +1106,7 @@ class TestConfiguredModelRoots:
             "[OVERRIDE]\nstrategy: ASSET\ndescription: override\ntickers: SPY\n",
         )
 
-        store = ModelStore(config_dir=config_dir, private_dir=private_dir)
+        store = ModelStore(config_dir=config_dir)
         model = store.load("OVERRIDE", config_dir=override_dir)
 
         assert model.source == "FRED"
@@ -1126,15 +1114,13 @@ class TestConfiguredModelRoots:
 
     def test_missing_lookup_names_configured_scope(self, tmp_path):
         config_dir = tmp_path / "models"
-        private_dir = tmp_path / "private-models"
-        store = ModelStore(config_dir=config_dir, private_dir=private_dir)
+        store = ModelStore(config_dir=config_dir)
 
         with pytest.raises(ModelError) as exc_info:
             store.resolve("MISSING")
 
         message = str(exc_info.value)
         assert str(config_dir) in message
-        assert str(private_dir) in message
 
 
 class TestDefaultCascadeIsolation:
@@ -2582,8 +2568,6 @@ class TestExcludedStatusResolution:
         assert store.load_section(ini, "OVERRIDE").status == "benchmark"
 
     def test_global_default_inheritance_matches_hydration(self, tmp_path):
-        private_dir = tmp_path / "private"
-        private_dir.mkdir()
         _write_ini(
             tmp_path / "defaults.ini",
             _CONFIGURED_DEFAULTS + "status: excluded\n",
@@ -2597,7 +2581,7 @@ class TestExcludedStatusResolution:
                 "tickers: VOO\nstatus: benchmark\n"
             ),
         )
-        store = ModelStore(config_dir=tmp_path, private_dir=private_dir)
+        store = ModelStore(config_dir=tmp_path)
 
         assert store.resolve_all(with_excluded=False) == [(ini, "OVERRIDE")]
         assert store.resolve("models.ini", with_excluded=False) == [(ini, "OVERRIDE")]

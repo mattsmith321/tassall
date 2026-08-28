@@ -85,7 +85,7 @@ def test_collects_all_fields_but_not_backfill_components(tmp_path: Path) -> None
     }
 
 
-def test_resolves_model_source_and_excludes_private_tree(tmp_path: Path) -> None:
+def test_resolves_model_source(tmp_path: Path) -> None:
     config_dir, assets_file = _config_tree(tmp_path)
     _write(
         config_dir / "models.ini",
@@ -100,21 +100,11 @@ def test_resolves_model_source_and_excludes_private_tree(tmp_path: Path) -> None
         offensive_tickers: ORDINARY
         """,
     )
-    _write(
-        config_dir / "private" / "secret.ini",
-        """
-        [SECRET]
-        source: Tiingo
-        tickers: SECRET
-        """,
-    )
-
     used = sync_assets.ordinary_tickers(
         sync_assets.collect_occurrences(config_dir, assets_file)
     )
 
     assert "LOCALONLY" not in used
-    assert "SECRET" not in used
     assert {"ORDINARY", "PUBLIC"} <= used
 
 
