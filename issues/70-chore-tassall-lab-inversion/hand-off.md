@@ -278,3 +278,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-28)
+
+Findings:
+
+- Blocking - the hydration assertion still enumerates the Model roles
+  incorrectly and can miss the exact TDM nodes it is meant to police. In the
+  current contract, `model.tickers` is only the ASSET/PORTFOLIO traded list;
+  TAA uses the separate `model.offensive_tickers`,
+  `model.defensive_tickers`, and `model.possession_tickers` lists. Both the
+  Design prescription and acceptance criterion 2 instead describe
+  `model.tickers` as the offensive/defensive universe and omit the actual
+  offensive and defensive fields. Correct both locations to require all seven
+  roots: `tickers`, `offensive_tickers`, `defensive_tickers`,
+  `possession_tickers`, `risk_free_ticker`, `benchmark_ticker`, and
+  `inflation_ticker`, recursively traversing every root's backfill tail. Without
+  that correction the assertion can pass while TDM still contains prohibited
+  LZP/TIINGO nodes.
+
+- Blocking consistency cleanup - two v2 phrases conflict with the accepted v3
+  scope. The Constraints section still says migration "moves files" even
+  though Tier 1 is now explicitly copy-only; change it to filesystem copying
+  without reading private contents. The Stage-by-path constraint allows only
+  the issue folder, docs, configs, and skill deletion, but the Design and Files
+  list now also require `.claude/settings.json`; add that exact settings path to
+  the allowed branch paths so the commit boundary does not forbid a required
+  change.
+
+- Confirmed - `YF = BIL>` is valid `RiskFreeRegistry` syntax. The source-less
+  mapped value passes `_validate_mapping()`, `_rewrite_riskfree_token()` adds
+  the YF source, and its trailing separator suppresses the LZP-bearing
+  BackfillRegistry chain.
+
+- Confirmed - the revised FRED bar matches current runtime behavior. Inflation
+  remains the documented FRED-only exception, the required key is explicit,
+  other FRED nodes are forbidden, and an empty cache or `--force-refresh`
+  prevents cached data from weakening the runtime acceptance proof. Deferring
+  optional inflation is appropriately outside this zero-engine-code issue.
+
+- Confirmed - the migration sequence now satisfies the data-safety and parity
+  requirements: Tier 1 copies only, Tier 2 verifies the lab commit and compares
+  both still-present copies, and Tier 3 alone deletes the ignored engine-side
+  originals after those gates pass.
+
+- All review #1 folds remain sound: lab-local copied CUSTOM data preserves the
+  in-place persona, active `pv-refresh` references are removed with the skill,
+  privacy includes path and human full-diff checks, and outward GitHub actions
+  wait for Matt's explicit go. No engine or layer change is needed.
+
+NO-GO (enumerate the actual seven Model ticker/reference fields in the recursive assertion, and align the copy/stage constraints with v3).
+
+## Spec-review request #4 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/70-chore-tassall-lab-inversion/spec.md (on branch
+chore/tassall-lab-inversion, now at draft v4).
+Scrutinize especially:
+This is a re-review to confirm review #3 folded cleanly. Both blockers were
+accepted; what changed in v4 (mechanical, no substantive-design change):
+- The hydration-assertion role enumeration now names all seven Model
+  ticker/reference roots (tickers, offensive_tickers, defensive_tickers,
+  possession_tickers, risk_free_ticker, benchmark_ticker, inflation_ticker)
+  in both the Design prescription and acceptance criterion 2, each traversed
+  recursively through its backfill tail.
+- The Constraints section now says migration copies (not moves) files without
+  reading private contents, and the stage-by-path allowlist explicitly
+  includes the .claude/skills/pv-refresh/ deletion and .claude/settings.json.
+Verify the folds are complete and that no inconsistency remains anywhere in
+the spec.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

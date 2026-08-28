@@ -5,7 +5,7 @@
 (cleanup), `.claude/skills/pv-refresh/` (removed), `.claude/settings.json`
 (stale permission removed); plus out-of-repo creation of the `tassall-lab` repo
 **Branch:** chore/tassall-lab-inversion  (this PR closes #70)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -192,10 +192,11 @@ must be clean.
 Prescription:
 
 - Designated example models: `TDM` plus one CUSTOM-backed banking model
-  (e.g. `SAVINGS`). The bar applies to **every collected role** of a
-  designated model: `model.tickers` (offensive/defensive universe),
-  possession, risk-free, benchmark, and `inflation_ticker` - the full set
-  Market Data collects - including every recursive backfill tail of each.
+  (e.g. `SAVINGS`). The bar applies to **all seven ticker/reference roots**
+  of a designated model - `tickers` (ASSET/PORTFOLIO traded list),
+  `offensive_tickers`, `defensive_tickers`, `possession_tickers`,
+  `risk_free_ticker`, `benchmark_ticker`, `inflation_ticker` - the full set
+  Market Data collects - recursively traversing every root's backfill tail.
 - Effective source for the designated models is bare `YF` (via the cleaned
   `defaults.ini` or per-model `source`).
 - No PV, LZP, or TIINGO node may appear anywhere in a designated model's
@@ -336,11 +337,12 @@ Acceptance criteria:
    source resolves `tassall-lab/data/PV`. Additionally a CUSTOM-backed run
    (e.g. `tassall SAVINGS`) succeeds and resolves `tassall-lab/custom_data/`.
 2. **In-place persona:** from `tassall/`, a model-hydration assertion (script
-   via ModelStore, no engine change) recursively traverses every collected
-   role of each designated example model - `model.tickers`, possession,
-   risk-free, benchmark, `inflation_ticker` - and all backfill tails, and
-   verifies no PV/LZP/TIINGO node anywhere and FRED nodes only in the
-   inflation role; then `tassall TDM` and the designated CUSTOM example run
+   via ModelStore, no engine change) recursively traverses all seven
+   ticker/reference roots of each designated example model - `tickers`,
+   `offensive_tickers`, `defensive_tickers`, `possession_tickers`,
+   `risk_free_ticker`, `benchmark_ticker`, `inflation_ticker` - and every
+   root's backfill tail, and verifies no PV/LZP/TIINGO node anywhere and
+   FRED nodes only in the inflation role; then `tassall TDM` and the designated CUSTOM example run
    successfully with only `FRED_API_KEY` set (no TIINGO key, no private
    sources) and with an empty cache or `--force-refresh`, so a populated
    cache cannot mask a fetch dependency.
@@ -369,12 +371,13 @@ Acceptance criteria:
 - **Zero engine code.** If any step appears to need a source change, stop and
   escalate - that is scope creep into #246 or a new issue.
 - **Never read `configs/private/` contents into session context** (CLAUDE.md
-  hard rule). Migration moves files by filesystem operation only; Matt
-  verifies the lab copies.
+  hard rule). Migration copies files by filesystem operation only, without
+  reading private contents; Matt verifies the lab copies.
 - **Adjudication guarantee** (Design): no workbench file is reverted, staged,
   discarded, or committed without Matt's explicit per-file call.
 - **Stage by path.** Branch commits add only the issue folder, docs, configs,
-  and skill deletion - never `data/`, `output/`, or anything lab-bound.
+  the `.claude/skills/pv-refresh/` deletion, and `.claude/settings.json` -
+  never `data/`, `output/`, or anything lab-bound.
 - Prose in plain hyphens, no em-dashes.
 
 ## Docs
