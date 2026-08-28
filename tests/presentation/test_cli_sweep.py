@@ -10,7 +10,7 @@ Functions under test:
   _parse_set_arg     — "param=value" → (param, coerced_value)
   _coerce_value      — raw string → typed Python value for a Model field
   _unwrap_optional   — Optional/Union type normalization
-  _file_label        — short source-file label incl. private/ prefix
+  _file_label        — short source-file label
   main()             — target resolution, --dry-run, flag wiring, arg errors
 
 Config-dir tests use tmp_path fixtures; no network calls, no real Orchestrator.
@@ -860,9 +860,6 @@ class TestCoerceValueOptionalFields:
 class TestFileLabel:
     def test_plain_config_file_uses_bare_name(self):
         assert _file_label(Path("configs/assets.ini")) == "assets.ini"
-
-    def test_private_file_keeps_private_prefix(self):
-        assert _file_label(Path("configs/private/secret.ini")) == "private/secret.ini"
 
 
 # ---------------------------------------------------------------------------
@@ -2874,7 +2871,6 @@ class TestAppConfigWiring:
 output_dir = "configured-output"
 cache_dir = "configured-cache"
 config_dir = "configured-models"
-private_dir = "configured-private"
 data_dir = "configured-custom"
 [cache]
 max_age_hours = 36
@@ -2900,14 +2896,12 @@ workers = 3
 
         store_factory.assert_called_once_with(
             config_dir=Path("configured-models"),
-            private_dir=Path("configured-private"),
         )
         orchestrator_factory.assert_called_once_with(
             cache_dir=Path("configured-cache"),
             force_refresh=False,
             max_cache_age_hours=36,
             config_dir=Path("configured-models"),
-            private_dir=Path("configured-private"),
             data_dir=Path("configured-custom"),
         )
         assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(

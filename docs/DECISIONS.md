@@ -5,6 +5,28 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-28] Dedicated private model root removed (#252)
+
+**Decision:** Remove `private_dir` from application and worker configuration,
+delete the second ModelStore scan root, and remove the `configs/private/`
+gitignore convention. The owner's models are first-class files in the
+`tassall-lab` workspace after #70, so the dedicated root and its recursive scan
+no longer justify an engine config surface. A stale `private_dir` in an older
+`tassall.toml` is warned as unknown and ignored. In-place users may keep
+untracked model INIs directly in `configs/`.
+
+**Scan behavior:** This is a pure removal. ModelStore's configured/default
+`config_dir` scan remains top-level-only, while an explicit per-call
+`config_dir` override remains recursive. The repository utility that
+synchronizes `assets.ini` no longer treats a directory named `private` as a
+special exclusion.
+
+**Configuration arc:** Together, #246, #251, and #252 leave `[paths]` with
+exactly `output_dir`, `cache_dir`, `config_dir`, and `data_dir`. This decision
+narratively supersedes the `private_dir`, `configs/private/`, and in-place
+gitignore language in the earlier #70 workspace-inversion entry; historical
+entries remain unchanged.
+
 ## [2026-08-28] data/ becomes the tracked CUSTOM home (#251)
 
 **Decision:** `custom_data/` renamed to `data/` and the config key

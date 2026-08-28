@@ -21,7 +21,6 @@ _DEFAULTS = AppConfig(
     cache_dir=Path(".tassall_cache"),
     data_dir=Path("data"),
     config_dir=Path("configs"),
-    private_dir=Path("configs/private"),
     cache_max_age_hours=12,
     default_log_level="quiet",
     batch_workers=None,
@@ -34,7 +33,6 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
             "cache_dir",
             "data_dir",
             "config_dir",
-            "private_dir",
         }
     ),
     "cache": frozenset({"max_age_hours"}),
@@ -166,12 +164,6 @@ def load_app_config(path: Path | None = None) -> AppConfig:
             paths,
             "config_dir",
             _DEFAULTS.config_dir,
-            config_path,
-        ),
-        private_dir=_path_value(
-            paths,
-            "private_dir",
-            _DEFAULTS.private_dir,
             config_path,
         ),
         cache_max_age_hours=max_age,

@@ -96,9 +96,8 @@ addendum (never silently edit old entries).
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
   unregistered key must fail fast.
-- **`configs/private/`** — gitignored, proprietary: never read, reference,
-  or commit anything from it. **`.tassall_cache/` and `output/`**
-  are fully gitignored — never commit their contents. **`data/`** is the
+- **`.tassall_cache/` and `output/`** are fully gitignored — never commit
+  their contents. **`data/`** is the
   tracked home of the CUSTOM return-series CSVs (user-source data lives in
   workspaces, not here).
 - **Naming** — `snake_case` source files/functions, `PascalCase` dataclasses,

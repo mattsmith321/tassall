@@ -120,7 +120,6 @@ class Orchestrator:
         force_refresh: bool = False,
         max_cache_age_hours: int = 12,
         config_dir: Path = Path("configs"),
-        private_dir: Path = Path("configs/private"),
         data_dir: Path = Path("data"),
         today: date | None = None,
     ) -> None:
@@ -128,12 +127,10 @@ class Orchestrator:
         self._force_refresh = force_refresh
         self._max_cache_age_hours = max_cache_age_hours
         self._config_dir = Path(config_dir)
-        self._private_dir = Path(private_dir)
         self._data_dir = Path(data_dir)
         self._today = today if today is not None else date.today()
         self.model_store = ModelStore(
             config_dir=self._config_dir,
-            private_dir=self._private_dir,
             today=self._today,
         )
 
@@ -162,7 +159,6 @@ class Orchestrator:
             force_refresh=self._force_refresh,
             max_cache_age_hours=self._max_cache_age_hours,
             config_dir=self._config_dir,
-            private_dir=self._private_dir,
             data_dir=self._data_dir,
             today=self._today,
         )
@@ -175,7 +171,6 @@ class Orchestrator:
             force_refresh=config.force_refresh,
             max_cache_age_hours=config.max_cache_age_hours,
             config_dir=config.config_dir,
-            private_dir=config.private_dir,
             data_dir=config.data_dir,
             today=config.today,
         )

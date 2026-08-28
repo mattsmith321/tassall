@@ -128,19 +128,16 @@ _VALID_LBP_UNITS = frozenset({"M", "D", "W"})
 
 _WEEKLY_TRADING_FREQUENCIES = frozenset({"W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"})
 
-# Default scan roots when no explicit per-call config_dir is given. ModelStore
-# instances may replace both through application-config injection.
+# Default scan root when no explicit per-call config_dir is given. ModelStore
+# instances may replace it through application-config injection.
 _DEFAULT_CONFIG_DIR = Path("configs")
-_DEFAULT_PRIVATE_DIR = Path("configs/private")
 
 
-def _default_scan_files(config_dir: Path, private_dir: Path) -> list[Path]:
+def _default_scan_files(config_dir: Path) -> list[Path]:
     """INI files in configured scan scope, with support files filtered out."""
     files: list[Path] = []
     if config_dir.exists():
         files.extend(sorted(config_dir.glob("*.ini")))
-    if private_dir.exists():
-        files.extend(sorted(private_dir.rglob("*.ini")))
     return [f for f in files if f.name.lower() not in _INDEX_SKIP_FILENAMES]
 
 
@@ -157,8 +154,6 @@ class ModelStore:
         configs/defaults.ini          — shared [DEFAULT] section
         configs/<file>.ini            — committed standard models, one or
                                          more [SECTION]s per file
-        configs/private/<n>.ini       — proprietary models (gitignored),
-                                         one file per model
 
     Resolution grammar (see resolve()):
         VFINX                — bare section name, may be ambiguous across files
@@ -168,7 +163,6 @@ class ModelStore:
     Usage:
         store = ModelStore()
         model = store.load("TDM")
-        model = store.load("TDM", config_dir=Path("configs/private"))
 
         matches = store.resolve("assets.ini:VFINX")
         model = store.load_section(*matches[0])
@@ -177,12 +171,10 @@ class ModelStore:
     def __init__(
         self,
         config_dir: Path = _DEFAULT_CONFIG_DIR,
-        private_dir: Path = _DEFAULT_PRIVATE_DIR,
         *,
         today: date | None = None,
     ) -> None:
         self._config_dir = Path(config_dir)
-        self._private_dir = Path(private_dir)
         self._today = today if today is not None else date.today()
         self._defaults_path = self._config_dir / "defaults.ini"
         self._backfill_registry = BackfillRegistry(self._config_dir / "backfills.ini")
@@ -192,7 +184,7 @@ class ModelStore:
             )
         except RiskFreeRegistryError as exc:
             raise ModelError(str(exc)) from exc
-        # Index cache keyed by config_dir (None = default scan dirs).
+        # Index cache keyed by config_dir (None = default scan scope).
         # Built lazily on first resolve() call for a given key and kept
         # for the lifetime of this ModelStore instance.
         self._index_cache: dict[Path | None, dict[str, list[tuple[Path, str]]]] = {}
@@ -312,9 +304,9 @@ class ModelStore:
             assets.ini:VFINX   — explicit file:section; always resolves to
                                  exactly one match.
 
-        config_dir, when given, scopes the scan/search to just that directory
-        (same as the historical config_dir override) instead of the configured
-        top-level config_dir + recursive private_dir scan.
+        config_dir, when given, recursively scopes the scan/search to that
+        directory (same as the historical config_dir override) instead of the
+        configured top-level config_dir scan.
 
         with_excluded defaults to True to preserve the complete legacy result
         for library callers. It is consulted only for filename expansion;
@@ -399,10 +391,7 @@ class ModelStore:
         self, config_dir: Path | None
     ) -> dict[str, list[tuple[Path, str]]]:
         if config_dir is None:
-            scan_files = _default_scan_files(
-                self._config_dir,
-                self._private_dir,
-            )
+            scan_files = _default_scan_files(self._config_dir)
         elif config_dir.exists():
             scan_files = [
                 p
@@ -453,8 +442,7 @@ class ModelStore:
         A token containing a path separator (or that is absolute) is treated
         as an explicit path and checked directly. A bare filename is searched
         for case-insensitively under config_dir, or in the configured default
-        scan scope (top-level config_dir then private_dir) if config_dir is
-        None.
+        top-level config_dir scan scope if config_dir is None.
         """
         candidate = Path(file_part)
         if candidate.is_absolute() or len(candidate.parts) > 1:
@@ -467,10 +455,7 @@ class ModelStore:
                 sorted(config_dir.rglob("*.ini")) if config_dir.exists() else []
             )
         else:
-            candidates = _default_scan_files(
-                self._config_dir,
-                self._private_dir,
-            )
+            candidates = _default_scan_files(self._config_dir)
         target_lower = file_part.lower()
         for candidate_path in candidates:
             if candidate_path.name.lower() == target_lower:
@@ -483,7 +468,7 @@ class ModelStore:
         """Return truthful user-facing text for the active lookup scope."""
         if config_dir is not None:
             return f"'{config_dir}'"
-        return f"'{self._config_dir}' or '{self._private_dir}'"
+        return f"'{self._config_dir}'"
 
     # ------------------------------------------------------------------
     # Hydration

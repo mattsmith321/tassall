@@ -43,7 +43,6 @@ The operational surface is:
 output_dir = "output"
 cache_dir = ".tassall_cache"
 config_dir = "configs"
-private_dir = "configs/private"
 data_dir = "data"
 
 [cache]
@@ -58,12 +57,12 @@ workers = 4  # optional; omit for half the CPU count (minimum 1)
 
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
-`backfills.ini`; `private_dir` supplies the recursively scanned private-model
-root; `data_dir` locates the tracked CUSTOM return-series CSVs (default
-`data/`). Secrets remain in their existing environment variables. Stale keys
-from older `tassall.toml` files are warned as unknown and ignored:
+`backfills.ini`; `data_dir` locates the tracked CUSTOM return-series CSVs
+(default `data/`). Secrets remain in their existing environment variables.
+Stale keys from older `tassall.toml` files are warned as unknown and ignored:
 `pv_dir`/`lzp_dir` (moved out with the user-sources package - see "Optional
-user sources" below) and `custom_data_dir` (renamed to `data_dir`).
+user sources" below), `custom_data_dir` (renamed to `data_dir`), and
+`private_dir` (the dedicated personal-model root was removed).
 
 `--workers N` overrides `[batch].workers`. An explicit `1` forces the serial
 loop. Windows values are capped at the process-pool platform limit of 61.
@@ -77,6 +76,8 @@ Because discovery is CWD-based, two working styles fall out naturally:
 
 - **In place** - clone the repo, activate the venv, run from the repo root.
   The repo is a complete workspace with example configs you can edit freely.
+  Untracked model `.ini` files placed directly in `configs/` participate in
+  the default scan.
 - **Separate workspace** - keep a directory outside the repo with its own
   `tassall.toml`, `configs/`, data dirs, `output/`, and cache, and run from
   there with the same venv-installed `tassall` command. Useful when you also
@@ -98,13 +99,13 @@ NAME              bare section name — ambiguous matches across files all
                   run, each tagged with its source file
 file.ini          every section in that file
 file.ini:SECTION  exactly one model, always unambiguous
---all             every model in every scanned config/private file
+--all             every model in every scanned config file
 ```
 
 `--all` cannot be combined with explicit targets. Resolution scans the
-configured top-level `config_dir/*.ini` and recursive `private_dir` (skipping
-`defaults.ini` and `backfills.ini`; the default top-level scan also excludes
-`configs/test/`).
+configured top-level `config_dir/*.ini`, skipping `defaults.ini`,
+`backfills.ini`, and `riskfree.ini`. The non-recursive default scan also
+excludes `configs/test/`.
 
 Implicit batches, meaning `--all` and whole-file `.ini` targets, skip sections
 whose effective `status` is `excluded`. Pass `--with-excluded` to restore the
@@ -554,7 +555,7 @@ resolved later against that run's effective lengths and units.
 
 | Flag | Effect |
 |------|--------|
-| `--all` | Run every non-excluded model in every scanned reference/private file |
+| `--all` | Run every non-excluded model in every scanned config file |
 | `--with-excluded` | Include `status: excluded` models in `--all` and whole-file `.ini` batches; explicit targets are unaffected |
 | `--dry-run` | Resolve and print the run list without executing |
 | `--config-dir DIR` | Directory to search for model INI files |

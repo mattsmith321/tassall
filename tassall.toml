@@ -6,7 +6,6 @@
 output_dir = "output"
 cache_dir = ".tassall_cache"
 config_dir = "configs"
-private_dir = "configs/private"
 data_dir = "data"
 
 [cache]

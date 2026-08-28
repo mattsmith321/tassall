@@ -146,9 +146,6 @@ live in the layer docs. These are the rules that apply everywhere:
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, ...) and source keys (`"YF"`, `"FRED"`, `"PV"`, ...) are never
   renamed. Class names are internal.
-- **`configs/private/`** — gitignored, proprietary. Never read it in
-  committed code, never reference specific private model names in
-  committed code or docs, never add/commit/push anything from it.
 - **`.tassall_cache/` and `output/`** — fully gitignored; never commit
   files from them. **`data/`** is tracked: it holds the CUSTOM return-series
   CSVs (user-source data lives in workspaces).

@@ -29,7 +29,6 @@ output_dir = "custom/output"
 cache_dir = "custom/cache"
 data_dir = "custom/data"
 config_dir = "custom/configs"
-private_dir = "custom/private"
 
 [cache]
 max_age_hours = 48
@@ -48,7 +47,6 @@ workers = 4
         assert config.cache_dir == Path("custom/cache")
         assert config.data_dir == Path("custom/data")
         assert config.config_dir == Path("custom/configs")
-        assert config.private_dir == Path("custom/private")
         assert config.cache_max_age_hours == 48
         assert config.default_log_level == "debug"
         assert config.batch_workers == 4
@@ -170,7 +168,6 @@ enabled = true
             "cache_dir",
             "data_dir",
             "config_dir",
-            "private_dir",
         ):
             assert isinstance(getattr(config, field), Path)
 
@@ -205,6 +202,19 @@ enabled = true
         assert config.data_dir == Path("data")
         assert "custom_data_dir" in caplog.text
 
+    def test_removed_private_dir_key_warns_and_ignores(self, tmp_path, caplog):
+        # #252 migration promise: a stale private_dir is warned as unknown and
+        # ignored after the dedicated model root is removed.
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[paths]\nprivate_dir = "stale/private"\n',
+        )
+
+        config = load_app_config(path)
+
+        assert not hasattr(config, "private_dir")
+        assert "unknown key paths.private_dir" in caplog.text
+
     def test_default_discovery_reads_cwd_only(self, tmp_path, monkeypatch):
         _write_toml(
             tmp_path / "tassall.toml",
@@ -232,7 +242,6 @@ def test_committed_toml_has_exact_app_config_defaults():
             "output_dir": "output",
             "cache_dir": ".tassall_cache",
             "config_dir": "configs",
-            "private_dir": "configs/private",
             "data_dir": "data",
         },
         "cache": {"max_age_hours": 12},

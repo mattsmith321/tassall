@@ -7,9 +7,9 @@ says otherwise, and are not installed as part of the `tassall` package.
 ## Synchronize `assets.ini`
 
 `sync_assets.py` scans model INI files below `configs/`, excluding
-`configs/private/`, `configs/backfills.ini`, and the target `assets.ini`. It
-finds de-duplicated ordinary security symbols used as the primary ticker in
-model ticker fields, then compares them with the sections in
+`configs/backfills.ini`, `configs/riskfree.ini`, and the target `assets.ini`.
+It finds de-duplicated ordinary security symbols used as the primary ticker
+in model ticker fields, then compares them with the sections in
 `configs/assets.ini`. Inline backfill components are not inventoried.
 
 The default is a read-only dry run:

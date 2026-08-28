@@ -71,7 +71,7 @@ and monthly-unit validation this program extended).
 Verification pair: the Super Six ETF universe with daily-mix lookbacks
 (`lbp_lengths: 30 60 6 250`, `lbp_units: D D M D`, RANK 29/27/23/21),
 possession EEM, defensive TLT, Tiingo source, 1998-01-01 to 2026-07-31,
-uploaded to PV as `TAS*` series. Model stanzas live in the private
+uploaded to PV as `TAS*` series. Model stanzas live in the lab catalog's
 `pv-target.ini`; both carry passing `verify:` baselines.
 
 **Phase 1 - monthly trading (`-MTF`).** First reconciliation: 341/343 months,

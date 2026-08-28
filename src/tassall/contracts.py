@@ -88,7 +88,6 @@ class AppConfig:
     cache_dir: Path
     data_dir: Path
     config_dir: Path
-    private_dir: Path
     cache_max_age_hours: int
     default_log_level: str
     batch_workers: int | None
@@ -102,7 +101,6 @@ class OrchestratorConfig:
     force_refresh: bool
     max_cache_age_hours: int
     config_dir: Path
-    private_dir: Path
     data_dir: Path
     today: date
 
