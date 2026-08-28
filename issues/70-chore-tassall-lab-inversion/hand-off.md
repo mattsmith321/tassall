@@ -405,3 +405,11 @@ Findings:
   and full local gate set are proportionate to the operational migration.
 
 GO (ready to implement as specced)
+
+## Implementation note (Claude, 2026-08-28)
+
+Implementer decided at GO: Claude direct, per Matt (the tiers require live
+per-file adjudication, which does not fit the Codex request model). No Codex
+implement request follows; next Codex-facing artifact, if any, would be a fix
+request. Tier 1 started with Matt's explicit go, including the private
+`tassall-lab` repo creation.
