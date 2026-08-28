@@ -899,15 +899,12 @@ class TestSourceOverride:
         assert model.risk_free_ticker.source == "PV"
         assert model.risk_free_ticker.ticker == "CASHX"
 
+        # The committed example TDM suppresses its backfill chains (trailing
+        # >, #70), so the override rewrites sources but no chain nodes exist.
         spy = model.offensive_tickers[0]
         assert spy.ticker == "SPY"
         assert spy.source == "PV"
-        assert spy.backfill is not None
-        assert spy.backfill.ticker == "VFINX"
-        assert spy.backfill.source == "PV"
-        assert spy.backfill.backfill is not None
-        assert spy.backfill.backfill.ticker == "SPY"
-        assert spy.backfill.backfill.source == "LZP"
+        assert spy.backfill is None
 
     def test_load_applies_source_override_during_hydration(self):
         store = ModelStore()
@@ -917,8 +914,8 @@ class TestSourceOverride:
             source_override=" pv ",
         )
 
-        assert original.source == "TIINGO"
-        assert original.risk_free_ticker.source == "TIINGO"
+        assert original.source == "YF"
+        assert original.risk_free_ticker.source == "YF"
         assert original.risk_free_ticker.ticker == "BIL"
         self._assert_pv_tdm(model)
 

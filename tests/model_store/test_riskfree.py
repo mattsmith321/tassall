@@ -155,18 +155,23 @@ def test_invalid_registry_mapping_raises_model_error(
 
 
 class TestRiskFreeIntegration:
-    def test_committed_map_inherits_full_bil_backfill_chain(self) -> None:
+    def test_committed_map_resolves_per_source(self) -> None:
         store = ModelStore(config_dir=Path("configs"))
 
-        for default_source in ("Tiingo", "YF"):
-            resolved = store._parse_ticker("RISKFREE", default_source)
-            explicit_bil = store._parse_ticker("BIL", resolved.source)
+        # TIINGO maps to bare BIL and inherits the full registry chain.
+        tiingo = store._parse_ticker("RISKFREE", "Tiingo")
+        explicit_bil = store._parse_ticker("BIL", tiingo.source)
+        assert tiingo == explicit_bil
+        assert tiingo.backfill is not None
+        assert tiingo.backfill.backfill is not None
+        assert tiingo.backfill.backfill.source == "LZP"
+        assert tiingo.backfill.backfill.ticker == "BIL"
 
-            assert resolved == explicit_bil
-            assert resolved.backfill is not None
-            assert resolved.backfill.backfill is not None
-            assert resolved.backfill.backfill.source == "LZP"
-            assert resolved.backfill.backfill.ticker == "BIL"
+        # YF maps to BIL> (explicit suppression) so the no-key default stays
+        # YF-only (#70).
+        yf = store._parse_ticker("RISKFREE", "YF")
+        assert (yf.source, yf.ticker) == ("YF", "BIL")
+        assert yf.backfill is None
 
         pv = store._parse_ticker("RISKFREE", "PV")
         assert (pv.source, pv.ticker) == ("PV", "CASHX")
