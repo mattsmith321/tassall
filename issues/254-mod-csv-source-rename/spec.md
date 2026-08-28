@@ -3,7 +3,7 @@
 **Type:** mod - rename `custom_source.py`/`CustomSource`/`CUSTOM`/loose `data/` CSVs to `csv_source.py`/`CsvSource`/`CSV`/`data/CSV/`
 **Files:** see Files section
 **Branch:** mod/csv-source-rename  (this PR closes #254)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** GO v2 (review #1 folded; approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -130,9 +130,10 @@ Existing coverage is adjusted, not redesigned:
 - Real CLI run of a CSV-backed model from the engine root (e.g.
   `tassall SAVINGS`) completes and its log shows the `CSV` source and
   `.tassall_cache/CSV/` population.
-- `grep -rn "CUSTOM\|CustomSource\|custom_source" --exclude-dir=issues .`
-  over the repo returns matches ONLY in `docs/DECISIONS.md` historical
-  entries (which are never edited) and `.tassall_cache/`/`output/` debris.
+- `grep -rn "CUSTOM\|CustomSource\|custom_source" --exclude-dir=issues
+  --exclude-dir=.git .` over the repo returns matches ONLY in
+  `docs/DECISIONS.md` historical entries (which are never edited) and
+  `.tassall_cache/`/`output/` debris.
 - Local CI gate set clean (see Constraints).
 
 ## Constraints

@@ -40,3 +40,80 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-28)
+
+- No blocking correctness or scope gaps found. The path contract matches the
+  current construction flow: `Orchestrator` passes its root `data_dir` to
+  `build_registry`, which is the only production `CustomSource` construction
+  site, and no caller currently passes a source-suffixed directory. Having
+  `CsvSource` append `CSV/` itself therefore avoids both semantic drift in
+  `[paths] data_dir` and the warned-about double append.
+- The source-key blast radius is complete. A repository-wide occurrence audit
+  (excluding the issue artifacts, ignored caches/output, and git metadata)
+  found the production literals only in `custom_source.py`,
+  `market_data/__init__.py`, and the `base_source.py` mixed-frequency docstring.
+  Every non-historical config, test, and documentation occurrence is in the
+  spec's Files list. The `custom_data_dir` migration-compatibility assertions
+  in `tests/test_config.py` are historical config-key coverage, not remnants of
+  this source name, and correctly remain untouched.
+- The file-layout fallout is covered. `test_custom_source.py` writes all of its
+  temporary source files at the supplied root today, and
+  `test_orchestrator.py::test_parallel_matches_serial_including_failure`
+  likewise copies/writes ticker CSVs directly into a temporary `data_dir`.
+  Both owning test files are listed, and the test requirements explicitly move
+  such fixtures beneath `{root}/CSV/`. The committed-artifact tests continue to
+  pass the root `data/`, which directly exercises the intended contract after
+  the tracked files move.
+- The optional-inflation behavior is independent of the registry spelling:
+  `MarketData.fetch` catches `FileNotFoundError` and compares the failing
+  `(ticker, source)` tuple with the configured inflation tuple; it contains no
+  `"CUSTOM"` branch. Renaming both the config and registry key preserves the
+  narrow catch, while malformed CSV `ValueError`s remain fatal as intended.
+- Cache pathing is already source-token-driven:
+  `Fetcher._fetch_one` passes `ticker_config.source` to
+  `CacheUtil.cache_path`. The planned key change therefore yields
+  `.tassall_cache/CSV/` without source-specific cache code, and leaving the old
+  ignored directory orphaned is consistent with the stated no-migration scope.
+- The implementation is mechanical within the xenon budget. The only touched
+  source functions either retain their control flow or add one path segment;
+  no proposed branch raises a function above CC 10.
+- Non-blocking acceptance-criterion note: the proposed recursive grep should
+  also exclude `.git` (for example, `--exclude-dir=.git`) so repository metadata
+  cannot create environment-dependent binary/history matches. This does not
+  affect the change's design or implementability.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-28)
+
+Repo access assumed. The spec at issues/254-mod-csv-source-rename/spec.md is
+the source of truth.
+Follow the spec's Implementation order. Use `git mv` for the module rename
+and the four data-file moves so history follows. Engine repo ONLY: the
+spec's "Lab counterpart" section is explicitly not part of this
+implementation. For the real-CLI-run bar, `tassall SAVINGS` from the repo
+root is a suitable CSV-backed model; confirm the log shows the CSV source
+and that `.tassall_cache/CSV/` populates.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/csv-source-rename (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
