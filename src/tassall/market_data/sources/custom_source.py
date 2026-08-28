@@ -6,13 +6,13 @@ index via cumulative product — the same technique the PV/LZP sources use, but 
 a simple CSV format and tracked in the repo.
 
 File layout expected:
-    custom_data/{ticker}.csv        (header: date,return)
+    data/{ticker}.csv               (header: date,return)
 
 'return' is a per-period simple return (decimal, e.g. 0.0018 = 0.18%). adj_close
 is synthesized as cumprod(1 + return), starting at 1 + return[0]. Only adj_close
 is available — no OHLCV.
 
-Unlike PV/LZP data, these files are non-proprietary and tracked (custom_data/ is
+Unlike PV/LZP data, these files are non-proprietary and tracked (data/ is
 not gitignored), so CUSTOM-backed models run on a clean checkout.
 
 Frequency (monthly vs daily) is a property of each file, inferred from the median
@@ -59,7 +59,7 @@ class CustomSource(BaseSource):
     def __init__(
         self,
         api_key: str | None = None,
-        data_dir: Path = Path("custom_data"),
+        data_dir: Path = Path("data"),
     ) -> None:
         super().__init__(api_key)
         self._data_dir = Path(data_dir)

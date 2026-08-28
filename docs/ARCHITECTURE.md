@@ -146,8 +146,8 @@ tassall/                          ← repo root
 │
 ├── configs/                      ← model INI configs; full layout and resolution
 │                                   scope in docs/layers/model-store.md
-├── data/                         ← fetched + user-supplied market data (gitignored);
-│                                   cache layout in docs/layers/market-data.md
+├── data/                         ← tracked CUSTOM return-series CSVs (date,return);
+│                                   user-source data lives in workspaces (data/<KEY>)
 └── output/                       ← backtest results, Excel exports (gitignored)
 ```
 
@@ -429,7 +429,7 @@ each layer doc's Deferred section.
   rolling-universe strategies (survivorship bias). Individual layers are
   unchanged — they get called per rebalance period with narrower inputs.
 - **BYOD / BYOT** — bring-your-own data/tickers; exclusively a Market Data
-  concern (files in `data/custom/`), downstream layers fully insulated.
-  Credentials must never live in INI config files.
+  concern (rides the user-sources `data/<KEY>` convention), downstream layers
+  fully insulated. Credentials must never live in INI config files.
 - **Plugin system** — the strategy registry is the first step; a future
   plugin would register itself into `STRATEGY_REGISTRY` at import time.

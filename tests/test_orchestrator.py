@@ -499,16 +499,16 @@ class TestMonthlySourceRestrictions:
 
 
 class TestOrchestratorCallsValidation:
-    def test_custom_data_root_is_forwarded_to_registry(self, tmp_path):
-        custom_data_dir = tmp_path / "custom"
+    def test_data_root_is_forwarded_to_registry(self, tmp_path):
+        data_dir = tmp_path / "custom"
         with (
             patch("tassall.orchestrator.ModelStore"),
             patch("tassall.orchestrator.build_registry", return_value={}) as build,
             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
         ):
-            Orchestrator(custom_data_dir=custom_data_dir)
+            Orchestrator(data_dir=data_dir)
 
-        build.assert_called_once_with(custom_data_dir=custom_data_dir)
+        build.assert_called_once_with(data_dir=data_dir)
 
     def test_configured_model_roots_are_forwarded_to_store(self, tmp_path):
         config_dir = tmp_path / "models"
@@ -3542,7 +3542,7 @@ class TestSpawnedParallelBatch:
             cache_dir=cache_dir,
             force_refresh=force_refresh,
             config_dir=Path("configs"),
-            custom_data_dir=Path("custom_data"),
+            data_dir=Path("data"),
             today=date(2022, 12, 31),
         )
         if force_refresh:
@@ -3591,14 +3591,14 @@ class TestSpawnedParallelBatch:
             assert all(not record.failed for record, _ in results)
 
     def test_parallel_matches_serial_including_failure(self, tmp_path):
-        custom_data_dir = tmp_path / "custom-data"
-        custom_data_dir.mkdir()
+        data_dir = tmp_path / "custom-data"
+        data_dir.mkdir()
         for ticker in ("CASH", "SAVINGS", "CHECKING"):
-            source = Path("custom_data") / f"{ticker}.csv"
-            (custom_data_dir / source.name).write_text(
+            source = Path("data") / f"{ticker}.csv"
+            (data_dir / source.name).write_text(
                 source.read_text(encoding="utf-8"), encoding="utf-8"
             )
-        (custom_data_dir / "BAD.csv").write_text(
+        (data_dir / "BAD.csv").write_text(
             "date,return\n2020-01-31,not-a-number\n", encoding="utf-8"
         )
         model_file = tmp_path / "parallel-models.ini"
@@ -3657,7 +3657,7 @@ trading_frequency: ME\n
         ]
         common = {
             "config_dir": Path("configs"),
-            "custom_data_dir": custom_data_dir,
+            "data_dir": data_dir,
             "today": date(2022, 12, 31),
         }
         serial = Orchestrator(cache_dir=tmp_path / "serial-cache", **common).run_batch(
@@ -3779,7 +3779,7 @@ class TestWorkerConstruction:
             max_cache_age_hours=12,
             config_dir=Path("configs"),
             private_dir=tmp_path / "private",
-            custom_data_dir=Path("custom_data"),
+            data_dir=Path("data"),
             today=fixed_today,
         )
         round_tripped = pickle.loads(pickle.dumps(config))

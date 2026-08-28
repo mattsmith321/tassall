@@ -234,7 +234,7 @@ class TestRiskFreeIntegration:
 
     def test_cash_asset_loads_and_committed_csv_is_flat(self) -> None:
         model = ModelStore().load("CASH")
-        prices = CustomSource(data_dir=Path("custom_data")).fetch("CASH")
+        prices = CustomSource(data_dir=Path("data")).fetch("CASH")
 
         assert model.tickers[0].source == "CUSTOM"
         assert model.tickers[0].ticker == "CASH"

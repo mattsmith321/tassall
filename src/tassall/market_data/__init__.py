@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 
 def build_registry(
-    custom_data_dir: Path | None = None,
+    data_dir: Path | None = None,
 ) -> dict[str, BaseSource]:
     """
     Construct the SOURCE_REGISTRY with fully-instantiated sources.
@@ -67,7 +67,7 @@ def build_registry(
     own data dir from its registry KEY.
 
     Args:
-        custom_data_dir: Optional root for tracked CUSTOM return-series CSVs.
+        data_dir: Optional root for tracked CUSTOM return-series CSVs.
 
     Returns:
         dict mapping source key strings to BaseDataSource instances.
@@ -81,9 +81,7 @@ def build_registry(
     # No API key; ships with the engine, so registered here rather than as an
     # optional user source.
     registry["CUSTOM"] = (
-        CustomSource()
-        if custom_data_dir is None
-        else CustomSource(data_dir=custom_data_dir)
+        CustomSource() if data_dir is None else CustomSource(data_dir=data_dir)
     )
 
     # TIINGO: API key required

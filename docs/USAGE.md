@@ -44,6 +44,7 @@ output_dir = "output"
 cache_dir = ".tassall_cache"
 config_dir = "configs"
 private_dir = "configs/private"
+data_dir = "data"
 
 [cache]
 max_age_hours = 12
@@ -58,10 +59,11 @@ workers = 4  # optional; omit for half the CPU count (minimum 1)
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
 `backfills.ini`; `private_dir` supplies the recursively scanned private-model
-root. Secrets remain in their existing environment variables. A stale
-`pv_dir`/`lzp_dir` left in an older `tassall.toml` is warned as an unknown
-key and ignored (those entries moved out with the user-sources package -
-see "Optional user sources" below).
+root; `data_dir` locates the tracked CUSTOM return-series CSVs (default
+`data/`). Secrets remain in their existing environment variables. Stale keys
+from older `tassall.toml` files are warned as unknown and ignored:
+`pv_dir`/`lzp_dir` (moved out with the user-sources package - see "Optional
+user sources" below) and `custom_data_dir` (renamed to `data_dir`).
 
 `--workers N` overrides `[batch].workers`. An explicit `1` forces the serial
 loop. Windows values are capped at the process-pool platform limit of 61.

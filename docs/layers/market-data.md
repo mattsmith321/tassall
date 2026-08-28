@@ -41,7 +41,7 @@ src/tassall/market_data/
         yfinance_source.py    ← YF  (no API key)
         tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
         fredapi_source.py     ← FRED (FRED_API_KEY env var)
-        custom_source.py      ← CUSTOM (tracked date,return CSVs in custom_data/)
+        custom_source.py      ← CUSTOM (tracked date,return CSVs in data/)
                               (PV/LZP user-source adapters live in the optional
                                tassall_user_sources package, outside this repo)
 ```
@@ -184,7 +184,7 @@ construction details, session-cache/cache-path internals, splice diagnostics,
 and source-adapter fetch details. Coverage problems and unavailable configured
 source credentials remain WARNING so they are visible at the quiet default.
 
-The CLI resolves `cache_dir`, `cache.max_age_hours`, and `custom_data_dir`
+The CLI resolves `cache_dir`, `cache.max_age_hours`, and `data_dir`
 once from the optional CWD `tassall.toml`, then injects them through
 `Orchestrator` into `Fetcher` and the CUSTOM source constructor.
 Market-data code does not discover or read application configuration itself;
@@ -201,7 +201,7 @@ user sources resolve their own data dirs (KEY convention above).
 | `YF`     | `YFinanceSource`           | nothing                   |
 | `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
 | `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
-| `CUSTOM` | `CustomSource`             | `custom_data_dir` (tracked, default `custom_data/`) |
+| `CUSTOM` | `CustomSource`             | `data_dir` (tracked, default `data/`) |
 | `PV`, `LZP` | optional user-source adapters (`tassall_user_sources` package) | package installed; data dir `data/<KEY>` from CWD or `TASSALL_<KEY>_DIR` |
 
 Missing API keys log a warning and omit the source (not an error). The PV and
@@ -230,7 +230,7 @@ tail while taking the primary source from the consuming token. A FRED key and
 network access are required for real metrics.
 
 `CUSTOM` loads our own **committed** return series from
-`{custom_data_dir}/{ticker}.csv` (header `date,return`; `return` = per-period
+`{data_dir}/{ticker}.csv` (header `date,return`; `return` = per-period
 simple return, decimal). It synthesizes `adj_close` as `cumprod(1 + return)` —
 the same technique as PV/LZP, but CSV-format and tracked in the repo (so
 CUSTOM-backed models run on a clean checkout). A file may be monthly or daily;
@@ -329,8 +329,9 @@ Three levels:
 - `--force-refresh` bypasses the initial disk read. During a parallel batch, a
   Manager dictionary used as a set records successfully refreshed keys, so
   waiting workers load the first replacement instead of refreshing it again.
-  The marker is scoped to one `run_batch()` invocation. Never touches
-  `data/custom/`; the PriceData memo does not alter these Fetcher semantics.
+  The marker is scoped to one `run_batch()` invocation. Never writes to the
+  CUSTOM/user-source data roots (`data/`, `data/<KEY>`); the PriceData memo
+  does not alter these Fetcher semantics.
 - A very long parallel batch can cross a cache staleness threshold. A worker
   that already holds a session snapshot retains it, while another worker may
   refresh that key once for that staleness crossing.
@@ -446,6 +447,8 @@ so far live only in code/spec docs:
 ## Deferred / Future
 
 - **BYOD / BYOT** — user-supplied data/tickers; exclusively this layer's
-  concern; credentials never in INI files; files in `data/custom/` (gitignored).
+  concern; credentials never in INI files; future user-supplied data rides
+  the user-sources `data/<KEY>` convention (workspace-tracked, or untracked
+  in-place).
 - **Dynamic Universe Selection** — future layer above Market Data; would call
   this layer per rebalance period; interface here unchanged.

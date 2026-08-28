@@ -3,7 +3,7 @@ tests/market_data/test_custom_source.py
 
 Unit tests for tassall.market_data.sources.custom_source.CustomSource — the
 tracked CSV returns loader — plus the BaseSource.frequency_for default hook and
-the committed custom_data/SAVINGS.csv artifact.
+the committed data/SAVINGS.csv artifact.
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ class TestMarketDataDelegation:
 
 class TestCommittedArtifact:
     def test_savings_csv_loads_and_is_monthly(self):
-        source = CustomSource(data_dir=REPO_ROOT / "custom_data")
+        source = CustomSource(data_dir=REPO_ROOT / "data")
         df = source.fetch("SAVINGS")
         assert not df.empty
         assert df["adj_close"].is_monotonic_increasing  # savings never goes down
@@ -129,14 +129,14 @@ class TestCommittedArtifact:
         assert source.frequency_for("SAVINGS") == "ME"
 
     def test_cd_csv_loads_and_is_monotonic(self):
-        source = CustomSource(data_dir=REPO_ROOT / "custom_data")
+        source = CustomSource(data_dir=REPO_ROOT / "data")
         df = source.fetch("CD")
         assert df["adj_close"].is_monotonic_increasing
         assert df.index.min().year <= 1970
         assert source.frequency_for("CD") == "ME"
 
     def test_checking_csv_is_flat_zero(self):
-        source = CustomSource(data_dir=REPO_ROOT / "custom_data")
+        source = CustomSource(data_dir=REPO_ROOT / "data")
         df = source.fetch("CHECKING")
         # Constant 0% -> flat index at 1.0 throughout.
         assert np.allclose(df["adj_close"].to_numpy(), 1.0)

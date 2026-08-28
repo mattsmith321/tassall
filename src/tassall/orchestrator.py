@@ -121,7 +121,7 @@ class Orchestrator:
         max_cache_age_hours: int = 12,
         config_dir: Path = Path("configs"),
         private_dir: Path = Path("configs/private"),
-        custom_data_dir: Path = Path("custom_data"),
+        data_dir: Path = Path("data"),
         today: date | None = None,
     ) -> None:
         self._cache_dir = Path(cache_dir)
@@ -129,7 +129,7 @@ class Orchestrator:
         self._max_cache_age_hours = max_cache_age_hours
         self._config_dir = Path(config_dir)
         self._private_dir = Path(private_dir)
-        self._custom_data_dir = Path(custom_data_dir)
+        self._data_dir = Path(data_dir)
         self._today = today if today is not None else date.today()
         self.model_store = ModelStore(
             config_dir=self._config_dir,
@@ -138,7 +138,7 @@ class Orchestrator:
         )
 
         self._registry = build_registry(
-            custom_data_dir=self._custom_data_dir,
+            data_dir=self._data_dir,
         )
         fetcher = build_fetcher(
             registry=self._registry,
@@ -163,7 +163,7 @@ class Orchestrator:
             max_cache_age_hours=self._max_cache_age_hours,
             config_dir=self._config_dir,
             private_dir=self._private_dir,
-            custom_data_dir=self._custom_data_dir,
+            data_dir=self._data_dir,
             today=self._today,
         )
 
@@ -176,7 +176,7 @@ class Orchestrator:
             max_cache_age_hours=config.max_cache_age_hours,
             config_dir=config.config_dir,
             private_dir=config.private_dir,
-            custom_data_dir=config.custom_data_dir,
+            data_dir=config.data_dir,
             today=config.today,
         )
 

@@ -97,8 +97,10 @@ addendum (never silently edit old entries).
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
   unregistered key must fail fast.
 - **`configs/private/`** — gitignored, proprietary: never read, reference,
-  or commit anything from it. **`.tassall_cache/`, `data/`, and `output/`**
-  are fully gitignored — never commit their contents.
+  or commit anything from it. **`.tassall_cache/` and `output/`**
+  are fully gitignored — never commit their contents. **`data/`** is the
+  tracked home of the CUSTOM return-series CSVs (user-source data lives in
+  workspaces, not here).
 - **Naming** — `snake_case` source files/functions, `PascalCase` dataclasses,
   `UPPER_CASE` constants/registry keys. No `camelCase` anywhere. Content docs
   use lowercase kebab-case (see `docs/AGENTS.md` → "Type Vocabulary & Naming").
