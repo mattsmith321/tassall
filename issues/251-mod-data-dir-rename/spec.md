@@ -11,7 +11,7 @@ this PR): explicit per-file `git mv` of the four CSVs into the existing
 `data/`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #246 (merged, PR #253). Sequenced before #252.
 **Branch:** mod/data-dir-rename  (this PR closes #251)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation; review #4 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 

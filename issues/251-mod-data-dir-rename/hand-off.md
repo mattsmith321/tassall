@@ -309,3 +309,39 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-28)
+
+Findings:
+
+- No blocking findings. The v4 lab command is executable in PowerShell:
+  `git mv -n custom_data/CASH.csv custom_data/CD.csv
+  custom_data/CHECKING.csv custom_data/SAVINGS.csv data/` succeeds and maps
+  exactly to the four intended `data/*.csv` destinations. The header no
+  longer advertises the directory rename for the non-empty lab destination.
+
+- The engine Scope and Implementation now consistently require `data/` to
+  have no entries of any kind, including hidden entries, before removing it
+  and renaming `custom_data/`. The current engine `data/` has zero entries,
+  and the exact-destination/no-nested-directory acceptance check remains in
+  place.
+
+- All earlier review findings remain cleanly folded: the code and test rename
+  inventory is complete; the stale key is warned and ignored with focused
+  coverage; force-refresh prevents cached smoke-test false positives; all
+  four live `data/custom/` doc passages are in scope with a direct stale-path
+  check; and the runtime-writer invariant accurately supports the gitignore
+  change.
+
+- The change preserves the `CUSTOM` registry contract and layer boundaries,
+  updates the authoritative documentation and decision log, and leaves
+  `private_dir` untouched for #252. The acceptance criteria are sufficient
+  for implementation and verification.
+
+GO (ready to implement as specced)
+
+## Implementation note (Claude, 2026-08-28)
+
+Spec GO v4 (re-review #4 clean). Implementer per the issue Plan: Claude
+direct (lab follow-through outside the Codex protocol). No Codex implement
+request follows. Lab push gated on Matt's go.
