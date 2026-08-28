@@ -5,7 +5,7 @@
 (cleanup), `.claude/skills/pv-refresh/` (removed), `.claude/settings.json`
 (stale permission removed); plus out-of-repo creation of the `tassall-lab` repo
 **Branch:** chore/tassall-lab-inversion  (this PR closes #70)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation; review #4 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 

@@ -363,3 +363,45 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-28)
+
+Findings:
+
+- No blocking findings. The review #3 role-enumeration fold is complete in both
+  Design and acceptance criterion 2. The seven named roots match the `Model`
+  contract and `MarketData._collect_configs()`: `tickers`,
+  `offensive_tickers`, `defensive_tickers`, `possession_tickers`,
+  `risk_free_ticker`, `benchmark_ticker`, and `inflation_ticker`. Requiring
+  recursive traversal of each root's backfill tail closes the prior gap that
+  could have missed TDM's actual universe chains.
+
+- The YF/FRED prescription is consistent with current parsing and runtime
+  behavior. `YF = BIL>` is a valid source-less risk-free mapping whose trailing
+  separator suppresses the BackfillRegistry tail. PV, LZP, and TIINGO are
+  forbidden throughout the designated graphs; FRED is confined to the
+  explicitly retained inflation chain. The real runs require only
+  `FRED_API_KEY` and use an empty cache or `--force-refresh`, so the fresh-clone
+  behavior is meaningfully exercised.
+
+- The review #3 constraint fold is complete. Migration is copy-only until the
+  lab commit, manifest comparison, acceptance runs, and parity check have
+  passed. Deletion is isolated to Tier 3 afterward. The branch-path allowlist
+  now includes both `.claude/skills/pv-refresh/` and
+  `.claude/settings.json`, matching the Design and Files sections while still
+  excluding lab-bound data and output.
+
+- The earlier CUSTOM, privacy, and skill-relocation findings remain fully
+  resolved. Lab `custom_data/` is an explicit tracked copy and the public copy
+  remains intact; active engine-side `pv-refresh` references are removed;
+  migration completeness is verified without reading private config contents;
+  and Matt retains the per-file adjudication, full-diff privacy review, and
+  explicit approval gates for GitHub repo creation and push.
+
+- The zero-engine-code boundary remains credible. CWD app-config discovery,
+  relative run-root paths, the missing-private-directory scan guard, and
+  existing source/token grammar provide the requested behavior without a
+  source, contract, registry-key, or layer-boundary change. The specified docs
+  and full local gate set are proportionate to the operational migration.
+
+GO (ready to implement as specced)
