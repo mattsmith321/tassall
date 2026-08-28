@@ -2,10 +2,10 @@
 
 **Type:** chore - workspace inversion migration; zero engine code
 **Files:** `CLAUDE.md`, `docs/USAGE.md`, `docs/DECISIONS.md`, `configs/*.ini`
-(cleanup), `.claude/skills/pv-refresh/` (removed); plus out-of-repo creation of
-the `tassall-lab` repo
+(cleanup), `.claude/skills/pv-refresh/` (removed), `.claude/settings.json`
+(stale permission removed); plus out-of-repo creation of the `tassall-lab` repo
 **Branch:** chore/tassall-lab-inversion  (this PR closes #70)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -79,6 +79,7 @@ Two-persona model (design frame, goes in the DECISIONS entry):
 tassall-lab/
   tassall.toml        # run-root app config (below)
   configs/            # living catalog: infrastructure INIs + personal models
+  custom_data/        # COPIES of the tracked engine custom_data/ CSVs
   data/PV/            # from tassall data/custom/PV (custom/ level dropped)
   data/LZP/           # from tassall data/custom/LZP
   data/scraped/       # scraped sources, room to grow (created empty)
@@ -91,6 +92,13 @@ tassall-lab/
   .claude/
 ```
 
+`custom_data/` exists because the seeded lab catalog includes
+`configs/banking.ini`, whose models use `CUSTOM|` tickers backed by tracked
+CSVs in the engine's `custom_data/`. Those CSVs are **copied** to the lab, not
+moved - they are tracked engine assets and the in-place persona keeps them.
+This is the one deliberate ongoing duplication beyond the configs themselves,
+and it diverges under the same copy-and-diverge rule.
+
 Lab `tassall.toml` (complete):
 
 ```toml
@@ -102,6 +110,7 @@ cache_dir = ".tassall_cache"
 config_dir = "configs"
 pv_dir = "data/PV"
 lzp_dir = "data/LZP"
+custom_data_dir = "custom_data"
 
 [cache]
 max_age_hours = 12
@@ -110,12 +119,12 @@ max_age_hours = 12
 default_level = "quiet"
 ```
 
-Notes: `private_dir` and `custom_data_dir` are omitted - their engine defaults
-point at directories that will not exist in the lab, and both are guarded
-(`model_store.py:142`; `CustomSource` only resolves on CUSTOM-source tickers,
-which lab configs migrating from the engine repo may use only if the relevant
-CSVs are also migrated - migration checks for `CUSTOM|` tokens in migrated
-INIs and moves the referenced CSVs if any).
+Notes: `private_dir` is omitted - its engine default points at a directory
+that will not exist in the lab, and the scan is guarded
+(`model_store.py:142`, `if private_dir.exists()`). `custom_data_dir` is
+declared explicitly and points at the lab's copied `custom_data/` (see
+layout note above), so the seeded `banking.ini` CUSTOM models resolve
+lab-locally.
 
 Lab `.gitignore` (complete): `output/`, `.tassall_cache/`, `__pycache__/`,
 `.claude/settings.local.json`, `Thumbs.db`, `Desktop.ini`. Everything else is
@@ -158,6 +167,45 @@ then edited down.
 by file. Nothing is reverted, staged, discarded, or committed on the
 implementer's judgment alone. This is a hard constraint.
 
+### Public examples run YF-only (decided; from review #1)
+
+The adjudicated cleanup decides *which* content stays public, but the cleaned
+result must additionally satisfy a behavior bar: **designated example models
+run from a fresh clone with no private sources and no API keys.**
+
+Why this needs prescribing: today's public configs do not satisfy it. The
+effective TDM source is TIINGO (API key), and Model Store hydrates TDM's roles
+through registry backfill chains bearing LZP tails (e.g. `SPY>VFINX>LZP|SPY`,
+risk-free `BIL>FRED|DTB3>LZP|BIL`). `Fetcher.fetch()` recursively fetches
+every configured tail regardless of the model window, so start-date choices
+cannot remove the dependency - the resolved graph itself must be clean.
+
+Prescription:
+
+- Designated example models: `TDM` plus one CUSTOM-backed banking model
+  (e.g. `SAVINGS`). The bar applies to **every collected role** of a
+  designated model - offensive/defensive universe, possession, risk-free,
+  benchmark.
+- Effective source for the designated models is bare `YF` (via the cleaned
+  `defaults.ini` or per-model `source`).
+- No PV or LZP node may appear in a designated model's hydrated graph, and no
+  API-key source (TIINGO/FRED) may be required. Mechanism: the ticker grammar's
+  explicit suppression token - a trailing `>` (`SPY>`) bypasses the
+  BackfillRegistry (`model_store.py:1284`) - or a YF-only inline chain. The
+  public risk-free chain in `configs/riskfree.ini` becomes YF-only
+  (e.g. `YF|BIL>`); shortened history floors (SPY 1993, BIL 2007) are
+  acceptable for examples and get a comment noting deeper history requires
+  optional sources.
+- `configs/backfills.ini` keeps its registry chains untouched, including
+  LZP-bearing tails - they are the documented backfill examples and serve
+  users who install the optional sources (#246). Non-designated catalog
+  entries (e.g. `assets.ini` ASSET models) may keep registry-chain exposure;
+  the stranger bar applies to the designated examples, with a comment in the
+  cleaned configs saying which models are stranger-runnable.
+- Verification is acceptance criterion 2: a model-hydration assertion that the
+  designated models' resolved graphs contain no PV/LZP/TIINGO/FRED nodes,
+  followed by the real CLI runs.
+
 Known inventory as of spec-writing (2026-08-28), with the expected (not
 binding) disposition:
 
@@ -182,6 +230,8 @@ binding) disposition:
 - `.gitignore`: verified current content stays correct as-is. `data/`,
   `output/`, `configs/private/` remain ignored - the in-place persona still
   needs all three ignores. No edit.
+- `custom_data/`: the tracked engine CSVs stay in place unchanged (the lab
+  receives copies, not the originals).
 - Root `tassall.toml`: keeps its current defaults (including
   `data/custom/PV` etc.) so an in-place clone works unchanged. No edit.
 - `configs/test/`: untouched.
@@ -193,7 +243,14 @@ binding) disposition:
 - `.claude/skills/pv-refresh/` **moves to the lab** (it operates on PV data,
   which now lives there). Lab copy updates its internal paths
   (`data/custom/PV` -> `data/PV`; `configs/assets.ini` -> lab's copy). The
-  tassall copy is deleted on this branch.
+  tassall copy is deleted on this branch, and every active engine-side
+  reference goes with it: the stale
+  `Bash(bash .claude/skills/pv-refresh/save_and_pace.sh:*)` permission in
+  `.claude/settings.json` is removed, and the `/pv-refresh` instruction
+  comment in `configs/assets.ini` is removed during the cleanup if it would
+  otherwise survive adjudication. `docs/notes.md`'s reference resolves via
+  that file's own migration/retirement. Historical spec folders keep their
+  mentions (append-only audit trail).
 - `open-issue` is **copied** (not moved) to the lab: research sessions surface
   engine issues; the skill already targets the tassall repo explicitly and
   works from any CWD.
@@ -228,9 +285,13 @@ Sequencing (tiers; the branch only ever contains tassall-side artifacts):
 1. **Tier 1 - create and seed the lab (out-of-repo).** Create private GH repo
    `tassall-lab` (`gh repo create`), clone as sibling. Seed layout, lab
    `tassall.toml`, `.gitignore`, `CLAUDE.md`, `.claude/`. Copy configs
-   (working tree + private, collision assert), move PV/LZP data, sort the
-   workbench inventory with Matt (lab-ward copies land here). Initial commit +
-   push in the lab repo.
+   (working tree + private, collision assert), copy `custom_data/` CSVs, move
+   PV/LZP data, sort the workbench inventory with Matt (lab-ward copies land
+   here). Record the migration manifest (acceptance criterion 7) before any
+   engine-side source copy is deleted. Initial commit + push in the lab repo.
+   **Both outward mutations in this tier - the `gh repo create` and the lab
+   push - wait for Matt's explicit go**, in addition to the interactive
+   adjudication.
 2. **Tier 2 - verify the lab runs.** Acceptance runs below. Nothing merges in
    tassall until these pass.
 3. **Tier 3 - tassall-side cleanup (on this branch).** With Matt: edit public
@@ -251,18 +312,30 @@ Acceptance criteria:
 1. **Lab persona:** from `tassall-lab/` (shared venv active), a personal model
    run (e.g. `tassall MJS-Sixth-Sense-Best --excel-results`) succeeds; output
    lands in `tassall-lab/output/`, cache in `tassall-lab/.tassall_cache/`, PV
-   source resolves `tassall-lab/data/PV`.
-2. **In-place persona:** from `tassall/`, `tassall TDM` still runs against the
-   cleaned public configs (fetching via YF; no PV/LZP/private dependency).
+   source resolves `tassall-lab/data/PV`. Additionally a CUSTOM-backed run
+   (e.g. `tassall SAVINGS`) succeeds and resolves `tassall-lab/custom_data/`.
+2. **In-place persona:** from `tassall/`, a model-hydration assertion (script
+   via ModelStore, no engine change) verifies each designated example model's
+   resolved graph contains no PV/LZP/TIINGO/FRED nodes; then `tassall TDM`
+   and the designated CUSTOM example run successfully with no API keys set
+   and no private sources present.
 3. **Model parity spot-check:** one model run from the lab produces results
    identical to the same model run from tassall pre-migration (same window,
    same config content) - guards against a path/config transcription slip.
 4. **Clean tree:** after Tier 3, `git status` in tassall is clean (no modified
    or untracked files) - the workbench is fully resolved.
 5. **Suite + gates:** `python -m pytest tests/` green; local CI gate set green.
-6. **Privacy check:** the branch diff contains no content from
-   `configs/private/` or `data/custom/` (nothing private enters the public
-   repo's history via this PR).
+6. **Privacy check (two parts):** (a) the branch diff contains no
+   `configs/private/` or `data/custom/` path; (b) Matt reviews the complete
+   branch diff for personal model/research content before merge - the path
+   check alone cannot catch private text pasted into a normally tracked file
+   during cleanup.
+7. **Migration manifest:** before any engine-side source copy is deleted, a
+   manifest of the migrated gitignored assets (file names, counts, sizes;
+   hashes where cheap) is recorded and verified against the lab commit - the
+   ignored sources have no public-repo recovery history and their contents may
+   not be read in-session, so completeness is checked by inventory, not by
+   reading.
 
 ## Constraints
 
@@ -295,10 +368,13 @@ Engine repo (this branch):
 - `issues/70-chore-tassall-lab-inversion/` (spec + hand-off)
 - `CLAUDE.md`, `docs/USAGE.md`, `docs/DECISIONS.md`
 - `configs/adm.ini`, `configs/assets.ini`, `configs/defaults.ini`,
-  `configs/tdm.ini` (cleanup; exact edits from the adjudicated sort)
+  `configs/tdm.ini` (cleanup; exact edits from the adjudicated sort) plus
+  `configs/riskfree.ini` (YF-only public risk-free chain) and any other
+  `configs/*.ini` the YF-only prescription or the sort touches
 - `docs/notes.md`, `docs/AssetBackfills.xlsx`, `docs/ARCHITECTURE.md`,
   `docs/CHEATSHEET.md` (disposition from the adjudicated sort)
 - `.claude/skills/pv-refresh/` (deleted)
+- `.claude/settings.json` (stale pv-refresh permission removed)
 
 Lab repo (out of scope for this PR, created alongside): full layout per Design.
 

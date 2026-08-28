@@ -42,3 +42,127 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-28)
+
+Findings:
+
+- Blocking - the lab CUSTOM-data design is internally inconsistent and would
+  break part of the copied catalog. The spec seeds `tassall-lab/configs/` from
+  all public working-tree configs, which includes `configs/banking.ini` and its
+  four `CUSTOM|` models. Their CSVs are tracked engine assets under
+  `custom_data/`. The proposed lab layout has no `custom_data/`, the lab
+  `tassall.toml` omits `custom_data_dir` (therefore resolving it to
+  `tassall-lab/custom_data`), and the migration inventory does not include
+  those files. The note about moving CSVs found by a `CUSTOM|` scan is not a
+  safe resolution: moving tracked public CSVs would break the in-place persona.
+  Specify that the required tracked CSVs are copied into a declared lab
+  `custom_data/` layout (or give `custom_data_dir` another explicit lab-local
+  path), while the engine copies remain, and add a CUSTOM-backed lab acceptance
+  run or equivalent file-resolution check.
+
+- Blocking - acceptance criterion 2 is not achievable from the currently
+  described public-config cleanup. The current effective `TDM` source is
+  `TIINGO`, not YF. More importantly, Model Store hydrates the current TDM roles
+  as `SPY>VFINX>LZP|SPY`, `VEU>VGTSX>LZP|VEU`,
+  `BND>VBMFX>LZP|BND`, risk-free
+  `BIL>FRED|DTB3>LZP|BIL`, and benchmark
+  `SPY>VFINX>LZP|SPY`. `Fetcher.fetch()` recursively fetches every configured
+  tail before Market Data windows the result, so choosing a later start date
+  does not remove the LZP dependency. The spec leaves the exact cleaned TDM and
+  defaults edits to live adjudication, but it must at least prescribe the
+  behavior needed by this acceptance criterion: make TDM's effective bare
+  source YF and suppress or otherwise remove LZP-bearing registry tails for
+  every collected universe/reference role, including risk-free and benchmark,
+  without damaging the backfill examples that intentionally retain them. Add a
+  dry-run/model-hydration assertion that the resolved TDM graph contains no PV
+  or LZP nodes, followed by the real CLI run.
+
+- Blocking - deleting `.claude/skills/pv-refresh/` leaves a tracked dangling
+  engine-side reference. `.claude/settings.json` still allows
+  `Bash(bash .claude/skills/pv-refresh/save_and_pace.sh:*)`, but that settings
+  file is absent from the tassall-side scope and Files list. Add it and remove
+  the stale permission. Also make removal of the `/pv-refresh` instruction in
+  the public `configs/assets.ini` cleanup explicit if that comment remains
+  after adjudication. `docs/notes.md` has another reference, but its planned
+  retirement or lab migration can resolve that one. No other active `.claude/`
+  skill depends on `pv-refresh`; historical specs need not be rewritten.
+
+- Confirmed - the core zero-engine-code claim is correct. `load_app_config()`
+  discovers only `Path("tassall.toml")` in the process CWD and preserves
+  relative paths; the CLI injects the configured config, cache, output, PV,
+  LZP, and CUSTOM paths. Model Store checks `private_dir.exists()` before its
+  recursive scan. Constructing the CUSTOM, PV, and LZP adapters does not require
+  their directories to exist; missing data fails only if a model actually
+  fetches from that source. Thus omission of `private_dir` is safe for the lab,
+  and omission of `custom_data_dir` is safe only after the first blocking item
+  is resolved.
+
+- Confirmed - `.gitignore`, root `tassall.toml`, and `configs/test/` need not
+  change for the inversion itself. Keeping `data/`, `output/`, and
+  `configs/private/` ignored preserves the in-place persona, and the unchanged
+  root app config preserves current engine-root behavior. No layer behavior or
+  boundary changes are implied, so no `docs/layers/*.md` edit is required.
+
+- Acceptance/privacy gap - the current committed branch diff contains only the
+  issue artifacts and no `configs/private/` or `data/custom/` path, but final
+  criterion 6 is too narrow to catch private text accidentally pasted into a
+  normally tracked config or document during cleanup. Require a final human
+  review of the complete tassall diff for personal model/research content, in
+  addition to the path check. Because ignored source assets have no public-repo
+  recovery history and their contents may not be read in-session, add a
+  migration manifest check based on names, counts, sizes, or hashes before
+  deleting source copies, and verify the lab commit contains the complete
+  inventory.
+
+- Workflow gap - Tier 1 performs two outward mutations, private GitHub repo
+  creation and a lab push. State explicitly that both wait for Matt's go, as
+  required by the repository workflow. This can coexist with the interactive
+  adjudication already required by the spec.
+
+NO-GO (resolve the CUSTOM-data layout, make the YF/no-LZP TDM configuration explicit, and remove all active engine-side `pv-refresh` references).
+
+## Spec-review request #2 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/70-chore-tassall-lab-inversion/spec.md (on branch
+chore/tassall-lab-inversion, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. All findings were
+accepted; what changed in v2:
+- Lab layout gains custom_data/ (copies of the tracked engine CSVs; engine
+  copies stay), lab tassall.toml now declares custom_data_dir, and a
+  CUSTOM-backed lab acceptance run was added (criterion 1).
+- New Design section "Public examples run YF-only": designated example models
+  (TDM + one CUSTOM banking model) must hydrate with no PV/LZP/TIINGO/FRED
+  nodes, via the trailing-> suppression token or YF-only inline chains;
+  riskfree.ini goes YF-only; backfills.ini registry chains stay untouched;
+  acceptance criterion 2 rewritten as hydration assertion + real no-key runs.
+- pv-refresh removal now includes the stale .claude/settings.json permission
+  and the assets.ini /pv-refresh comment; settings.json added to scope/Files.
+- Privacy criterion split into path check + Matt's full-diff human review;
+  new criterion 7 requires a migration manifest (names/counts/sizes/hashes)
+  verified against the lab commit before engine-side source copies are
+  deleted.
+- Tier 1's outward mutations (gh repo create, lab push) now explicitly wait
+  for Matt's go.
+Verify each fold is complete and consistent with the current code, and that no
+new contradiction was introduced (in particular: the YF-only mechanism against
+the ticker grammar in model_store.py, and the custom_data duplication against
+the in-place persona guarantees).
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
