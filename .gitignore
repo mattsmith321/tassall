@@ -3,7 +3,6 @@
 
 # Runtime outputs (never commit these)
 .tassall_cache/
-data/
 output/
 
 # Private configs (proprietary models)

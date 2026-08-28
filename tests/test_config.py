@@ -27,7 +27,7 @@ class TestLoadAppConfig:
 [paths]
 output_dir = "custom/output"
 cache_dir = "custom/cache"
-custom_data_dir = "custom/custom_data"
+data_dir = "custom/data"
 config_dir = "custom/configs"
 private_dir = "custom/private"
 
@@ -46,7 +46,7 @@ workers = 4
 
         assert config.output_dir == Path("custom/output")
         assert config.cache_dir == Path("custom/cache")
-        assert config.custom_data_dir == Path("custom/custom_data")
+        assert config.data_dir == Path("custom/data")
         assert config.config_dir == Path("custom/configs")
         assert config.private_dir == Path("custom/private")
         assert config.cache_max_age_hours == 48
@@ -168,7 +168,7 @@ enabled = true
         for field in (
             "output_dir",
             "cache_dir",
-            "custom_data_dir",
+            "data_dir",
             "config_dir",
             "private_dir",
         ):
@@ -189,6 +189,21 @@ enabled = true
         assert not hasattr(config, "lzp_dir")
         assert "pv_dir" in caplog.text
         assert "lzp_dir" in caplog.text
+
+    def test_renamed_data_dir_key_warns_and_ignores(self, tmp_path, caplog):
+        # #251 migration promise: a stale custom_data_dir (renamed to
+        # data_dir) is warned as unknown and ignored; data_dir falls back to
+        # its default.
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[paths]\ncustom_data_dir = "stale/custom"\n',
+        )
+
+        config = load_app_config(path)
+
+        assert not hasattr(config, "custom_data_dir")
+        assert config.data_dir == Path("data")
+        assert "custom_data_dir" in caplog.text
 
     def test_default_discovery_reads_cwd_only(self, tmp_path, monkeypatch):
         _write_toml(
@@ -218,7 +233,7 @@ def test_committed_toml_has_exact_app_config_defaults():
             "cache_dir": ".tassall_cache",
             "config_dir": "configs",
             "private_dir": "configs/private",
-            "custom_data_dir": "custom_data",
+            "data_dir": "data",
         },
         "cache": {"max_age_hours": 12},
         "logging": {"default_level": "quiet"},

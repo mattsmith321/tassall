@@ -7,7 +7,7 @@ output_dir = "output"
 cache_dir = ".tassall_cache"
 config_dir = "configs"
 private_dir = "configs/private"
-custom_data_dir = "custom_data"
+data_dir = "data"
 
 [cache]
 max_age_hours = 12

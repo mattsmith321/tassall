@@ -2875,7 +2875,7 @@ output_dir = "configured-output"
 cache_dir = "configured-cache"
 config_dir = "configured-models"
 private_dir = "configured-private"
-custom_data_dir = "configured-custom"
+data_dir = "configured-custom"
 [cache]
 max_age_hours = 36
 [logging]
@@ -2908,7 +2908,7 @@ workers = 3
             max_cache_age_hours=36,
             config_dir=Path("configured-models"),
             private_dir=Path("configured-private"),
-            custom_data_dir=Path("configured-custom"),
+            data_dir=Path("configured-custom"),
         )
         assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(
             "configured-output"

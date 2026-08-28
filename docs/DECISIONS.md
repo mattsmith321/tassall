@@ -5,6 +5,23 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-28] data/ becomes the tracked CUSTOM home (#251)
+
+**Decision:** `custom_data/` renamed to `data/` and the config key
+`custom_data_dir` to `data_dir` (default `data`). The separate folder
+existed only because `data/` was historically the blanket-gitignored home
+of user-supplied data and the legacy cache; that constraint dissolved via
+#70 (data migrated to the tassall-lab workspace, legacy `data/cache/`
+deleted) and #246 (`pv_dir`/`lzp_dir` removed). The `.gitignore` blanket
+`data/` entry is removed with no carve - the invariant is that no engine
+runtime output writer targets `data/` (cache goes to `.tassall_cache/`,
+results to `output/`); readers (`CustomSource`, the optional user-sources
+`data/<KEY>` convention) deliberately default there, which is why the
+directory is tracked. A stale `custom_data_dir` in an older `tassall.toml`
+is warned as unknown and ignored. No CUSTOM behavior changed; the `CUSTOM`
+registry key is untouched. Narratively supersedes the earlier decision that
+split `data/cache/` from `data/custom/` under a gitignored `data/`.
+
 ## [2026-08-28] User-sources extraction: PV/LZP adapters leave the engine (#246)
 
 **Decision:** The PV/LZP local-file adapters (formerly

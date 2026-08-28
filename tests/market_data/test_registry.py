@@ -111,12 +111,12 @@ class TestBuildRegistry:
         monkeypatch.delenv("FRED_API_KEY", raising=False)
         registry = build_registry()
         assert isinstance(registry["CUSTOM"], CustomSource)
-        assert registry["CUSTOM"]._data_dir == Path("custom_data")
+        assert registry["CUSTOM"]._data_dir == Path("data")
 
-    def test_custom_data_dir_forwarded(self, monkeypatch, tmp_path):
+    def test_data_dir_forwarded(self, monkeypatch, tmp_path):
         monkeypatch.delenv("TIINGO_API_KEY", raising=False)
         monkeypatch.delenv("FRED_API_KEY", raising=False)
-        registry = build_registry(custom_data_dir=tmp_path / "cd")
+        registry = build_registry(data_dir=tmp_path / "cd")
         assert registry["CUSTOM"]._data_dir == tmp_path / "cd"
 
     def test_tiingo_absent_without_key(self, monkeypatch):
