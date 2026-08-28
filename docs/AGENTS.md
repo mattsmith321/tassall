@@ -87,9 +87,10 @@ This is Conventional Commits plus one local token, `mod`. Examples: branch
   and `hand-off.md` (the append-only inter-agent log); rules in
   `docs/WORKFLOW.md` -> "The per-issue artifact folder". Folders are committed
   and kept permanently after close. The prior scheme - dated spec files
-  `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md` in `docs/specs/` - is frozen
-  as-is (through 2026-08); the folder scheme applies from #206 onward.
-- **Doc filename casing:** content docs (`docs/layers/`, `docs/specs/`,
+  `YYYY-MM-DD-<token>-<issue#>-<descriptor>.md`, now in
+  `issues/legacy-specs/` (moved from `docs/specs/`, #248) - is content-frozen
+  (through 2026-08); the folder scheme applies from #206 onward.
+- **Doc filename casing:** content docs (`docs/layers/`,
   `issues/`, `utilities/specs/`) are lowercase **kebab-case**; UPPERCASE is
   reserved for
   root metadata files (`README`, `AGENTS`, `ARCHITECTURE`, `DECISIONS`,
