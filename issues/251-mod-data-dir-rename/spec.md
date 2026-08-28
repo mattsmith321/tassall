@@ -10,7 +10,7 @@
 this PR): `git mv custom_data data`, `tassall.toml`, `CLAUDE.md`
 **Prerequisite:** #246 (merged, PR #253). Sequenced before #252.
 **Branch:** mod/data-dir-rename  (this PR closes #251)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -21,19 +21,24 @@ Read `docs/AGENTS.md` before touching any code.
 `custom_data/` exists as a separate top-level folder only because `data/` was
 historically the blanket-gitignored home of user-supplied data and the legacy
 cache. That constraint is fully dissolved: the engine's `data/` is empty
-(legacy `data/cache/` deleted 2026-08-28) and, post-#246, nothing defaults
-under `data/` - `pv_dir`/`lzp_dir` left the config surface entirely. The
+(legacy `data/cache/` deleted 2026-08-28) and, post-#246, no engine runtime
+output writer targets `data/` and no gitignored engine data defaults under
+it - `pv_dir`/`lzp_dir` left the config surface entirely. The
 tracked CUSTOM CSVs move to `data/` and the config key renames to match:
 `custom_data_dir` -> `data_dir`, default `data`. No CUSTOM behavior changes.
 
 ## Scope
 
 **In (engine repo, this PR):**
-- `git mv custom_data data` (4 tracked CSVs: CASH, CD, CHECKING, SAVINGS;
-  history preserved).
-- Remove the blanket `data/` line from `.gitignore` - nothing defaults under
-  `data/` anymore, so no carve is needed; `data/` becomes an ordinary tracked
-  directory.
+- Move the 4 tracked CSVs (CASH, CD, CHECKING, SAVINGS) to `data/` with
+  history preserved. Sequence matters: `data/` already exists on disk (empty,
+  currently ignored), so a bare `git mv custom_data data` would nest into
+  `data/custom_data/`. First assert `data/` contains no files, remove the
+  empty directory, then `git mv custom_data data` (verified: `git mv -n`
+  then reports `data/*.csv` destinations).
+- Remove the blanket `data/` line from `.gitignore` - no engine runtime
+  output writer targets `data/` (the precise invariant, Design), so no carve
+  is needed; `data/` becomes an ordinary tracked directory.
 - Rename the key/field `custom_data_dir` -> `data_dir` across the config
   surface (inventory below), default `Path("data")`.
 - CLAUDE.md / AGENTS.md hard-rule update; docs; tests; stale-key migration
@@ -72,9 +77,8 @@ its default value changes.
 Migration semantics (same as #246, verified mechanism): a stale
 `custom_data_dir` in an older `tassall.toml` becomes an ordinary unknown key -
 `load_app_config()` calls `_warn_unknown()` then constructs `AppConfig` from
-known keys only - so it is warned and ignored, never an error. The existing
-`test_removed_source_path_keys_warn_and_ignore` pattern gains the
-`custom_data_dir` case (or a sibling test).
+known keys only - so it is warned and ignored, never an error. A sibling of the #246
+`test_removed_source_path_keys_warn_and_ignore` test covers it (Tests).
 
 ### Gitignore and hard rules
 
@@ -86,9 +90,13 @@ commit their contents"; it becomes cache+output only, with a clause that
 `docs/AGENTS.md` line 152 has the same triple and updates identically.
 The `configs/private/` rules in both files are untouched (#252's business).
 
-Consequence accepted at review: anything a user drops under `data/` now shows
-as untracked in `git status` (ordinary git behavior). A user-sources
-installation running in-place would surface its `data/PV` workbooks that way -
+The precise invariant justifying the no-carve removal: **no engine runtime
+output writer targets `data/`** - cache goes to `.tassall_cache/` and results
+to `output/`. Readers DO default under `data/`: the renamed `CustomSource`
+reads `data/` and the optional user-sources convention reads `data/<KEY>`;
+that is exactly why the directory becomes tracked. Consequence accepted at
+review: anything a user drops under `data/` (e.g. an in-place user-sources
+installation's `data/PV` workbooks) shows as untracked in `git status` -
 visible, harmless, and not a real persona today (the package is private to
 the owner, who runs from the lab).
 
@@ -98,11 +106,16 @@ All current-code expectations rename mechanically:
 
 - `tests/test_config.py`: full-file fixture key + assert (30, 49), known-keys
   type list (171), committed-toml exact-defaults mapping (221 - becomes
-  `"data_dir": "data"`), plus the stale-key case: `custom_data_dir` in a toml
-  is warned and ignored (extend the #246 stale-key test or add a sibling).
+  `"data_dir": "data"`), plus a **sibling** stale-key test (clearer than
+  extending the #246 removal test, since this key is renamed rather than
+  removed): a toml carrying `custom_data_dir` asserts the unknown-key
+  warning, absence of the old attribute, and `data_dir` falling back to
+  `Path("data")`.
 - `tests/market_data/test_registry.py`: CUSTOM default assert
   (`Path("custom_data")` -> `Path("data")`, line 114) and the forwarding test
-  kwarg (116-119).
+  kwarg (116-119). Test function names and local variables carrying
+  `custom_data` rename with the field (here and in `test_orchestrator.py`)
+  so the acceptance grep runs clean.
 - `tests/market_data/test_custom_source.py`: `REPO_ROOT / "custom_data"`
   fixtures (124, 132, 139) -> `REPO_ROOT / "data"`; module docstring path (6).
 - `tests/model_store/test_riskfree.py`: `CustomSource(data_dir=Path("custom_data"))`
@@ -115,8 +128,9 @@ All current-code expectations rename mechanically:
 
 ## Implementation
 
-1. **Engine (this branch):** `git mv custom_data data`; apply the rename
-   inventory; `.gitignore`; docs; tests.
+1. **Engine (this branch):** the move per the Scope sequence (assert
+   `data/` file-empty, rmdir, then `git mv custom_data data`); apply the
+   rename inventory; `.gitignore`; docs; tests.
 2. **Lab (alongside):** `git mv custom_data data`; `tassall.toml`
    `data_dir = "data"`; CLAUDE.md layout note. Push on the owner's go.
 3. **Verify** (below).
@@ -124,11 +138,12 @@ All current-code expectations rename mechanically:
 ## Tests / Acceptance
 
 1. Engine suite green; full CI gate set green.
-2. **Runtime (engine root):** `tassall SAVINGS` runs and resolves
-   `data/SAVINGS.csv` (the designated CUSTOM no-key example still works with
-   only `FRED_API_KEY` set).
-3. **Runtime (lab root):** `tassall SAVINGS` resolves the lab's `data/` CSVs;
-   one MJS smoke run unaffected.
+2. **Runtime (engine root):** `tassall SAVINGS --force-refresh` runs and
+   resolves `data/SAVINGS.csv` (a cached run would not prove the renamed
+   file was read; force-refresh makes the fetch real). The designated CUSTOM
+   no-key example still works with only `FRED_API_KEY` set.
+3. **Runtime (lab root):** `tassall SAVINGS --force-refresh` resolves the
+   lab's `data/` CSVs; one MJS smoke run unaffected.
 4. **Stale-key migration:** the focused test proves `custom_data_dir` in a
    toml is warned and ignored.
 5. **Static check:** `custom_data` appears nowhere on the live surface -
@@ -138,7 +153,15 @@ All current-code expectations rename mechanically:
    test and any USAGE migration line). Excluded as intentionally historical:
    `issues/**`, `docs/DECISIONS.md`.
 6. `git log --follow data/SAVINGS.csv` shows pre-rename history (mv
-   preserved).
+   preserved), and the tracked destinations are exactly `data/CASH.csv`,
+   `data/CD.csv`, `data/CHECKING.csv`, `data/SAVINGS.csv` - no nested
+   `data/custom_data/`.
+7. **Stale-language check:** a grep for `data/` + gitignored claims
+   (`data.*gitignored`, `gitignored.*data/`) over the live doc surface
+   (`CLAUDE.md`, `docs/AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/USAGE.md`,
+   `docs/layers/`) returns only true statements (cache/output); the two
+   known stale passages (ARCHITECTURE.md repo-tree line, market-data.md
+   deferred-BYOD bullet) are updated per Docs.
 
 ## Constraints
 
@@ -155,8 +178,16 @@ All current-code expectations rename mechanically:
   (it never documented `custom_data_dir` - fixing the omission at the new
   name) and a one-line stale-key migration note alongside the existing
   pv_dir/lzp_dir one.
+- `docs/ARCHITECTURE.md` (repo-tree line ~149): `data/` is no longer
+  "fetched + user-supplied market data (gitignored)" - it becomes the
+  tracked home of the CUSTOM return-series CSVs (user-source data lives in
+  workspaces per the user-sources convention).
 - `docs/layers/market-data.md`: tree line (44), CLI-resolution line (187),
-  adapter table row (204), CUSTOM section path (233).
+  adapter table row (204), CUSTOM section path (233), and the deferred
+  BYOD/BYOT bullet (~448): "files in `data/custom/` (gitignored)" is stale
+  twice over (the path and the ignore) - reword to the tracked-root policy:
+  future user-supplied data rides the user-sources `data/<KEY>` convention
+  (workspace-tracked, or untracked in-place).
 - `configs/banking.ini`: header comment path `custom_data/<TICKER>.csv` ->
   `data/<TICKER>.csv`.
 - `docs/DECISIONS.md`: short addendum (rename + rationale: the historical

@@ -43,3 +43,115 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-28)
+
+Findings:
+
+- **Blocking - the specified `git mv custom_data data` does not produce the
+  intended layout in the current worktree.** `data/` exists on disk and is
+  empty (it is invisible to Git because it is ignored). `git mv -n custom_data
+  data` reports renames to `data/custom_data/*.csv`, not `data/*.csv`. Revise
+  the implementation sequence to verify that `data/` contains no files and
+  either remove that empty directory before the directory rename or move the
+  four tracked CSVs into the existing directory explicitly. Add an acceptance
+  assertion that the tracked destinations are exactly `data/CASH.csv`,
+  `data/CD.csv`, `data/CHECKING.csv`, and `data/SAVINGS.csv`, with no nested
+  `data/custom_data/`. The four source CSVs are tracked, and the existing
+  `SAVINGS.csv` history is present, so the history-preservation expectation is
+  otherwise sound.
+
+- **Blocking - removing the `data/` ignore rule leaves live documentation
+  false outside the enumerated doc edits.** `docs/ARCHITECTURE.md:149` still
+  describes `data/` as fetched/user-supplied data that is gitignored, and
+  `docs/layers/market-data.md:448-449` still says deferred `data/custom/` files
+  are gitignored. The spec includes the layer doc but omits that touchpoint,
+  omits `docs/ARCHITECTURE.md` from scope/files, and its `custom_data`-only
+  static check cannot catch either stale claim. Add the architecture file and
+  these statements to the doc inventory, decide the future BYOD wording under
+  the new tracked-root policy, and add a static/doc acceptance check for stale
+  `data/`-is-gitignored language. The CLAUDE.md and docs/AGENTS.md triples are
+  the only hard-rule occurrences, but they are not the only authoritative
+  documentation affected.
+
+- **Blocking acceptance gap - `tassall SAVINGS` alone does not prove that the
+  renamed source file was read.** Fetcher can satisfy the run from
+  `.tassall_cache/CUSTOM/SAVINGS.csv`. Require `--force-refresh` (or an
+  equivalently isolated empty cache) for both engine and lab smoke runs so a
+  successful run actually exercises `data/SAVINGS.csv`.
+
+- The gitignore rationale should be made precise while revising the above.
+  Current engine cache/output code does not write to or default beneath
+  `data/`; it uses `.tassall_cache/` and `output/`. However, the spec's broader
+  statement that "nothing defaults under `data/`" is false: the renamed
+  `CustomSource` will itself default to `data`, and the optional user-source
+  convention already reads `data/<KEY>`. The later paragraph acknowledges the
+  latter. State the actual invariant - no engine runtime output writer targets
+  `data/` - and retain the explicitly accepted consequence that optional
+  in-place user-source files become visible as untracked files.
+
+- The live `custom_data_dir` / `custom_data` inventory across source, tests,
+  config, and current docs otherwise matches the spec: both contract fields,
+  every config/registry/orchestrator/CLI pass-through, the `CustomSource`
+  default and module prose, the listed test sites, `tassall.toml`, and the
+  banking comment are accounted for. The acceptance grep will also require
+  renaming the two test function names and related local variables, which is
+  appropriate. No additional fixture or golden-string occurrence was found.
+
+- The stale-key mechanism is correct: after the known-key rename,
+  `_warn_unknown()` warns for `paths.custom_data_dir`, and `AppConfig` is built
+  only from the new known field. A sibling #251 migration test is slightly
+  clearer than extending the #246 PV/LZP removal test because this key is
+  renamed rather than simply removed; it should assert the warning, absence of
+  the old attribute, and fallback of `data_dir` to `Path("data")`. This is not
+  a blocker if the existing test is instead renamed and extended with the same
+  assertions.
+
+- The scope leaves `private_dir` and its plumbing untouched, so it does not
+  pre-empt #252. No layer-boundary or registry-key conflict was found.
+
+NO-GO (fix the move sequence, authoritative-doc inventory, and cache-proof runtime acceptance before implementation)
+
+## Spec-review request #2 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/251-mod-data-dir-rename/spec.md (on branch
+mod/data-dir-rename, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. All findings were
+accepted; what changed in v2:
+- Move sequence corrected: assert data/ contains no files, remove the empty
+  ignored directory, then git mv (the bare mv would have nested into
+  data/custom_data/); acceptance now asserts the four exact tracked
+  destinations with no nested dir.
+- Doc inventory extended: docs/ARCHITECTURE.md repo-tree line (~149) and the
+  market-data.md deferred BYOD/BYOT bullet (~448) added with tracked-root
+  rewording; new stale-language acceptance check greps the live doc surface
+  for data/-gitignored claims.
+- Runtime acceptance runs now use --force-refresh on both roots so a cache
+  hit cannot mask the renamed file.
+- The gitignore rationale states the precise invariant (no engine runtime
+  output writer targets data/; readers DO default there - CustomSource and
+  the user-sources convention - which is why the dir becomes tracked); the
+  Goal/Scope phrasing aligned to it.
+- Stale-key coverage decided as a sibling test asserting the warning, old
+  attribute absence, and data_dir default fallback; test function/variable
+  names carrying custom_data rename so the acceptance grep runs clean.
+Verify the folds are complete and consistent with current code and that no
+new contradiction was introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
