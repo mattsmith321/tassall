@@ -147,3 +147,83 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-28)
+
+Findings:
+
+- Blocking - the revised two-path scan rule was not folded into Constraints.
+  The Goal correctly preserves constructor/default `glob()` and explicit
+  per-call `rglob()`, but Constraints still says `config_dir` scanning is
+  "top-level-only, unchanged." That remains false for the pinned per-call
+  path and is also broad enough to conflict with the deliberate utility scan
+  change. Replace it with an explicit constraint on ModelStore's two paths:
+  default configured scanning stays top-level and per-call override scanning
+  stays recursive.
+- Blocking - the Goal still says that after the change `"private" appears
+  nowhere in the engine's live surface`, while acceptance 4(b) now explicitly
+  preserves ordinary-language `private` occurrences in CLAUDE.md and USAGE.
+  The title/type already states the intended invariant accurately: `private`
+  stops being an engine term of art. Make the Goal use that invariant instead
+  of the impossible literal no-occurrences claim.
+- The `_file_label` source attribution is still wrong in two places.
+  `_file_label` and its private-parts special case are in
+  `src/tassall/presentation/cli.py:1093-1098`, not
+  `model_store/model_store.py`; its tests, including the retained basename
+  test, are in `tests/presentation/test_cli_sweep.py`, not
+  `tests/model_store/test_model_store.py`. Move those inventory/test-plan
+  statements to the correct rows/bullets so the mechanical removal cannot be
+  read as targeting nonexistent ModelStore code or tests.
+- The implementer note's `67 occurrences, 16 files` is stale after adding the
+  utility and reference surfaces. The specified live-surface case-insensitive
+  audit currently reports 87 matching lines across 20 files. Remove the
+  brittle count or update it to match the exact command/pattern being claimed.
+- Review #1's substantive omissions are otherwise folded cleanly: the live
+  utility code/test/README and reference doc are in scope; the utility test's
+  source-resolution coverage is retained; acceptance distinguishes removed
+  engine vocabulary from ordinary language; the two ModelStore scan paths are
+  accurately described in the Goal; all five named config-only test retentions
+  are present; and the hard-rule, stale-key, contract, CLI, and Orchestrator
+  removals remain consistent with current post-#251 code. No layer-boundary or
+  registry-key conflict was introduced.
+
+NO-GO (align Goal and Constraints with the revised acceptance and correct the
+stale `_file_label` inventory before implementation)
+
+## Spec-review request #3 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/252-mod-private-dir-removal/spec.md (on branch
+mod/private-dir-removal, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. All findings were
+accepted; what changed in v3:
+- Constraints now state the two ModelStore scan paths explicitly (default
+  top-level glob; per-call recursive rglob) with the utilities scan change
+  noted as the separate, in-scope exception.
+- The Goal states the term-of-art invariant (matching acceptance 4b) instead
+  of the impossible literal no-occurrences claim.
+- _file_label corrected to its real home: the special case in the cli.py
+  inventory row (1093-1098), its deleted and retained tests both attributed
+  to tests/presentation/test_cli_sweep.py; the model_store row and bullet no
+  longer mention it.
+- The brittle occurrence count is removed from the implementer note; the
+  acceptance greps are normative.
+Verify the folds are complete and the spec is internally consistent end to
+end.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

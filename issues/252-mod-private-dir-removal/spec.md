@@ -12,7 +12,7 @@
 the key).
 **Prerequisite:** #246 and #251 (both merged). Last of the `[paths]` chain.
 **Branch:** mod/private-dir-removal  (this PR closes #252)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -26,8 +26,10 @@ models are first-class files in the lab workspace, and the setting is inert
 there (`exists()` guard). The owner decided its in-place convenience does not
 justify a dedicated `AppConfig` entry, scan path, and config surface. This
 removal leaves `[paths]` at exactly `output_dir`, `cache_dir`, `config_dir`,
-`data_dir`, and completes the #246 vocabulary cleanup: after this change
-"private" appears nowhere in the engine's live surface.
+`data_dir`, and completes the #246 vocabulary cleanup: "private" stops being
+an engine term of art - no scan path, config entry, special-casing, or
+present-tense doc claim remains (ordinary-language uses, like calling
+tassall-lab the private sibling repo, survive per acceptance 4b).
 
 **Pure removal (decided):** the `private_dir` scan path is deleted with no
 compensating behavior change. Precisely, `config_dir` scanning today has TWO
@@ -57,9 +59,9 @@ rework); the lab repo; historical `docs/DECISIONS.md` entries and
 |------|-------------|
 | `src/tassall/config.py` | `_DEFAULTS` `private_dir=Path("configs/private")` (line 21), `_KNOWN_KEYS` name (~34), `_path_value` load (~157) |
 | `src/tassall/contracts.py` | `AppConfig.private_dir` (~91), `OrchestratorConfig.private_dir` (~105) |
-| `src/tassall/model_store/model_store.py` | `_DEFAULT_PRIVATE_DIR` (134); `_default_scan_files(config_dir, private_dir)` loses its second parameter and the `private_dir.exists()` recursive-scan branch (137-143); class docstring `configs/private/<n>.ini` example lines (~160, ~171); constructor param + attr (180, 185); scan-scope docstrings (317, 456); both `_default_scan_files` call sites (404, 472); the error-message helper naming both roots (486) becomes config-dir-only; `_file_label`'s `"private" in parts` special case (1096-1097) is removed - files can no longer come from a private root |
+| `src/tassall/model_store/model_store.py` | `_DEFAULT_PRIVATE_DIR` (134); `_default_scan_files(config_dir, private_dir)` loses its second parameter and the `private_dir.exists()` recursive-scan branch (137-143); class docstring `configs/private/<n>.ini` example lines (~160, ~171); constructor param + attr (180, 185); scan-scope docstrings (317, 456); both `_default_scan_files` call sites (404, 472); the error-message helper naming both roots (486) becomes config-dir-only |
 | `src/tassall/orchestrator.py` | `__init__` param + attr, `ModelStore(...)` construction kwarg, `_worker_config`, `from_config` (same five-spot shape as #246/#251) |
-| `src/tassall/presentation/cli.py` | BOTH pass-throughs: `_create_orchestrator()` (1191) and the direct `ModelStore(...)` construction (1647); the `--all` help text "every scanned config/private file" (1520) becomes "every scanned config file" |
+| `src/tassall/presentation/cli.py` | BOTH pass-throughs: `_create_orchestrator()` (1191) and the direct `ModelStore(...)` construction (1647); the `--all` help text "every scanned config/private file" (1520) becomes "every scanned config file"; `_file_label`'s `"private" in parts` special case (1093-1098) is removed - files can no longer come from a private root |
 | `tassall.toml` | `private_dir = "configs/private"` line removed |
 | `.gitignore` | `# Private configs (proprietary models)` block + `configs/private/` entry removed |
 | `utilities/sync_assets.py` | the recursive `config_dir` scan's skip of any ancestor directory named `private` (121-125) is removed - no private trees exist to skip |
@@ -97,22 +99,22 @@ rules because their object no longer exists.
   `test_default_scan_defaults_and_backfills_share_configured_roots`,
   `test_per_call_config_dir_changes_scan_only`,
   `test_missing_lookup_names_configured_scope`,
-  `test_global_default_inheritance_matches_hydration`. The plain
-  `_file_label` basename test stays; only the private-prefix special-case
-  test goes.
+  `test_global_default_inheritance_matches_hydration`.
 - `tests/model_store/test_riskfree.py`: any `private_dir` kwarg drops;
   `test_riskfree_ini_is_skipped_by_both_scan_paths` keeps its config-dir
   half (retention rule above).
 - `utilities/tests/test_sync_assets.py`: per the inventory row - the
   private-tree skip assertions go, the source-resolution assertions stay.
 - `tests/presentation/test_cli_sweep.py`: toml fixture line, expected
-  `Orchestrator`/`ModelStore` kwargs, the `_file_label` doc comment (~13)
-  and `test_private_file_keeps_private_prefix` (864-865) - deleted with the
-  special case.
+  `Orchestrator`/`ModelStore` kwargs, the `_file_label` doc comment (~13);
+  `test_private_file_keeps_private_prefix` (864-865) is deleted with the
+  cli.py special case, while the plain `_file_label` basename test in this
+  file stays.
 
-Implementer note: the table lists the anchors found by inventory grep
-(67 occurrences, 16 files); the acceptance grep is the completeness
-backstop - anything the table missed still has to be cleaned to pass it.
+Implementer note: the table lists the anchors found by inventory grep; the
+acceptance checks (criterion 4) are the completeness backstop - anything the
+table missed still has to be cleaned to pass them. Do not treat any
+occurrence count as normative; the greps decide.
 
 ## Implementation
 
@@ -149,7 +151,11 @@ commit conventions in `docs/AGENTS.md`; branch commits stay engine-side.
 
 ## Constraints
 
-- Zero behavior change to `config_dir` scanning (top-level-only, unchanged).
+- ModelStore `config_dir` scanning: BOTH existing paths preserved exactly -
+  default/constructor-configured scope stays top-level `glob()`; explicit
+  per-call overrides stay recursive `rglob()`. (The deliberate
+  `utilities/sync_assets.py` scan change is separate and in scope per the
+  inventory.)
 - Registry keys, layer boundaries, contracts other than the two field drops:
   untouched.
 - Xenon gate: max-absolute B, CC <= 10 (removals only; `_default_scan_files`
