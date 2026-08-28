@@ -92,9 +92,9 @@ missing-GSG-tab bug).
    runs the existing `prices.resample(trading_frequency).last()` operation
    unchanged. For `next_close`, reporting boundaries and the in-period anchor
    come only from the signal frame. For each ticker independently, the sampler
-   advances one position along that ticker's genuine native-observation index
-   and reads that value from the isolated execution frame. Sampled values keep
-   the period-boundary reporting labels.
+   vectorizes all boundary lookups, advances one position along that ticker's
+   genuine native-observation index, and reads that value from the isolated
+   execution frame. Sampled values keep the period-boundary reporting labels.
 3. **Asset returns** — `pct_change(1)` on sampled period prices, reindexed to
    the live weights index via ffill on the legacy path. `next_close` disables
    endpoint filling so a missing execution price cannot fabricate a return.

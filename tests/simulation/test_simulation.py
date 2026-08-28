@@ -493,6 +493,150 @@ class TestNextCloseSampling:
 
         assert pd.isna(sampled.loc[pd.Timestamp("2024-01-05"), "SPY"])
 
+    def test_no_anchor_stays_nan_and_gets_no_open_fallback(self):
+        signal_index = pd.date_range("2024-01-02", "2024-01-12", freq="B")
+        execution_index = signal_index.append(
+            pd.date_range("2024-01-15", "2024-01-16", freq="B")
+        )
+        execution = pd.DataFrame(
+            {
+                "SPY": np.arange(100.0, 100.0 + len(execution_index)),
+                "CASH": np.arange(10.0, 10.0 + len(execution_index)),
+                "BM": np.arange(200.0, 200.0 + len(execution_index)),
+            },
+            index=execution_index,
+        )
+        signal = execution.reindex(signal_index)
+        prices = PriceData(
+            prices=signal,
+            returns=signal.pct_change(),
+            availability=signal.notna(),
+            date_range=(signal_index[0].date(), signal_index[-1].date()),
+            tickers=list(signal.columns),
+            source_frequencies={ticker: "D" for ticker in signal.columns},
+            execution_prices=execution,
+            native_observations={
+                "SPY": execution.loc["2024-01-15":, "SPY"],
+                "CASH": execution["CASH"],
+                "BM": execution["BM"],
+            },
+        )
+        model = replace(
+            _make_model(
+                start_date=date(2024, 1, 1),
+                end_date=date(2024, 1, 12),
+                trading_frequency="W-FRI",
+                offensive=["SPY"],
+                defensive=[],
+                benchmark="BM",
+            ),
+            trade_execution="next_close",
+            open_run=True,
+        )
+
+        sampled = _compute_execution_period_prices(prices, model)
+
+        assert sampled["SPY"].isna().all()
+
+    def test_missing_execution_index_stays_nan_and_gets_no_open_fallback(self):
+        signal_index = pd.date_range("2024-01-02", "2024-01-05", freq="B")
+        execution = pd.DataFrame(
+            {
+                "SPY": [100.0, 101.0, 102.0, 103.0],
+                "CASH": [10.0, 10.1, 10.2, 10.3],
+                "BM": [200.0, 201.0, 202.0, 203.0],
+            },
+            index=signal_index,
+        )
+        prices = PriceData(
+            prices=execution,
+            returns=execution.pct_change(),
+            availability=execution.notna(),
+            date_range=(signal_index[0].date(), signal_index[-1].date()),
+            tickers=list(execution.columns),
+            source_frequencies={ticker: "D" for ticker in execution.columns},
+            execution_prices=execution,
+            native_observations={
+                "SPY": pd.concat(
+                    [
+                        execution["SPY"],
+                        pd.Series([104.0], index=pd.DatetimeIndex(["2024-01-08"])),
+                    ]
+                ),
+                "CASH": execution["CASH"],
+                "BM": execution["BM"],
+            },
+        )
+        model = replace(
+            _make_model(
+                start_date=date(2024, 1, 1),
+                end_date=date(2024, 1, 5),
+                trading_frequency="W-FRI",
+                offensive=["SPY"],
+                defensive=[],
+                benchmark="BM",
+            ),
+            trade_execution="next_close",
+            open_run=True,
+        )
+
+        sampled = _compute_execution_period_prices(prices, model)
+
+        assert pd.isna(sampled.loc[pd.Timestamp("2024-01-05"), "SPY"])
+
+    def test_mixed_native_calendars_are_independent_per_ticker(self):
+        execution_index = pd.date_range("2024-01-02", "2024-01-15", freq="B")
+        execution = pd.DataFrame(
+            {
+                "SPY": np.arange(100.0, 100.0 + len(execution_index)),
+                "AGG": np.arange(50.0, 50.0 + len(execution_index)),
+                "ABSENT": np.arange(300.0, 300.0 + len(execution_index)),
+                "EMPTY": np.arange(400.0, 400.0 + len(execution_index)),
+            },
+            index=execution_index,
+        )
+        signal = execution.loc[:"2024-01-12"]
+        agg_native = execution.loc[:"2024-01-12", "AGG"].drop(
+            index=pd.Timestamp("2024-01-08")
+        )
+        prices = PriceData(
+            prices=signal,
+            returns=signal.pct_change(),
+            availability=signal.notna(),
+            date_range=(signal.index[0].date(), signal.index[-1].date()),
+            tickers=list(signal.columns),
+            source_frequencies={ticker: "D" for ticker in signal.columns},
+            execution_prices=execution,
+            native_observations={
+                "SPY": execution["SPY"],
+                "AGG": agg_native,
+                "EMPTY": pd.Series(dtype=float, index=pd.DatetimeIndex([])),
+            },
+        )
+        model = replace(
+            _make_model(
+                start_date=date(2024, 1, 1),
+                end_date=date(2024, 1, 12),
+                trading_frequency="W-FRI",
+                offensive=["SPY", "AGG", "ABSENT", "EMPTY"],
+                defensive=[],
+                benchmark="SPY",
+            ),
+            trade_execution="next_close",
+        )
+
+        sampled = _compute_execution_period_prices(prices, model)
+
+        expected_spy = execution.loc[["2024-01-08", "2024-01-15"], "SPY"]
+        expected_agg = pd.Series(
+            [execution.at[pd.Timestamp("2024-01-09"), "AGG"], float("nan")],
+            index=sampled.index,
+        )
+        assert np.allclose(sampled["SPY"], expected_spy, equal_nan=True)
+        assert np.allclose(sampled["AGG"], expected_agg, equal_nan=True)
+        assert sampled["ABSENT"].isna().all()
+        assert sampled["EMPTY"].isna().all()
+
     @pytest.mark.parametrize(
         "requested_end",
         [date(2024, 3, 15), date(2024, 12, 31)],
