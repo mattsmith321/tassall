@@ -5,6 +5,55 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-28] tassall-lab inversion: private workspace repo as run root (#70)
+
+**Decision:** The maintainer's private research assets move to a sibling
+private repo, `tassall-lab`, which becomes the usual run root; `tassall`
+is re-scoped to the engine. The lab holds the living config catalog
+(including the former `configs/private/` models, promoted to first-class
+files), the PV/LZP data (former `data/custom/`), lab copies of the
+`custom_data/` CSVs, research docs, and promoted baseline outputs. This
+works with zero engine code: `tassall.toml` is discovered at the process
+CWD and all its paths resolve against CWD, so any directory holding one is
+a valid workspace (documented in `docs/USAGE.md` -> Workspaces).
+
+**Two-persona model:** a user clones `tassall` and works in place (the repo
+is a complete runnable workspace with example configs); the lab pattern is
+the optional discipline for anyone who also commits to the engine repo and
+wants research out of its diff.
+
+**Configs are copy-and-diverge:** the lab catalog was seeded from the
+working tree and is the living truth; the public `configs/` were cleaned to
+frozen examples and the two deliberately drift (public = documentation,
+lab = desk). No layering, no sync, no scaffolding; the engine never writes
+or copies configs. Public examples satisfy a behavior bar: the designated
+models (`TDM`, `SAVINGS`) hydrate and run from a fresh clone with no
+private sources and no optional keys (the free FRED key remains the one
+documented requirement - the always-collected inflation reference uses
+it). Registry backfill chains bearing optional-source tails are suppressed
+in the example configs via the ticker grammar's trailing `>`; the
+`configs/backfills.ini` registry itself is unchanged. YF inceptions floor
+the example windows (~2008); deeper history requires the optional sources.
+
+**Deliberately unchanged:** `.gitignore` (`data/`, `output/`,
+`configs/private/` stay ignored for the in-place persona), root
+`tassall.toml`, `configs/test/`, engine `custom_data/` (the lab holds
+copies), all engine source, contracts, and registry keys. `private_dir`
+and the other special-purpose `AppConfig` path entries stay untouched;
+their cleanup is recorded on #246 (PV/LZP adapter extraction, the
+follow-up that moves the adapter code to a lab-provided package).
+
+**Rejected:** git submodule / nested checkout (fiddly, unnecessary - the
+shared venv links the repos); config layering (merge semantics for ~900
+INI lines saved once); `tassall init` scaffolding (would create overwrite
+semantics the copy-once model avoids); tracking lab outputs (only
+deliberate by-hand promotions to the lab's `docs/reference/` are
+tracked). Making the inflation reference optional/suppressible is
+deferred as a likely future engine change. A longer-term engine/cli/web
+repo split was recorded on #70 as a deferred direction only; it would
+supersede the "single CLI-driven application" stance and happens, if
+ever, as its own decision.
+
 ## [2026-08-25] Big-sweep mode: threshold-gated batch console output
 
 **Decision:** Batch console rendering is gated by one constant,

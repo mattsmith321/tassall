@@ -16,6 +16,12 @@ It is a **single CLI-driven application**, not a library and not a web
 service. `tassall/market_data/` is an internal package (absorbed from the
 prior `fin-ds` library), not an external dependency.
 
+The maintainer's research workspace is the private sibling repo
+**`tassall-lab`** (`../tassall-lab`), the usual run root: personal model INIs,
+proprietary data, and research artifacts live there, never here. This repo's
+`configs/` are frozen examples; the lab catalog deliberately diverges. Do not
+add personal/research artifacts to this repo.
+
 ---
 
 ## Critical Terminology — Not Interchangeable

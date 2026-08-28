@@ -413,7 +413,18 @@ each layer doc's Deferred section.
   INI sections.
 - **Presentation Phase 2 — Web UI** — REST API + browser client;
   `presentation/web.py` is a stub. Will treat TASSALL as a library and may
-  live in a separate repo.
+  live in a separate repo. **Design principle when we get there: build a
+  model browser + tuner, not a strategy builder.** The strategy graph
+  (signals, allocations, if/else routing) lives in `STRATEGY_REGISTRY`,
+  written once in code; the UI must expose only the small parameterization
+  surface a model actually varies (lookbacks, possession tickers, trading
+  frequency, date range) and read/write the same `configs/*.ini` semantics
+  we already have. Contrast with TestFol.io, where every backtest is
+  hand-assembled from primitives on a blank canvas: it has no strategy/model
+  split, so even canonical strategies like TDM have to be rebuilt click by
+  click (users there repeatedly petitioned for stock baselines). The Backtest
+  vs Optimize mode toggle is worth borrowing — it maps onto our single-run vs
+  batch-sweep split.
 - **Dynamic Universe Selection** — a future layer above Market Data for
   rolling-universe strategies (survivorship bias). Individual layers are
   unchanged — they get called per rebalance period with narrower inputs.

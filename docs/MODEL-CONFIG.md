@@ -74,7 +74,7 @@ a field the strategy ignores, or missing one it requires. `Model.strategy`
 | `off_calendar_sources` | space-separated `SOURCE\|SYMBOL` tokens | `FRED\|DTB3 YF\|GC=F` | Source-qualified chain segments that cannot define the canonical calendar used by daily- and weekly-unit LBP. Each token must contain exactly one `\|` with non-empty sides; bare symbols and globs are rejected. The setting has no effect when the model has neither unit. |
 | `num_assets` | int ≥ 1 | 1 | Top-N held **per universe** each period. With fewer than N eligible tickers, remaining slots stay empty (not an error). Most Dual-Momentum models are `1`. |
 | `start_date` | `YYYY-MM-DD` | `1998-01-01` | Simulation start. Rows before it are warmup (indicators still compute; see Simulation warmup truncation). Requesting earlier than the data supports flags an effective-window shortfall (asterisk in summary), it does not error. |
-| `end_date` | `YYYY-MM-DD` or blank | `2026-07-31` | Simulation end. Blank defaults to the latest available (see `docs/USAGE.md`). |
+| `end_date` | `YYYY-MM-DD` or blank | blank | Simulation end. Blank (the shipped default) runs open-ended to the latest available data (see `docs/USAGE.md`); pin a date for reproducible windows. |
 | `start_balance` | number | `1000` | Starting portfolio value. Cosmetic for ratio metrics (CAGR/UPI); only affects Final Balance scale. |
 
 Reference tickers (used for math, never held):
