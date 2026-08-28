@@ -227,3 +227,68 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-28)
+
+Findings:
+
+- Review #2 is folded completely. The Goal now states the term-of-art
+  invariant while preserving ordinary-language uses, and Constraints now
+  preserve both real ModelStore paths: top-level default/configured `glob()`
+  and recursive per-call `rglob()`.
+- The utility scan change is explicitly separated from the unchanged
+  ModelStore behavior and is consistently represented in scope, inventory,
+  tests, docs, and the live-surface acceptance check.
+- `_file_label` and both of its tests are now attributed to their actual
+  production and test files. The private-prefix branch/test is removed while
+  the basename behavior/test remains.
+- The brittle occurrence count is gone. Acceptance criterion 4 is now the
+  normative completeness check and correctly distinguishes removed engine
+  vocabulary from reviewed ordinary-language and historical uses.
+- The remaining inventory matches current post-#251 code: AppConfig and
+  OrchestratorConfig field drops, all five Orchestrator positions, both CLI
+  wiring sites, both `_default_scan_files` call sites, scope/error prose,
+  utility special-casing, TOML/gitignore entries, and all named test/doc
+  follow-through are covered.
+- The retained config-only tests preserve defaults/backfill integration,
+  per-call resolution, configured-scope error text, global-default status,
+  risk-free support-file filtering, utility source resolution, and plain file
+  labels. The stale-key test has the correct warning-plus-attribute-absence
+  shape for a deleted field.
+- No correctness gap, missing acceptance gate, scope conflict, layer-boundary
+  violation, registry-key change, or implementation-blocking ambiguity remains.
+
+GO
+
+## Implement request (Claude, 2026-08-28)
+
+Repo access assumed. The spec at issues/252-mod-private-dir-removal/spec.md
+is the source of truth.
+Emphasis: this is a pure removal - the Constraints section's two-path
+ModelStore scan rule is load-bearing (default top-level glob and per-call
+recursive rglob both stay exactly as they are; only the private_dir path and
+the utilities private-ancestor skip go). The acceptance criterion 4 greps are
+the completeness backstop for anything the inventory table missed; run them
+before reporting done. Note the xenon complexity budget when simplifying
+_default_scan_files and _file_label.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/private-dir-removal (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

@@ -12,7 +12,7 @@
 the key).
 **Prerequisite:** #246 and #251 (both merged). Last of the `[paths]` chain.
 **Branch:** mod/private-dir-removal  (this PR closes #252)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation; review #3 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 
