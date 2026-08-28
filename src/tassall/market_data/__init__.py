@@ -10,11 +10,16 @@ Built-in sources:
     TIINGO — Tiingo (requires TIINGO_API_KEY env var)
     FRED   — Federal Reserve Economic Data (requires FRED_API_KEY env var)
 
-Tracked local-file adapters register via:
-    src/tassall/market_data/sources/private/__init__.py
+Optional user sources (PV, LZP) register via the separately installed
+``tassall_user_sources`` package (lives in the tassall-lab workspace):
 
-    def register_private_sources(registry: dict, pv_dir=None, lzp_dir=None) -> None:
+    def register_user_sources(registry: dict) -> None:
         registry["PV"] = PortfolioVisualizerSource()
+
+Each user source resolves its own data dir from its registry KEY
+(``data/<KEY>`` relative to CWD, ``TASSALL_<KEY>_DIR`` to override); the
+engine passes nothing but the registry. Absence of the package simply means
+those source keys do not resolve.
 """
 
 from __future__ import annotations
@@ -44,8 +49,6 @@ logger = logging.getLogger(__name__)
 
 
 def build_registry(
-    pv_dir: Path | None = None,
-    lzp_dir: Path | None = None,
     custom_data_dir: Path | None = None,
 ) -> dict[str, BaseSource]:
     """
@@ -59,12 +62,11 @@ def build_registry(
         TIINGO — included only if TIINGO_API_KEY env var is set
         FRED   — included only if FRED_API_KEY env var is set
 
-    Local-file adapters are registered from the tracked package:
-        tassall.market_data.sources.private
+    User sources (PV, LZP) are registered by the optional
+    ``tassall_user_sources`` package if it is installed; each resolves its
+    own data dir from its registry KEY.
 
     Args:
-        pv_dir: Optional PortfolioVisualizer data root.
-        lzp_dir: Optional LazyPortfolioETF data root.
         custom_data_dir: Optional root for tracked CUSTOM return-series CSVs.
 
     Returns:
@@ -76,7 +78,8 @@ def build_registry(
     registry["YF"] = YFinanceSource()
 
     # CUSTOM: tracked local-file loader for our own committed return series.
-    # No API key; not proprietary, so registered here rather than as a private source.
+    # No API key; ships with the engine, so registered here rather than as an
+    # optional user source.
     registry["CUSTOM"] = (
         CustomSource()
         if custom_data_dir is None
@@ -104,15 +107,16 @@ def build_registry(
             "Set the environment variable to enable FRED data (DTB3, TB3MS, DFF, etc.)"
         )
 
-    # The package is tracked. Keep the narrow missing-package fallback for
-    # installations that omit it, but never hide defects inside the package.
+    # Optional user-sources package (separately installed). The narrow guard
+    # suppresses only true package absence; defects inside an installed
+    # package stay loud.
     try:
-        from tassall.market_data.sources.private import register_private_sources
+        from tassall_user_sources import register_user_sources
 
-        register_private_sources(registry, pv_dir=pv_dir, lzp_dir=lzp_dir)
-        logger.debug("Private sources registered.")
+        register_user_sources(registry)
+        logger.debug("User sources registered.")
     except ModuleNotFoundError as exc:
-        if exc.name != "tassall.market_data.sources.private":
+        if exc.name != "tassall_user_sources":
             raise
 
     logger.debug("SOURCE_REGISTRY built: %s", sorted(registry.keys()))

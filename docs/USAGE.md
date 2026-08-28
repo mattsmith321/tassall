@@ -44,8 +44,6 @@ output_dir = "output"
 cache_dir = ".tassall_cache"
 config_dir = "configs"
 private_dir = "configs/private"
-pv_dir = "data/custom/PV"
-lzp_dir = "data/custom/LZP"
 
 [cache]
 max_age_hours = 12
@@ -60,9 +58,10 @@ workers = 4  # optional; omit for half the CPU count (minimum 1)
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
 `backfills.ini`; `private_dir` supplies the recursively scanned private-model
-root. `pv_dir` and `lzp_dir` locate the local workbooks used by the tracked PV
-and LZP source adapters. Secrets remain in their existing environment
-variables.
+root. Secrets remain in their existing environment variables. A stale
+`pv_dir`/`lzp_dir` left in an older `tassall.toml` is warned as an unknown
+key and ignored (those entries moved out with the user-sources package -
+see "Optional user sources" below).
 
 `--workers N` overrides `[batch].workers`. An explicit `1` forces the serial
 loop. Windows values are capped at the process-pool platform limit of 61.
@@ -572,6 +571,23 @@ suppressed for `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous
 bare names; the CLI prints the number of workbooks written instead. Direct
 Orchestrator API calls never open files unless their explicit open parameters
 are enabled.
+
+---
+
+## Optional User Sources
+
+The `PV` (PortfolioVisualizer export) and `LZP` (LazyPortfolioETF workbook)
+source keys are provided by a separately installed package,
+`tassall_user_sources`, which the engine imports optionally at registry
+build. Absence is not an error - the keys simply do not resolve, and a
+model referencing `PV|...`/`LZP|...` fails fast with the unregistered-source
+error.
+
+Each user source declares a registry KEY that drives its paths by
+convention: data dir `data/<KEY>` relative to the run root (override with
+the `TASSALL_<KEY>_DIR` environment variable), cache under
+`.tassall_cache/<KEY>/` like any other source. The package is installed
+editable into the same venv as the engine, engine first.
 
 ---
 

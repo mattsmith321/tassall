@@ -5,6 +5,42 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-28] User-sources extraction: PV/LZP adapters leave the engine (#246)
+
+**Decision:** The PV/LZP local-file adapters (formerly
+`src/tassall/market_data/sources/private/`, tracked by oversight) move to
+the `tassall-lab` workspace as the pip-installable `tassall_user_sources`
+package, imported optionally by `build_registry()` through a narrow
+`ModuleNotFoundError` guard. The engine retains zero configuration
+knowledge of PV/LZP: `pv_dir`/`lzp_dir` left `AppConfig`,
+`OrchestratorConfig`, `tassall.toml`, and every pass-through; a stale key in
+an older `tassall.toml` is warned as unknown and ignored. The `"PV"`/`"LZP"`
+registry keys remain stable external contracts, now provided from outside.
+
+**Key-driven convention:** each user-source class declares its registry
+`KEY`, which drives registration (`registry[KEY]`), its CWD-relative data
+dir default (`data/<KEY>` - the lab layout), and its env override
+(`TASSALL_<KEY>_DIR`). Caching was already per-key engine-side
+(`.tassall_cache/<KEY>/`). A future user source picks a key and inherits
+the whole pattern with no engine change.
+
+**Vocabulary:** the seam renamed from "private sources" to "user sources"
+(`register_user_sources`). "Private" overstated the intent - these assets
+are git-excluded, not off-limits - and the word caused recurring
+agent-workflow friction. This narratively supersedes the private-package
+language in the #70 entry below.
+
+**Dependency contract:** the lab distribution deliberately declares no
+dependencies. The engine exists only as a local editable install; declaring
+`tassall` would send pip to an index where the name could resolve to an
+unrelated package. Engine-first install order is documented instead.
+
+**Rejected:** entry-points/plugin-discovery machinery (stays deferred; a
+named optional import suffices for one owner-authored consumer); engine
+pass-through of plugin paths (kept proprietary names in the engine config
+surface for no gain). Follow-ups: #251 reshapes `custom_data_dir`; #252
+removes `private_dir`.
+
 ## [2026-08-28] tassall-lab inversion: private workspace repo as run root (#70)
 
 **Decision:** The maintainer's private research assets move to a sibling
