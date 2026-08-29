@@ -240,6 +240,17 @@ Acceptance criteria:
      chains) - runs clean; leading-gap flags for TIP are acceptable.
    - `tassall FA-Ultimate` (includes EFV, a deleted entry, plus IWD, an
      untouched chain) - runs clean.
+   - Review-implementation addendum (2026-08-29): the two shelf runs
+     above must pass `--set start_date=2008-01-01`. Bare 1998-window runs
+     fail in Analytics on missing risk-free returns 1998-2007 - a
+     pre-existing condition orthogonal to this change: `riskfree.ini`'s
+     deliberate `YF = BIL>` suppression (#70) floors the default
+     risk-free at BIL's 2007 inception regardless of the registry chain,
+     and Analytics requires risk-free coverage for every portfolio
+     period (leading-gap tolerance applies to assets only). The 2008
+     start exercises every chain category this change touches. Whether
+     to unsuppress the now-LZP-free `BIL>FRED|DTB3` default is a
+     candidate follow-up issue, out of scope here.
    - `tassall HB-Permanent` (bare VTI TLT BIL GLD - exercises the
      FRED|DTB3 and YF|GC=F surviving segments) - runs clean.
    (Shelf sections are `status: excluded`; naming a section explicitly
