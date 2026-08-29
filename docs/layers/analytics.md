@@ -146,7 +146,8 @@ Producer behavior for trading activity:
 2. **Risk-free period returns** — consume `BacktestResult.rf_period_returns`
    and align it to the portfolio index. Simulation owns execution sampling;
    Analytics performs no risk-free resample and imports no Simulation helper.
-   Any NaN after alignment raises `ValueError`.
+   Any NaN after alignment raises `ValueError` with the missing-period count and
+   first/last missing dates; the full missing-date list is logged at DEBUG.
 3. **Monthly inflation and coverage** — normalize the first and last simulated
    period labels to CPI calendar months, preserving weekly anchors and treating Q
    and QS labels as the same represented quarter. Resample the concrete

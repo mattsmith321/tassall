@@ -99,3 +99,26 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-29)
+
+- Changed the Analytics missing-risk-free guard to keep raising `ValueError`
+  while reporting only the missing-period count and first/last dates.
+- Added a self-describing DEBUG record with the model name and complete missing
+  date list immediately before the raise.
+- Extended `test_rf_nan_raises` with two non-adjacent gaps, exact compact-message
+  coverage, rejection of the old `datetime.date` list representation in the
+  exception, and exact full-list DEBUG coverage.
+- Synced the Analytics layer pipeline documentation and added the #269 decision
+  entry extending the 2026-07-22 concise-exception/DEBUG-detail precedent.
+- Accepted missing-gap demonstration: focused unit test passed (`1 passed`) and
+  directly exercised the compact exception plus full DEBUG record. No natural
+  shelf-model CLI trigger was required per the approved review fallback.
+- Runtime verification: `.venv\Scripts\tassall.exe TDM` completed successfully
+  and printed the normal one-run summary.
+- Full suite: `2254 passed, 1 skipped`.
+- Gates: `ruff format .` completed; `ruff check .` passed; strict mypy passed
+  for 46 source files; Xenon passed at absolute/module B and average A;
+  pip-audit reported no known vulnerabilities; `git diff --check` passed.
+
+Implementation complete and ready for review.

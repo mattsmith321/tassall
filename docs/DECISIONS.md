@@ -5,6 +5,20 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-29] Missing risk-free period errors summarize the gap (#269)
+
+**Decision:** When Analytics finds missing risk-free execution returns, the
+`ValueError` reports the missing-period count and first/last missing dates. The
+full date list moves to a self-describing DEBUG record that includes the model
+name. The raise-on-NaN behavior and exception type are unchanged.
+
+**Rationale:** A long gap previously expanded into a full Python list of
+`datetime.date` objects in both the per-run ERROR line and the Run Summary.
+Count plus range preserves the actionable signal without flooding normal
+output, while DEBUG retains the complete diagnostic detail. This extends the
+2026-07-22 "Quieter default logging for expected data gaps" precedent: keep the
+exception concise and log bulky detail separately at DEBUG.
+
 ## [2026-08-29] Engine backfill catalog names engine-shipped sources only (#261)
 
 **Decision:** The engine's `configs/backfills.ini` carries no `LZP|` segments:
