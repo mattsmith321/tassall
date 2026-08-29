@@ -66,6 +66,45 @@ class TestPortfolioWeightOverrides:
                 ModelStore(),
             )
 
+    def _two_ticker_portfolio(self) -> Model:
+        return Model(
+            name="BLEND",
+            description="blend",
+            strategy="PORTFOLIO",
+            source="CSV",
+            tickers=[
+                TickerConfig("A", source="CSV"),
+                TickerConfig("B", source="CSV"),
+            ],
+            portfolio_config=PortfolioConfig(
+                weights=[50, 50], rebalance_frequency="ME"
+            ),
+        )
+
+    def test_combined_tickers_and_weights_override_validates_final_model(
+        self,
+    ) -> None:
+        # Weights validate against the POST-override tickers, not the stale
+        # pre-override list (a combined arity change must succeed).
+        result = _apply_overrides(
+            self._two_ticker_portfolio(),
+            {"tickers": ["CSV|A", "CSV|B", "CSV|C"], "portfolio_weights": [40, 30, 30]},
+            ModelStore(),
+        )
+
+        assert [tc.ticker for tc in result.tickers] == ["A", "B", "C"]
+        assert result.portfolio_config.weights == [40, 30, 30]
+
+    def test_tickers_override_arity_mismatch_raises_model_error(self) -> None:
+        # An arity-changing tickers override without matching weights must
+        # fail with the clean count message, not a downstream pandas error.
+        with pytest.raises(ModelError, match="has 2 values but 'tickers' has 3"):
+            _apply_overrides(
+                self._two_ticker_portfolio(),
+                {"tickers": ["CSV|A", "CSV|B", "CSV|C"]},
+                ModelStore(),
+            )
+
     def test_ticker_override_revalidates_model_reference(self, tmp_path: Path) -> None:
         model = Model(
             name="BLEND",

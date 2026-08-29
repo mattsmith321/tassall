@@ -1390,6 +1390,7 @@ def _lbp_length_count_for_ev(
     store: ModelStore,
     file_path: Path,
     section_name: str,
+    config_dir: Path | None = None,
 ) -> int | None:
     """Return the effective LBP arity needed only for weight EV."""
     if not _has_ev_sweep(parsed):
@@ -1406,6 +1407,7 @@ def _lbp_length_count_for_ev(
         file_path,
         section_name,
         source_override=_preflight_source(parsed, base_overrides),
+        config_dir=config_dir,
     )
     if model.taa_config is None or model.taa_config.default_lbp is None:
         raise ModelError(
@@ -1436,6 +1438,7 @@ def _build_run_specs(
                 store,
                 file_path,
                 section_name,
+                config_dir=args.config_dir,
             )
             specs = _expand_parsed_sweeps(
                 model_name,

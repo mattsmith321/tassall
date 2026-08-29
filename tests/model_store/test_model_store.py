@@ -2721,6 +2721,8 @@ class TestModelConstituentValidation:
             ("MODEL|Core>", "backfills"),
             ("MODEL|Core>PV|SPY", "backfills"),
             ("MODEL|Core:2020-01-01:", "valid_from"),
+            ("SPY>MODEL|Core", "backfill chains"),
+            ("SPY>VFINX>MODEL|Core", "backfill chains"),
         ],
     )
     def test_model_token_rejects_backfills_and_validity(
@@ -2810,6 +2812,7 @@ class TestModelConstituentValidation:
             ("spy", "SPY", "reserved output"),
             ("'Core", "AGG", "safe Excel"),
             ("Bad/Name", "AGG", "safe Excel"),
+            ("History", "AGG", "safe Excel"),
         ],
     )
     def test_reference_name_collisions_and_excel_safety(

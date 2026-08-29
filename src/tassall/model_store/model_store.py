@@ -1087,7 +1087,7 @@ class ModelStore:
         if len(weights) != len(tickers):
             raise ModelError(
                 f"Model '{model_name}': 'portfolio_weights' has {len(weights)} values "
-                f"but 'tickers' has {len(tickers)} — counts must match"
+                f"but 'tickers' has {len(tickers)} - counts must match"
             )
         if sum(weights) != 100:
             raise ModelError(
@@ -1385,6 +1385,7 @@ class ModelStore:
             raise ModelError(f"Ticker token '{token}': ticker symbol is empty")
 
         valid_from, valid_to = self._parse_valid_dates(parts, token)
+        self._reject_model_backfill_segments(token, backfill)
 
         return TickerConfig(
             ticker=ticker,
@@ -1393,6 +1394,25 @@ class ModelStore:
             valid_to=valid_to,
             backfill=backfill,
         )
+
+    @staticmethod
+    def _reject_model_backfill_segments(
+        token: str,
+        backfill: TickerConfig | None,
+    ) -> None:
+        """Reject a MODEL pseudo-source segment anywhere in a backfill chain.
+
+        A tail segment (e.g. 'SPY>MODEL|Core') evades the head-only
+        _parse_model_reference guard and would only fail later at fetch time.
+        """
+        chain = backfill
+        while chain is not None:
+            if chain.source == "MODEL":
+                raise ModelError(
+                    f"Ticker token '{token}': MODEL references cannot appear "
+                    "in backfill chains"
+                )
+            chain = chain.backfill
 
     @staticmethod
     def _parse_model_reference(token: str) -> TickerConfig | None:
@@ -1563,7 +1583,7 @@ class ModelStore:
                 f"{path.as_posix()}:{section}" for path, section in matches
             )
             raise ModelError(
-                f"Model '{reference}' is ambiguous — found in multiple files: "
+                f"Model '{reference}' is ambiguous - found in multiple files: "
                 f"{locations}. Use a unique section name for MODEL references."
             )
         file_path, section_name = matches[0]
@@ -1637,6 +1657,9 @@ class ModelStore:
             and not any(character in name for character in "[]:*?/\\")
             and not name.startswith("'")
             and not name.endswith("'")
+            # Excel reserves the sheet name "History" for VBA; xlsxwriter
+            # rejects it at workbook-write time, after the full backtest.
+            and name.casefold() != "history"
         )
 
     def _validate_constituent_frequency(

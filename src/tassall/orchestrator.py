@@ -1321,6 +1321,12 @@ def _validate_model_overrides(
         model_store,
     )
     model_store.validate_model_references(validated, config_dir=config_dir)
+    if validated.portfolio_config is not None:
+        model_store.validate_portfolio_config(
+            validated.name,
+            validated.tickers,
+            validated.portfolio_config,
+        )
     return validated
 
 
@@ -1537,9 +1543,10 @@ def _apply_portfolio_overrides(
     weights = portfolio_overrides["portfolio_weights"]
     if not isinstance(weights, list):
         raise ValueError("portfolio_weights must be a list of integers")
-    rebuilt = dataclasses.replace(current, weights=weights)
-    model_store.validate_portfolio_config(model.name, model.tickers, rebuilt)
-    return rebuilt
+    # Consistency against tickers is validated on the FINAL model in
+    # _validate_model_overrides: a tickers override in the same run may
+    # still be unresolved here, so the pre-override list is not authoritative.
+    return dataclasses.replace(current, weights=weights)
 
 
 def _apply_taa_scalar_overrides(
