@@ -165,3 +165,99 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-29)
+
+Findings:
+
+- **BLOCKING - the final state still does not prove historical byte fidelity.**
+  `migrate` proves emission fidelity only while its retained original snapshot
+  is in memory. Steps 2-3 then occur after that process exits, and step 3 edits
+  `docs/decisions/2026-08.md`; an editor can normalize line endings or otherwise
+  alter a historical entry while appending #272. The mandatory `verify` mode
+  checks only headings, slugs, targets, and counts, so all 91 historical bodies
+  could change after the baseline and item 4 would still pass. This is a
+  concrete risk in this CRLF checkout: a text rewrite of the August shard can
+  normalize the entire file. Persist an authoritative baseline that `verify`
+  can use (for example, per-entry byte digests embedded/generated from the
+  original snapshot, or a pinned original Git blob) and require final verify to
+  compare all 91 historical slices, allowing only the one documented separator
+  pad, before separately validating the #272 entry. Alternatively, make the
+  binary-safe append part of the same process while the snapshot remains
+  available and run the fidelity comparison after it.
+
+- The revised slice/separator model is otherwise internally consistent with
+  the actual file. All 91 headings are valid boundaries; 90 extracted slices
+  end in four bytes `b"\r\n\r\n"`, and only the original EOF entry ends in two
+  bytes `b"\r\n"`. Moving that EOF slice to the front of March and appending
+  exactly one `b"\r\n"` sequence gives it the same blank-line separator as the
+  other entries. Say `b"\r\n"` explicitly instead of "a CRLF pair" to remove
+  any possible two-bytes-versus-two-sequences ambiguity. Baseline items 1-2
+  then catch dropped whitespace, a damaged EOF entry, and every emission change
+  at migration time.
+
+- **Acceptance gap - the final reference-sweep inventory omits references
+  created by the migration itself.** Each of the four shard headers contains
+  `[../DECISIONS.md](../DECISIONS.md)`, so the specified case-sensitive
+  `grep -rn "DECISIONS" docs/ CLAUDE.md` necessarily returns at least four new
+  general occurrences beyond the 6 retarget / 6 guidance / 15 untouched
+  classification. The #272 entry could add another unless its prose is pinned
+  not to use that spelling. Add the four shard backlinks (and any occurrence in
+  the new entry) to the expected final-state classification, or define the
+  sweep to exclude generated shard headers. As written, an implementer cannot
+  make the stated grep output match the numbered inventory literally.
+
+- Review #1's remaining corrections folded cleanly. The source inventory now
+  correctly distinguishes 27 Markdown occurrences, the six Markdown retargets
+  are accurate, `README.md` and frozen issue history are scoped explicitly,
+  the `decisions.py` change is a clear docstring-only exception, the heading
+  assertion no longer overclaims fence detection, and the migration script is
+  correctly inside the repo-wide Ruff gates. Stable reversal and the slug/no-
+  collision assumptions remain valid.
+
+NO-GO (make historical byte fidelity a final-state check and correct the
+post-migration reference-sweep expectation).
+
+## Spec-review request #3 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/272-docs-decisions-log-shards/spec.md (on branch
+docs/decisions-log-shards, now at draft v3).
+Scrutinize especially:
+- This is a re-review to confirm review #2 folded cleanly. Both blockers and
+  the wording correction were accepted. What changed:
+  - Historical byte fidelity is now a final-state check: migrate mode
+    persists issues/272-docs-decisions-log-shards/baseline-digests.json (one
+    SHA-256 per historical entry over the emitted slice bytes, post-pad,
+    keyed by shard file and slug; committed for audit), and the mandatory
+    verify mode re-parses every shard and enforces digest equality for all
+    91 historical entries before validating the #272 entry and index
+    completeness. Implementation step 3 also mandates a binary-safe append.
+  - The reference-sweep expectation now excludes docs/DECISIONS.md and
+    docs/decisions/ from the grep classification (which must then match the
+    27 classified lines exactly) and validates the excluded content
+    separately: exactly one generated [../DECISIONS.md](../DECISIONS.md)
+    backlink per shard header, with the #272 entry's own prose free to
+    reference the index/shards as frozen history.
+  - The pad wording is byte-explicit: the EOF slice ends in the two bytes
+    b"\r\n" versus b"\r\n\r\n" for the other 90, and gets exactly one
+    two-byte b"\r\n" sequence appended.
+- Confirm the digest-manifest design closes the review #2 fidelity gap with
+  no remaining window where historical bytes can change undetected, and that
+  the sweep expectation is now literally satisfiable by an implementer.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

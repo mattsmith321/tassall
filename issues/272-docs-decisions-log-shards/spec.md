@@ -8,9 +8,10 @@ slim index; no entry content changes
 `docs/ARCHITECTURE.md`, `docs/USAGE.md`, `docs/layers/decisions.md`,
 `docs/layers/model-store.md`, `docs/layers/simulation.md`, `CLAUDE.md`,
 `src/tassall/decisions/decisions.py` (docstring-only),
-`issues/272-docs-decisions-log-shards/migrate_decisions.py`
+`issues/272-docs-decisions-log-shards/migrate_decisions.py`,
+`issues/272-docs-decisions-log-shards/baseline-digests.json`
 **Branch:** docs/decisions-log-shards  (this PR closes #272)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -189,11 +190,20 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
    `ruff check .` cover `issues/`), so the script must itself be
    ruff-format and lint-clean. It has two modes, both failing loudly on
    any violation:
-   - `migrate`: performs the split and runs the historical baseline
+   - `migrate`: performs the split, runs the historical baseline
      fidelity checks (Tests items 1-3) against a retained byte snapshot
-     of the original file.
-   - `verify`: re-runnable final-state completeness check (Tests item 4)
-     over the finished tree, including the appended #272 entry.
+     of the original file, and persists the baseline as
+     `issues/272-docs-decisions-log-shards/baseline-digests.json`: one
+     SHA-256 per historical entry, computed over the emitted slice bytes
+     (post-pad for the one padded entry), keyed by shard file and slug.
+     The manifest is committed for audit; it is the authoritative
+     fidelity baseline once the migrate process exits.
+   - `verify`: re-runnable final-state check (Tests item 4) over the
+     finished tree. It re-parses every shard and enforces digest equality
+     against the manifest for all 91 historical entries - so any later
+     edit that touches historical bytes (e.g. an editor normalizing line
+     endings while the #272 entry is appended) fails loudly - then
+     validates the appended #272 entry and index completeness.
 
 8. **This restructure gets its own decision-log entry**, written the new
    way as the first post-migration append: entry appended to
@@ -219,19 +229,23 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
      group's order (stable reversal, never a date sort), and emits the
      four shards with the pinned header text, writing bytes verbatim. The
      one slice that does not end in a blank-line separator (the original
-     EOF entry, which becomes the first entry of 2026-03) gets a single
-     CRLF pair appended at emission; the script asserts this is the only
-     padded slice.
+     EOF entry, which becomes the first entry of 2026-03, ending in the
+     two bytes `b"\r\n"` where the other 90 slices end in the four bytes
+     `b"\r\n\r\n"`) gets exactly one two-byte `b"\r\n"` sequence appended
+     at emission; the script asserts this is the only padded slice.
    - Emits the new index with the pinned preamble, month sections, and
      anchor-linked entry lines.
-   - Runs the baseline fidelity checks (Tests items 1-3) and exits
-     non-zero on any failure.
+   - Runs the baseline fidelity checks (Tests items 1-3), writes the
+     digest manifest (Design item 7), and exits non-zero on any failure.
 2. Hand-edit the guidance and cross-reference updates (Design item 6).
 3. Append the #272 decision entry to `docs/decisions/2026-08.md` and its
-   index line (Design item 8).
-4. Run `verify` mode (mandatory, not optional): the final-state check
-   (Tests item 4) over the finished tree. Then run the manual reference
-   sweep (Tests item 5).
+   index line (Design item 8). Use a binary-safe append (do not let an
+   editor rewrite the file); `verify` catches any normalization of the
+   historical bytes regardless.
+4. Run `verify` mode (mandatory, not optional): digest equality for all
+   91 historical entries plus the final-state completeness check (Tests
+   item 4) over the finished tree. Then run the manual reference sweep
+   (Tests item 5).
 
 ## Tests
 
@@ -258,21 +272,32 @@ Baseline (91 historical entries; runs at migration time):
 
 Final state (92 entries; runs after the #272 entry and index line land):
 
-4. **Index completeness:** exactly 92 index entry lines (47 in the
-   2026-08 section); each line's target file exists; each anchor slug
-   exactly matches the slug of a heading in that shard; every shard
-   heading (including the new #272 entry's) is referenced by exactly one
-   index line; no duplicate slugs within any shard.
+4. **Historical fidelity + index completeness:** every one of the 91
+   historical entries, re-parsed from the shards, digest-matches the
+   committed baseline manifest (any deviation is a hard failure - this is
+   what makes the byte-fidelity guarantee hold at final state, not just
+   at migration time); exactly 92 index entry lines (47 in the 2026-08
+   section); each line's target file exists; each anchor slug exactly
+   matches the slug of a heading in that shard; every shard heading
+   (including the new #272 entry's) is referenced by exactly one index
+   line; no duplicate slugs within any shard.
 
 Manual:
 
-5. **Reference sweep:** `grep -rn "DECISIONS" docs/ CLAUDE.md` output
-   matches the Design item 6 classification - six retargeted, six
-   guidance lines rewritten, fifteen general references untouched, no
-   remaining claim that entries are "newest first" - plus the
-   `decisions.py` docstring retarget. The full test suite still passes
-   and the CI gate set is clean, which now includes ruff over the
-   committed migration script.
+5. **Reference sweep:** `grep -rn "DECISIONS" docs/ CLAUDE.md`, with
+   `docs/DECISIONS.md` (the index itself) and `docs/decisions/`
+   (migrated historical bodies plus generated headers and the #272
+   entry) excluded from the expectation, must match the Design item 6
+   classification exactly - six retargeted, six guidance lines
+   rewritten, fifteen general references untouched, no remaining claim
+   that entries are "newest first" - plus the `decisions.py` docstring
+   retarget. The excluded content is validated separately: each of the
+   four shard headers contains exactly one generated
+   `[../DECISIONS.md](../DECISIONS.md)` backlink, and the #272 entry's
+   own prose may reference the index/shards freely (it becomes frozen
+   history on commit). The full test suite still passes and the CI gate
+   set is clean, which now includes ruff over the committed migration
+   script.
 
 After migration the index should land around 120-140 lines and the largest
 shard (2026-08) around 1,000 lines.
@@ -307,6 +332,8 @@ branch, not as follow-ups.
 - `docs/decisions/2026-08.md` (new, 46 entries + the #272 entry)
 - `docs/DECISIONS.md` (rewritten as index)
 - `issues/272-docs-decisions-log-shards/migrate_decisions.py` (new)
+- `issues/272-docs-decisions-log-shards/baseline-digests.json` (new,
+  generated by `migrate` mode; the committed fidelity baseline)
 - `docs/AGENTS.md`, `docs/WORKFLOW.md`, `docs/ARCHITECTURE.md`,
   `docs/USAGE.md`, `docs/layers/decisions.md`, `docs/layers/model-store.md`,
   `docs/layers/simulation.md`, `CLAUDE.md` (guidance / cross-ref edits)
