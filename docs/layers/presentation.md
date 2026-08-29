@@ -126,6 +126,26 @@ Presentation does not regroup holdings, compound returns, classify partial
 periods, rank a winner, or calculate BREADTH counts. Those values and decisions
 arrive in the Analytics contract.
 
+**Display names (#277):** the workbook's identity strings are single-sourced in
+excel.py: `_model_display` (the model key, e.g. "TDM") and `_benchmark_display`
+(`Benchmark (TICKER)`; for a #276 MODEL-sourced benchmark the ticker is the
+referenced section name). They appear on every identity surface - Performance
+Summary Name rows (the tab's own row uses `_tab_display`: the model key on the
+Model tab, the sheet name elsewhere, so universe tabs show "Offensive"/
+"Defensive" rather than the lowercase internal keys), chart legends and titles
+("TDM - Cumulative Return", plain hyphen), the Metrics tab headers, the Trades
+heading ("TDM Trades"), and the Parameters Name row. The benchmark's
+`MetricsResult.model_name` (`Source:Ticker`) is no longer user-facing. The
+`Model` tab keeps its generic name (tabs are structure; titles decouple via
+`_tab_display`), and non-identity surfaces deliberately keep their forms: role
+labels ("Model Return" / "Benchmark Return"), the Parameters `SOURCE|TICKER`
+configuration rendering, and the benchmark's bare-ticker asset-role tab. All
+Excel table headers pass through `_safe_table_columns`: trimmed, then made
+case-insensitively unique by reserve-and-retry `_N` suffixing, so a
+pathologically named model degrades to a suffixed header instead of xlsxwriter
+silently omitting the table; no name is rejected (load-time constraints are
+#280's territory).
+
 **Hub tabs** (Model, Offensive, Defensive, each asset) share one layout:
 - Performance Summary table (strategy row + benchmark row). Start/End Date
   cells show the effective window when it fell short of the requested one
@@ -142,10 +162,10 @@ arrive in the Analytics contract.
 - Monthly Returns table (long format; gains a Ticker column when backfill
   provenance reveals splice transitions),
 - four stacked line charts (Cumulative Return, Compound Return, Balance,
-  Drawdown) with Model/benchmark cross-series where those sheets exist. Their
-  canonical series/legend order is Model, Benchmark, universe/asset; the Model
-  tab shows Model then Benchmark because its own series is the leading Model
-  series.
+  Drawdown) with model/benchmark cross-series where those sheets exist. Their
+  canonical series/legend order is model, benchmark, universe/asset - rendered
+  as the model key then `Benchmark (TICKER)` (#277); the Model tab shows model
+  then benchmark because its own series is the leading model series.
 
 When the Ticker column is present, the Model tab uses
 `allocations.chosen_assets["final_asset_1"]`. The Offensive and Defensive
@@ -154,7 +174,9 @@ tabs instead use their own shifted
 sleeve label therefore names the same canonical ticker whose return is shown;
 the existing month-end resample aligns it to the monthly table.
 
-The Metrics sheet places `Real End Balance` after End Balance and
+The Metrics sheet's left table is headed `Metric` plus the two display names
+(model key and `Benchmark (TICKER)`, #277); its internal DataFrame keys stay
+`Strategy`/`Benchmark`. It places `Real End Balance` after End Balance and
 `Real CAGR (inflation-adjusted)` after nominal CAGR for both strategy and
 benchmark. Non-finite real values render blank. The hub Performance Summary
 remains nominal. After Annual Statistics, a Trading Activity section shows

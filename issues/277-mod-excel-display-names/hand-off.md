@@ -329,3 +329,26 @@ Verification:
 
 No push, PR, merge, main-branch change, or documentation close-out was
 performed.
+
+## Verification and close-out record (Claude, 2026-08-29)
+
+/review-implementation: independent verification passed - full suite 2314
+green (then 2318 after review fixes), ruff format/check, mypy, xenon,
+pip-audit all clean; real `tassall TDM --excel-results` run inspected via
+openpyxl (summary rows TDM / Benchmark (SPY), Offensive/Defensive names,
+Metrics headers, TDM Trades, four "TDM - ..." titles, canonical legends
+incl. the bare-ticker SPY asset tab, zero em-dash cells). One direct fix:
+stale Metrics banner comment (a5c2e82).
+
+Matt-run /code-review: 10 findings, zero blocking. 7 cleanups applied
+(c73a4f8): whitespace-trim in _safe_table_columns + falsy/whitespace test
+cases, Parameters Name row via _model_display, hoisted chart title prefix,
+shared _HEADER_COLLISION_CASES + xlsxwriter test helpers, dead negative
+asserts removed, banner-comment em-dash. 3 declined by owner adjudication:
+"=" formula dispatch and same-name legend ambiguity (pathological names;
+load-time Model Store constraints filed as #280), xlsxwriter-internals test
+coupling (loud on upgrade; revisit if it bites).
+
+Close-out docs: docs/layers/presentation.md display-names paragraph +
+legend/Metrics wording; DECISIONS entry [2026-08-29] "Excel workbook display
+names are single-sourced (#277)" in docs/decisions/2026-08.md + index line.

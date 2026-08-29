@@ -116,3 +116,4 @@ this index.
 - 2026-08-29 [Output timestamp format is application configuration (#260)](decisions/2026-08.md#2026-08-29-output-timestamp-format-is-application-configuration-260)
 - 2026-08-29 [Decision log uses monthly chronological shards (#272)](decisions/2026-08.md#2026-08-29-decision-log-uses-monthly-chronological-shards-272)
 - 2026-08-29 [MODEL references may provide the benchmark (#258)](decisions/2026-08.md#2026-08-29-model-references-may-provide-the-benchmark-258)
+- 2026-08-29 [Excel workbook display names are single-sourced (#277)](decisions/2026-08.md#2026-08-29-excel-workbook-display-names-are-single-sourced-277)
