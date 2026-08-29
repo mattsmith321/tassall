@@ -11,7 +11,7 @@ Orchestrator's run-ID timestamps
 `tests/presentation/test_cli_sweep.py`, `docs/layers/model-store.md`,
 `docs/USAGE.md`, `docs/DECISIONS.md`
 **Branch:** mod/timestamp-format-app-config  (this PR closes #260)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -180,10 +180,15 @@ reviewability only):
 - Explicit valid custom value (e.g. `"%Y%m%d_%H%M%S"`): honored verbatim.
 - Non-string (`timestamp_format = 123`): raises `AppConfigError` naming
   `output.timestamp_format`.
-- Malformed string that raises in strftime on the platform (use a trailing
-  lone `"%"`): warning logged, default used.
-- Empty string `""` and whitespace-rendering format: warning logged, default
-  used.
+- strftime `ValueError` path, made deterministic (review #1): do NOT rely on
+  a trailing lone `"%"` - it raises on this Windows runtime but passes
+  through as `"%"` on the glibc runtimes CI uses (`ubuntu-latest`), where it
+  is then correctly *accepted* per design decision 2. Instead monkeypatch
+  `tassall.config._TIMESTAMP_PROBE` with a stub object whose `strftime`
+  raises `ValueError`, and assert warning + default.
+- Empty string `""` and whitespace-rendering format (platform-independent
+  value cases, kept separate from the exception case): warning logged,
+  default used.
 - Filename-illegal render (e.g. `"%H:%M"`): warning logged, default used.
 - `[output]` with an unknown key still warns via `_warn_unknown`;
   `[output]` itself no longer warns as an unknown section.
@@ -212,25 +217,43 @@ reviewability only):
   - `:1067` drop the line from the defaults fixture text.
   - `:1168-1201` the three-tier cascade test currently uses
     `timestamp_format` as its probe key. Re-key it to another default-owned
-    string key (recommend `benchmark_ticker`, comparing the parsed ticker)
-    so the cascade mechanism keeps coverage; do not delete the test.
+    string key (recommend `benchmark_ticker`) so the cascade mechanism keeps
+    coverage; do not delete the test. Use valid, distinct ticker tokens at
+    all three tiers and compare `.benchmark_ticker.ticker` (plus `.source`
+    if source-qualified tokens are used), since the value hydrates as a
+    parsed `TickerConfig`, not a raw string (review #1).
 - `tests/model_store/test_riskfree.py:220` and
   `tests/presentation/test_cli_sweep.py:1631`: drop the `timestamp_format`
   line from inline defaults-fixture text.
 - A hydration test asserting that a defaults file WITHOUT `timestamp_format`
   hydrates successfully (the inverse of the old required-default behavior)
   - simplest as part of the `:994` list-driven test shrinking.
+- Stale-INI compatibility regression (review #1): one focused hydration test
+  where a `timestamp_format: %Y%m%d_%H%M%S` line REMAINS present in the
+  fixture INI (section-local or defaults), hydration succeeds, and the
+  resulting `Model` has no `timestamp_format` field
+  (`"timestamp_format" not in Model.__dataclass_fields__` or
+  `not hasattr(model, "timestamp_format")`). This pins the owner-approved
+  migration promise that stale user-config lines are inert.
 
 ### Acceptance criteria
 
 - Full suite green.
-- Real CLI run (runtime surface): `tassall TDM` from the repo root with the
-  shipped `tassall.toml` produces output named exactly as today
-  (`..._Results_YYYYMMDDTHHMMSS...`); a second run with
-  `timestamp_format = "%Y%m%d_%H%M%S"` in `[output]` produces
-  underscore-format run IDs in both the per-run and batch/summary names.
-- `python -c "from tassall.contracts import Model; Model()"` has no
-  `timestamp_format` attribute.
+- Real CLI run (runtime surface), commands that actually exercise both
+  naming surfaces (review #1: plain `tassall TDM` writes no workbooks):
+  1. `tassall TDM --excel-results --excel-summary --info` from the repo root
+     with the shipped `tassall.toml`: the logged `run_id=` lines (batch and
+     per-run) and the written per-run + summary workbook filenames all carry
+     `YYYYMMDDTHHMMSS`, exactly as today. The CLI auto-opens the written
+     workbooks (there is no suppress flag); close them, that behavior is
+     out of scope.
+  2. The same command with `[output] timestamp_format = "%Y%m%d_%H%M%S"` in
+     `tassall.toml`: the logged run IDs and both workbook filenames carry
+     the underscore format instead.
+- `python -c "from tassall.contracts import Model; assert 'timestamp_format'
+  not in Model.__dataclass_fields__"` passes (review #1: bare `Model()`
+  raises `TypeError` on required fields, so the old attribute check could
+  never run).
 
 ## Constraints
 
@@ -251,7 +274,11 @@ reviewability only):
   Store no longer owns any output setting.
 - `docs/USAGE.md` "Application Config - tassall.toml" section: document the
   `[output]` table and `timestamp_format` (default, strftime semantics, the
-  warn-and-default behavior for unusable values).
+  warn-and-default behavior for unusable values). Wording note (review #1):
+  describe validation as best-effort - "rejected unless it probe-renders to
+  a usable filename component at load time" - and do not promise that
+  locale-dependent directives (e.g. `%c`) are proven filename-safe for
+  every future locale/date rendering.
 - `docs/DECISIONS.md` addendum (newest-first, dated): `timestamp_format`
   relocated from model INI to `tassall.toml` `[output]` and now honored;
   narratively supersedes the `[2026-07-30]` "ModelStore shared defaults"

@@ -42,3 +42,116 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-29)
+
+Findings:
+
+- **Blocking — the prescribed `strftime` exception test is platform-dependent
+  and conflicts with the stated acceptance policy.** A trailing lone `"%"`
+  raises `ValueError` on this Windows/Python runtime, but `strftime` behavior is
+  delegated to the platform C library and a lone percent is passed through as
+  `"%"` on common POSIX/glibc runtimes. All repository CI jobs run on
+  `ubuntu-latest`. Under the proposed helper, that POSIX result is non-empty and
+  filename-safe, so it is correctly accepted according to owner decision 2
+  (unknown/pass-through directives are allowed), while the specified test
+  expects a warning and fallback. Make the exception-path test deterministic,
+  for example by replacing the module probe with a stub whose `strftime`
+  raises `ValueError`, rather than assigning portable semantics to a lone
+  percent. Keep separate value-based cases for empty/whitespace and illegal
+  rendered characters.
+- **Blocking — the CLI acceptance commands cannot verify the artifacts they
+  claim to verify.** Plain `tassall TDM` calls `run_batch` with all three Excel
+  flags false; it creates neither a per-run results workbook nor a batch summary
+  workbook. The second plain run therefore also cannot demonstrate custom
+  formatting in “both the per-run and batch/summary names.” Specify executable
+  commands/flags (and the expected artifacts or captured INFO run IDs) that
+  actually exercise both surfaces, such as an Excel-results plus Excel-summary
+  run, and account for the CLI's auto-open behavior.
+- **Blocking — the Model-removal acceptance command always fails before the
+  asserted condition can be checked.** `Model` requires `name`, `description`,
+  and `strategy`; `Model()` raises `TypeError` today and will continue to do so.
+  Replace this with an executable assertion such as checking
+  `"timestamp_format" not in Model.__dataclass_fields__`, or instantiate a
+  minimally valid `Model(name=..., description=..., strategy=...)` and assert
+  `not hasattr(...)`.
+- **Test gap — explicitly preserve the stale-INI compatibility promise.** The
+  implementation analysis is correct that ModelStore reads only known fields,
+  so a stale section-local or default `timestamp_format:` line becomes inert.
+  However, the listed fallout mostly removes such lines. Add one focused
+  hydration test that leaves a stale line present, successfully hydrates, and
+  confirms the resulting `Model` has no `timestamp_format` field. This guards
+  the migration behavior stated as an owner-approved decision.
+- The timestamp/run-ID seam otherwise checks out. The only timestamp-formatting
+  sites in `src/` are the batch ID at `orchestrator.py:265` and the per-run ID
+  at `orchestrator.py:338`; serial and spawned-worker execution both reach
+  `_run_one_spec`, and carrying the value through `_worker_config()` and
+  `from_config()` covers the worker rebuild. There are two other intentionally
+  different sites: `orchestrator.py:555` stores an unformatted semantic
+  `RunContext.timestamp`, and `analytics.py:339` creates a test-friendly,
+  non-timestamped fallback run ID for direct Analytics callers. Neither should
+  consume this setting; the spec's “both hardcoded sites” wording is correct
+  when read specifically as timestamp-formatting sites.
+- The removal side is consistent with the current contracts. Deleting the
+  `_parse_core` entry is sufficient to remove the required-default behavior;
+  no unknown-key validation exists that would reject stale INI values. The
+  planned newest-first `DECISIONS.md` addendum properly supersedes only
+  `timestamp_format` while preserving the remaining shared-defaults contract.
+- Re-keying the cascade test to `benchmark_ticker` preserves the mechanism
+  coverage. It is a default-owned string parsed as `TickerConfig`; the test
+  should use valid distinct ticker tokens at all three tiers and compare
+  `.benchmark_ticker.ticker` (and, if source-qualified tokens are used, the
+  source as well).
+- The fresh-install default `%Y%m%dT%H%M%S` is exactly the format hardcoded at
+  both current Orchestrator sites, so per-run workbooks, debug workbooks, and
+  the batch summary inherit today's format unchanged. The old model default
+  `%Y%m%d_%H%M%S` is indeed never read by those sites.
+- The fixed probe and illegal-character scan are acceptable within the spec's
+  explicitly best-effort boundary. Locale-dependent directives can only be
+  validated for the locale and probe value active at load time, so the docs
+  should not promise stronger guarantees than “probe-rendered usable” or imply
+  that every future locale/date rendering is proven safe.
+
+NO-GO (fix the three blocking test/acceptance items above; add the stale-INI
+regression coverage while revising the test plan).
+
+## Spec-review request #2 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/260-mod-timestamp-format-app-config/spec.md (on
+branch mod/timestamp-format-app-config, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. All three blocking
+items and the stale-INI test gap were accepted and folded; the design itself
+is unchanged. What changed in draft v2:
+- the strftime ValueError test case no longer relies on a lone trailing "%";
+  it monkeypatches tassall.config._TIMESTAMP_PROBE with a stub whose
+  strftime raises ValueError, keeping the empty/whitespace and
+  illegal-character cases as separate platform-independent value tests
+- the CLI acceptance commands are now
+  "tassall TDM --excel-results --excel-summary --info" (both runs), verifying
+  logged batch + per-run run_id lines and both workbook filenames, with the
+  auto-open behavior acknowledged as unsuppressed
+- the Model-removal acceptance check is now a __dataclass_fields__ assertion
+  instead of the invalid bare Model() construction
+- a focused stale-INI regression test was added (stale timestamp_format line
+  remains in the fixture, hydration succeeds, Model lacks the field)
+- advisory folds: USAGE.md wording capped at best-effort probe-render
+  guarantees; the re-keyed cascade test now specifies valid distinct ticker
+  tokens and TickerConfig-aware comparisons
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
