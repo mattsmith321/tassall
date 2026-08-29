@@ -77,6 +77,11 @@ configuration error; a probe result that is empty, whitespace-only, or contains
 a Windows-illegal filename character warns and falls back to the default.
 Locale-dependent directives such as `%c` are validated only for that probe and
 the locale active at load time, not proven safe for every future locale or date.
+The loader does not police granularity: a coarse format with no time-of-day
+component (for example `%Y-%m-%d`) gives separate invocations on the same day
+identical run IDs, and a later run silently overwrites the earlier run's Excel
+and debug artifacts. Keep at least seconds granularity unless overwriting is
+intended.
 
 `--workers N` overrides `[batch].workers`. An explicit `1` forces the serial
 loop. Windows values are capped at the process-pool platform limit of 61.
