@@ -3,9 +3,10 @@
 **Type:** mod - config-only removal of un-shipped-source references from the
 engine catalog
 **Files:** `configs/backfills.ini`, `configs/tdm.ini`, `configs/adm.ini`,
-`configs/riskfree.ini`, `docs/layers/model-store.md`
+`configs/riskfree.ini`, `docs/layers/model-store.md`,
+`tests/model_store/test_riskfree.py`
 **Branch:** mod/remove-lzp-tails  (this PR closes #261)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -42,6 +43,9 @@ In scope:
 - Stale comment cleanup in `configs/tdm.ini`, `configs/adm.ini`,
   `configs/riskfree.ini`.
 - `docs/layers/model-store.md`: one example chain shows an LZP tail.
+- `tests/model_store/test_riskfree.py`: one committed-catalog integration
+  test asserts BIL's LZP tail; its expectation updates to the truncated
+  chain (review #1 finding).
 
 Out of scope (decided at review, 2026-08-29):
 - The lab catalog (unchanged, keeps LZP).
@@ -54,7 +58,8 @@ Out of scope (decided at review, 2026-08-29):
   commented provenance) and `configs/portfolios.ini` `[PV-*]` section
   names (names, not sources).
 - Any chain-pruning engine code (no mechanism exists and none was asked
-  for). No changes under `src/` or `tests/`.
+  for). No changes under `src/`; test changes are limited to the one
+  expectation update named in Tests.
 - Start-date floors: unchanged everywhere. Truncated chains floor later
   for a few bare tickers (TIP via VIPSX ~2000, DBC via PCRIX ~2002, the
   deleted-entry tickers at their own inceptions ~2007); those become
@@ -196,17 +201,36 @@ is never edited.
 
 ## Tests
 
-No changes under `tests/` are expected. Engine unit tests use inline chain
-strings and mocked registries for LZP (e.g.
+One test changes (review #1 finding):
+`tests/model_store/test_riskfree.py::TestRiskFreeIntegration::test_committed_map_resolves_per_source`
+constructs `ModelStore(config_dir=Path("configs"))` and asserts, through
+the real committed catalog, that TIINGO's RISKFREE (bare BIL) carries the
+chain `FRED|DTB3` then `LZP|BIL` (lines ~165-168). Update the TIINGO block
+to assert the surviving truncated chain and the absence of a further tail:
+
+```python
+assert tiingo.backfill is not None
+assert (tiingo.backfill.source, tiingo.backfill.ticker) == ("FRED", "DTB3")
+assert tiingo.backfill.backfill is None
+```
+
+The YF (`BIL>` suppressed) and PV (`CASHX`) blocks in that test are
+unaffected. All other LZP-mentioning tests use inline chain strings or
+mocked registries and test source-agnostic chain mechanics (e.g.
 `tests/model_store/test_model_store.py:614` parses an inline
 `SPY>VFINX>LZP|SPY` token; `tests/market_data/test_registry.py` asserts
-`"LZP" not in registry` on a labless install); none read the real
-`configs/backfills.ini` chain shapes. If a test does turn out to assert a
-real-catalog chain depth, that is a finding to raise, not silently patch.
+`"LZP" not in registry` on a labless install); they stay unchanged. If any
+OTHER test turns out to assert a real-catalog chain shape, that is a
+finding to raise, not silently patch.
 
 Acceptance criteria:
 
-1. `grep -ri lzp configs/` returns zero hits.
+1. Searching `configs/` for `lzp` (case-insensitive) finds nothing - with
+   ripgrep, `rg -n -i lzp configs` where the no-match exit status counts
+   as success. Additionally, none of the seven deleted keys (BNDX, CWB,
+   EFV, EMB, LQD, PFF, VT) appears in `[BACKFILLS]`, and the section has
+   exactly 38 entries (proof the seven were deleted, not left as
+   primary-only no-ops).
 2. Full suite green: `python -m pytest tests/`.
 3. Real CLI runs from the engine root, after deleting the stale
    `.tassall_cache/LZP/` and `.tassall_cache/PV/` directories (pre-#70
@@ -256,6 +280,8 @@ Acceptance criteria:
 - `configs/adm.ini` - one comment line
 - `configs/riskfree.ini` - one comment line
 - `docs/layers/model-store.md` - one example chain
+- `tests/model_store/test_riskfree.py` - TIINGO committed-catalog chain
+  expectation (review #1)
 
 ## Deferred
 

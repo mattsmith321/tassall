@@ -48,3 +48,86 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-29)
+
+- Blocking - the test-coupling claim is incorrect, so the stated no-test-change
+  scope and full-suite acceptance criterion cannot both hold.
+  `tests/model_store/test_riskfree.py::TestRiskFreeIntegration::test_committed_map_resolves_per_source`
+  constructs `ModelStore(config_dir=Path("configs"))`, resolves TIINGO's bare
+  BIL through the committed `configs/backfills.ini`, and explicitly asserts
+  that BIL's second tail is `LZP|BIL`. The proposed BIL truncation leaves only
+  the `FRED|DTB3` tail, so this test will fail. Revise the spec to bring that
+  test into scope and update its committed-catalog expectation to assert the
+  surviving FRED tail and the absence of a further tail. The inline/mock LZP
+  parser and recursion-guard tests can remain unchanged because they test
+  source-agnostic chain mechanics.
+- The chain-edit table is otherwise correct and complete. The current catalog
+  has 45 entries, exactly 28 with a final `LZP|` segment. The listed 21
+  truncations remove only that final segment and preserve all non-LZP
+  segments. The listed BNDX, CWB, EFV, EMB, LQD, PFF, and VT entries are
+  exactly the seven whose only tail is LZP; deleting them leaves the stated 38
+  entries and the other 17 entries unchanged.
+- No executable code under `src/` special-cases the LZP key or any of the seven
+  deleted ticker keys. The remaining LZP occurrences there are examples,
+  comments, or documentation of the optional user-source seam. Risk-free
+  resolution is generic: `TIINGO = BIL` consults the backfill registry once,
+  and the truncated BIL tail parses cleanly as TIINGO BIL backed by
+  `FRED|DTB3`; `YF = BIL>` remains suppressed and `PV = CASHX` remains
+  independent.
+- The proposed header framing agrees with the #70 lab inversion, the #246
+  user-source extraction, CLAUDE.md, and the Model Store documentation: the
+  engine keeps committed example configs while the lab owns the living
+  research catalog and its workbook. The retained grammar/rules and index
+  caveat remain accurate. The specified replacement comments and doc example
+  use plain hyphens and introduce no em-dashes.
+- The CLI list validly exercises the behavioral categories claimed: TDM/ADM
+  suppress registered chains; DS-Lazy uses truncated chains; FA-Ultimate uses
+  deleted EFV plus unchanged IWD; and HB-Permanent reaches the surviving
+  `FRED|DTB3` and `YF|GC=F` segments. Explicit bare section names do run
+  `status: excluded` models, as both the CLI implementation and Model Store
+  documentation state.
+- Non-blocking acceptance weakness - the zero-LZP grep proves tail removal but
+  does not distinguish deleting all seven entries from replacing unexercised
+  ones with primary-only no-ops. Add a direct check that those seven keys are
+  absent and/or that `[BACKFILLS]` has exactly 38 entries. On this Windows repo,
+  `rg -n -i lzp configs` is also the native house search command; its expected
+  no-match exit status should be treated as success.
+
+NO-GO (bring the real-catalog risk-free integration test and its updated
+expectation into scope).
+
+## Spec-review request #2 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/261-mod-remove-lzp-tails/spec.md (on branch
+mod/remove-lzp-tails, its first commit).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. Both findings were
+accepted; what changed in draft v2:
+- The blocking test-coupling finding: tests/model_store/test_riskfree.py
+  (test_committed_map_resolves_per_source) is now in scope - the Tests
+  section specifies the exact updated TIINGO assertions (FRED|DTB3 surviving
+  tail, backfill.backfill is None), the YF/PV blocks stay untouched, and the
+  file is added to Files and carved out of the no-test-changes scope line.
+- The non-blocking acceptance weakness: criterion 1 now requires the seven
+  deleted keys absent from [BACKFILLS] and an exact 38-entry count, and names
+  rg -n -i with no-match exit status treated as success.
+Check the folded assertions match the real TickerConfig structure in the
+test, and that no other spec text still claims "no changes under tests/".
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
