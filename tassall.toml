@@ -13,3 +13,6 @@ max_age_hours = 12
 
 [logging]
 default_level = "quiet"
+
+[output]
+timestamp_format = "%Y%m%dT%H%M%S"

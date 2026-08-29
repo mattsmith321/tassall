@@ -687,7 +687,6 @@ _REQUIRED_DEFAULT_VALUES = (
     ("risk_free_ticker", "RISKFREE"),
     ("benchmark_ticker", "SPY"),
     ("inflation_ticker", "FRED|CPIAUCSL>FRED|CPIAUCNS"),
-    ("timestamp_format", "%Y%m%d_%H%M%S"),
 )
 
 
@@ -991,7 +990,6 @@ class TestRequiredDefaults:
             "risk_free_ticker",
             "benchmark_ticker",
             "inflation_ticker",
-            "timestamp_format",
         ],
     )
     def test_missing_required_default_names_key_and_configured_path(
@@ -1012,6 +1010,26 @@ class TestRequiredDefaults:
         assert missing_key in message
         assert str(defaults_path) in message
         assert "missing or empty" in message
+
+    def test_timestamp_format_is_not_required(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(tmp_path / "model.ini")
+
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+
+        assert "timestamp_format" not in Model.__dataclass_fields__
+        assert not hasattr(model, "timestamp_format")
+
+    def test_stale_timestamp_format_is_inert(self, tmp_path: Path) -> None:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(
+            tmp_path / "model.ini",
+            fields="timestamp_format: %Y%m%d_%H%M%S\n",
+        )
+
+        model = ModelStore(config_dir=tmp_path).load("MODEL")
+
+        assert not hasattr(model, "timestamp_format")
 
     def test_source_override_succeeds_when_baseline_source_is_missing(
         self,
@@ -1064,7 +1082,6 @@ _CONFIGURED_DEFAULTS = (
     "start_date: 2020-01-01\n"
     "end_date: 2020-12-31\n"
     "start_balance: 10000\n"
-    "timestamp_format: %Y%m%d_%H%M%S\n"
 )
 
 
@@ -1165,7 +1182,7 @@ class TestDefaultCascadeIsolation:
             tmp_path / "cascade.ini",
             (
                 "[DEFAULT]\n"
-                "timestamp_format: file_default_fmt\n"
+                "benchmark_ticker: QQQ\n"
                 "\n"
                 "[NO_OVERRIDE]\n"
                 "strategy: ASSET\n"
@@ -1176,7 +1193,7 @@ class TestDefaultCascadeIsolation:
                 "strategy: ASSET\n"
                 "description: with override\n"
                 "tickers: SPY\n"
-                "timestamp_format: section_fmt\n"
+                "benchmark_ticker: VTI\n"
             ),
         )
         _write_ini(
@@ -1188,18 +1205,20 @@ class TestDefaultCascadeIsolation:
         assert (
             store.load_section(
                 tmp_path / "cascade.ini", "WITH_OVERRIDE"
-            ).timestamp_format
-            == "section_fmt"
+            ).benchmark_ticker.ticker
+            == "VTI"
         )
         # file-local [DEFAULT] wins over global defaults.ini
         assert (
-            store.load_section(tmp_path / "cascade.ini", "NO_OVERRIDE").timestamp_format
-            == "file_default_fmt"
+            store.load_section(
+                tmp_path / "cascade.ini", "NO_OVERRIDE"
+            ).benchmark_ticker.ticker
+            == "QQQ"
         )
         # global defaults.ini wins when neither section nor file-local override it
         assert (
-            store.load_section(tmp_path / "plain.ini", "PLAIN").timestamp_format
-            == "%Y%m%d_%H%M%S"
+            store.load_section(tmp_path / "plain.ini", "PLAIN").benchmark_ticker.ticker
+            == "SPY"
         )
 
 

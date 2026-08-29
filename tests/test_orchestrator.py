@@ -16,6 +16,7 @@ import logging
 import multiprocessing
 import os
 import pickle
+import re
 import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -2473,7 +2474,12 @@ class TestSummaryRecordFields:
 
         assert record.end_date == "2026-08-31"
 
-    def _run_failing_batch(self, tmp_path, **run_batch_kwargs):
+    def _run_failing_batch(
+        self,
+        tmp_path,
+        timestamp_format="%Y%m%dT%H%M%S",
+        **run_batch_kwargs,
+    ):
         """Run a batch whose single model fails to load; return the records."""
         with (
             patch("tassall.orchestrator.MarketData"),
@@ -2482,7 +2488,7 @@ class TestSummaryRecordFields:
             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
         ):
             mock_store_class.return_value.load.side_effect = ValueError("boom")
-            orch = Orchestrator()
+            orch = Orchestrator(timestamp_format=timestamp_format)
             return orch.run_batch(
                 runs=[RunSpec(model_name="NOPE")],
                 output_dir=tmp_path,
@@ -2579,6 +2585,20 @@ class TestSummaryRecordFields:
         assert summaries[0].name.startswith("batch_Results_")
         # No per-model detailed workbooks; excel_results was not requested.
         assert list(tmp_path.glob("*.xlsx")) == summaries
+
+    def test_custom_timestamp_format_names_batch_summary(self, tmp_path):
+        self._run_failing_batch(
+            tmp_path,
+            timestamp_format="%Y-%m-%d",
+            excel_summary=True,
+        )
+
+        summaries = list(tmp_path.glob("*_Summary.xlsx"))
+        assert len(summaries) == 1
+        assert re.fullmatch(
+            r"batch_Results_\d{4}-\d{2}-\d{2}_Summary\.xlsx",
+            summaries[0].name,
+        )
 
     def test_no_excel_summary_by_default(self, tmp_path):
         self._run_failing_batch(tmp_path)
@@ -2784,7 +2804,14 @@ class TestRunIdFromHydratedModelName:
 
     _INI_BODY = "[VFINX]\nstrategy: ASSET\ndescription: test asset\ntickers: VFINX\n"
 
-    def _run_specs(self, tmp_path, specs, prices=None, result=None):
+    def _run_specs(
+        self,
+        tmp_path,
+        specs,
+        prices=None,
+        result=None,
+        timestamp_format="%Y%m%dT%H%M%S",
+    ):
         """Run specs through run_batch with a real ModelStore and a fully
         faked downstream pipeline. Returns (records, run_contexts)."""
         with (
@@ -2792,7 +2819,7 @@ class TestRunIdFromHydratedModelName:
             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
             patch.object(Orchestrator, "validate_frequency_compatibility"),
         ):
-            orch = Orchestrator()
+            orch = Orchestrator(timestamp_format=timestamp_format)
 
             orch.market_data = MagicMock()
             orch.market_data.fetch.return_value = prices or _make_fake_prices()
@@ -3048,6 +3075,21 @@ class TestRunIdFromHydratedModelName:
 
         assert re.fullmatch(f"VFINX{_RUN_ID_RE}", run_id), run_id
         assert records[0].model_name == "VFINX"
+
+    def test_custom_timestamp_format_names_per_run_id(self, tmp_path):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+
+        _, run_contexts = self._run_specs(
+            tmp_path,
+            [RunSpec(model_name=f"{ini.as_posix()}:VFINX")],
+            timestamp_format="%Y-%m-%d",
+        )
+
+        assert re.fullmatch(
+            r"VFINX_Results_\d{4}-\d{2}-\d{2}_1",
+            run_contexts[0].run_id,
+        )
 
     def test_ambiguous_matches_get_safe_run_ids_and_folded_model_column(self, tmp_path):
         """Two files, same section name — both runs must produce
@@ -3783,10 +3825,14 @@ class TestWorkerConstruction:
             config_dir=Path("configs"),
             data_dir=Path("data"),
             today=fixed_today,
+            timestamp_format="%Y-%m-%d",
         )
         round_tripped = pickle.loads(pickle.dumps(config))
         first = Orchestrator.from_config(round_tripped)
         second = Orchestrator.from_config(round_tripped)
+
+        assert first._timestamp_format == "%Y-%m-%d"
+        assert second._timestamp_format == "%Y-%m-%d"
 
         assert (
             first.model_store.load("Open", config_dir=tmp_path).end_date == fixed_today

@@ -226,3 +226,46 @@ Git / GH boundary - Claude owns all of this, not you:
   there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-29)
+
+Implemented the approved v2 spec on `mod/timestamp-format-app-config`.
+
+Changes:
+
+- Added validated `output.timestamp_format` application configuration with the
+  shipped `%Y%m%dT%H%M%S` default, typed errors for non-strings, and
+  warn-and-default handling for unusable probe renders.
+- Added the setting to `AppConfig` and the picklable `OrchestratorConfig`,
+  injected it from the CLI, preserved it across worker rebuilds, and applied it
+  to both batch and per-run ID timestamps.
+- Removed `Model.timestamp_format`, ModelStore hydration/required-default
+  ownership, and the old `configs/defaults.ini` value. Added explicit coverage
+  that missing values hydrate and stale user-INI values remain inert.
+- Re-keyed the three-tier defaults cascade test to parsed
+  `benchmark_ticker` values and removed the model-field fallout from fixtures.
+- Added loader validation, unknown-key, custom run-ID, summary filename, CLI
+  injection, and worker round-trip tests.
+- Added the shipped `[output]` table and updated Model Store, usage, and
+  architectural decision documentation. The temporary custom acceptance value
+  was restored to `%Y%m%dT%H%M%S` before this report.
+
+Verification:
+
+- `python -m ruff format .` / `python -m ruff format --check .`: clean (84
+  files already formatted on final check).
+- `python -m ruff check .`: clean.
+- `.venv\Scripts\python.exe -m mypy src\`: clean (46 source files).
+- Focused tests: 911 passed.
+- Full suite: 2,265 passed, 1 skipped in 34.27s.
+- Xenon (`--max-absolute B --max-modules B --max-average A src\`): clean.
+- `pip-audit -r requirements.txt --desc`: no known vulnerabilities.
+- Model contract assertion passed:
+  `timestamp_format not in Model.__dataclass_fields__`.
+- Real CLI, shipped default:
+  `.venv\Scripts\tassall.exe TDM --excel-results --excel-summary --info`
+  produced/logged `TDM_Results_20260829T102037_1.xlsx` and
+  `batch_Results_20260829T102037_Summary.xlsx`.
+- Real CLI, temporary `%Y%m%d_%H%M%S` value: the same command produced/logged
+  `TDM_Results_20260829_102049_1.xlsx` and
+  `batch_Results_20260829_102049_Summary.xlsx`.

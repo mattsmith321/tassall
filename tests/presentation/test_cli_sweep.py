@@ -1628,7 +1628,6 @@ def _write_verify_defaults(path: Path, end_date: str = "2026-07-31") -> None:
             "benchmark_ticker: SPY\n"
             "inflation_ticker: FRED|CPIAUCSL\n"
             "num_assets: 1\n"
-            "timestamp_format: %Y%m%d_%H%M%S\n"
             "trading_frequency: ME\n"
         ),
     )
@@ -2876,6 +2875,8 @@ data_dir = "configured-custom"
 max_age_hours = 36
 [logging]
 default_level = "quiet"
+[output]
+timestamp_format = "%Y-%m-%d"
 [batch]
 workers = 3
 """,
@@ -2903,6 +2904,7 @@ workers = 3
             max_cache_age_hours=36,
             config_dir=Path("configured-models"),
             data_dir=Path("configured-custom"),
+            timestamp_format="%Y-%m-%d",
         )
         assert orchestrator.run_batch.call_args.kwargs["output_dir"] == Path(
             "configured-output"

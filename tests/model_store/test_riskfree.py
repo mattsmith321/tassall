@@ -216,8 +216,7 @@ class TestRiskFreeIntegration:
             "start_balance: 1000\n"
             "risk_free_ticker: RISKFREE\n"
             "benchmark_ticker: SPY\n"
-            "inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS\n"
-            "timestamp_format: %Y%m%d_%H%M%S\n",
+            "inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS\n",
         )
         _write(
             tmp_path / "model.ini",
