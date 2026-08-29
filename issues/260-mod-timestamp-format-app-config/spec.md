@@ -11,7 +11,7 @@ Orchestrator's run-ID timestamps
 `tests/presentation/test_cli_sweep.py`, `docs/layers/model-store.md`,
 `docs/USAGE.md`, `docs/DECISIONS.md`
 **Branch:** mod/timestamp-format-app-config  (this PR closes #260)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v2 (approved for implementation; review #2 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -249,7 +249,9 @@ reviewability only):
      out of scope.
   2. The same command with `[output] timestamp_format = "%Y%m%d_%H%M%S"` in
      `tassall.toml`: the logged run IDs and both workbook filenames carry
-     the underscore format instead.
+     the underscore format instead. Restore `tassall.toml` to the shipped
+     `%Y%m%dT%H%M%S` before committing - the temporary value is a test
+     input, not part of the change.
 - `python -c "from tassall.contracts import Model; assert 'timestamp_format'
   not in Model.__dataclass_fields__"` passes (review #1: bare `Model()`
   raises `TypeError` on required fields, so the old attribute check could

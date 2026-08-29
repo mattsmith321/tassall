@@ -155,3 +155,74 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec re-review #2 (Codex, 2026-08-29)
+
+Findings:
+
+- Review #1's three blocking items are folded cleanly. Replacing the probe with
+  a stub whose `strftime` raises `ValueError` makes that branch deterministic
+  on both the Windows development host and the Ubuntu CI runners, while the
+  separate rendered-value cases preserve the owner-approved pass-through
+  semantics.
+- The revised real-CLI acceptance command actually exercises both naming
+  surfaces: `--excel-results` writes the per-run workbook,
+  `--excel-summary` writes the batch workbook, and `--info` exposes both run
+  IDs. The acknowledged auto-open behavior matches the current CLI. The
+  temporary custom value must of course be restored to the shipped
+  `%Y%m%dT%H%M%S` before committing, as the spec's `tassall.toml` design
+  requires.
+- The `Model.__dataclass_fields__` assertion is executable without supplying
+  the three required constructor arguments and directly verifies removal of
+  the contract field. The added stale-INI hydration test independently pins
+  the promised compatibility behavior rather than merely relying on removed
+  fixture lines.
+- The cascade-test clarification is sufficient: distinct valid ticker tokens
+  and `TickerConfig`-aware assertions preserve section, file-default, and
+  global-default precedence coverage.
+- The worker seam, fresh-install default, ModelStore removal, documentation
+  scope, and layer boundaries remain correct as assessed in review #1. No new
+  scope creep or ambiguity was introduced.
+- Mechanical existing-test updates remain discoverable and in scope: the
+  committed-TOML exact mapping, CLI Orchestrator keyword assertion, and direct
+  `OrchestratorConfig` construction will need the new field. These do not need
+  further spec revision because the contract/pass-through requirements and
+  listed test files already cover them.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-29)
+
+Repo access assumed. The spec at
+issues/260-mod-timestamp-format-app-config/spec.md is the source of truth.
+Suggested order (squashed at close, so for reviewability only): the add first
+(loader + contracts + Orchestrator + CLI wiring), then the model-surface
+removal and its test fallout, then docs. Watch the complexity budget in
+config.py: the _timestamp_format helper exists to keep load_app_config under
+the xenon B gate. Remember the mechanical existing-test updates review #2
+flagged: the committed-TOML exact-mapping test, the CLI Orchestrator keyword
+assertion, and any direct OrchestratorConfig constructions all gain the new
+field. Restore tassall.toml to the shipped default after the custom-format
+acceptance run.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/timestamp-format-app-config (already
+  created; the issue folder is its first commit). Commit your implementation
+  there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
