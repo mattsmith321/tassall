@@ -248,3 +248,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-29)
+
+Findings:
+
+- No blocking correctness, scope, layer-boundary, or acceptance-criteria gaps
+  remain. D7 now restores the coverage behavior that the generalized composite
+  trigger needs for XDM/BAA hosts.
+
+- The specified checked-role union exactly matches `_check_coverage`'s set:
+  `tickers`, possession, offensive, and defensive, de-duplicated by bare column
+  name. Internal-gap validation is correctly described as unaffected because
+  the nested `fetch(..., _emit_coverage=False)` still executes
+  `_check_coverage`; that flag suppresses only returned trailing records.
+
+- The proposed ordering is deterministic and preserves the composite helper's
+  configured-order character, but it is not literally `_check_coverage`'s
+  iteration order: `_check_coverage` builds a set and then sorts it
+  alphabetically. This is non-blocking because frontier calculation is
+  order-independent and coverage-gap ordering is the only observable
+  difference. Tests and docs should assert the v3 role/config order, not imply
+  alphabetical parity. A small shared checked-ticker helper would reduce future
+  drift if it can be introduced without raising complexity.
+
+- While generalizing `_composite_coverage_rows`, preserve `_check_coverage`'s
+  absent-column behavior (`if ticker not in availability.columns: continue`).
+  The current composite helper assumes every `model.tickers` column exists;
+  extending its reach to all TAA roles is the right point to avoid turning a
+  normally skipped absent configured column into a direct `.loc` `KeyError`.
+  This is an implementation guard, not a scope expansion.
+
+- No absolute benchmark-column exclusion remains. Scope, D7, tests, docs, and
+  Deferred consistently say that the benchmark/risk-free/inflation roles add
+  no row, while a shared column remains checked once through an independently
+  checked traded/universe role. The stale-universe, fresher-benchmark open-run,
+  and D5 coincide tests are all implementable through `fetch_composite` and its
+  returned `coverage_gaps` (or the private row helper for the exact once-only
+  assertion).
+
+- D8 remains consistent with Simulation's current 0.0-filled benchmark-return
+  path and the 2026-08-14 leading-coverage ownership decision. The revised
+  Market Data, contracts/docstring, usage, layer-doc, architecture, and
+  decision-log file scope is complete; `CLAUDE.md` has no MODEL placement
+  statement and does not need an edit.
+
+- The earlier confirmations still hold for D2, D4, D5 downstream column
+  sharing, D6 orchestration/memoization, and the unique viable `[TDM]` sample
+  reference.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-29)
+
+Repo access assumed. The spec at issues/258-feat-model-benchmark/spec.md is
+the source of truth.
+The spec is GO v4; review #3's two non-blocking notes (coverage-row
+role/config ordering vs alphabetical, and the absent-column skip guard) are
+folded into D7 - implement them as specced. Follow the Implementation
+sequencing (Model Store validation first, then Orchestrator, then Market
+Data, then config sample / docstrings / docs / decision-log entry). Watch
+the xenon complexity budget in `_fetch_composite_prices`,
+`_validate_reference_names`, and `_composite_coverage_rows`; extract helpers
+rather than exceed max-absolute B / CC 10.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/model-benchmark (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

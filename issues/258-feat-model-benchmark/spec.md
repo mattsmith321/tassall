@@ -8,7 +8,8 @@ referenced model's simulated equity curve
 docs (see Docs)
 **Prerequisite:** none (#245 and #265 are merged)
 **Branch:** feat/model-benchmark  (this PR closes #258)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation; review #3 GO, its two
+non-blocking notes folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -188,7 +189,22 @@ would disappear. Fix: `_composite_coverage_rows` iterates the same
 checked-role union as `_check_coverage` - `tickers` plus possession,
 offensive, and defensive - in that order, with deterministic
 de-duplication by column name (first occurrence wins). Internal-gap
-validation is unaffected (it still runs in the nested real fetch).
+validation is unaffected: the nested `fetch(..., _emit_coverage=False)`
+still executes `_check_coverage`, and that flag suppresses only the
+returned trailing records.
+
+Two implementation notes (review #3, non-blocking):
+
+- The union matches `_check_coverage`'s SET, not its literal iteration
+  order (`_check_coverage` sorts alphabetically; this helper keeps the
+  role/config order above). Frontier calculation is order-independent, so
+  only coverage-gap ordering differs; tests and docs assert the role/config
+  order specified here, never alphabetical parity. A small shared
+  checked-ticker helper is welcome if it fits the complexity gate.
+- Preserve `_check_coverage`'s absent-column behavior when generalizing:
+  skip a configured column missing from `availability.columns` rather than
+  letting the `.loc` lookup raise a `KeyError` (the current helper assumes
+  every `model.tickers` column exists).
 
 Exclusion is by ROLE, not by column. The benchmark, risk-free, and
 inflation roles contribute no coverage row - matching `_check_coverage`'s
