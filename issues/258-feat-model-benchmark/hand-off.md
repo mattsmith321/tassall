@@ -153,3 +153,98 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-29)
+
+Findings:
+
+- **Blocking - D7's no-Market-Data-change design drops the host model's normal
+  trailing coverage diagnostics on TAA strategies.** `fetch_composite()` calls
+  `self.fetch(..., _emit_coverage=False)` and then replaces those suppressed
+  trailing records with `_composite_coverage_rows()`. That helper currently
+  iterates only `model.tickers`, which was sufficient while the composite seam
+  was PORTFOLIO-only. XDM/BAA models instead carry their checked assets in the
+  possession/offensive/defensive fields, and commonly have an empty
+  `model.tickers`. Once an XDM such as `[ADM-MB]` takes the composite path solely
+  because its benchmark is MODEL-backed, its real universe's trailing gaps
+  disappear. Internal-gap validation still runs in the nested real fetch, but
+  the nonfatal trailing warnings do not survive. Revise D7 to preserve the same
+  checked-role union as `_check_coverage` (`tickers` plus possession, offensive,
+  and defensive) when rebuilding composite coverage rows, with deterministic
+  de-duplication. This requires `market_data.py` and Market Data coverage tests
+  to return to the implementation/file scope. Add a non-PORTFOLIO composite
+  test in which a real universe ticker is stale and still produces its normal
+  trailing gap; retain the fresher-benchmark open-run test to prove the
+  benchmark neither defines the frontier nor creates extra gaps.
+
+- D7 must describe exclusion by **role**, not absolute column exclusion. A
+  distinct benchmark-only column contributes no coverage row, but under D5 a
+  MODEL benchmark that coincides with `model.tickers` is still checked once in
+  its independently checked traded role. The same is true today when a real
+  benchmark also belongs to a checked universe. The current statements that
+  the MODEL benchmark column is excluded and that coverage rows contain no row
+  for it are therefore false in the coincide case. Clarify D7, Scope, and the
+  test wording so the benchmark role adds no row while an independently checked
+  role remains covered.
+
+- The revised D8 behavior is coherent with current code and the 2026-08-14
+  ownership decision. `_benchmark_period_returns` 0.0-fills leading NaNs, the
+  host produces no benchmark-leading diagnostic, and the imposed constituent
+  run logs its own checked assets' trailing and leading conditions before its
+  result is converted to a synthetic series. The proposed late-start test is
+  implementable through the unified Simulation frames.
+
+- The documentation re-check supports the revised scope statement about
+  `CLAUDE.md`: it contains the composite seam guardrail but no MODEL placement
+  rule. No `CLAUDE.md` edit is required. Updating the `Model` and `PriceData`
+  docstrings plus `docs/USAGE.md` is appropriate, alongside the already listed
+  layer and architecture docs.
+
+- The draft v1 findings on D2, D4, D5 downstream column sharing, D6 memoization,
+  and the `[TDM]` sample resolution remain satisfied. No additional downstream
+  Simulation, Analytics, Allocation, Presentation, or debug-dump code change is
+  indicated.
+
+NO-GO (preserve TAA host coverage on the newly generalized composite path and
+clarify benchmark-role exclusion versus independently checked ticker roles).
+
+## Spec-review request #3 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/258-feat-model-benchmark/spec.md (on branch
+feat/model-benchmark, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. What changed:
+- D7 rewritten per the blocker: `_composite_coverage_rows` now generalizes
+  to the `_check_coverage` checked-role union (tickers + possession +
+  offensive + defensive, in that order, first-occurrence de-duplication by
+  column name), restoring non-PORTFOLIO hosts' trailing diagnostics on the
+  composite path; market_data.py and its tests are back in scope/Files.
+  Confirm the specified union and dedup order match `_check_coverage`'s
+  actual checked set and that internal-gap validation is correctly
+  described as unaffected.
+- D7 exclusion is now stated by ROLE, not column: benchmark/risk-free/
+  inflation roles contribute no row; the D5 coincide column is checked once
+  via its traded role. Scope and the test wording updated to match.
+  Confirm no remaining statement in the spec still claims absolute
+  benchmark-column exclusion.
+- New Market Data tests: stale-universe-ticker trailing gap on a
+  non-PORTFOLIO composite; benchmark-role exclusion incl. the open-run
+  fresher-benchmark frontier case; coincide single-check. Confirm they are
+  implementable against the current coverage test surfaces.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -3,11 +3,12 @@
 **Type:** feat - MODEL references in `benchmark_ticker`, resolved to the
 referenced model's simulated equity curve
 **Files:** `src/tassall/model_store/model_store.py`,
-`src/tassall/orchestrator.py`, `src/tassall/contracts.py` (docstrings only),
-`configs/adm.ini`, tests, docs (see Docs)
+`src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`,
+`src/tassall/contracts.py` (docstrings only), `configs/adm.ini`, tests,
+docs (see Docs)
 **Prerequisite:** none (#245 and #265 are merged)
 **Branch:** feat/model-benchmark  (this PR closes #258)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -29,8 +30,9 @@ simulated equity curve, which then flows everywhere the benchmark series is
 used today (metrics, charts, workbook). Downstream layers (Simulation,
 Analytics, Presentation) only ever read `model.benchmark_ticker.ticker` as a
 column name, so no downstream change is needed - the work is in validation
-(Model Store) and orchestration; Market Data's composite assembly already
-handles the benchmark column unchanged (D7).
+(Model Store), orchestration, and a Market Data coverage-row generalization
+for non-PORTFOLIO composite hosts (D7); the composite price assembly itself
+already handles the benchmark column unchanged.
 
 ## Scope
 
@@ -40,6 +42,9 @@ In scope:
 - Validation changes in `ModelStore.validate_model_references` and helpers.
 - Orchestrator composite-path trigger and synthetic-series assembly for the
   benchmark reference.
+- Composite coverage-row generalization to the full checked-role union, so
+  non-PORTFOLIO hosts keep their normal trailing diagnostics on the
+  composite path (benchmark/risk-free/inflation roles stay excluded).
 - A living sample config (`[ADM-MB]` in `configs/adm.ini` using
   `benchmark_ticker: MODEL|TDM`).
 - Docs per the Docs section.
@@ -50,8 +55,9 @@ Out of scope (see Deferred):
 - MODEL refs in `risk_free_ticker` / `inflation_ticker` (stay rejected).
 - Nested/blend benchmarks (benchmark model containing MODEL refs).
 - Composite-path `trade_execution` support beyond `signal_close`.
-- Benchmark coverage/leading diagnostics at the host level (benchmark
-  columns, real or MODEL, are not coverage-diagnosed; see D7/D8).
+- Benchmark coverage/leading diagnostics at the host level (the benchmark
+  ROLE, real or MODEL, is not coverage-diagnosed; a column shared with a
+  checked traded role is still checked via that role; see D7/D8).
 
 ## Design
 
@@ -159,25 +165,46 @@ No change to `_constituent_result`, `_build_synthetic_series`, or the memo
 cache key. The label for the benchmark constituent run follows the existing
 `f"{label} / {reference}"` pattern.
 
-### D7. Market Data: no code change; benchmark columns stay outside coverage
-(revised, review #1)
+### D7. Market Data: coverage rows generalized to the checked-role union;
+the benchmark ROLE stays outside coverage (revised, reviews #1 and #2)
 
-`fetch_composite` needs no change at all: `_collect_configs` already
-includes `benchmark_ticker` (so the ordered-columns pass picks up the
-synthetic benchmark column in stable order) and `exclude_model_sources=True`
-already keeps MODEL configs out of the real fetch. The synthetic benchmark
-series arrives through the same `synthetic_series` /`source_frequencies` /
-`live_indexes` dicts.
+`fetch_composite`'s price assembly needs no change: `_collect_configs`
+already includes `benchmark_ticker` (so the ordered-columns pass picks up
+the synthetic benchmark column in stable order) and
+`exclude_model_sources=True` already keeps MODEL configs out of the real
+fetch. The synthetic benchmark series arrives through the same
+`synthetic_series` / `source_frequencies` / `live_indexes` dicts.
 
-The MODEL benchmark column is EXCLUDED from `_composite_coverage_rows`,
-exactly as real benchmark columns are excluded from coverage today:
-benchmark columns, real or synthetic, are not coverage-diagnosed. Draft v1
-proposed adding a benchmark coverage row; review #1 showed that was doubly
-wrong - the composite coverage machinery emits only `gap_type="trailing"`
-(leading selectability is owned by Simulation per the 2026-08-14 decision),
-and a benchmark row's `data_end` would participate in the open-run
-`max(valid_ends)` trailing frontier, letting a fresher benchmark generate
-spurious trailing warnings against the traded set.
+Its coverage rebuild DOES change (review #2). `fetch_composite` suppresses
+the nested real fetch's coverage emission (`_emit_coverage=False`) and
+rebuilds trailing-coverage inputs via `_composite_coverage_rows`, which
+iterates `model.tickers` only - sufficient while the composite path was
+PORTFOLIO-only (whose checked universe IS `tickers`), but a silent
+regression once a non-PORTFOLIO host takes the composite path solely
+because its benchmark is MODEL-backed: an XDM/BAA host carries its checked
+assets in `possession_tickers` / `offensive_tickers` / `defensive_tickers`
+and commonly has empty `tickers`, so its real universe's trailing warnings
+would disappear. Fix: `_composite_coverage_rows` iterates the same
+checked-role union as `_check_coverage` - `tickers` plus possession,
+offensive, and defensive - in that order, with deterministic
+de-duplication by column name (first occurrence wins). Internal-gap
+validation is unaffected (it still runs in the nested real fetch).
+
+Exclusion is by ROLE, not by column. The benchmark, risk-free, and
+inflation roles contribute no coverage row - matching `_check_coverage`'s
+existing exclusion of reference tickers - so a benchmark-ONLY column (real
+or MODEL) is not coverage-diagnosed and its `data_end` never participates
+in the open-run `max(valid_ends)` trailing frontier. But in the D5 coincide
+case the shared column IS still checked once, via its traded `tickers`
+role, exactly as a real benchmark that also belongs to a checked universe
+is checked today.
+
+(History: draft v1 proposed adding a benchmark coverage row; review #1
+showed that was doubly wrong - the composite coverage machinery emits only
+`gap_type="trailing"`, since leading selectability is owned by Simulation
+per the 2026-08-14 decision, and a benchmark row's `data_end` would let a
+fresher benchmark generate spurious trailing warnings against the traded
+set.)
 
 Data problems in the benchmark model are not silent overall: the benchmark
 constituent runs as a full backtest under the `f"{label} / {reference}"`
@@ -243,7 +270,9 @@ Suggested sequencing (single PR, no tiers):
    includes `benchmark_ticker`.
 2. Orchestrator: D6 trigger + benchmark assembly in
    `_fetch_composite_prices`, and tests.
-3. Config sample (D10), contracts docstrings, docs, decision-log entry.
+3. Market Data: D7 checked-role-union generalization of
+   `_composite_coverage_rows`, and tests.
+4. Config sample (D10), contracts docstrings, docs, decision-log entry.
 
 ## Tests
 
@@ -286,13 +315,21 @@ Orchestrator (`tests/test_orchestrator.py` /
   fixture runs through Analytics; benchmark-derived metrics/series use the
   synthetic curve (assert the benchmark column equals the constituent's
   resampled equity curve, not any real ticker).
-- D7: composite coverage rows contain NO row for the MODEL benchmark column
-  (parity with real-benchmark exclusion), and an open-run composite with a
-  benchmark fresher than the traded set produces no trailing warnings
-  against the traded constituents.
 - D8 shortfall case: a benchmark constituent whose curve starts after the
   host's first reporting row runs without error and its leading benchmark
   returns are 0.0-filled, matching the real-benchmark path.
+
+Market Data (`tests/market_data/test_market_data.py` or the coverage tests):
+
+- Non-PORTFOLIO composite host (XDM-shaped, empty `tickers`, universes in
+  possession/offensive/defensive) with a stale real universe ticker still
+  emits that ticker's normal trailing gap on the composite path.
+- Benchmark-role exclusion: a benchmark-only MODEL column contributes no
+  coverage row, and an open-run composite with a benchmark fresher than the
+  traded set produces no trailing warnings against the traded constituents
+  (the benchmark neither defines the frontier nor adds gaps).
+- D5 coincide case: the shared column is checked exactly once, via its
+  traded `tickers` role (no duplicate row, no benchmark-role row).
 
 Acceptance criteria:
 
@@ -305,9 +342,6 @@ Acceptance criteria:
   note `_fetch_composite_prices` and `_validate_reference_names` both grow
   branches; extract helpers rather than exceed the gate.
 
-Test-file note: draft v1's Market Data coverage tests are dropped with the
-D7 revision; the D7 exclusion tests live with the orchestrator/integration
-tests since no Market Data code changes.
 
 ## Constraints
 
@@ -334,8 +368,9 @@ On close (same PR):
 - `docs/layers/model-store.md`: placement rule update, reserved/duplicate
   name-check semantics for the benchmark slot.
 - `docs/layers/market-data.md`: composite assembly may now include a
-  benchmark synthetic column (no Market Data code change; benchmark columns
-  stay outside coverage diagnostics).
+  benchmark synthetic column; composite coverage rows generalized to the
+  checked-role union (benchmark/risk-free/inflation roles stay outside
+  coverage diagnostics).
 - `docs/ARCHITECTURE.md`: orchestration/composite-seam description mentions
   the benchmark reference where it describes constituent runs.
 - `src/tassall/contracts.py` docstrings (review #1): `Model` ("A PORTFOLIO
@@ -355,10 +390,13 @@ On close (same PR):
 - `src/tassall/model_store/model_store.py` - placement, reserved set,
   name checks.
 - `src/tassall/orchestrator.py` - composite trigger, benchmark assembly.
+- `src/tassall/market_data/market_data.py` - `_composite_coverage_rows`
+  checked-role-union generalization.
 - `src/tassall/contracts.py` - `Model` / `PriceData` docstrings only.
 - `configs/adm.ini` - `[ADM-MB]` sample section.
 - `tests/model_store/test_model_store.py`, `tests/test_orchestrator.py`,
-  `tests/test_model_blend_integration.py`.
+  `tests/test_model_blend_integration.py`,
+  `tests/market_data/test_market_data.py` (or the coverage test file).
 - Docs listed above.
 
 ## Deferred
