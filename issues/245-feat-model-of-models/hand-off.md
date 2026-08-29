@@ -466,3 +466,162 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-28)
+
+Findings:
+
+1. **BLOCKER — restricting the allocation index to every all-live row can
+   silently delete time and returns.** Simulation treats the weights index as
+   authoritative. If the all-live mask has an internal False period (possible
+   for a short plain-ticker gap below `_check_coverage()`'s fatal threshold),
+   removing that row makes Simulation omit the period entirely; it does not
+   compound a cash/0.0 period or the return spanning the gap. The resulting
+   period count, annual return, and CAGR are wrong. It also prevents
+   `_leading_asset_shortfalls()` from seeing the excluded leading rows because
+   Simulation receives the already-restricted `window_index`, so the existing
+   user-facing per-asset leading warning is lost despite D3's "logged" claim.
+
+   Define an edge/window policy rather than arbitrary row deletion, or keep the
+   full allocation grid and make non-all-live weights all-NaN: Simulation's
+   existing dead-edge clip will then own the effective bounds, internal dead
+   periods retain the established 0.0-time-preserving behavior, and the
+   pre-clip window remains available for leading-shortfall reporting. Whichever
+   mechanism is chosen, add an internal one-period plain-data gap test and
+   assert the calendar period is not deleted.
+
+2. **BLOCKER — an empty all-live intersection is undefined and contradicts
+   "never fatal."** Two valid standalone constituents can have disjoint live
+   spans. The restricted index is then empty; current portfolio allocation
+   accesses `index[0]`, and downstream logging/analytics access the last
+   portfolio value, so this degenerates into incidental `IndexError`s rather
+   than a meaningful result. There is no backtest to report nonfatally when no
+   period contains the requested blend. Specify a clear per-model failure
+   (`ValueError`/`ModelError` with the constituent spans) and an acceptance
+   test, or define a typed empty-result contract and update every downstream
+   consumer. The former matches existing all-dead Simulation behavior.
+
+3. **BLOCKER — D6's assertion that constituent runs produce no post-end labels
+   is false for partial periods.** Market Data prices stop at `end_date`, but
+   Simulation resamples them and labels the bucket at its period end. An ME
+   constituent ending mid-month can therefore have an Aug-31
+   `portfolio_value` label for an Aug-28 `Model.end_date`; weekly runs have the
+   analogous W-* case. Slicing synthetic labels to `<= end_date` drops the
+   current partial period, fabricates an early end/coverage gap, and can remove
+   the composite's latest return. Define how a post-end period label is mapped
+   back into the bounded signal frame (for example, clamp the terminal
+   synthetic observation to the last real in-window date while retaining the
+   value and genuine availability), then let composite resampling recreate its
+   own period label. Add closed and open mid-period W/ME tests asserting both
+   `prices.index.max() <= end_date` and preservation of the terminal return.
+
+4. **BLOCKER — synthetic trailing coverage must be recomputed with the normal
+   combined open-run frontier, not merely appended against the requested
+   date.** Existing `_check_coverage()` runs before general ffill and, for open
+   runs, compares universe tickers to the latest valid peer rather than blindly
+   to `model.end_date`. Inside `fetch_composite`, the real-only coverage pass
+   cannot see MODEL columns. To keep D6's "normal" / "truthful" claim, the
+   assembly must form trailing coverage rows for real and synthetic traded
+   columns together and apply `_emit_trailing_gaps()`'s open/closed horizon
+   semantics once; otherwise synthetic lag is missed, uniformly stale
+   synthetics are falsely warned, or real gaps are evaluated against a frontier
+   that excludes the models. Specify this combined trailing pass (while keeping
+   internal-gap validation appropriate to sparse synthetic period series) and
+   test one lagging and one uniformly aligned open composite.
+
+5. **BLOCKER — D8's fixed-tab enumeration introduces an upward layer
+   dependency and is under-scoped in Files.** The shared validator lives in
+   Model Store, but "enumerates them from the presenter" implies Model Store
+   importing Presentation, contrary to the layer direction. Today only Model,
+   Offensive, and Defensive are constants; Parameters, Metrics, Trades, and
+   Possession are literal worksheet names, and `presentation/excel.py` is not
+   listed as an expected change. Put workbook-reserved output keys/names in a
+   neutral contract/constants seam consumed by both Model Store validation and
+   the presenter (or pass them downward from Orchestrator), and name the
+   presenter refactor/file/tests explicitly. Do not make the topmost config
+   layer depend on the bottom Presentation layer.
+
+6. **The main v3 mechanism is otherwise implementable.** Keeping the requested
+   Model window intact restores Simulation-owned effective flags and existing
+   date decoration; including synthetic and plain traded availability fixes the
+   mixed-basket semantic; explicit first-live target initialization addresses
+   YE/none drift; the composite-boundary anchor fixes equal/coarser first
+   returns; the closed cadence domain is deterministic; the single Market Data
+   assembly seam preserves immediate validation without an invalid transient
+   Model; explicit catalog-scope parameters, the nested weight projection, memo
+   guarantees, compatibility-bucket documentation, casefolded identity checks,
+   and source-ticker labels all fold review #2 faithfully.
+
+7. **Documentation needs one additional ownership clarification.** The current
+   Simulation layer doc says dead-zone clipping is owned there and no other
+   layer drops rows. Once D3's exact allocation-domain mechanism is settled,
+   update `docs/layers/simulation.md` as well as `strategies.md` to distinguish
+   strategy-owned composite eligibility/weights from Simulation-owned warmup
+   truncation and dead-edge clipping. The present Docs section makes the
+   Simulation update optional/absent even though the ownership wording changes.
+
+NO-GO — findings 1–5 still block a clean implementation. Draft v3 resolves the
+requested-window, mixed-basket, coarser-anchor, bounded-fetch seam, cadence,
+memo, sweep, and basic reporting issues, but it must preserve internal periods,
+define no-overlap behavior, retain partial terminal periods under the signal
+bound, compute combined open-run coverage truthfully, and avoid a Model
+Store-to-Presentation dependency.
+
+## Spec-review request #4 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/245-feat-model-of-models/spec.md (on branch
+feat/model-of-models; now at draft v4).
+Scrutinize especially:
+This is a re-review to confirm review #3 folded cleanly. All findings were
+accepted; finding 1's fold adopts the mechanism your review proposed. What
+changed:
+- Finding 1 -> D3: rows are never deleted; the strategy keeps the full
+  allocation grid and sets weights all-NaN on non-all-live periods;
+  Simulation's dead-EDGE clipping owns effective bounds; internal
+  non-all-live periods keep the established time-preserving behavior;
+  leading rows remain visible to _leading_asset_shortfalls(); internal
+  one-period-gap test added asserting the calendar period survives.
+- Finding 2 -> D3: an empty all-live intersection raises a clear
+  per-model ModelError naming each constituent's live span (consistent
+  with existing all-dead Simulation behavior), with an acceptance test;
+  D3's not-fatal wording now carries this single exception explicitly.
+- Finding 3 -> D6: partial terminal periods - a terminal synthetic
+  observation whose bucket label falls after end_date is clamped to the
+  last real in-window date, retaining value and genuine availability;
+  composite resampling recreates its own label; closed AND open
+  mid-period ME and W tests assert both the bound and terminal-return
+  preservation.
+- Finding 4 -> D6: one combined trailing-coverage pass over real and
+  synthetic traded columns with _emit_trailing_gaps()'s open/closed
+  horizon semantics; sparse synthetic period spacing must not
+  false-positive as internal gaps; lagging and uniformly-aligned open
+  composite tests.
+- Finding 5 -> D8: reserved workbook tab names move to a neutral
+  contracts.py constant consumed by both the Model Store validator and
+  the presenter (no Model Store -> Presentation import);
+  presentation/excel.py added to Files with a
+  tab-names-equal-the-constant drift test.
+- Finding 7 -> Docs: docs/layers/simulation.md is now a REQUIRED update
+  (strategy-owned composite eligibility/weights vs Simulation-owned
+  truncation/clipping ownership wording).
+Verify each fold is faithful and implementable as written - in particular
+that all-NaN weight rows interact with Simulation's dead-edge clipping and
+period-return computation exactly as finding 1 anticipated - and flag
+anything the rewrite newly broke or left ambiguous.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

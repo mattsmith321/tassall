@@ -4,7 +4,7 @@
 section names (mixed with tickers), composed via model-as-synthetic-price-series
 **Files:** see Files section
 **Branch:** feat/model-of-models  (this PR closes #245)
-**Status:** draft v3 (reviews #1-#2 folded; awaiting re-review)
+**Status:** draft v4 (reviews #1-#3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -57,8 +57,8 @@ Mixing model references with plain tickers in one basket is allowed
 
 The seven open questions from issue #245 were resolved with the owner
 (2026-08-28). Review #1's blockers were adjudicated with the owner and
-folded (draft v2); review #2's blockers correct the v2 mechanisms without
-changing any owner-approved semantic and are folded here (draft v3).
+folded (draft v2); reviews #2 and #3 correct the mechanisms without
+changing any owner-approved semantic and are folded here (drafts v3, v4).
 
 ### D1. Token syntax: `MODEL|<Section-Name>` (owner-approved)
 
@@ -154,37 +154,55 @@ re-windowing mechanism is replaced - review #2 findings 1, 2, 10):
 The composite Model's `start_date` / `end_date` are NEVER altered; they
 remain the requested window that shortfall reporting and `CoverageGap`
 records compare against. The policy lives in the PORTFOLIO strategy
-(`BuyAndHoldPortfolio`), which already builds the allocation:
+(`BuyAndHoldPortfolio`), which already builds the allocation. The
+mechanism (revised per review #3 finding 1 - rows are never deleted):
 
-- When the model contains any `MODEL` constituent, the strategy restricts
-  its allocation/trading index to the periods where EVERY traded column is
-  live: synthetic columns per their genuine live spans (D3a) and plain
-  columns per merged `PriceData.availability`, both evaluated on the
-  composite's resampled period grid. Mixed baskets are therefore covered:
-  `MODEL|Satellite + CORE` waits for `CORE` too (review #2 finding 2).
+- The strategy keeps the FULL allocation grid. When the model contains
+  any `MODEL` constituent, it computes the all-live mask - periods where
+  EVERY traded column is live: synthetic columns per their genuine live
+  spans (D3a) and plain columns per merged `PriceData.availability`, both
+  evaluated on the composite's resampled period grid - and sets the
+  weights row to ALL-NaN on every period where the mask is False. Mixed
+  baskets are therefore covered: `MODEL|Satellite + CORE` waits for
+  `CORE` too.
+- Simulation is untouched and receives the full-grid allocation: its
+  existing dead-EDGE clipping owns the effective bounds (leading and
+  trailing all-NaN edges fall outside the live window), while an INTERNAL
+  non-all-live period (e.g. a short plain-ticker gap below
+  `_check_coverage()`'s fatal threshold) stays IN the timeline with the
+  established time-preserving behavior - the calendar period is never
+  deleted, so period counts, annual returns, and CAGR remain correct.
+  Because Simulation still sees the full window, per-asset
+  leading-shortfall reporting (`_leading_asset_shortfalls()`) keeps
+  working on the excluded leading rows.
 - Rationale (unchanged from the owner decision): today's any-asset-live
   start with 0.0 returns for absent assets is correct and
   regression-pinned for plain baskets, but wrong for a blend - a 60/40
   with one sleeve absent is not the blend under evaluation.
-- Simulation is untouched. It receives the restricted allocation, applies
-  its normal warmup truncation and dead-zone clipping, and derives
-  `effective_start` / `effective_end` and the shortfall flags by comparing
-  against the UNTOUCHED requested `Model.start_date` / `end_date` - so a
-  clipped composite reports `start_shortfall` / `end_shortfall` correctly
-  through existing machinery (review #2 finding 1), and
-  `format_effective_window()` displays requested-vs-effective with its
-  usual decoration. Tests assert the displayed/summary dates and
-  shortfall markers, not only the effective bounds.
+- `effective_start` / `effective_end` and the shortfall flags derive from
+  Simulation comparing against the UNTOUCHED requested
+  `Model.start_date` / `end_date`; `format_effective_window()` displays
+  requested-vs-effective with its usual decoration. Tests assert the
+  displayed/summary dates and shortfall markers, not only the effective
+  bounds.
 - **First live row initializes at target weights EXPLICITLY** (review #2
   finding 10): the strategy's rebalance-date set must include the first
-  row of the RESTRICTED index (the first all-live period), not rely on
+  all-live period (the first non-NaN weights row), not rely on
   `rebal_dates.add(index[0])` of the full fetched grid (normally a
   warmup/anchor row) or on missing-return drift freezing. Tested with a
   mid-window intersection under `rebalance_frequency=YE` and
   `rebalance_frequency=none`.
-- Both edges: a late-starting constituent restricts the front; an
-  early-ending constituent (or plain ticker) restricts the tail. Never
-  fatal; logged; flagged (repo's no-strict-coverage stance).
+- Both edges: a late-starting constituent excludes the front; an
+  early-ending constituent (or plain ticker) excludes the tail. Logged
+  and flagged, not fatal (repo's no-strict-coverage stance) - with ONE
+  exception (review #3 finding 2): an EMPTY all-live intersection (two
+  valid constituents with disjoint live spans) has no meaningful result
+  and raises a clear per-model `ModelError` naming each constituent's
+  live span, consistent with existing all-dead Simulation behavior. An
+  acceptance test covers it.
+- Tests include an internal one-period plain-data gap asserting the
+  calendar period is NOT deleted (time preserved, established internal
+  behavior).
 
 ### D3a. Synthetic-series construction: composite-boundary anchor (revised per review #2 finding 3)
 
@@ -305,14 +323,19 @@ synthetic anchoring, and the nested override projection.
 - `prices` / `returns` / `availability` share one index and one column
   universe after the merge; the index may be enlarged BACKWARD by anchor
   rows and by constituent period labels absent from the real index.
-- **Forward bound (review #2 finding 4a):** every synthetic series is
-  sliced to the composite's signal window before merging;
+- **Forward bound with partial-period clamping (review #3 finding 3):**
   `prices.index.max() <= model.end_date` always (the hard execution-tail
-  guardrail: the signal frame never extends past `end_date`). Tested
-  directly, including an early-ending-intersection case. (Constituents
-  run over the requested window, and the Model window is never retracted
-  under D3, so nothing produces post-end labels; the slice makes the
-  bound explicit and tested.)
+  guardrail: the signal frame never extends past `end_date`). Constituent
+  simulations CAN produce a post-end period label from a partial terminal
+  bucket (an ME constituent ending Aug-28 labels its last bucket Aug-31;
+  W-* analogous), so a naive `<= end_date` slice would drop the terminal
+  return and fabricate an early end. Instead, a terminal synthetic
+  observation whose bucket label falls after `end_date` is CLAMPED to the
+  last real in-window date, retaining its value and genuine availability;
+  the composite's own resampling then recreates its proper period label.
+  Tested with closed AND open mid-period ME and W cases asserting both
+  `prices.index.max() <= end_date` and preservation of the terminal
+  return, plus an early-ending-intersection case.
 - `availability` for synthetic columns is captured BEFORE any fill: True
   exactly on the constituent's live period labels (anchor rows False,
   leading rows False, trailing rows False).
@@ -329,12 +352,20 @@ synthetic anchoring, and the nested override projection.
   first/last live points (anchors excluded); `tickers` and
   `source_frequencies` cover every synthetic column (D4 vocabulary and
   doc caveat).
-- A constituent or plain ticker ending before the composite's requested
-  end produces the normal trailing `coverage_gaps` records against the
-  UNTOUCHED requested window (consistent with the `CoverageGap` contract;
-  D3 keeps the window intact precisely so these records stay truthful).
-  The D3 all-live restriction ensures a stale ffilled sleeve is never
-  traded.
+- **Combined trailing-coverage pass (review #3 finding 4):** the
+  real-only coverage pass inside the fetch cannot see MODEL columns, and
+  existing `_check_coverage()` compares open-run tickers against the
+  combined data frontier, not blindly against `model.end_date`. The
+  assembly therefore forms trailing-coverage rows for real AND synthetic
+  traded columns TOGETHER and applies `_emit_trailing_gaps()`'s
+  open/closed horizon semantics ONCE over the combined set - so a lagging
+  synthetic is caught, a uniformly aligned open composite is not falsely
+  warned, and real gaps are judged against a frontier that includes the
+  models. Internal-gap validation is applied in a form appropriate to
+  sparse synthetic period series (period-spaced observations must not
+  false-positive as internal gaps). Tested with one lagging and one
+  uniformly aligned open composite. The D3 all-live policy ensures a
+  stale ffilled sleeve is never traded.
 - `trading_calendar` remains sorted, unique, unchanged by the merge, and
   a subset of the (enlarged) price index.
 - The API asserts the `signal_close` precondition (D5) and leaves
@@ -403,8 +434,15 @@ case-insensitively:
   `defensive`) or the benchmark column key,
 - collides with any FIXED workbook tab name (`Parameters`, `Metrics`,
   `Trades`, `Possession`, and any other fixed tabs the Excel presenter
-  creates - the implementation enumerates them from the presenter, not
-  from this list),
+  creates). **Seam (review #3 finding 5):** these names move to a neutral
+  reserved-output-names constant in `contracts.py` (today they are
+  literal strings in `presentation/excel.py`; only Model/Offensive/
+  Defensive are constants). Both the Model Store validator and the
+  presenter consume that constant - Model Store must NOT import
+  Presentation (no upward layer dependency). The presenter refactor to
+  use the constant is in scope, `presentation/excel.py` is in Files, and
+  a test asserts the presenter's actual tab names equal the constant so
+  the two can never drift,
 - is Excel-unsafe: longer than 31 characters, containing any of
   `[ ] : * ? / \`, or beginning/ending with an apostrophe.
 
@@ -430,9 +468,10 @@ Tiers, each leaving the suite green:
    the memo (keying/reset per D7); D3a composite-boundary anchored
    synthetic series; the Market Data assembly call with the full D6
    invariant set (including the forward bound and `source_tickers`
-   values); the D3 all-live allocation restriction and explicit
-   first-live-row target initialization in `BuyAndHoldPortfolio`; Fetcher
-   backstop test; post-override validation wiring.
+   values, partial-terminal clamping, combined trailing coverage); the D3
+   all-live weight masking, explicit first-live-row target
+   initialization, and empty-intersection error in `BuyAndHoldPortfolio`;
+   Fetcher backstop test; post-override validation wiring.
 3. **Reporting and sweeps.** Verify constituent columns flow through the
    unified DataFrames and workbook (section names as asset labels,
    workbook builds); requested-vs-effective window display with shortfall
@@ -450,8 +489,9 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
   per-call `config_dir`, scope passed as parameters); weights count over
   mixed baskets; D4 domain rejection (e.g. a quarterly constituent) and
   rank/alias matrix; D8 collision matrix incl. mixed-case and apostrophe
-  cases; post-override enforcement (`--set tickers=MODEL|...` invalid
-  reference rejected).
+  cases; the presenter-tab-names-equal-the-constant drift test;
+  post-override enforcement (`--set tickers=MODEL|...` invalid reference
+  rejected).
 - **Composition (deterministic, offline):** blend two CSV-backed ASSET
   models with known return series; assert the composite's period returns
   equal the hand-computed weighted combination (50/50 and 60/40),
@@ -461,12 +501,17 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
 - **D3a anchor matrix:** first-period correctness for ME->ME (CSV blend),
   and W->ME and D->ME at unit level with directly constructed constituent
   results.
-- **All-live policy (D3):** late-starting MODEL constituent restricts the
-  front; early-ending constituent restricts the tail; mixed-basket cases
+- **All-live policy (D3):** late-starting MODEL constituent excludes the
+  front; early-ending constituent excludes the tail; mixed-basket cases
   where the PLAIN ticker is the late starter and the early ender (the
-  composite waits/stops for it too); `Model.start_date`/`end_date` remain
-  the requested dates; `effective_start`/`effective_end` and
-  `start_shortfall`/`end_shortfall` reflect the restriction; the
+  composite waits/stops for it too); an INTERNAL one-period plain-data
+  gap keeps its calendar period (time preserved, established internal
+  behavior - the row is all-NaN weights, never deleted); an EMPTY
+  all-live intersection raises the clear `ModelError` naming both
+  constituent spans; per-asset leading-shortfall warnings still fire for
+  the excluded leading rows; `Model.start_date`/`end_date` remain the
+  requested dates; `effective_start`/`effective_end` and
+  `start_shortfall`/`end_shortfall` reflect the exclusion; the
   displayed/summary window shows requested-vs-effective with the usual
   decoration; the two regression-pinned plain-PORTFOLIO tests pass
   untouched; first live row initializes at target under
@@ -479,13 +524,16 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
 - **Merge invariants (D6):** aligned indexes/columns; availability-before-
   fill for synthetic columns (anchor False, leading False, trailing
   False); `returns == prices.pct_change()`; `date_range` equals merged
-  bounds; `prices.index.max() <= model.end_date` including an
-  early-ending-intersection case; `source_tickers` reindexed with
-  synthetic labels on live rows only; trailing `coverage_gaps` against
-  the requested window; `trading_calendar` unchanged, sorted, unique,
-  subset of the enlarged index, with a synthetic period label absent from
-  the real index; `signal_close` precondition asserted; execution
-  surfaces untouched.
+  bounds; `prices.index.max() <= model.end_date` with closed AND open
+  mid-period ME and W partial-terminal cases asserting the terminal
+  return is preserved (clamped label), plus an early-ending-intersection
+  case; `source_tickers` reindexed with synthetic labels on live rows
+  only; the combined trailing-coverage pass (one lagging open composite
+  caught; one uniformly aligned open composite not falsely warned; sparse
+  synthetic period spacing not flagged as internal gaps);
+  `trading_calendar` unchanged, sorted, unique, subset of the enlarged
+  index, with a synthetic period label absent from the real index;
+  `signal_close` precondition asserted; execution surfaces untouched.
 - **Fail-fast backstop:** a MODEL-source TickerConfig reaching the Fetcher
   raises the unregistered-source error.
 - **Memo (D7):** exact-once counter test with `workers=1`; parallel test
@@ -553,6 +601,10 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
   the all-live allocation policy for composites vs the any-live
   plain-basket behavior (D3), first-live-row initialization,
   execution-basis ownership (D5).
+- `docs/layers/simulation.md` - REQUIRED (review #3 finding 7): the
+  ownership wording changes - distinguish strategy-owned composite
+  eligibility/weights (all-NaN rows) from Simulation-owned warmup
+  truncation and dead-edge clipping; Simulation code itself is untouched.
 - `docs/ARCHITECTURE.md` + CLAUDE.md guardrail wording - the composite
   assembly seam and the validator's position immediately after it (D6).
 - `docs/MODEL-CONFIG.md` - INI field reference: `tickers:` with `MODEL|`
@@ -568,14 +620,17 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
 
 Expected to change (implementation may add helpers within these areas):
 
-- `src/tassall/contracts.py` (docstrings; optional fields if needed)
+- `src/tassall/contracts.py` (docstrings; the reserved-output-names
+  constant; optional fields if needed)
 - `src/tassall/model_store/model_store.py` (+ the shared validator's home)
 - `src/tassall/orchestrator.py`
 - `src/tassall/market_data/market_data.py` (assembly call)
 - `src/tassall/market_data/__init__.py` (exports, if the API surfaces there)
-- `src/tassall/strategies/buy_and_hold.py` (all-live restriction,
-  first-live-row initialization)
+- `src/tassall/strategies/buy_and_hold.py` (all-live weight masking,
+  first-live-row initialization, empty-intersection error)
 - `src/tassall/presentation/cli.py` (nested `portfolio_weights` sweep target)
+- `src/tassall/presentation/excel.py` (consume the reserved-output-names
+  constant; no behavior change)
 - `tests/model_store/test_model_store.py`, `tests/test_orchestrator.py`,
   `tests/market_data/test_market_data.py`, `tests/test_integration.py`,
   `tests/presentation/test_cli_sweep.py`, strategy tests (+ new test
