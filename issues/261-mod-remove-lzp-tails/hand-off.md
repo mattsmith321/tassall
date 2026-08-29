@@ -273,3 +273,37 @@ Git / GH boundary - Claude owns all of this, not you:
   mappings and start-date floors, so no out-of-scope workaround was applied.
   Acceptance criteria 3 cannot be fully met until the spec chooses how to
   reconcile that boundary.
+
+## Review-implementation report (Claude, 2026-08-29)
+
+Independent verification of d8893e5 - ALL-CLEAR, one acceptance adjudication,
+three /code-review cleanup findings applied.
+
+- Diff review: matches spec GO v3 exactly (21 truncations preserve all
+  non-LZP segments; 7 no-op entries deleted; header/comments/doc example/test
+  assertions as specced; plain hyphens throughout).
+- Catalog checks: zero case-insensitive lzp hits under configs/; [BACKFILLS]
+  has exactly 38 entries; BNDX/CWB/EFV/EMB/LQD/PFF/VT absent; no
+  .tassall_cache/LZP or PV dirs after the runs.
+- Suite: 2254 passed, 1 skipped. Gates: ruff format/check, mypy src/, xenon
+  B/B/A, pip-audit all clean.
+- CLI: TDM byte-identical to pre-change (final balance 5144); ADM and
+  HB-Permanent clean on default windows. DS-Lazy and FA-Ultimate reproduce
+  the reported bare-1998 Analytics failure (missing risk-free 1998-2007) -
+  adjudicated PRE-EXISTING and orthogonal (riskfree.ini's deliberate
+  YF = BIL> suppression from #70 floors risk-free at 2007 in both the old
+  and new catalog; the suppressed path never consulted LZP). Both PASS with
+  --set start_date=2008-01-01 (DS-Lazy final 3461, FA-Ultimate final 2868),
+  exercising truncated chains (VTI VNQ EFA EEM TIP SHY), a deleted-entry
+  ticker (EFV), and an untouched chain (IWD). Spec acceptance criterion 3
+  amended accordingly (addendum, commit e5aa5f6). Follow-up candidate noted
+  for the owner: unsuppress the now-LZP-free BIL>FRED|DTB3 default
+  (behavior change; separate issue).
+- /code-review (user-invoked, this branch): no correctness bugs; three
+  cleanup findings, all applied here: (1) this verification record itself
+  (amended acceptance runs were previously undemonstrated on the branch);
+  (2) configs/assets.ini group header no longer claimed registry chains for
+  the seven deleted tickers - reworded, chain-less members named; (3)
+  model_store.py docstring examples (lines 16, 1354) swapped
+  SPY>VFINX>LZP|SPY -> IJH>VIMSX>YF|^MID (docstring text only, no logic;
+  consistent with the spec's no-production-code intent).

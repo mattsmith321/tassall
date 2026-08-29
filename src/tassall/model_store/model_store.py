@@ -13,7 +13,7 @@ Examples:
     VFINX:1988-01-01:               — valid_from only
     PV|CASHX::2005-12-31            — PV source, valid_to only
     YF|VFINX:1988-01-01:1999-12-31  — YF source, both bounds
-    SPY>VFINX>LZP|SPY               — inline backfill chain (arbitrary depth)
+    IJH>VIMSX>YF|^MID               — inline backfill chain (arbitrary depth)
     SPY>                            — explicit backfill suppression
 
 SOURCE must be a registered source key (YF, TIINGO, FRED, PV, ...). When
@@ -1351,7 +1351,7 @@ class ModelStore:
 
         The > delimiter introduces an optional backfill chain. BACKFILL_TOKEN is
         itself a full token and is parsed recursively, supporting arbitrary depth:
-            SPY>VFINX>LZP|SPY
+            IJH>VIMSX>YF|^MID
 
         Backfill resolution priority:
           1. Inline >CHAIN  — use chain as written; registry bypassed.
