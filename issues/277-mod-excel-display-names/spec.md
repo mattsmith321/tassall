@@ -4,7 +4,7 @@
 surface of the `--excel-results` workbook
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`
 **Branch:** mod/excel-display-names  (this PR closes #277)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

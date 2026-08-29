@@ -224,3 +224,67 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-29)
+
+Findings:
+
+1. **No blocking findings.** The reserve-and-retry algorithm now guarantees the
+   required case-insensitive uniqueness of final emitted headers. Each accepted
+   candidate is immediately reserved by its casefolded form; because the used
+   set is finite and `_N` advances monotonically for a collision, an unused
+   candidate is always found. This covers exact-case, case-only, generated-name,
+   and arbitrarily long suffix-chain collisions without rejecting any legal
+   model or ticker name. The new `['Date', 'date', 'date_1']` regression case
+   directly pins the gap from review #2.
+
+2. **The header-cell/table-name invariant is complete and implementable.** A
+   factored safe-header helper can produce the list once; Metrics can use that
+   same list for its explicit header writes and pass it to `_add_table()`, whose
+   idempotent uniqueness pass leaves it unchanged. Other callers continue to
+   receive valid case-insensitively unique table headers, including the
+   Possession table's dynamic ticker columns. No legal header-name collision
+   remains that can reach xlsxwriter's duplicate-header rejection path.
+
+3. **Nothing else regressed from the prior review.** The identity-surface scope
+   remains accurately bounded, the caller/consumer assumptions remain valid,
+   chart series order and benchmark-sheet gating are preserved, the summary and
+   Trades changes stay presentational, the em-dash sentinel inventory remains
+   complete, and the tests and acceptance gates cover the changed behavior.
+   There is no layer-boundary, contracts, registry, worksheet-name, or CLI scope
+   conflict.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-29)
+
+Repo access assumed. The spec at issues/277-mod-excel-display-names/spec.md is
+the source of truth.
+Suggested order (single commit is fine): the three display helpers ->
+`_add_table` reserve-and-retry dedup -> chart legends -> chart titles ->
+summary rows -> Metrics headers (one safe-header list for both the written
+cells and the table metadata) -> Trades heading -> em-dash sweep (remember
+the excel.py:1386 placeholder and its two sentinel comparisons change
+together) -> tests. Keep the helpers trivial so the xenon gate stays clean.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/excel-display-names (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
