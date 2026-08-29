@@ -11,7 +11,7 @@ slim index; no entry content changes
 `issues/272-docs-decisions-log-shards/migrate_decisions.py`,
 `issues/272-docs-decisions-log-shards/baseline-digests.json`
 **Branch:** docs/decisions-log-shards  (this PR closes #272)
-**Status:** draft v5 (review #4 folded; awaiting re-review)
+**Status:** GO v5 (approved for implementation; review #5 clean GO)
 
 Read `docs/AGENTS.md` before touching any code.
 

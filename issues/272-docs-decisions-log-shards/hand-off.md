@@ -449,3 +449,76 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #5 (Codex, 2026-08-29)
+
+Findings:
+
+- Review #4 folded cleanly. `rg` is available in the repository's PowerShell
+  environment, and the negative sweep's glob exclusions correctly remove the
+  generated index/shard surfaces while retaining the active documentation set.
+  Its expected classification is exhaustive: 15 untouched general references,
+  the rewritten guidance statements, and the unrelated uppercase-roots
+  vocabulary line; the six former uppercase entry-specific citations leave
+  that output after retargeting.
+
+- The six positive `rg -c` commands are literal and their pinned 2 / 1 / 1 / 1
+  / 1 / 1 line counts correctly cover all seven retarget hits, including the
+  `decisions.py` docstring exception. The generated-content command is also
+  valid PowerShell/rg syntax and reports per-file counts, so requiring four
+  shard results of exactly one backlink is unambiguous. Pinning #272 prose away
+  from the `../` target form prevents a false second hit. The prior guidance-
+  drift scan established that the only active "newest first" claims are the
+  preamble and named guidance line being replaced, so the negative expectation
+  is sufficient.
+
+- The tool now correctly states three modes. `migrate`, binary-safe `append`,
+  and `verify` form a complete implementation path with no hand edit touching
+  historical shard bytes, and the manifest path is within the allowed write
+  set.
+
+- The canonical digest plus uniform-EOL invariant remains internally sound and
+  portable: all 91 post-pad historical slices are protected at final state on
+  LF or CRLF checkouts, content edits remain detectable, and whole-file EOL
+  flavor is consistently treated as checkout policy. Entry counts, stable
+  reversal, boundary parsing, slug generation/collision checks, index coverage,
+  reference scope, documentation guidance, and Ruff/full-gate requirements are
+  all sufficiently pinned for a clean implementation.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-08-29)
+
+Repo access assumed. The spec at issues/272-docs-decisions-log-shards/spec.md
+is the source of truth.
+Sequencing emphasis: follow Implementation steps 1-4 in order - write and run
+the script's migrate mode first (baseline checks + digest manifest), then the
+hand-edited guidance/cross-reference sweep, then land the #272 decision entry
+via the script's append mode (never a hand edit of a shard), then the
+mandatory verify mode and the three Tests item 5 rg checks. Historical entry
+bytes are sacrosanct: if any check fails, fix the process, never the
+expectation. This change is almost entirely docs plus the one
+docstring-only edit in src/tassall/decisions/decisions.py; no other engine
+code.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch docs/decisions-log-shards (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
