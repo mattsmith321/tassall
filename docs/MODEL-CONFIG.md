@@ -157,6 +157,14 @@ composite cadence no finer than a constituent. Model section names must also be
 safe, non-colliding Excel sheet names. See the Model Store layer doc for the
 full validation matrix.
 
+On any strategy, `benchmark_ticker` may also be `MODEL|Section-Name`. The
+referenced model's simulated equity curve becomes the benchmark price column.
+The same flat-reference and cadence rules apply, and the host must use
+`trade_execution: signal_close`. If a PORTFOLIO uses the same MODEL reference
+in both `tickers` and `benchmark_ticker`, spell the section name identically so
+one synthetic column can serve both roles. For example, `configs/adm.ini`
+defines `[ADM-MB]` with `benchmark_ticker: MODEL|TDM`.
+
 ---
 
 ## See also

@@ -1527,6 +1527,13 @@ class ModelStore:
 
         self._validate_reference_placement(model, reference_fields)
 
+        if model.trade_execution != TRADE_EXECUTION_SIGNAL_CLOSE:
+            raise ModelError(
+                f"Model '{model.name}': MODEL references require "
+                f"trade_execution '{TRADE_EXECUTION_SIGNAL_CLOSE}' "
+                f"(got '{model.trade_execution}')"
+            )
+
         self._validate_composite_frequency(model.name, model.trading_frequency)
         self._validate_reference_names(model, model_refs)
 
@@ -1538,20 +1545,23 @@ class ModelStore:
         model: Model,
         reference_fields: list[tuple[str, list[TickerConfig]]],
     ) -> None:
-        """Enforce the v1 MODEL pseudo-source placement rule."""
+        """Enforce MODEL pseudo-source placement by model field."""
         invalid_fields = sorted(
             {
                 field_name
                 for field_name, configs in reference_fields
-                if field_name != "tickers" and configs
+                if configs
+                and field_name != "benchmark_ticker"
+                and not (field_name == "tickers" and model.strategy == "PORTFOLIO")
             }
         )
-        if model.strategy == "PORTFOLIO" and not invalid_fields:
+        if not invalid_fields:
             return
-        fields = ", ".join(invalid_fields or ["tickers"])
+        fields = ", ".join(invalid_fields)
         raise ModelError(
-            f"Model '{model.name}': MODEL references are legal only in the "
-            f"'tickers' field of a PORTFOLIO model (offending field(s): {fields})"
+            f"Model '{model.name}': MODEL references are legal only in "
+            "'tickers' on a PORTFOLIO model or 'benchmark_ticker' on any model "
+            f"(offending field(s): {fields})"
         )
 
     def _validate_one_reference(
@@ -1622,26 +1632,52 @@ class ModelStore:
         model_refs: list[TickerConfig],
     ) -> None:
         """Reject MODEL column names that collide or are unsafe in Excel."""
-        names = [reference.ticker for reference in model_refs]
-        duplicates = self._duplicate_folded_names(names)
+        ticker_names = [
+            reference.ticker
+            for reference in model.tickers
+            if reference.source == "MODEL"
+        ]
+        duplicates = self._duplicate_folded_names(ticker_names)
         if duplicates:
             raise ModelError(
                 f"Model '{model.name}': duplicate MODEL constituent name(s): "
                 f"{duplicates}"
             )
 
+        self._validate_benchmark_reference_spelling(model, ticker_names)
+
         reserved = self._reserved_reference_names(model)
-        for name in names:
+        for name in (reference.ticker for reference in model_refs):
             if name.casefold() in reserved:
                 raise ModelError(
-                    f"Model '{model.name}': MODEL constituent '{name}' collides "
+                    f"Model '{model.name}': MODEL reference '{name}' collides "
                     "with a reserved output name or real ticker"
                 )
             if not self._is_safe_excel_name(name):
                 raise ModelError(
-                    f"Model '{model.name}': MODEL constituent '{name}' is not a "
+                    f"Model '{model.name}': MODEL reference '{name}' is not a "
                     "safe Excel worksheet name"
                 )
+
+    @staticmethod
+    def _validate_benchmark_reference_spelling(
+        model: Model,
+        ticker_names: list[str],
+    ) -> None:
+        """Require one spelling when a MODEL benchmark is also a constituent."""
+        benchmark = model.benchmark_ticker
+        if benchmark.source != "MODEL":
+            return
+        folded = benchmark.ticker.casefold()
+        if any(
+            name.casefold() == folded and name != benchmark.ticker
+            for name in ticker_names
+        ):
+            raise ModelError(
+                f"Model '{model.name}': MODEL benchmark '{benchmark.ticker}' "
+                "matches a MODEL constituent with different spelling; use the "
+                "exact same spelling in 'tickers' and 'benchmark_ticker'"
+            )
 
     @staticmethod
     def _duplicate_folded_names(names: list[str]) -> list[str]:
@@ -1667,7 +1703,6 @@ class ModelStore:
             "model",
             "offensive",
             "defensive",
-            model.benchmark_ticker.ticker.casefold(),
             *(name.casefold() for name in RESULT_WORKSHEET_NAMES),
             *real_names,
         }

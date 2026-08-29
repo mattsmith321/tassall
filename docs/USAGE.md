@@ -440,6 +440,14 @@ For a model-of-models PORTFOLIO, use explicit `MODEL|Section-Name` tokens in
 `tickers:`. The referenced sections must live in the same catalog passed by
 `--config-dir`; ordinary tickers may be mixed into the same basket.
 
+Any strategy may use `benchmark_ticker: MODEL|Section-Name` to benchmark
+against that referenced model's simulated equity curve. MODEL references are
+flat, must use compatible D/B, matching weekly, or ME cadences, and require the
+host to use `trade_execution: signal_close`. A PORTFOLIO may use the same
+identically spelled MODEL reference as both a constituent and its benchmark;
+the two roles share one synthetic column. The shipped `[ADM-MB]` section is a
+working example using `benchmark_ticker: MODEL|TDM`.
+
 ---
 
 ## Parameter Sweeps — `--sweep`
