@@ -662,12 +662,9 @@ class Orchestrator:
         config_dir: Path | None,
     ) -> ConstituentResult:
         """Return one imposed-window constituent result from the batch memo."""
-        matches = self.model_store.resolve(reference, config_dir=config_dir)
-        if len(matches) != 1:
-            raise ModelError(
-                f"Model '{composite.name}': constituent '{reference}' is ambiguous"
-            )
-        file_path, section_name = matches[0]
+        file_path, section_name = self.model_store.resolve_reference(
+            reference, config_dir=config_dir
+        )
         catalog_scope = (config_dir or self._config_dir).resolve()
         key: ConstituentResultKey = (
             str(file_path.resolve()),

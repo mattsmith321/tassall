@@ -224,21 +224,51 @@ class ModelStore:
         Raises ModelError on missing file, ambiguous name, missing required
         field, unknown strategy key, or any parse failure.
         """
-        matches = self.resolve(model_name, config_dir=config_dir)
-
-        if len(matches) > 1:
-            locations = ", ".join(f"{fp.as_posix()}:{sec}" for fp, sec in matches)
-            raise ModelError(
-                f"Model '{model_name}' is ambiguous — found in multiple files: "
-                f"{locations}. Use 'file.ini:SECTION' to disambiguate."
-            )
-
-        file_path, section_name = matches[0]
+        file_path, section_name = self._resolve_unique(
+            model_name,
+            config_dir,
+            hint="Use 'file.ini:SECTION' to disambiguate.",
+        )
         return self.load_section(
             file_path,
             section_name,
             source_override=source_override,
             config_dir=config_dir,
+        )
+
+    def _resolve_unique(
+        self,
+        target: str,
+        config_dir: Path | None,
+        *,
+        hint: str,
+    ) -> tuple[Path, str]:
+        """Resolve a target to exactly one (file, section) or raise ModelError."""
+        matches = self.resolve(target, config_dir=config_dir)
+        if len(matches) > 1:
+            locations = ", ".join(f"{fp.as_posix()}:{sec}" for fp, sec in matches)
+            raise ModelError(
+                f"Model '{target}' is ambiguous - found in multiple files: "
+                f"{locations}. {hint}"
+            )
+        return matches[0]
+
+    def resolve_reference(
+        self,
+        reference: str,
+        config_dir: Path | None = None,
+    ) -> tuple[Path, str]:
+        """
+        Resolve one MODEL constituent reference to its unique (file, section).
+
+        The single resolution + ambiguity-check path for MODEL references:
+        both hydration-time validation and Orchestrator execution go through
+        here, so the error wording cannot drift between them.
+        """
+        return self._resolve_unique(
+            reference,
+            config_dir,
+            hint="Use a unique section name for MODEL references.",
         )
 
     def load_section(
@@ -1577,16 +1607,9 @@ class ModelStore:
         config_dir: Path | None,
     ) -> Model:
         """Hydrate one reference without recursively validating its references."""
-        matches = self.resolve(reference, config_dir=config_dir)
-        if len(matches) > 1:
-            locations = ", ".join(
-                f"{path.as_posix()}:{section}" for path, section in matches
-            )
-            raise ModelError(
-                f"Model '{reference}' is ambiguous - found in multiple files: "
-                f"{locations}. Use a unique section name for MODEL references."
-            )
-        file_path, section_name = matches[0]
+        file_path, section_name = self.resolve_reference(
+            reference, config_dir=config_dir
+        )
         return self.load_section(
             file_path,
             section_name,

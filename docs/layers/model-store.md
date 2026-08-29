@@ -327,7 +327,10 @@ its equity curve becomes a synthetic traded column. MODEL tokens never consult
 `backfills.ini` and reject inline backfills or validity bounds. They are illegal
 in every other ticker field.
 
-References resolve from the same per-call catalog as the composite. V1 is flat:
+References resolve from the same per-call catalog as the composite, always
+through the single `resolve_reference()` helper (resolve + ambiguity check, one
+error wording) - hydration-time validation and Orchestrator execution share it,
+so reference-resolution behavior cannot drift between the two. V1 is flat:
 self references, missing/ambiguous sections, and constituents containing another
 MODEL token fail hydration. Composite and constituent cadences are limited to
 `D`, `B`, matching `W-MON`..`W-FRI`, and `ME`; the composite must be no finer
