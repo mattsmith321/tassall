@@ -4,7 +4,7 @@
 section names (mixed with tickers), composed via model-as-synthetic-price-series
 **Files:** see Files section
 **Branch:** feat/model-of-models  (this PR closes #245)
-**Status:** draft v5 (reviews #1-#4 folded; awaiting re-review)
+**Status:** GO v5 (reviews #1-#4 folded; review #5 clean; approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

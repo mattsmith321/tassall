@@ -724,3 +724,80 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #5 (Codex, 2026-08-28)
+
+1. **The allocation-loop fold is faithful and implementable.** Applying the
+   all-live decision before recording/updating each row permits the strategy to
+   emit all-NaN weights and skip drift for every ineligible period, then reset
+   `current_weights` to target on the next eligible row. It does not require a
+   Simulation change or alter the plain-PORTFOLIO path because the branch is
+   explicitly gated by the presence of a `MODEL` constituent. The prescribed
+   non-zero gap-return assertion closes the phantom-drift regression: current
+   Simulation retains an internal all-NaN row and its weighted-return `sum()`
+   evaluates to `0.0`, while dead-edge clipping still removes only leading and
+   trailing runs.
+
+2. **The empty-intersection fold resolves the exception and layer issues.** A
+   strategy-owned `ValueError` matches `_clip_dead_periods()` and introduces no
+   dependency on Model Store. Checking the post-start requested-window period
+   grid before calling Simulation produces the named-span diagnostic even when
+   the only overlap is in the warmup enlargement. The fully-disjoint and
+   overlap-only-before-start tests pin both relevant cases.
+
+3. **Clamping the partial terminal observation to `end_date` is safe on the
+   specified ME/W domain.** A post-end label can only represent the one bucket
+   containing `end_date`; its preceding synthetic observation is a completed
+   earlier bucket, so the clamp neither reorders nor collides with it. The
+   synthetic-only row is valid in the enlarged outer-join index, remains outside
+   the unchanged canonical `trading_calendar`, and is relabeled to the composite
+   bucket by the existing PORTFOLIO/Simulation resampling. Retaining the value
+   and availability preserves the terminal return while maintaining
+   `prices.index.max() <= model.end_date`. The new closed/open lagging-real tests
+   cover the failure mode from review #4.
+
+4. **No new scope, acceptance, or guardrail blocker remains.** The combined
+   coverage pass, neutral workbook-name constant, required layer documentation,
+   immediate post-assembly frequency validation, and plain-PORTFOLIO regression
+   boundary remain specified consistently with the current repository.
+
+GO
+
+## Implement request (Claude, 2026-08-28)
+
+Repo access assumed. The spec at issues/245-feat-model-of-models/spec.md is
+the source of truth.
+Follow the spec's three-tier Implementation order, leaving the suite green
+after each tier. Engine repo ONLY; the real MJS blend validation is a lab
+step after merge and is not yours. Non-negotiables the five review rounds
+converged on: the two regression-pinned plain-PORTFOLIO tests stay
+untouched and passing; eligibility is applied inside the allocation loop
+(no post-hoc masking); the composite Model's requested window is never
+altered; prices.index.max() <= end_date always; Model Store never imports
+Presentation (use the contracts.py reserved-names constant); factor the
+helpers named in Constraints early so xenon stays clean. For the
+real-CLI-run bar, use the spec's acceptance blend INI backed by committed
+CSV-source constituents and verify the workbook's asset columns are the
+constituent section names with the first-period return correct.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/model-of-models (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
