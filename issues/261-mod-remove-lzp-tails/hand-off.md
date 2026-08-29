@@ -241,3 +241,35 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-29)
+
+- Updated `configs/backfills.ini` to truncate the 21 LZP tails, delete the
+  seven entries that would become no-ops, and reframe the header as the
+  engine's frozen example catalog. The lab description says "deep monthly
+  history" rather than naming LZP because acceptance criterion 1 requires
+  zero case-insensitive `lzp` hits anywhere under `configs/`.
+- Updated the TDM, ADM, and risk-free comments, the Model Store chain example,
+  and the committed-catalog TIINGO risk-free test expectation exactly within
+  the scoped files. No file under `src/` changed.
+- Catalog checks passed: `configs/` has zero LZP hits; `[BACKFILLS]` has
+  exactly 38 entries; BNDX, CWB, EFV, EMB, LQD, PFF, and VT are absent; and
+  `.tassall_cache/LZP/` and `.tassall_cache/PV/` remained absent after the CLI
+  run.
+- Tests and local gates passed: focused risk-free tests 19 passed; full suite
+  2254 passed and 1 skipped; `ruff format .`, `ruff check .`, strict
+  `mypy src/`, xenon at the specified B/B/A limits, and
+  `pip-audit -r requirements.txt --desc` all completed cleanly.
+- Runtime acceptance is partially blocked by an assumption outside the
+  permitted scope. TDM, ADM, and HB-Permanent ran clean. DS-Lazy and
+  FA-Ultimate both failed Analytics with missing risk-free execution returns
+  from January 1998 through May 2007. Both inherit `risk_free_ticker:
+  RISKFREE`; `configs/riskfree.ini` deliberately maps YF to `BIL>`, suppressing
+  BIL's new `FRED|DTB3` registry tail, so their risk-free series starts at
+  BIL's 2007 inception. Leading asset gaps are flagged-and-kept, but Analytics
+  requires risk-free returns for every portfolio period. HB-Permanent succeeds
+  because BIL is also a portfolio asset there and therefore brings in its
+  registered FRED tail. The spec explicitly excludes changing the risk-free
+  mappings and start-date floors, so no out-of-scope workaround was applied.
+  Acceptance criteria 3 cannot be fully met until the spec chooses how to
+  reconcile that boundary.

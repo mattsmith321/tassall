@@ -308,7 +308,7 @@ weighting-only, and combined changes without validating an intermediate state.
 - `|` separates source from ticker (`:` was taken by date bounds).
 - The `>` split happens **before** `|` and `:` so backfill tokens can carry
   their own source prefixes and date bounds. Chains recurse to any depth:
-  `SPY>VFINX>LZP|SPY`.
+  `IJH>VIMSX>YF|^MID`.
 - Backfill resolution priority:
   1. inline `>CHAIN` — used as written, registry bypassed;
   2. inline trailing `>` — explicit suppression (`backfill=None`);
