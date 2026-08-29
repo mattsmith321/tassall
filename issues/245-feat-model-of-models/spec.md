@@ -4,7 +4,7 @@
 section names (mixed with tickers), composed via model-as-synthetic-price-series
 **Files:** see Files section
 **Branch:** feat/model-of-models  (this PR closes #245)
-**Status:** draft v4 (reviews #1-#3 folded; awaiting re-review)
+**Status:** draft v5 (reviews #1-#4 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -161,10 +161,19 @@ mechanism (revised per review #3 finding 1 - rows are never deleted):
   any `MODEL` constituent, it computes the all-live mask - periods where
   EVERY traded column is live: synthetic columns per their genuine live
   spans (D3a) and plain columns per merged `PriceData.availability`, both
-  evaluated on the composite's resampled period grid - and sets the
-  weights row to ALL-NaN on every period where the mask is False. Mixed
+  evaluated on the composite's resampled period grid - and emits an
+  ALL-NaN weights row on every period where the mask is False. Mixed
   baskets are therefore covered: `MODEL|Satellite + CORE` waits for
   `CORE` too.
+- **Eligibility is applied INSIDE the allocation loop, not by masking the
+  finished frame** (review #4 finding 1): while the basket is ineligible,
+  drift is NOT advanced (no phantom state accrues on ffilled prices), and
+  the first eligible row after EVERY internal gap RESETS to target
+  weights - the coherent cash/re-entry behavior: a gap period holds
+  nothing, so re-entry is a fresh deployment at target, like a rebalance
+  event. A test gives another asset a non-zero return inside the gap and
+  asserts both the 0.0 composite return during the gap and the exact
+  post-gap weights (target, not pre-gap drifted state).
 - Simulation is untouched and receives the full-grid allocation: its
   existing dead-EDGE clipping owns the effective bounds (leading and
   trailing all-NaN edges fall outside the live window), while an INTERNAL
@@ -195,11 +204,17 @@ mechanism (revised per review #3 finding 1 - rows are never deleted):
 - Both edges: a late-starting constituent excludes the front; an
   early-ending constituent (or plain ticker) excludes the tail. Logged
   and flagged, not fatal (repo's no-strict-coverage stance) - with ONE
-  exception (review #3 finding 2): an EMPTY all-live intersection (two
-  valid constituents with disjoint live spans) has no meaningful result
-  and raises a clear per-model `ModelError` naming each constituent's
-  live span, consistent with existing all-dead Simulation behavior. An
-  acceptance test covers it.
+  exception (review #3 finding 2; type corrected per review #4 finding
+  2): an EMPTY all-live intersection (two valid constituents with
+  disjoint live spans) has no meaningful result and raises a clear
+  per-model `ValueError` naming each constituent's live span - matching
+  the exception type existing all-dead Simulation behavior uses, and
+  avoiding a Strategy-to-Model-Store import (`ModelError` stays in Model
+  Store). The check runs over the REQUESTED-WINDOW allocation grid, not
+  a warmup-enlarged grid: an overlap that exists only before
+  `model.start_date` still raises the clear error rather than failing
+  later inside Simulation. Acceptance tests cover fully disjoint spans
+  AND the overlap-only-before-start case.
 - Tests include an internal one-period plain-data gap asserting the
   calendar period is NOT deleted (time preserved, established internal
   behavior).
@@ -330,12 +345,19 @@ synthetic anchoring, and the nested override projection.
   bucket (an ME constituent ending Aug-28 labels its last bucket Aug-31;
   W-* analogous), so a naive `<= end_date` slice would drop the terminal
   return and fabricate an early end. Instead, a terminal synthetic
-  observation whose bucket label falls after `end_date` is CLAMPED to the
-  last real in-window date, retaining its value and genuine availability;
-  the composite's own resampling then recreates its proper period label.
+  observation whose bucket label falls after `end_date` is CLAMPED to
+  `end_date` itself (review #4 finding 3) - adding a synthetic-only index
+  row when no real row exists at that date. Clamping to "the last real
+  in-window date" would be unsafe: trailing real data may lag into a
+  prior bucket, colliding with or reordering the preceding synthetic
+  observation. `end_date` cannot collide (the previous synthetic label is
+  a full bucket-end strictly before it) and keeps the bound trivially.
+  The clamped row retains its value and genuine availability; the
+  composite's own resampling then recreates its proper period label.
   Tested with closed AND open mid-period ME and W cases asserting both
   `prices.index.max() <= end_date` and preservation of the terminal
-  return, plus an early-ending-intersection case.
+  return - including cases where ALL real columns end before the terminal
+  bucket - plus an early-ending-intersection case.
 - `availability` for synthetic columns is captured BEFORE any fill: True
   exactly on the constituent's live period labels (anchor rows False,
   leading rows False, trailing rows False).
@@ -506,9 +528,12 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
   where the PLAIN ticker is the late starter and the early ender (the
   composite waits/stops for it too); an INTERNAL one-period plain-data
   gap keeps its calendar period (time preserved, established internal
-  behavior - the row is all-NaN weights, never deleted); an EMPTY
-  all-live intersection raises the clear `ModelError` naming both
-  constituent spans; per-asset leading-shortfall warnings still fire for
+  behavior - the row is all-NaN weights, never deleted); the drift-state
+  gap test (non-zero other-asset return inside the gap; 0.0 composite
+  return during it; post-gap weights are exactly target); an EMPTY
+  all-live intersection raises the clear `ValueError` naming both
+  constituent spans (fully disjoint AND overlap-only-before-start
+  cases); per-asset leading-shortfall warnings still fire for
   the excluded leading rows; `Model.start_date`/`end_date` remain the
   requested dates; `effective_start`/`effective_end` and
   `start_shortfall`/`end_shortfall` reflect the exclusion; the
@@ -526,8 +551,9 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
   False); `returns == prices.pct_change()`; `date_range` equals merged
   bounds; `prices.index.max() <= model.end_date` with closed AND open
   mid-period ME and W partial-terminal cases asserting the terminal
-  return is preserved (clamped label), plus an early-ending-intersection
-  case; `source_tickers` reindexed with synthetic labels on live rows
+  return is preserved (clamped to `end_date`, incl. cases where all real
+  columns end before the terminal bucket), plus an
+  early-ending-intersection case; `source_tickers` reindexed with synthetic labels on live rows
   only; the combined trailing-coverage pass (one lagging open composite
   caught; one uniformly aligned open composite not falsely warned; sparse
   synthetic period spacing not flagged as internal gaps);

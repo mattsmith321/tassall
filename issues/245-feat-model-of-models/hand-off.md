@@ -625,3 +625,102 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-28)
+
+1. **The all-NaN mechanism does preserve internal periods, but the strategy's
+   state transition across them is undefined.** In current Simulation,
+   `_clip_dead_periods()` treats an all-NaN weight row as dead but removes only
+   leading and trailing dead edges. An internal all-NaN row therefore survives,
+   and `_compute_period_returns()` produces `0.0` for it because pandas `sum()`
+   over the all-NaN weighted-return row uses the default `min_count=0`. The
+   leading rows are also still present in the pre-clip `window_index` passed to
+   `_leading_asset_shortfalls()`. Those parts of finding 1 are folded
+   faithfully. However, merely masking the allocation frame after the existing
+   `_build_portfolio_allocation()` loop would let `current_weights` drift on
+   unavailable periods using forward-filled prices, creating phantom state that
+   appears when the basket becomes all-live again. D3 must say that eligibility
+   is applied inside the allocation loop, that drift is not advanced while the
+   basket is ineligible, and whether the first eligible row after every internal
+   gap resets to target weights (the coherent cash/re-entry behavior) or resumes
+   the pre-gap weights. Add a test that gives another asset a non-zero return in
+   the gap and asserts both the zero composite return during the gap and the
+   exact post-gap weights.
+
+2. **The specified empty-intersection exception conflicts with the current
+   layer boundary and with the behavior it cites.** `ModelError` is defined in
+   `model_store/model_store.py`; making `BuyAndHoldPortfolio` raise it would add
+   a Strategy-to-Model-Store dependency. Existing all-dead handling in
+   Simulation raises `ValueError`, not `ModelError`, so the stated consistency
+   is also incorrect. Specify `ValueError` (or move a domain-neutral exception
+   to a lower shared contract seam and include that refactor explicitly). The
+   check must be over the requested-window allocation grid, not an enlarged
+   warm-up grid: otherwise an overlap that exists only before `model.start_date`
+   bypasses the clear error and later fails inside Simulation. The acceptance
+   test should cover that case as well as fully disjoint spans.
+
+3. **The terminal clamp needs a safe rule when real data does not reach the
+   terminal composite bucket.** “Last real in-window date” can be in a prior
+   bucket because trailing real data is allowed to lag. Clamping a post-end
+   synthetic ME/W observation to that date can collide with the preceding
+   synthetic observation, overwrite it, or move the terminal value backward,
+   corrupting the return D6 promises to preserve. Define a clamp date inside
+   the terminal bucket (for example `end_date`, even if this adds a
+   synthetic-only index row), or define an explicit fallback/error when no real
+   date exists in that bucket. Add closed and open tests where all real columns
+   end before the terminal bucket; the current mid-period tests with a current
+   real date do not exercise this failure.
+
+4. **The remaining review #3 folds are implementable.** A combined real and
+   synthetic trailing-coverage pass can reuse `_emit_trailing_gaps()` once after
+   final assembly while evaluating sparse synthetic observations at the
+   composite cadence. The neutral reserved-sheet-name constant avoids the
+   prohibited Model Store-to-Presentation import and the drift test closes the
+   duplication risk. Making `docs/layers/simulation.md` required accurately
+   documents Strategy-owned eligibility versus Simulation-owned truncation and
+   dead-edge clipping.
+
+NO-GO — findings 1–3 still block a deterministic, layer-safe implementation.
+
+## Spec-review request #5 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/245-feat-model-of-models/spec.md (on branch
+feat/model-of-models; now at draft v5).
+Scrutinize especially:
+This is a re-review to confirm review #4 folded cleanly. All three
+residual blockers were accepted. What changed:
+- Finding 1 -> D3: eligibility is applied INSIDE the allocation loop;
+  drift does not advance while the basket is ineligible; the first
+  eligible row after every internal gap RESETS to target weights (the
+  cash/re-entry semantic); the prescribed gap test added (non-zero
+  other-asset return in the gap, 0.0 composite return during it, exact
+  post-gap target weights).
+- Finding 2 -> D3: the empty-intersection error is a `ValueError` raised
+  by the strategy (no Strategy-to-Model-Store import; matches existing
+  all-dead Simulation behavior), computed over the requested-window
+  allocation grid; tests cover fully disjoint spans and
+  overlap-only-before-start.
+- Finding 3 -> D6: the terminal clamp target is `end_date` itself,
+  adding a synthetic-only index row when no real row exists there
+  (last-real-in-window was unsafe under lagging real data); tests extended
+  to cases where all real columns end before the terminal bucket, closed
+  and open.
+Verify the three folds are faithful and implementable as written, and flag
+anything the rewrite newly broke or left ambiguous.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
