@@ -2780,6 +2780,32 @@ class TestModelConstituentValidation:
 
         assert model.tickers[0] == TickerConfig(ticker="CORE", source="MODEL")
 
+    def test_ambiguous_reference_lists_locations_and_fix_hint(
+        self, tmp_path: Path
+    ) -> None:
+        _write_ini(tmp_path / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(
+            tmp_path / "a.ini",
+            "[CORE]\nstrategy: ASSET\ndescription: a\ntickers: SPY\n",
+        )
+        _write_ini(
+            tmp_path / "b.ini",
+            "[CORE]\nstrategy: ASSET\ndescription: b\ntickers: VOO\n",
+        )
+        _write_ini(
+            tmp_path / "blend.ini",
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|CORE AGG\nportfolio_weights: 50 50\n",
+        )
+
+        with pytest.raises(
+            ModelError,
+            match=r"'CORE' is ambiguous - found in multiple files: "
+            r".*a\.ini:CORE.*b\.ini:CORE"
+            r".*unique section name for MODEL references",
+        ):
+            ModelStore(config_dir=tmp_path).load("BLEND")
+
     def test_self_reference_is_rejected_before_loading(self, tmp_path: Path) -> None:
         store = self._write_catalog(
             tmp_path,
