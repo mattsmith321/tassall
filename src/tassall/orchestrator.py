@@ -607,7 +607,7 @@ class Orchestrator:
                 f"Registered: {list(STRATEGY_REGISTRY.keys())}"
             )
 
-        if any(ticker.source == "MODEL" for ticker in config.tickers):
+        if _has_model_price_reference(config):
             prices = self._fetch_composite_prices(config, label, config_dir)
         else:
             prices = self.market_data.fetch(config)
@@ -632,8 +632,8 @@ class Orchestrator:
         synthetic_series: dict[str, pd.Series] = {}
         source_frequencies: dict[str, str] = {}
         live_indexes: dict[str, pd.DatetimeIndex] = {}
-        for reference in composite.tickers:
-            if reference.source != "MODEL":
+        for reference in [*composite.tickers, composite.benchmark_ticker]:
+            if reference.source != "MODEL" or reference.ticker in synthetic_series:
                 continue
             constituent, result = self._constituent_result(
                 reference.ticker,
@@ -863,6 +863,13 @@ class Orchestrator:
 # ---------------------------------------------------------------------------
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
+
+
+def _has_model_price_reference(model: Model) -> bool:
+    """Return whether composite assembly is needed for a price column."""
+    return any(
+        config.source == "MODEL" for config in [*model.tickers, model.benchmark_ticker]
+    )
 
 
 def _build_synthetic_series(

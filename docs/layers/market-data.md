@@ -134,20 +134,24 @@ Analytics reads `observation_bounds` for CPI coverage. Indicator consumes
 
 ### Composite assembly — `MarketData.fetch_composite(...)`
 
-For a PORTFOLIO containing MODEL tokens, this is the single Market Data seam.
-It filters the pseudo-source before real fetching, then outer-merges the
-Orchestrator-provided anchored equity curves. Synthetic availability is captured
-only on genuine constituent result labels (the calculation anchor is false),
-then the combined frame is forward-filled and returns are recomputed. A partial
-terminal ME/W observation labeled after the signal bound is moved to `end_date`;
-the composite resample recreates its bucket without extending `prices` past the
-bound. The real canonical `trading_calendar` is retained unchanged.
+For a model containing a MODEL-backed PORTFOLIO constituent or benchmark, this
+is the single Market Data seam. It filters the pseudo-source before real
+fetching, then outer-merges the Orchestrator-provided anchored equity curves.
+Synthetic availability is captured only on genuine referenced-model result
+labels (the calculation anchor is false), then the combined frame is
+forward-filled and returns are recomputed. A partial terminal ME/W observation
+labeled after the signal bound is moved to `end_date`; the composite resample
+recreates its bucket without extending `prices` past the bound. The real
+canonical `trading_calendar` is retained unchanged.
 
-Trailing coverage is emitted once from the combined real and synthetic traded
-set, using the usual closed-window or open-run frontier. Real internal gaps are
-still validated before fill; sparse period-spaced synthetic observations are not
-misclassified as daily holes. Synthetic `source_frequencies` uses `ME` for a
-monthly constituent and legacy compatibility bucket `D` otherwise.
+Trailing coverage is emitted once from the combined checked-role set: tickers,
+possession, offensive, then defensive, de-duplicated in first-occurrence order.
+Benchmark, risk-free, and inflation roles add no coverage row, although a
+shared column is still checked once through an independently checked role. Real
+internal gaps are still validated before fill; sparse period-spaced synthetic
+observations are not misclassified as daily holes. Synthetic
+`source_frequencies` uses `ME` for a monthly referenced model and legacy
+compatibility bucket `D` otherwise.
 
 ### Canonical trading calendar
 

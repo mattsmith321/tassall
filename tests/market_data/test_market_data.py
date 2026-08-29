@@ -49,6 +49,7 @@ from tassall.market_data.market_data import (
     TradingCalendarError,
     _build_trading_calendar,
     _chain_is_off_calendar,
+    _composite_coverage_rows,
     _pricedata_key,
 )
 from tassall.market_data.sources.base_source import BaseSource
@@ -236,6 +237,102 @@ class TestCompositeAssembly:
 
         core_gaps = [gap for gap in result.coverage_gaps if gap.ticker == "CORE"]
         assert bool(core_gaps) is expects_core_gap
+
+    def test_taa_composite_preserves_real_universe_trailing_gap(self) -> None:
+        model = Model(
+            name="TAA-BENCHMARK",
+            description="taa with model benchmark",
+            strategy="XDM",
+            trading_frequency="ME",
+            start_date=date(2020, 1, 1),
+            end_date=date(2020, 3, 15),
+            offensive_tickers=[TickerConfig("STALE", source="CSV")],
+            defensive_tickers=[TickerConfig("LIVE", source="CSV")],
+            risk_free_ticker=TickerConfig("RF", source="CSV"),
+            benchmark_ticker=TickerConfig("BENCH", source="MODEL"),
+            inflation_ticker=TickerConfig("CPI", source="CSV"),
+            indicators=["LBP"],
+            taa_config=TaaConfig(
+                default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+            ),
+        )
+        real = {
+            "STALE": make_daily_prices("STALE", "2019-11-01", "2020-02-14"),
+            **{
+                ticker: make_daily_prices(ticker, "2019-11-01", "2020-03-13")
+                for ticker in ("LIVE", "RF", "CPI")
+            },
+        }
+        series, live = self._synthetic()
+
+        result = make_market_data(real).fetch_composite(
+            model,
+            {"BENCH": series},
+            {"BENCH": "ME"},
+            {"BENCH": live},
+        )
+
+        assert [gap.ticker for gap in result.coverage_gaps] == ["STALE"]
+
+    def test_benchmark_only_column_does_not_define_open_frontier(self) -> None:
+        model = Model(
+            name="ASSET-BENCHMARK",
+            description="asset with model benchmark",
+            strategy="ASSET",
+            trading_frequency="ME",
+            start_date=date(2020, 1, 1),
+            end_date=date(2020, 3, 15),
+            open_run=True,
+            tickers=[TickerConfig("CORE", source="CSV")],
+            risk_free_ticker=TickerConfig("RF", source="CSV"),
+            benchmark_ticker=TickerConfig("BENCH", source="MODEL"),
+            inflation_ticker=TickerConfig("CPI", source="CSV"),
+        )
+        real = {
+            ticker: make_daily_prices(ticker, "2019-12-01", "2020-02-14")
+            for ticker in ("CORE", "RF", "CPI")
+        }
+        series, live = self._synthetic()
+
+        result = make_market_data(real).fetch_composite(
+            model,
+            {"BENCH": series},
+            {"BENCH": "ME"},
+            {"BENCH": live},
+        )
+
+        assert result.coverage_gaps == []
+
+    def test_coincident_benchmark_is_checked_once_via_traded_role(self) -> None:
+        model = replace(
+            self._model(),
+            benchmark_ticker=TickerConfig("Sleeve", source="MODEL"),
+            possession_tickers=[TickerConfig("Sleeve", source="MODEL")],
+        )
+        index = pd.DatetimeIndex(["2020-01-31", "2020-02-29", "2020-03-15"])
+        availability = pd.DataFrame(
+            {"Sleeve": True, "CORE": True},
+            index=index,
+        )
+
+        rows = _composite_coverage_rows(model, availability, {})
+
+        assert [row[0] for row in rows] == ["Sleeve", "CORE"]
+
+    def test_composite_coverage_skips_absent_checked_column(self) -> None:
+        model = replace(
+            self._model(),
+            offensive_tickers=[TickerConfig("ABSENT", source="CSV")],
+        )
+        index = pd.DatetimeIndex(["2020-01-31", "2020-02-29", "2020-03-15"])
+        availability = pd.DataFrame(
+            {"Sleeve": True, "CORE": True},
+            index=index,
+        )
+
+        rows = _composite_coverage_rows(model, availability, {})
+
+        assert [row[0] for row in rows] == ["Sleeve", "CORE"]
 
 
 # ---------------------------------------------------------------------------

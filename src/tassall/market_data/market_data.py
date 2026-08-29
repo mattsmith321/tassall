@@ -1141,12 +1141,22 @@ def _composite_coverage_rows(
     availability: pd.DataFrame,
     observation_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]],
 ) -> list[_CoverageRow]:
-    """Build combined real/synthetic trailing-coverage inputs in ticker order."""
+    """Build composite trailing-coverage inputs in checked-role order."""
     start = pd.Timestamp(model.start_date)
     end = pd.Timestamp(model.end_date)
     rows: list[_CoverageRow] = []
-    for config in model.tickers:
-        ticker = config.ticker
+    checked_tickers = dict.fromkeys(
+        config.ticker
+        for config in (
+            model.tickers
+            + model.possession_tickers
+            + model.offensive_tickers
+            + model.defensive_tickers
+        )
+    )
+    for ticker in checked_tickers:
+        if ticker not in availability.columns:
+            continue
         live = availability.loc[
             (availability.index >= start) & (availability.index <= end), ticker
         ]

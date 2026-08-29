@@ -333,3 +333,45 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-08-29)
+
+Implemented the GO v4 spec on `feat/model-benchmark`:
+
+- Model Store now permits `MODEL|Section` in `benchmark_ticker` on every
+  strategy while retaining PORTFOLIO-only placement for `tickers` and rejecting
+  all other fields. Benchmark references reuse self/nesting/cadence/name safety
+  checks, may share an identically spelled MODEL constituent column, and no
+  longer self-collide in the reserved-name set.
+- Orchestrator composite detection now includes MODEL benchmarks. Benchmark
+  models run through the existing imposed-window/memoized constituent seam and
+  produce the same anchored synthetic series; a coincident constituent is
+  de-duplicated before the second run/build.
+- Composite Market Data coverage now rebuilds the full checked-role union in
+  deterministic role/config order, skips absent columns, excludes reference
+  roles, and checks coincident columns once through their traded role.
+- Added `[ADM-MB]` with `benchmark_ticker: MODEL|TDM`, updated the Model and
+  PriceData contract docstrings, all named authoritative docs, and appended the
+  #258 decision plus index entry.
+- Added focused Model Store, integration, Analytics-through-benchmark, late
+  benchmark, coverage-frontier, role-exclusion, coincide, and absent-column
+  regression tests.
+
+Verification:
+
+- Focused changed-area suite: 391 passed.
+- Full suite: 2290 passed, 1 skipped (`python -m pytest tests/ -v`).
+- Real CLI: `.venv\Scripts\tassall.exe ADM-MB --excel-results` passed and
+  wrote `ADM-MB_Results_20260829T144323_1.xlsx`; workbook inspection confirmed
+  the `TDM` sheet and Parameters value `Benchmark Ticker = MODEL|TDM`.
+- Plain regression CLI: `.venv\Scripts\tassall.exe ADM --excel-results`
+  passed on the ordinary non-composite path with the same strategy final
+  balance (7721) and CAGR (0.1157) as ADM-MB.
+- `python -m ruff format .`: 85 files unchanged after formatting.
+- `python -m ruff check .`: passed.
+- `.venv\Scripts\python.exe -m mypy src`: passed, 46 source files.
+- `.venv\Scripts\python.exe -m xenon --max-absolute B --max-modules B
+  --max-average A src\`: passed.
+- `.venv\Scripts\python.exe -m pip_audit -r requirements.txt --desc`: no known
+  vulnerabilities.
+- `git diff --check`: passed.

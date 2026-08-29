@@ -2720,6 +2720,21 @@ class TestModelConstituentValidation:
         _write_ini(tmp_path / "models.ini", sections)
         return ModelStore(config_dir=tmp_path)
 
+    @staticmethod
+    def _xdm_section(
+        name: str,
+        extra: str = "",
+        *,
+        offensive: str = "SPY",
+        defensive: str = "AGG",
+    ) -> str:
+        return (
+            f"[{name}]\nstrategy: XDM\ndescription: {name}\n"
+            f"indicators: LBP\noffensive_tickers: {offensive}\n"
+            f"defensive_tickers: {defensive}\nlbp_lengths: 12\n"
+            f"lbp_units: M\nlbp_weights: 100\n{extra}"
+        )
+
     def test_model_token_bypasses_backfill_registry(self) -> None:
         store = make_model_store()
         store._backfill_registry.lookup = MagicMock(return_value="PV|SHOULD-NOT-LOAD")
@@ -2756,14 +2771,7 @@ class TestModelConstituentValidation:
             (
                 "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: MODEL|OTHER\n"
                 "[OTHER]\nstrategy: ASSET\ndescription: other\ntickers: SPY\n",
-                "only in the 'tickers' field of a PORTFOLIO",
-            ),
-            (
-                "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
-                "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
-                "tickers: SPY AGG\nportfolio_weights: 50 50\n"
-                "benchmark_ticker: MODEL|CORE\n",
-                "benchmark_ticker",
+                "tickers",
             ),
         ],
     )
@@ -2780,6 +2788,158 @@ class TestModelConstituentValidation:
 
         with pytest.raises(ModelError, match=match):
             store.load(target)
+
+    def test_benchmark_reference_is_legal_on_non_portfolio(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: VOO\n"
+            + self._xdm_section("HOST", "benchmark_ticker: MODEL|CORE\n"),
+        )
+
+        model = store.load("HOST")
+
+        assert model.benchmark_ticker == TickerConfig("CORE", source="MODEL")
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "tickers",
+            "possession_tickers",
+            "offensive_tickers",
+            "defensive_tickers",
+            "risk_free_ticker",
+            "inflation_ticker",
+        ],
+    )
+    def test_non_benchmark_reference_placement_stays_restricted(
+        self,
+        tmp_path: Path,
+        field: str,
+    ) -> None:
+        extra = f"{field}: MODEL|CORE\n"
+        offensive = "MODEL|CORE" if field == "offensive_tickers" else "SPY"
+        defensive = "MODEL|CORE" if field == "defensive_tickers" else "AGG"
+        if field in {"offensive_tickers", "defensive_tickers"}:
+            extra = ""
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: VOO\n"
+            + self._xdm_section(
+                "HOST",
+                extra,
+                offensive=offensive,
+                defensive=defensive,
+            ),
+        )
+
+        with pytest.raises(ModelError, match=field):
+            store.load("HOST")
+
+    def test_benchmark_self_reference_is_case_insensitive(self, tmp_path: Path) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[HOST]\nstrategy: ASSET\ndescription: host\ntickers: SPY\n"
+            "benchmark_ticker: MODEL|host\n",
+        )
+
+        with pytest.raises(ModelError, match="cannot reference itself"):
+            store.load("HOST")
+
+    def test_benchmark_reference_must_be_flat(self, tmp_path: Path) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            "[INNER]\nstrategy: PORTFOLIO\ndescription: inner\n"
+            "tickers: MODEL|CORE AGG\nportfolio_weights: 50 50\n"
+            "[HOST]\nstrategy: ASSET\ndescription: host\ntickers: VOO\n"
+            "benchmark_ticker: MODEL|INNER\n",
+        )
+
+        with pytest.raises(ModelError, match="nested blends"):
+            store.load("HOST")
+
+    @pytest.mark.parametrize(
+        "host_frequency, constituent_frequency, should_pass",
+        [
+            ("ME", "W-FRI", True),
+            ("D", "W-FRI", False),
+            ("W-FRI", "W-THU", False),
+            ("ME", "QE", False),
+            ("QE", "ME", False),
+        ],
+    )
+    def test_benchmark_reference_cadence_rules(
+        self,
+        tmp_path: Path,
+        host_frequency: str,
+        constituent_frequency: str,
+        should_pass: bool,
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            f"trading_frequency: {constituent_frequency}\n"
+            "[HOST]\nstrategy: ASSET\ndescription: host\ntickers: VOO\n"
+            "benchmark_ticker: MODEL|CORE\n"
+            f"trading_frequency: {host_frequency}\n",
+        )
+
+        if should_pass:
+            assert store.load("HOST").name == "HOST"
+        else:
+            with pytest.raises(ModelError, match="frequency|domain"):
+                store.load("HOST")
+
+    @pytest.mark.parametrize(
+        "reference, host_ticker, match",
+        [
+            ("CORE", "CORE", "reserved output"),
+            ("Metrics", "VOO", "reserved output"),
+            ("Bad/Name", "VOO", "safe Excel"),
+        ],
+    )
+    def test_benchmark_reference_name_validation(
+        self,
+        tmp_path: Path,
+        reference: str,
+        host_ticker: str,
+        match: str,
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            f"[{reference}]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            "[HOST]\nstrategy: ASSET\ndescription: host\n"
+            f"tickers: {host_ticker}\nbenchmark_ticker: MODEL|{reference}\n",
+        )
+
+        with pytest.raises(ModelError, match=match):
+            store.load("HOST")
+
+    @pytest.mark.parametrize(
+        "benchmark, should_pass",
+        [("Core", True), ("core", False)],
+    )
+    def test_benchmark_may_match_constituent_with_identical_spelling(
+        self,
+        tmp_path: Path,
+        benchmark: str,
+        should_pass: bool,
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[Core]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|Core AGG\nportfolio_weights: 50 50\n"
+            f"benchmark_ticker: MODEL|{benchmark}\n",
+        )
+
+        if should_pass:
+            assert store.load("BLEND").benchmark_ticker.ticker == "Core"
+        else:
+            with pytest.raises(ModelError, match="exact same spelling"):
+                store.load("BLEND")
 
     def test_reference_resolution_uses_per_call_catalog(self, tmp_path: Path) -> None:
         default_root = tmp_path / "default"

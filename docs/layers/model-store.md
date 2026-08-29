@@ -320,11 +320,12 @@ weighting-only, and combined changes without validating an intermediate state.
 
 ### `MODEL|Section-Name` pseudo-source
 
-`MODEL` is reserved for `tickers:` on a `strategy: PORTFOLIO` model. It is not
-registered as a data source: the named section is run by the Orchestrator and
-its equity curve becomes a synthetic traded column. MODEL tokens never consult
-`backfills.ini` and reject inline backfills or validity bounds. They are illegal
-in every other ticker field.
+`MODEL` is legal in two placements: `tickers:` on a `strategy: PORTFOLIO`
+model, and `benchmark_ticker:` on any strategy. It is not registered as a data
+source: the named section is run by the Orchestrator and its equity curve
+becomes a synthetic traded or benchmark column. MODEL tokens never consult
+`backfills.ini` and reject inline backfills or validity bounds. They remain
+illegal in possession, offensive, defensive, risk-free, and inflation fields.
 
 References resolve from the same per-call catalog as the composite, always
 through the single `resolve_reference()` helper (resolve + ambiguity check, one
@@ -333,9 +334,11 @@ so reference-resolution behavior cannot drift between the two. V1 is flat:
 self references, missing/ambiguous sections, and constituents containing another
 MODEL token fail hydration. Composite and constituent cadences are limited to
 `D`, `B`, matching `W-MON`..`W-FRI`, and `ME`; the composite must be no finer
-than its constituents. Section names are casefold-checked against real tickers,
-unified output keys, the fixed result-sheet names in `contracts.py`, duplicates,
-and Excel worksheet-name rules. The same validator runs after CLI overrides.
+than its referenced models. Section names are casefold-checked against real
+tickers, unified output keys, the fixed result-sheet names in `contracts.py`,
+duplicates within the `tickers` role, and Excel worksheet-name rules. A MODEL
+benchmark may match a MODEL constituent only with identical spelling, allowing
+one column to serve both roles. The same validator runs after CLI overrides.
 
 ### Source-conditional `RISKFREE` alias
 

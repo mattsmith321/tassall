@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, RunSpec
+from tassall.contracts import Model, RunSpec, TickerConfig
 from tassall.orchestrator import Orchestrator, _build_synthetic_series
 from tests.fixtures import MODEL_BLEND_TEST
 
@@ -86,6 +87,115 @@ class TestModelBlendIntegration:
         assert set(_CONSTITUENTS).issubset(result.period_returns_df.columns)
         assert set(_CONSTITUENTS).issubset(result.portfolio_values_df.columns)
         assert prices.prices.index.max().date() <= MODEL_BLEND_TEST.end_date
+
+    def test_model_benchmark_runs_on_non_portfolio_host(self, tmp_path: Path) -> None:
+        orchestrator = _orchestrator(tmp_path)
+        base = orchestrator.model_store.load("Cash-Parallel-Test", _CONFIG_DIR)
+        host = replace(
+            base,
+            name="Cash-With-Model-Benchmark",
+            benchmark_ticker=TickerConfig("Savings-Sleeve-Test", source="MODEL"),
+        )
+
+        with patch.object(
+            Orchestrator,
+            "validate_frequency_compatibility",
+            wraps=Orchestrator.validate_frequency_compatibility,
+        ) as validate:
+            prices, result = orchestrator._run_loaded_model(
+                host, host.name, _CONFIG_DIR
+            )
+
+        constituent, constituent_result = orchestrator._constituent_result(
+            "Savings-Sleeve-Test",
+            host,
+            host.name,
+            _CONFIG_DIR,
+        )
+        expected, _ = _build_synthetic_series(
+            constituent_result,
+            constituent,
+            host.trading_frequency,
+        )
+        actual = prices.prices["Savings-Sleeve-Test"].reindex(expected.index)
+        pd.testing.assert_series_equal(actual, expected, check_names=False)
+        assert "Savings-Sleeve-Test" in result.period_returns_df.columns
+        assert validate.call_count == 2
+
+        metrics = orchestrator.analytics_layer.compute(result, host)
+        assert metrics.benchmark_metrics is not None
+        assert metrics.benchmark_metrics.model_name == "MODEL:Savings-Sleeve-Test"
+
+    def test_coincident_benchmark_reuses_constituent_column(
+        self, tmp_path: Path
+    ) -> None:
+        orchestrator = _orchestrator(tmp_path)
+        host = replace(
+            MODEL_BLEND_TEST,
+            benchmark_ticker=TickerConfig("Cash-Sleeve-Test", source="MODEL"),
+        )
+
+        with patch.object(
+            orchestrator,
+            "_constituent_result",
+            wraps=orchestrator._constituent_result,
+        ) as constituent_result:
+            prices, result = orchestrator._run_loaded_model(
+                host,
+                host.name,
+                _CONFIG_DIR,
+            )
+
+        cash_calls = [
+            item
+            for item in constituent_result.call_args_list
+            if item.args[0] == "Cash-Sleeve-Test"
+        ]
+        assert len(cash_calls) == 1
+        assert list(prices.prices.columns).count("Cash-Sleeve-Test") == 1
+        assert list(result.period_returns_df.columns).count("Cash-Sleeve-Test") == 1
+
+        metrics = orchestrator.analytics_layer.compute(result, host)
+        assert metrics.benchmark_metrics is not None
+        assert metrics.asset_metrics is not None
+        assert (
+            metrics.benchmark_metrics.total_return
+            == metrics.asset_metrics["Cash-Sleeve-Test"].total_return
+        )
+
+    def test_late_model_benchmark_uses_legacy_zero_fill(self, tmp_path: Path) -> None:
+        orchestrator = _orchestrator(tmp_path)
+        base = orchestrator.model_store.load("Cash-Parallel-Test", _CONFIG_DIR)
+        host = replace(
+            base,
+            name="Cash-With-Late-Benchmark",
+            benchmark_ticker=TickerConfig("Savings-Sleeve-Test", source="MODEL"),
+        )
+        constituent, complete_result = orchestrator._constituent_result(
+            "Savings-Sleeve-Test",
+            host,
+            host.name,
+            _CONFIG_DIR,
+        )
+        late_result = replace(
+            complete_result,
+            portfolio_value=complete_result.portfolio_value.iloc[3:],
+        )
+
+        with patch.object(
+            orchestrator,
+            "_constituent_result",
+            return_value=(constituent, late_result),
+        ):
+            _, result = orchestrator._run_loaded_model(host, host.name, _CONFIG_DIR)
+
+        assert result.period_returns_df is not None
+        benchmark_returns = result.period_returns_df["Savings-Sleeve-Test"]
+        leading = benchmark_returns.loc[
+            benchmark_returns.index < late_result.portfolio_value.index[0]
+        ]
+        assert not leading.empty
+        assert (leading == 0.0).all()
 
     def test_weight_sweep_reuses_each_constituent_once(self, tmp_path: Path) -> None:
         orchestrator = _orchestrator(tmp_path)

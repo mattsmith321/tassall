@@ -308,11 +308,12 @@ class PriceData:
     observation_bounds captures genuine native first/last observations before
     those fills and after valid_from/valid_to filtering.
 
-    Composite PORTFOLIO runs may also contain synthetic MODEL columns. Their
-    sparse equity-curve observations use the same pre-fill availability and
+    Composite runs may also contain synthetic MODEL columns from PORTFOLIO
+    constituents or a MODEL-backed benchmark on any strategy. Their sparse
+    equity-curve observations use the same pre-fill availability and
     observation-bound semantics. source_frequencies reports "ME" for monthly
-    constituents and the legacy compatibility bucket "D" otherwise; it is not
-    a literal native-frequency claim for weekly synthetic series.
+    referenced models and the legacy compatibility bucket "D" otherwise; it is
+    not a literal native-frequency claim for weekly synthetic series.
 
     trading_calendar is the Market Data-owned canonical trading index. It is
     sorted, unique, and a subset of prices.index. Market Data emits the clean
@@ -466,8 +467,9 @@ class Model:
     feed Market Data fetching and Simulation's per-asset column universe.
     Risk-free, benchmark, and inflation are reference tickers; inflation is a
     concrete ordinary TickerConfig, not RISKFREE indirection.
-    A PORTFOLIO ticker with source "MODEL" names a flat model constituent;
-    Model Store validates and Orchestrator resolves it before Market Data.
+    A PORTFOLIO ticker with source "MODEL" names a flat model constituent. A
+    benchmark with source "MODEL" names a flat benchmark model on any strategy.
+    Model Store validates and Orchestrator resolves both before Market Data.
 
     Exactly one of taa_config / portfolio_config is non-None for TAA /
     PORTFOLIO models respectively; both are None for ASSET.

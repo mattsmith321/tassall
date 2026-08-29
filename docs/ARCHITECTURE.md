@@ -370,12 +370,15 @@ batch as infrastructure errors.
   each replacement through Model Store, and rederives the unit-aware
   calendar-day `warmup_days` span. The derived field cannot be overridden
   directly.
-- **Model constituents:** a PORTFOLIO `MODEL|Section` reference is resolved via
-  Model Store's shared `resolve_reference()` helper against
-  the same catalog, receives the composite's requested window through the
-  normal override path, and runs through the result-only helper. Its anchored
-  equity curve is assembled by Market Data. A per-batch memo reuses the exact
-  constituent result across serial weight sweeps (worker-local under spawn).
+- **Model references:** a PORTFOLIO `tickers` entry or any strategy's
+  `benchmark_ticker` may use `MODEL|Section`. Model Store resolves it through
+  the shared `resolve_reference()` helper against the same catalog. The
+  referenced model receives the host's requested window through the normal
+  override path and runs through the result-only helper; Market Data assembles
+  its anchored equity curve as a synthetic price column. A per-batch memo
+  reuses the exact referenced result across serial sweeps (worker-local under
+  spawn). If a PORTFOLIO constituent is also the benchmark, one identically
+  spelled column serves both roles.
 - **Portfolio weight override:** `portfolio_weights` is the sole v1 projection
   into `PortfolioConfig`; it rebuilds the nested value and reuses Model Store's
   count, integer, and sum validation.
