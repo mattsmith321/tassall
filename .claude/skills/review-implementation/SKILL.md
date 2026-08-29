@@ -68,7 +68,8 @@ Review `main...HEAD` for correctness, spec/direction adherence, simplification
 opportunities, guardrail and layer-boundary conflicts, and test coverage. Verify
 the **spec-required doc updates landed** (the spec's Docs section; the touched
 `docs/layers/*.md`) - a missing spec'd doc update is a fix here. The final
-`docs/DECISIONS.md` addendum and guardrail refresh belong to `/close-issue`.
+decision-log addendum (shard entry + `docs/DECISIONS.md` index line) and
+guardrail refresh belong to `/close-issue`.
 
 Note: `/code-review` is user-invoked and cannot be launched from inside a skill.
 Do a thorough manual review of the branch diff here, and suggest the user run

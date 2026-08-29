@@ -48,8 +48,11 @@ git diff --stat main...HEAD                    # confirm this is the intended ch
 
 Complete the meta-docs that record the decision, on the branch:
 
-- **`docs/DECISIONS.md`** - append a dated entry (`## [YYYY-MM-DD] Title`, newest
-  first) for an architectural change; never silently edit old entries.
+- **Decision log** - for an architectural change, append a dated entry
+  (`## [YYYY-MM-DD] Title`) at the bottom of the current
+  `docs/decisions/YYYY-MM.md` shard (create the file for a new month) and add
+  its anchor-linked line to the `docs/DECISIONS.md` index; never silently edit
+  old entries.
 - **Guardrail refresh** - update any guardrail the change touched in `CLAUDE.md`,
   `docs/AGENTS.md`, or the relevant `docs/layers/*.md`.
 - Spec-required `docs/layers/*.md` updates were verified upstream on the full-spec
