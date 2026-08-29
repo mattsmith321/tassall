@@ -210,6 +210,10 @@ def _build_portfolio_allocation(
     assert model.portfolio_config is not None  # PORTFOLIO strategy invariant
     period_prices = prices.prices[tickers].resample(model.trading_frequency).last()
     asset_returns = period_prices.pct_change(1).reindex(index, method="ffill")
+    is_composite = any(config.source == "MODEL" for config in model.tickers)
+    all_live = (
+        _all_live_periods(tickers, index, model, prices) if is_composite else None
+    )
 
     if model.portfolio_config.rebalance_frequency.lower() == "none":
         rebal_dates = {index[0]}
@@ -223,23 +227,13 @@ def _build_portfolio_allocation(
         )
         rebal_dates.add(index[0])  # always start at target weights
 
-    # Append-before-update: weights[t] = beginning-of-period weights.
-    # Reset to target on rebalance dates, then append, then drift using
-    # this period's return to prepare weights for the next period.
-    weights_rows = []
-    current_weights = weights_frac.copy()
-
-    for i, (date, ret_row) in enumerate(asset_returns.iterrows()):
-        if date in rebal_dates:
-            current_weights = weights_frac.copy()
-        # current_weights is beginning-of-period state — record it now
-        weights_rows.append(current_weights.copy())
-        # Update for next period using this period's return
-        if not ret_row.isna().any():
-            grown = [w * (1 + ret_row[t]) for w, t in zip(current_weights, tickers)]
-            total = sum(grown)
-            if total > 0:
-                current_weights = [g / total for g in grown]
+    weights_rows = _portfolio_weight_rows(
+        asset_returns,
+        tickers,
+        weights_frac,
+        rebal_dates,
+        all_live,
+    )
 
     weights = pd.DataFrame(weights_rows, index=index, columns=tickers)
     possession = pd.Series("offensive", index=index, dtype=object)
@@ -255,6 +249,78 @@ def _build_portfolio_allocation(
         chosen_assets=chosen_assets,
         chosen_universe_assets={},
         signal_period=signal_period,
+    )
+
+
+def _portfolio_weight_rows(
+    asset_returns: pd.DataFrame,
+    tickers: list[str],
+    target_weights: list[float],
+    rebal_dates: set[object],
+    all_live: pd.Series | None,
+) -> list[list[float]]:
+    """Evolve beginning-period weights, respecting composite cash gaps."""
+    rows: list[list[float]] = []
+    current = target_weights.copy()
+    was_eligible = False
+    for period, returns in asset_returns.iterrows():
+        eligible = all_live is None or bool(all_live.loc[period])
+        if not eligible:
+            rows.append([float("nan")] * len(tickers))
+            was_eligible = False
+            continue
+        if period in rebal_dates or (all_live is not None and not was_eligible):
+            current = target_weights.copy()
+        rows.append(current.copy())
+        current = _drift_portfolio_weights(current, returns, tickers)
+        was_eligible = True
+    return rows
+
+
+def _drift_portfolio_weights(
+    current: list[float],
+    returns: pd.Series,
+    tickers: list[str],
+) -> list[float]:
+    """Return next-period weights after one eligible period's asset returns."""
+    if returns.isna().any():
+        return current
+    grown = [weight * (1 + returns[ticker]) for weight, ticker in zip(current, tickers)]
+    total = sum(grown)
+    return [value / total for value in grown] if total > 0 else current
+
+
+def _all_live_periods(
+    tickers: list[str],
+    index: pd.DatetimeIndex,
+    model: Model,
+    prices: PriceData,
+) -> pd.Series:
+    """Return composite eligibility and fail clearly on an empty live overlap."""
+    period_availability = (
+        prices.availability.reindex(columns=tickers, fill_value=False)
+        .fillna(False)
+        .resample(model.trading_frequency)
+        .max()
+        .reindex(index, fill_value=False)
+        .astype(bool)
+    )
+    all_live = period_availability.all(axis=1)
+    requested = all_live.loc[all_live.index.date >= model.start_date]
+    if requested.any():
+        return all_live
+
+    spans: list[str] = []
+    requested_availability = period_availability.loc[requested.index]
+    for ticker in tickers:
+        live_index = requested_availability.index[requested_availability[ticker]]
+        if live_index.empty:
+            spans.append(f"{ticker}=none")
+        else:
+            spans.append(f"{ticker}={live_index[0].date()}..{live_index[-1].date()}")
+    raise ValueError(
+        f"Model '{model.name}' has no all-live constituent period inside the "
+        f"requested window; live spans: {', '.join(spans)}"
     )
 
 

@@ -245,6 +245,11 @@ def _coerce_value(param: str, raw: str) -> Any:
         return _coerce_lbp_override(param, raw)
     if param in TAA_OVERRIDE_TYPES:
         return _coerce_taa_override(param, raw)
+    if param == "portfolio_weights":
+        tokens = [token for token in re.split(r"[,\s]+", raw.strip()) if token]
+        if not tokens:
+            raise ValueError("portfolio_weights cannot be empty")
+        return [int(token) for token in tokens]
 
     hints = _model_field_types()
     if param not in hints:
@@ -252,6 +257,7 @@ def _coerce_value(param: str, raw: str) -> Any:
             {f.name for f in dataclasses.fields(Model)}
             | set(LBP_OVERRIDE_KEYS)
             | set(TAA_OVERRIDE_TYPES)
+            | {"portfolio_weights"}
         )
         raise ValueError(f"Unknown Model field: {param!r}. Valid fields: {valid}")
 
@@ -747,6 +753,23 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     param = arg[:eq].strip().replace("-", "_")
     raw = arg[eq + 1 :].strip()
 
+    special = _parse_special_sweep(param, raw, arg)
+    if special is not None:
+        return special
+
+    return param, _parse_numeric_sweep(raw, arg)
+
+
+def _parse_special_sweep(
+    param: str,
+    raw: str,
+    arg: str,
+) -> tuple[str, list[Any]] | None:
+    """Dispatch non-generic sweep grammars before integer-glob parsing."""
+
+    if param == "portfolio_weights":
+        return param, _parse_portfolio_weight_sweep(raw)
+
     if _is_ticker_list_field(param) or _is_ticker_single_field(param):
         return param, _parse_ticker_sweep(param, raw, arg)
 
@@ -761,17 +784,36 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     length_groups = _parse_special_length_syntax(param, raw, arg)
     if length_groups is not None:
         return param, length_groups
+    return None
 
-    globs_str = raw
-    glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", globs_str)
+
+def _parse_portfolio_weight_sweep(raw: str) -> list[Any]:
+    """Parse brace-separated complete PortfolioConfig weight vectors."""
+    match = re.fullmatch(r"\{([^{}]+)\}", raw)
+    if match is None:
+        raise ValueError(
+            "portfolio_weights sweep requires a brace set such as "
+            "portfolio_weights={50 50,60 40}"
+        )
+    variants: list[list[int]] = []
+    for element in match.group(1).split(","):
+        tokens = element.split()
+        if not tokens:
+            raise ValueError("portfolio_weights sweep contains an empty variant")
+        variants.append([int(token) for token in tokens])
+    return variants
+
+
+def _parse_numeric_sweep(raw: str, arg: str) -> list[Any]:
+    """Parse the generic integer-glob sweep grammar."""
+    glob_tokens = re.findall(r"\[[^\]]+\]|\{[^}]+\}", raw)
     if not glob_tokens:
         raise ValueError(
             f"No glob tokens found in --sweep argument: {arg!r}. "
             "Expected at least one [lo-hi] or {a,b,...} token after '='."
         )
 
-    groups = [_parse_glob(t) for t in glob_tokens]
-    return param, groups
+    return [_parse_glob(token) for token in glob_tokens]
 
 
 def _ev_step(groups: list[Any]) -> int | None:
@@ -810,7 +852,11 @@ def _normalize_sweep_groups(
     lbp_length_count: int | None,
 ) -> list[Any]:
     """Normalize one parameter's groups and expand EV before any product."""
-    if _is_ticker_list_field(param) or _is_ticker_single_field(param):
+    if (
+        _is_ticker_list_field(param)
+        or _is_ticker_single_field(param)
+        or param == "portfolio_weights"
+    ):
         return groups
     length_variants = _preexpanded_length_variants(groups)
     if length_variants is not None:
@@ -1344,6 +1390,7 @@ def _lbp_length_count_for_ev(
     store: ModelStore,
     file_path: Path,
     section_name: str,
+    config_dir: Path | None = None,
 ) -> int | None:
     """Return the effective LBP arity needed only for weight EV."""
     if not _has_ev_sweep(parsed):
@@ -1360,6 +1407,7 @@ def _lbp_length_count_for_ev(
         file_path,
         section_name,
         source_override=_preflight_source(parsed, base_overrides),
+        config_dir=config_dir,
     )
     if model.taa_config is None or model.taa_config.default_lbp is None:
         raise ModelError(
@@ -1390,6 +1438,7 @@ def _build_run_specs(
                 store,
                 file_path,
                 section_name,
+                config_dir=args.config_dir,
             )
             specs = _expand_parsed_sweeps(
                 model_name,

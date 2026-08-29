@@ -146,8 +146,16 @@ otherwise the universe inherits the unprefixed default block. See
 
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|
-| `weights` | ints summing to 100 | — (required) | Static target weights. `len(weights)` must equal `len(tickers)`; the two are positional (first weight → first ticker). |
+| `portfolio_weights` | ints summing to 100 | — (required) | Static target weights. Count must equal `tickers`; the two are positional. Sweepable as complete vectors. |
 | `rebalance_frequency` | pandas period alias | `YE` (year-end) | How often the basket rebalances back to target weights. Independent of `trading_frequency` (which is a TAA concept). |
+
+`tickers` may mix ordinary ticker tokens with `MODEL|Section-Name`. Each model
+constituent runs over the composite's requested window and contributes its
+equity curve as an asset. References are flat-only. Composite/constituent
+frequencies are restricted to D/B, one matching weekly alias, or ME, with the
+composite cadence no finer than a constituent. Model section names must also be
+safe, non-colliding Excel sheet names. See the Model Store layer doc for the
+full validation matrix.
 
 ---
 

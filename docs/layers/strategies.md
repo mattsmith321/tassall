@@ -166,6 +166,23 @@ Weight mechanics (PV-verified):
 - `rebalance_frequency = "none"` → start at target, drift forever.
 - Weights renormalize to sum to 1.0 every period.
 
+PORTFOLIO tickers may be flat model references written as
+`MODEL|Section-Name`, mixed with ordinary tickers. Orchestrator runs each
+referenced model over the composite's unchanged requested window; Market Data
+supplies its anchored equity curve as a synthetic price column. Composite-only
+eligibility requires every traded synthetic and plain column to be genuinely
+live in the period. The allocation loop emits an all-NaN row while ineligible,
+does not advance drift, and resets to target on re-entry. Simulation clips only
+leading/trailing all-NaN edges; an internal gap remains as a 0.0-return calendar
+period. Note the internal-gap semantic honestly: the re-entry period's asset
+returns are computed from ffilled prices and therefore span the gap, so any
+market move during the gap is deferred into the re-entry period rather than
+forfeited - total compounding matches having stayed invested; only the period
+attribution shows a cash gap. (Reachable only via a plain ticker with a
+sub-threshold internal data hole in a mixed basket; a model constituent's
+synthetic series is contiguous by construction.) Plain ticker-only PORTFOLIO
+behavior remains the legacy any-asset-live policy.
+
 ---
 
 ## Layer Decisions

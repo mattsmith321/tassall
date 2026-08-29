@@ -83,9 +83,9 @@ addendum (never silently edit old entries).
   relabels every bucket to its last canonical row (#222).
   **Presentation does zero
   computation** — anything that needs calculating belongs in Analytics.
-- **`validate_frequency_compatibility(prices, model)`** is called
-  immediately after `market_data.fetch()` in the Orchestrator — never move
-  or remove it.
+- **`validate_frequency_compatibility(prices, model)`** is called immediately
+  after `market_data.fetch()` or the composite `fetch_composite()` assembly
+  seam in the Orchestrator — never move or remove it.
 - **`trade_execution` execution basis** — the signal frame `PriceData.prices`
   stays bounded by `end_date`; the `next_close` execution tail is a *separate*
   Market Data surface and must never feed the Indicator or reporting (extending

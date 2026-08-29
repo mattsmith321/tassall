@@ -374,6 +374,7 @@ tassall ADM-MJS --set possession_mode=ABSOLUTE
 tassall ADM-MJS --set possession_breadth_threshold=2
 tassall TDM --set source=PV
 tassall configs/test/assets-test.ini:SPY-Test --set tickers=VFINX
+tassall CSV-Blend-Test --config-dir configs/test --set "portfolio_weights=60 40"
 ```
 
 `source` is the one load-time override. It replaces the model source before
@@ -417,6 +418,10 @@ existing period-calendar labels. `signal_close` is the default and exact legacy
 path; `next_close` uses the next genuine close for each ticker. ASSET and TAA
 strategies support both values; PORTFOLIO requires `signal_close`.
 
+For a model-of-models PORTFOLIO, use explicit `MODEL|Section-Name` tokens in
+`tickers:`. The referenced sections must live in the same catalog passed by
+`--config-dir`; ordinary tickers may be mixed into the same basket.
+
 ---
 
 ## Parameter Sweeps — `--sweep`
@@ -436,6 +441,7 @@ Glob formats:
 source={A,B}  one run per source key; braces are required
 possession_mode={ABSOLUTE,BREADTH} one run per possession mode
 trade_execution={signal_close,next_close} one run per execution timing
+portfolio_weights={50 50,60 40} one run per complete PORTFOLIO weight vector
 lbp_weighting={PERF,RANK} one run per LBP weighting mode
 {EQ,-EX,...}  one run per LBP weight symbol
 FIELD={A B,C} ticker-list variants; spaces join one multi-ticker universe

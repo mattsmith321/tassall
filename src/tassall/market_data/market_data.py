@@ -28,6 +28,7 @@ from dateutil.relativedelta import relativedelta
 from tassall.contracts import (
     EXECUTION_MAX_NATIVE_GAP_DAYS,
     TRADE_EXECUTION_NEXT_CLOSE,
+    TRADE_EXECUTION_SIGNAL_CLOSE,
     CoverageGap,
     Model,
     PriceData,
@@ -156,7 +157,14 @@ class MarketData:
         """Inject batch-runtime cache coordination into the Fetcher."""
         self._fetcher.set_write_coordination(write_lock, refreshed_keys)
 
-    def fetch(self, model: Model) -> PriceData:
+    def fetch(
+        self,
+        model: Model,
+        *,
+        _exclude_model_sources: bool = False,
+        _emit_coverage: bool = True,
+        _use_batch_cache: bool = True,
+    ) -> PriceData:
         """
         Fetch all price data required for a model run.
 
@@ -178,13 +186,13 @@ class MarketData:
             PriceData with daily prices, returns, and availability mask
             covering the warmup window through model.end_date.
         """
-        all_configs = self._collect_configs(model)
+        all_configs = self._collect_configs(
+            model,
+            exclude_model_sources=_exclude_model_sources,
+        )
         cache_key = _pricedata_key(model)
-        cached = self._pricedata_cache.get(cache_key)
+        cached = self._cached_price_data(cache_key, model, _use_batch_cache)
         if cached is not None:
-            logger.debug(
-                "MarketData: reusing assembled PriceData for model '%s'", model.name
-            )
             return cached
 
         logger.info(
@@ -280,7 +288,11 @@ class MarketData:
         # leading/trailing foreign rows — are real gaps.
         # Trailing gaps → CoverageGap entries on PriceData.
         # Significant internal gaps → DataCoverageError (aborts this model run).
-        coverage_gaps = _check_coverage(prices, model)
+        coverage_gaps = _check_coverage(
+            prices,
+            model,
+            emit_trailing=_emit_coverage,
+        )
 
         # Now ffill for calendar-mismatch gaps (safe after mask + coverage)
         prices = prices.ffill()
@@ -309,14 +321,144 @@ class MarketData:
             native_observations=native_observations,
             terminal_observations=terminal_observations,
         )
+        self._store_price_data(cache_key, price_data, _use_batch_cache)
+        return price_data
+
+    def fetch_composite(
+        self,
+        model: Model,
+        synthetic_series: dict[str, pd.Series],
+        source_frequencies: dict[str, str],
+        live_indexes: dict[str, pd.DatetimeIndex],
+    ) -> PriceData:
+        """Fetch real columns and assemble MODEL synthetic columns atomically."""
+        if model.trade_execution != TRADE_EXECUTION_SIGNAL_CLOSE:
+            raise ValueError(
+                "Composite Market Data assembly requires trade_execution='signal_close'"
+            )
+        cache_key = _pricedata_key(model)
+        cached = self._pricedata_cache.get(cache_key)
+        if cached is not None:
+            logger.debug(
+                "MarketData: reusing composite PriceData for model '%s'",
+                model.name,
+            )
+            return cached
+
+        real = self.fetch(
+            model,
+            _exclude_model_sources=True,
+            _emit_coverage=False,
+            _use_batch_cache=False,
+        )
+        clamped_series, clamped_live = _clamp_synthetic_inputs(
+            synthetic_series,
+            live_indexes,
+            model.end_date,
+        )
+
+        synthetic_prices = pd.DataFrame(clamped_series)
+        merged_index = real.prices.index.union(synthetic_prices.index).sort_values()
+        prices = real.prices.reindex(merged_index)
+        for name in synthetic_series:
+            prices[name] = synthetic_prices[name].reindex(merged_index)
+
+        availability = real.availability.reindex(merged_index, fill_value=False)
+        for name, live_index in clamped_live.items():
+            availability[name] = merged_index.isin(live_index)
+
+        ordered_columns = list(
+            dict.fromkeys(
+                config.ticker
+                for config in self._collect_configs(model)
+                if config.ticker in prices.columns
+            )
+        )
+        prices = prices.reindex(columns=ordered_columns).ffill()
+        availability = availability.reindex(
+            index=merged_index,
+            columns=ordered_columns,
+            fill_value=False,
+        ).astype(bool)
+        returns = prices.pct_change()
+
+        frequencies = dict(real.source_frequencies)
+        frequencies.update(source_frequencies)
+        observation_bounds = dict(real.observation_bounds)
+        for name, live_index in clamped_live.items():
+            if not live_index.empty:
+                observation_bounds[name] = (live_index.min(), live_index.max())
+
+        source_tickers = _merge_source_tickers(
+            real.source_tickers,
+            merged_index,
+            ordered_columns,
+            clamped_live,
+        )
+        coverage_rows = _composite_coverage_rows(
+            model,
+            availability,
+            observation_bounds,
+        )
+        coverage_gaps = _emit_trailing_gaps(
+            coverage_rows,
+            model,
+            model.trading_frequency,
+        )
+        actual_start = prices.index.min().date()
+        actual_end = prices.index.max().date()
+        price_data = PriceData(
+            prices=prices,
+            returns=returns,
+            availability=availability,
+            date_range=(actual_start, actual_end),
+            tickers=ordered_columns,
+            source_frequencies={name: frequencies[name] for name in ordered_columns},
+            trading_calendar=real.trading_calendar,
+            observation_bounds=observation_bounds,
+            coverage_gaps=coverage_gaps,
+            source_tickers=source_tickers,
+            execution_prices=real.execution_prices,
+            native_observations=real.native_observations,
+            terminal_observations=real.terminal_observations,
+        )
         self._pricedata_cache[cache_key] = price_data
         return price_data
+
+    def _cached_price_data(
+        self,
+        cache_key: PriceDataKey,
+        model: Model,
+        enabled: bool,
+    ) -> PriceData | None:
+        """Return one enabled batch-cache hit and log its reuse."""
+        cached = self._pricedata_cache.get(cache_key) if enabled else None
+        if cached is not None:
+            logger.debug(
+                "MarketData: reusing assembled PriceData for model '%s'", model.name
+            )
+        return cached
+
+    def _store_price_data(
+        self,
+        cache_key: PriceDataKey,
+        price_data: PriceData,
+        enabled: bool,
+    ) -> None:
+        """Store a completed PriceData only when batch caching is enabled."""
+        if enabled:
+            self._pricedata_cache[cache_key] = price_data
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _collect_configs(self, model: Model) -> list[TickerConfig]:
+    def _collect_configs(
+        self,
+        model: Model,
+        *,
+        exclude_model_sources: bool = False,
+    ) -> list[TickerConfig]:
         """
         Gather all unique TickerConfig objects from the model.
 
@@ -343,6 +485,8 @@ class MarketData:
         seen: set[tuple[str, str | None]] = set()
         unique: list[TickerConfig] = []
         for config in all_configs:
+            if exclude_model_sources and config.source == "MODEL":
+                continue
             key = (config.ticker, config.source)
             if key not in seen:
                 seen.add(key)
@@ -819,7 +963,12 @@ def _emit_trailing_gaps(
     return gaps
 
 
-def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]":
+def _check_coverage(
+    prices: pd.DataFrame,
+    model: "Model",
+    *,
+    emit_trailing: bool = True,
+) -> "list[CoverageGap]":
     """
     Check data coverage for model-universe tickers within [model.start_date, model.end_date].
 
@@ -922,4 +1071,91 @@ def _check_coverage(prices: pd.DataFrame, model: "Model") -> "list[CoverageGap]"
         )
         coverage_rows.append((ticker, first_valid, last_valid, True))
 
+    if not emit_trailing:
+        return []
     return _emit_trailing_gaps(coverage_rows, model, freq)
+
+
+def _clamp_terminal_synthetic(
+    series: pd.Series,
+    live_index: pd.DatetimeIndex,
+    end_date: date,
+) -> tuple[pd.Series, pd.DatetimeIndex]:
+    """Move the one partial terminal bucket observation onto end_date."""
+    end = pd.Timestamp(end_date)
+    post_end = series.index[series.index > end]
+    if post_end.empty:
+        return series.copy(), live_index.copy()
+    terminal = post_end[-1]
+    adjusted = series.loc[series.index <= end].copy()
+    adjusted.loc[end] = series.loc[terminal]
+    adjusted = adjusted.sort_index()
+    adjusted_live = live_index[live_index <= end]
+    if terminal in live_index:
+        adjusted_live = (
+            adjusted_live.append(pd.DatetimeIndex([end])).unique().sort_values()
+        )
+    return adjusted, pd.DatetimeIndex(adjusted_live)
+
+
+def _clamp_synthetic_inputs(
+    synthetic_series: dict[str, pd.Series],
+    live_indexes: dict[str, pd.DatetimeIndex],
+    end_date: date,
+) -> tuple[dict[str, pd.Series], dict[str, pd.DatetimeIndex]]:
+    """Clamp every synthetic input and retain its adjusted genuine-live index."""
+    clamped_series: dict[str, pd.Series] = {}
+    clamped_live: dict[str, pd.DatetimeIndex] = {}
+    for name, series in synthetic_series.items():
+        adjusted, live_index = _clamp_terminal_synthetic(
+            series,
+            live_indexes[name],
+            end_date,
+        )
+        clamped_series[name] = adjusted
+        clamped_live[name] = live_index
+    return clamped_series, clamped_live
+
+
+def _merge_source_tickers(
+    source_tickers: pd.DataFrame | None,
+    index: pd.DatetimeIndex,
+    columns: list[str],
+    live_indexes: dict[str, pd.DatetimeIndex],
+) -> pd.DataFrame | None:
+    """Extend optional real splice provenance across synthetic columns."""
+    if source_tickers is None:
+        return None
+    merged = source_tickers.reindex(index=index, columns=columns)
+    for name, live_index in live_indexes.items():
+        merged.loc[merged.index.isin(live_index), name] = name
+    return merged
+
+
+def _composite_coverage_rows(
+    model: Model,
+    availability: pd.DataFrame,
+    observation_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]],
+) -> list[_CoverageRow]:
+    """Build combined real/synthetic trailing-coverage inputs in ticker order."""
+    start = pd.Timestamp(model.start_date)
+    end = pd.Timestamp(model.end_date)
+    rows: list[_CoverageRow] = []
+    for config in model.tickers:
+        ticker = config.ticker
+        live = availability.loc[
+            (availability.index >= start) & (availability.index <= end), ticker
+        ]
+        valid_index = live.index[live]
+        if not valid_index.empty:
+            rows.append((ticker, valid_index[0].date(), valid_index[-1].date(), True))
+            continue
+        bounds = observation_bounds.get(ticker)
+        if bounds is None:
+            data_start = model.start_date
+            data_end = model.start_date
+        else:
+            data_start = bounds[0].date()
+            data_end = bounds[1].date()
+        rows.append((ticker, data_start, data_end, False))
+    return rows
