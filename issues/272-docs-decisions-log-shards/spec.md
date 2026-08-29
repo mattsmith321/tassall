@@ -11,7 +11,7 @@ slim index; no entry content changes
 `issues/272-docs-decisions-log-shards/migrate_decisions.py`,
 `issues/272-docs-decisions-log-shards/baseline-digests.json`
 **Branch:** docs/decisions-log-shards  (this PR closes #272)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** draft v5 (review #4 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -188,7 +188,7 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
    It is a one-shot tool: stdlib only, no engine imports, not imported by
    anything. The CI lint gates run repo-wide (`ruff format --check .` /
    `ruff check .` cover `issues/`), so the script must itself be
-   ruff-format and lint-clean. It has two modes, both failing loudly on
+   ruff-format and lint-clean. It has three modes, all failing loudly on
    any violation:
    - `migrate`: performs the split, runs the historical baseline
      fidelity checks (Tests items 1-3) against a retained byte snapshot
@@ -304,10 +304,11 @@ Final state (92 entries; runs after the #272 entry and index line land):
 
 Manual:
 
-5. **Reference sweep** - three literal checks:
+5. **Reference sweep** - three literal checks, PowerShell-safe (`rg` is
+   the repository-agent search tool; `grep` is not assumed on PATH):
 
    a. Negative/classification sweep:
-      `grep -rn "DECISIONS" --exclude-dir=decisions --exclude=DECISIONS.md docs/ CLAUDE.md`
+      `rg -n "DECISIONS" docs CLAUDE.md -g "!DECISIONS.md" -g "!decisions/**"`
       Every output line must fall into one of exactly three groups, with
       no unexplained line: the fifteen untouched general references; the
       rewritten guidance statements (`docs/AGENTS.md` append/format
@@ -320,17 +321,23 @@ Manual:
       lowercase `docs/decisions/...`), and no line anywhere may still
       claim entries are "newest first".
 
-   b. Positive retarget checks, one grep per retargeted file:
-      `decisions/2026-07.md` appears in `docs/AGENTS.md` (2 hits) and
-      `docs/layers/simulation.md` (1); `decisions/2026-08.md` in
-      `docs/USAGE.md` (1); `decisions/2026-03.md` in
-      `docs/layers/decisions.md` (1), `docs/layers/model-store.md` (1),
-      and `src/tassall/decisions/decisions.py` (1).
+   b. Positive retarget checks - each command's output must be exactly
+      the stated count:
+      - `rg -c "decisions/2026-07\.md" docs/AGENTS.md` -> 2
+      - `rg -c "decisions/2026-07\.md" docs/layers/simulation.md` -> 1
+      - `rg -c "decisions/2026-08\.md" docs/USAGE.md` -> 1
+      - `rg -c "decisions/2026-03\.md" docs/layers/decisions.md` -> 1
+      - `rg -c "decisions/2026-03\.md" docs/layers/model-store.md` -> 1
+      - `rg -c "decisions/2026-03\.md" src/tassall/decisions/decisions.py` -> 1
 
-   c. Generated-content check: each of the four shard headers contains
-      exactly one `[../DECISIONS.md](../DECISIONS.md)` backlink; the
-      #272 entry's own prose may reference the index/shards freely (it
-      becomes frozen history on commit).
+   c. Generated-content check:
+      `rg -c "\(\.\./DECISIONS\.md\)" docs/decisions/`
+      must report exactly 1 per shard file (four files, count 1 each):
+      the generated header backlink. To keep this count stable, the #272
+      entry's own prose cites log locations repo-root-relative
+      (`docs/DECISIONS.md`, `docs/decisions/...`) and never uses the
+      `../` relative link form; within that constraint it may reference
+      the index/shards freely (it becomes frozen history on commit).
 
    The full test suite still passes and the CI gate set is clean, which
    now includes ruff over the committed migration script.

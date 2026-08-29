@@ -367,3 +367,85 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-08-29)
+
+Findings:
+
+- The canonical-digest design closes the portability and final-state fidelity
+  gaps. Hashing each post-pad slice after `b"\r\n" -> b"\n"` normalization
+  makes the manifest describe the Git-canonical content on either LF or CRLF
+  checkouts. Requiring each whole file to use one EOL flavor still rejects
+  partial/mangled rewrites. A whole-file CRLF/LF conversion is intentionally
+  accepted as checkout policy, not an undetected content edit; every heading,
+  body byte other than line-ending flavor, separator, and trailing-whitespace
+  change remains digest-visible. The 91 manifest keys plus the separate
+  92-entry/index checks close the post-migration window identified in reviews
+  #2-3.
+
+- The new `append` mode supplies a viable binary-safe finalization path and
+  keeps manual text tooling away from historical shard bytes. Reusing the
+  parser, separator, EOL, and slug paths is sufficient; final `verify` catches
+  a malformed or repeated append. The manifest path is now included in the
+  allowed write set, so that prior contradiction is resolved.
+
+- **BLOCKING - the reference checks are not yet literally executable in the
+  repository's required Windows/PowerShell environment.** `grep` is not on
+  `PATH` here, while `rg` is the repository-agent search tool. Replace check
+  5(a) with its actual PowerShell-safe equivalent, for example
+  `rg -n "DECISIONS" docs CLAUDE.md -g "!DECISIONS.md" -g "!decisions/**"`.
+  Checks 5(b) and 5(c) are still prose descriptions ("one grep per file" and
+  a backlink assertion), not literal commands. Pin the corresponding `rg`
+  commands/count assertions for all seven retarget hits and the four one-per-
+  shard backlinks. With the exclusions, the final classification should be
+  exhaustively 15 untouched general lines + the rewritten guidance hits + the
+  one uppercase-roots vocabulary hit; the six old uppercase entry citations
+  must be absent. This is a tooling/acceptance blocker because request #4
+  explicitly requires every stated check to be literally executable.
+
+- Non-blocking wording correction: Design item 7 says the tool "has two modes"
+  but now lists `migrate`, `append`, and `verify`. Change that to three modes.
+
+- All other review findings remain cleanly folded: the 27-source-reference
+  inventory and six retarget destinations are correct; the generated shard
+  backlinks are separately scoped; stable reversal, boundary parsing, current
+  GitHub slugs/no collisions, guidance coverage, Ruff scope, and the exact
+  `b"\r\n"` EOF pad all remain sound.
+
+NO-GO (replace the unavailable/partly descriptive grep sweep with literal
+PowerShell-safe commands and correct the mode count).
+
+## Spec-review request #5 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/272-docs-decisions-log-shards/spec.md (on branch
+docs/decisions-log-shards, now at draft v5).
+Scrutinize especially:
+- This is a re-review to confirm review #4 folded cleanly. Both findings
+  were accepted. What changed:
+  - Tests item 5 is now three literal PowerShell-safe rg commands: the
+    exclusion sweep (rg -n "DECISIONS" docs CLAUDE.md -g "!DECISIONS.md"
+    -g "!decisions/**" with the exhaustive three-group classification),
+    six rg -c positive retarget checks with pinned counts (2/1/1/1/1/1),
+    and an rg -c backlink check asserting exactly one generated
+    (../DECISIONS.md) link per shard file - with the #272 entry's prose
+    pinned to repo-root-relative citations so that count stays stable.
+  - Design item 7 now says three modes (migrate / append / verify).
+- Confirm every stated check is literally executable in the repository's
+  Windows/PowerShell environment and the sweep expectations are exhaustive.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
