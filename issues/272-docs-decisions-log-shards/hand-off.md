@@ -522,3 +522,55 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-29)
+
+Implemented the v5 spec on `docs/decisions-log-shards`:
+
+- Added the Ruff-clean, stdlib-only `migrate_decisions.py` with `migrate`,
+  binary-safe/idempotent `append`, and portable `verify` modes. Migration
+  preflights byte slices before writing, preserves all 91 historical entries,
+  pads only the original EOF separator, writes four chronological monthly
+  shards, and persists 91 Git-canonical SHA-256 digests in
+  `baseline-digests.json`.
+- Replaced `docs/DECISIONS.md` with the chronological 92-entry index and added
+  the #272 decision as the first post-migration append through script append
+  mode. Final verification compares the full generated index layout, all
+  historical digests, EOL uniformity, counts, targets, titles, and slugs.
+- Updated the append/citation guidance in `CLAUDE.md`, `docs/AGENTS.md`, and
+  `docs/WORKFLOW.md`; added the shard directory to the architecture tree;
+  retargeted all six Markdown entry citations and the one `decisions.py`
+  docstring citation. General index references remain unchanged.
+
+Verification / gates:
+
+- `migrate_decisions.py migrate`: PASS - 91 historical entries split and
+  byte-verified; month counts 12 / 1 / 32 / 46.
+- `migrate_decisions.py append`: PASS - #272 added in binary-safe mode;
+  idempotent rerun rebuilt the canonical index without duplicating the entry.
+- `migrate_decisions.py verify`: PASS - all 91 historical canonical digests
+  match; the 92-entry index is complete with 47 August entries.
+- Reference checks: PASS - 22 exhaustively classified active uppercase lines,
+  seven positive retarget hits (2 / 1 / 1 / 1 / 1 / 1), four shard backlinks
+  (one each), and zero active newest-first/reverse-chronological guidance hits.
+  Implementation discovery: from the repo root the spec's literal
+  `-g "!decisions/**"` does not exclude `docs/decisions/` in this `rg`; the
+  root-relative equivalent `-g "!docs/decisions/**"` produces the specified
+  classification. The expected documentation state is unchanged and passes.
+- `python -m pytest tests/ -v`: PASS - 2,265 passed, 1 skipped.
+- `ruff format .` / `ruff format --check .`: PASS - 85 files formatted.
+- `ruff check .`: PASS.
+- `mypy src/`: PASS - 46 source files.
+- `xenon --max-absolute B --max-modules B --max-average A src/`: PASS.
+- `pip-audit -r requirements.txt --desc`: PASS - no known vulnerabilities.
+- `git diff --check`: PASS for the tracked working diff. After staging the new
+  shards, `git diff --cached --check` reports a trailing blank line at EOF in
+  the March, April, and July shards. Those bytes are the preserved historical
+  inter-entry separators owned by each shard's final entry; removing them would
+  violate the spec's byte-fidelity baseline, so the warnings are expected and
+  intentionally retained. Digest verification passes with those exact bytes.
+- Real CLI run: not applicable; this docs-only change modifies engine code only
+  in a docstring and has no runtime surface.
+
+Implementation is complete and ready for Claude's review. No push, PR, merge,
+or `main` operation was performed.

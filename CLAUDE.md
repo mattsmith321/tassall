@@ -46,15 +46,16 @@ which define models. The CLI loads app config once and injects values inward.
 | Big picture: layer stack, contracts, invariants, orchestration | `docs/ARCHITECTURE.md` |
 | Layer internals (authoritative) | `docs/layers/<layer>.md` |
 | Strategy families and registry | `docs/layers/strategies.md` |
-| Decision log with rationale | `docs/DECISIONS.md` |
+| Decision log index and monthly rationale shards | `docs/DECISIONS.md`, `docs/decisions/YYYY-MM.md` |
 | Running backtests (CLI) | `docs/USAGE.md` |
 | Authoring models (INI field reference) | `docs/MODEL-CONFIG.md` |
 | Model exploration workflow (greedy passes) | `docs/MODEL-EXPLORATION.md` |
 | Contract fields and semantics | docstrings in `src/tassall/contracts.py` |
 
 **Keep docs in sync:** a change to a layer's behavior updates that layer's
-doc in the same session; architectural changes get a `docs/DECISIONS.md`
-addendum (never silently edit old entries).
+doc in the same session. For an architectural change, append an entry to the
+current `docs/decisions/YYYY-MM.md` shard and add its line to
+`docs/DECISIONS.md`; never edit old entries.
 
 ---
 

@@ -275,8 +275,9 @@ Cross-cutting rules (commands in `docs/CHEATSHEET.md`):
 - **Issue-tracked work goes through a PR** (`Closes #N`), not a direct commit to
   `main`. Truly trivial, non-issue edits may go straight to main.
 - **Push / PR / merge are outward steps** that wait for Matt's go.
-- Close out: update touched `docs/layers/*.md`, append a `docs/DECISIONS.md`
-  entry for architectural changes (never silently edit old ones), refresh any
+- Close out: update touched `docs/layers/*.md`; for an architectural change,
+  append an entry to the current `docs/decisions/YYYY-MM.md` shard and add its
+  line to `docs/DECISIONS.md` (never silently edit old entries); refresh any
   guardrail the change touched.
 
 ### Branch ownership and the spec commit

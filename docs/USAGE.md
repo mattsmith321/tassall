@@ -107,7 +107,7 @@ Because discovery is CWD-based, two working styles fall out naturally:
   fast on stale fields).
 
 The maintainer's own research workspace is the private sibling repo
-`tassall-lab` (see `docs/DECISIONS.md`).
+`tassall-lab` (see `docs/decisions/2026-08.md`).
 
 ---
 

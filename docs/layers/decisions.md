@@ -98,7 +98,7 @@ next period; `shift(1)` is applied once, in Allocation.
 ## Deferred Override Logic
 
 Explicitly deferred pending a dedicated decision-flags design session
-(see `DECISIONS.md` [2026-03] Decision Layer — Pass-Through):
+(see `docs/decisions/2026-03.md` [2026-03] Decision Layer — Pass-Through):
 
 - **Gate 2** — each selected offensive asset individually vs. the risk-free
   score (Signal deliberately does not do this).
