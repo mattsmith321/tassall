@@ -4,7 +4,7 @@
 surface of the `--excel-results` workbook
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`
 **Branch:** mod/excel-display-names  (this PR closes #277)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -178,9 +178,17 @@ case-only duplicate reaches xlsxwriter, which warns
 the whole table - a latent bug for every table in the file. Policy:
 graceful deterministic fallback, NO name rejection anywhere.
 
-- Harden `_add_table`'s dedup to case-insensitive (casefold the `seen`
-  key while preserving each header's original casing). This fixes the
-  latent drop-the-table bug file-wide, not just for the Metrics tab.
+- Harden `_add_table`'s dedup so it guarantees case-insensitive
+  uniqueness of the FINAL emitted names: maintain a casefolded set of
+  every name emitted so far; for each incoming header whose casefolded
+  form is already taken, try `<name>_1`, `<name>_2`, ... until a
+  candidate's casefolded form is unused, then emit and reserve it
+  (original casing preserved). Merely casefolding the current `seen`
+  counter is NOT sufficient: generated names are never reserved, so
+  `['Date', 'date', 'date_1']` would emit `date_1` twice and xlsxwriter
+  would again omit the table (reachable in principle via the Possession
+  table's dynamic ticker columns; spec review #2, finding 1). With the
+  reserve-and-retry algorithm the fix is genuinely file-wide.
 - A pathologically named model therefore gets a deterministic suffixed
   header (e.g. second "Metric" -> "Metric_1") in that corner of the
   Metrics tab, and the workbook plus `tbl_metrics` stay fully valid.
@@ -256,7 +264,11 @@ Add:
   - case-only collision: model named "metric" -> deduped case-insensitively,
     table intact (this is the latent-bug regression test);
   - model name equal to the benchmark display (e.g. "Benchmark (VFINX)") ->
-    same policy between columns B and C.
+    same policy between columns B and C;
+  - suffix-chain regression on the dedup helper itself (spec review #2):
+    input `['Date', 'date', 'date_1']` emits three case-insensitively
+    unique names with original casing preserved (pins that generated
+    names are reserved, not just incoming ones).
 
 Acceptance:
 - Full suite green: `python -m pytest tests/ -v`.

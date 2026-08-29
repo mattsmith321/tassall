@@ -151,3 +151,76 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-29)
+
+Findings:
+
+1. **Blocking - casefolding the current `seen` lookup is not sufficient to
+   guarantee the revised policy's file-wide uniqueness invariant.** The current
+   `_add_table()` algorithm does not reserve a generated suffixed name. For
+   example, a direct case-insensitive adaptation applied to
+   `['Date', 'date', 'date_1']` emits `['Date', 'date_1', 'date_1']`: the second
+   header generates `date_1`, but the later original `date_1` is still considered
+   unseen, so xlsxwriter again warns and omits the table. This is reachable on
+   the Possession table with legal ticker names `date` and `date_1`, whose dynamic
+   columns follow its fixed `Date` column; ticker parsing requires only a
+   non-empty symbol and does not reserve display-header names. Similar longer
+   suffix chains are possible. Specify that dedup owns a casefolded set of every
+   *final emitted* name and retries `_N` until the candidate is unused (while
+   preserving the original header's casing), then add a suffix-chain regression
+   test such as the list above. Alternatively, remove the file-wide correctness
+   claim and constrain the change, but that would leave the generic helper's
+   known table-omission path intact. The three Metrics-specific collision cases
+   do not expose this because their fixed first/third labels cannot equal the
+   generated suffix in the same three-column layout.
+
+2. **The review #1 findings otherwise folded cleanly.** The owner-approved
+   graceful fallback is explicit, rejects no model names, covers exact-case,
+   case-only, and model-versus-benchmark collisions, and requires one safe list
+   for both written cells and `tbl_metrics` metadata. Factoring a safe-header
+   helper and passing its result to both writes is compatible with the current
+   `_write_metrics_left_table()` / `_add_table()` flow. The narrowed identity-
+   surface language now accurately excludes role labels, Parameters ticker
+   configuration rendering, and the benchmark asset tab. The corrected import
+   statement, chart threading/gating, summary-name behavior, em-dash inventory,
+   layer boundaries, and remaining tests present no new blockers.
+
+NO-GO (resolve the suffix-chain uniqueness gap in finding 1)
+
+## Spec-review request #3 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/277-mod-excel-display-names/spec.md (on branch
+mod/excel-display-names, revised to draft v3).
+Scrutinize especially:
+- This is a re-review to confirm review #2 folded cleanly. The single
+  blocking finding (suffix-chain uniqueness gap) was accepted; what changed
+  in draft v3:
+  - The Design item 5 dedup bullet now specifies the reserve-and-retry
+    algorithm: a casefolded set of every FINAL emitted name; on collision,
+    try `<name>_1`, `<name>_2`, ... until a candidate's casefolded form is
+    unused, emit and reserve it, original casing preserved. The
+    insufficiency of merely casefolding the `seen` counter is recorded with
+    the `['Date', 'date', 'date_1']` example.
+  - The Tests section gained the suffix-chain regression case pinning that
+    generated names are reserved.
+- Confirm the algorithm as now specified closes every table-omission path
+  for legal names and leaves no header-cell/table-name mismatch, and that
+  nothing else regressed since review #2's finding 2 confirmations.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
