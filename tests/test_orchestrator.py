@@ -801,12 +801,16 @@ class TestApplyOverrides:
             self._store(registry_tails={"BIL": "FRED|DTB3>LZP|BIL"}),
         )
 
-        # The committed YF mapping is BIL> (explicit suppression, #70): the
-        # per-source map resolves, and suppression bypasses the registry even
-        # though the mocked registry offers a chain.
+        # The committed YF mapping is bare BIL (#268 lifted the #70-era
+        # suppression): the per-source map resolves, and the registry-supplied
+        # chain attaches like any other bare ticker's.
         assert result.risk_free_ticker.source == "YF"
         assert result.risk_free_ticker.ticker == "BIL"
-        assert result.risk_free_ticker.backfill is None
+        backfill = result.risk_free_ticker.backfill
+        assert backfill is not None
+        assert (backfill.source, backfill.ticker) == ("FRED", "DTB3")
+        assert backfill.backfill is not None
+        assert (backfill.backfill.source, backfill.backfill.ticker) == ("LZP", "BIL")
 
     def test_single_length_lbp_override(self):
         model = replace(make_model(), warmup_days=403)
