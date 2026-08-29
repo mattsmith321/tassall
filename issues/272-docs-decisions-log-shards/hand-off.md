@@ -261,3 +261,109 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-29)
+
+Findings:
+
+- **BLOCKING - the digest manifest output violates the spec's own write
+  constraint.** Design/Implementation require `migrate` to create
+  `issues/272-docs-decisions-log-shards/baseline-digests.json`, but Constraints
+  still say the script may modify only `docs/DECISIONS.md`, `docs/decisions/`,
+  and output messages. Add the manifest path to the script's permitted write
+  set. As written, no implementation can satisfy both requirements.
+
+- **BLOCKING - the committed digest baseline is checkout-specific, not the
+  claimed re-runnable repository audit.** This repository has
+  `core.autocrlf=true`; `git ls-files --eol docs/DECISIONS.md` reports
+  `i/lf w/crlf`. The proposed manifest therefore hashes emitted CRLF working-
+  tree slices, while Git commits the shard blobs normalized to LF. `verify`
+  passes in the current Windows checkout but all 91 hashes fail on a normal
+  Linux/CI checkout or a checkout with `core.autocrlf=false`, even though the
+  committed historical content is unchanged. Pin the intended portability and
+  digest domain: either enforce CRLF working-tree bytes cross-platform with an
+  explicit attribute, or persist/verify a Git-canonical baseline plus a
+  separate checkout-EOL invariant that still detects an in-session rewrite.
+  Without that, "committed for audit" and "re-runnable" are materially
+  misleading.
+
+- **BLOCKING - the final reference-sweep expectation is still not literally
+  satisfiable.** Merely saying `docs/DECISIONS.md` and `docs/decisions/` are
+  "excluded from the expectation" does not exclude them from the stated
+  `grep -rn "DECISIONS" docs/ CLAUDE.md` command. Even with path exclusions,
+  that command currently finds 28 lines, not the 27 `DECISIONS.md` references,
+  because `docs/AGENTS.md` also has the unrelated root-filename-vocabulary token
+  `DECISIONS`. After implementation, the six retargeted paths are lowercase
+  `docs/decisions/...` and therefore disappear from this case-sensitive grep,
+  and the docstring is outside the searched paths; one grep cannot demonstrate
+  "six retargeted ... plus the decisions.py docstring retarget." Specify
+  executable path-exclusion flags, classify the unrelated naming token, and
+  use separate positive checks for the six shard retargets and the docstring.
+  Then the remaining uppercase-reference output can be compared to its actual
+  expected set.
+
+- **Implementation ambiguity - no binary-safe append mechanism is provided.**
+  Step 3 calls for a manual binary-safe append to the CRLF August shard, but a
+  normal patch/text edit rewrites line endings; final `verify` will correctly
+  reject it, leaving the implementer without the specified path to complete the
+  step. Give the migration tool an append/finalize mode (or otherwise pin a
+  repo-approved binary append procedure) so the new entry and index line can be
+  added without rewriting historical slices. This is especially important
+  because the repository workflow requires controlled file-edit tooling.
+
+- Review #2's core timing gap is closed within the current checkout: manifest
+  keys by shard/slug plus post-pad slice digests let final `verify` detect any
+  later historical-body or heading change, while the 92-entry structural check
+  covers #272 separately. The byte-explicit EOF pad is correct, and the other
+  v2 scope, ordering, slug, guidance, and Ruff corrections remain sound.
+
+NO-GO (reconcile the manifest write boundary, make the committed digest domain
+re-runnable, and replace the impossible reference-sweep expectation with
+literal checks; also pin a viable binary-safe append path).
+
+## Spec-review request #4 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/272-docs-decisions-log-shards/spec.md (on branch
+docs/decisions-log-shards, now at draft v4).
+Scrutinize especially:
+- This is a re-review to confirm review #3 folded cleanly. All three blockers
+  and the append ambiguity were accepted. What changed:
+  - The digest domain is git-canonical: slices are normalized b"\r\n" ->
+    b"\n" before hashing, making the committed manifest portable and verify
+    re-runnable on any checkout (autocrlf documented in the spec); a
+    separate per-file uniform-EOL invariant catches mangled or partial
+    edits; whole-file EOL flavor is explicitly checkout policy, not
+    content.
+  - The script gains an `append` mode that lands the #272 entry and its
+    index line in binary mode, reusing the migrate slug/separator code
+    paths; Implementation step 3 uses it, so no hand edit touches a shard.
+  - The reference sweep is now three literal checks: an executable
+    exclusion grep (--exclude-dir=decisions --exclude=DECISIONS.md) whose
+    output must classify completely into 15 general lines + the rewritten
+    guidance statements + the unrelated docs/AGENTS.md ~96 uppercase-roots
+    vocabulary token; positive per-file greps for the six lowercase
+    retargets and the decisions.py docstring; and a generated-backlink
+    check on the four shard headers.
+  - The Constraints write set now includes the baseline-digests.json
+    manifest, resolving the self-contradiction.
+- Confirm the canonical-digest design plus EOL-uniformity invariant closes
+  review #3's portability blocker without reopening review #2's
+  undetected-rewrite gap, and that every stated check is now literally
+  executable by an implementer.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
