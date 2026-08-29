@@ -125,6 +125,7 @@ class Orchestrator:
         config_dir: Path = Path("configs"),
         data_dir: Path = Path("data"),
         today: date | None = None,
+        timestamp_format: str = "%Y%m%dT%H%M%S",
     ) -> None:
         self._cache_dir = Path(cache_dir)
         self._force_refresh = force_refresh
@@ -132,6 +133,7 @@ class Orchestrator:
         self._config_dir = Path(config_dir)
         self._data_dir = Path(data_dir)
         self._today = today if today is not None else date.today()
+        self._timestamp_format = timestamp_format
         self.model_store = ModelStore(
             config_dir=self._config_dir,
             today=self._today,
@@ -167,6 +169,7 @@ class Orchestrator:
             config_dir=self._config_dir,
             data_dir=self._data_dir,
             today=self._today,
+            timestamp_format=self._timestamp_format,
         )
 
     @classmethod
@@ -179,6 +182,7 @@ class Orchestrator:
             config_dir=config.config_dir,
             data_dir=config.data_dir,
             today=config.today,
+            timestamp_format=config.timestamp_format,
         )
 
     def run(
@@ -262,7 +266,7 @@ class Orchestrator:
         self._constituent_result_cache.clear()
 
         # Generate a single batch-level run_id for the log header.
-        batch_timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        batch_timestamp = datetime.now().strftime(self._timestamp_format)
         batch_run_id = f"batch_Results_{batch_timestamp}"
         logger.info("[batch] run_id=%s, %d run(s)", batch_run_id, len(runs))
 
@@ -335,7 +339,7 @@ class Orchestrator:
             )
             summary_name = spec.display_name or config.name
             label = config.name + (f" [{variant}]" if variant else "")
-            timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+            timestamp = datetime.now().strftime(self._timestamp_format)
             width = len(str(total_runs))
             run_id = f"{config.name}_Results_{timestamp}_{run_index:0{width}d}"
             logger.info("[%s] run_id=%s", label, run_id)

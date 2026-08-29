@@ -154,12 +154,11 @@ in Windows filenames).
    unchanged for open-ended runs.
 3. **Core fields:** ticker lists, `trading_frequency`, `trade_execution`, `num_assets`,
    `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
-   `inflation_ticker`, `source`, `status`, `notes`, `verify`, and output/timestamp
-   settings. The current global baseline supplies `source: Tiingo`,
+   `inflation_ticker`, `source`, `status`, `notes`, and `verify`. The current
+   global baseline supplies `source: Tiingo`,
    `trading_frequency: ME`, `trade_execution: signal_close`, `num_assets: 1`,
    `risk_free_ticker: RISKFREE`, `benchmark_ticker: SPY`,
-   `inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS`, and
-   `timestamp_format: %Y%m%d_%H%M%S`.
+   and `inflation_ticker: FRED|CPIAUCSL>FRED|CPIAUCNS`.
    `source` is uppercased; `status` defaults to empty and is normalized to
    lowercase; `notes` defaults to empty and remains freeform. `verify` defaults
    to empty and is stored as a trimmed, unparsed raw string. Hydration never

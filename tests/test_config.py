@@ -36,6 +36,9 @@ max_age_hours = 48
 [logging]
 default_level = "debug"
 
+[output]
+timestamp_format = "%Y%m%d_%H%M%S"
+
 [batch]
 workers = 4
 """,
@@ -49,6 +52,7 @@ workers = 4
         assert config.config_dir == Path("custom/configs")
         assert config.cache_max_age_hours == 48
         assert config.default_log_level == "debug"
+        assert config.timestamp_format == "%Y%m%d_%H%M%S"
         assert config.batch_workers == 4
 
     def test_partial_file_overlays_defaults(self, tmp_path):
@@ -63,7 +67,84 @@ workers = 4
         assert config.cache_dir == _DEFAULTS.cache_dir
         assert config.cache_max_age_hours == _DEFAULTS.cache_max_age_hours
         assert config.default_log_level == _DEFAULTS.default_log_level
+        assert config.timestamp_format == "%Y%m%dT%H%M%S"
         assert config.batch_workers is None
+
+    def test_explicit_timestamp_format_is_honored(self, tmp_path):
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[output]\ntimestamp_format = "%Y%m%d_%H%M%S"\n',
+        )
+
+        assert load_app_config(path).timestamp_format == "%Y%m%d_%H%M%S"
+
+    def test_non_string_timestamp_format_names_field(self, tmp_path):
+        path = _write_toml(
+            tmp_path / "app.toml",
+            "[output]\ntimestamp_format = 123\n",
+        )
+
+        with pytest.raises(AppConfigError, match="output.timestamp_format"):
+            load_app_config(path)
+
+    def test_timestamp_format_value_error_warns_and_defaults(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        class RaisingProbe:
+            @staticmethod
+            def strftime(value: str) -> str:
+                raise ValueError(value)
+
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[output]\ntimestamp_format = "%Y%m%d"\n',
+        )
+        monkeypatch.setattr("tassall.config._TIMESTAMP_PROBE", RaisingProbe())
+
+        with caplog.at_level(logging.WARNING, logger="tassall.config"):
+            config = load_app_config(path)
+
+        assert config.timestamp_format == _DEFAULTS.timestamp_format
+        assert "does not render to a usable filename component" in caplog.text
+
+    @pytest.mark.parametrize("value", ["", "   "])
+    def test_empty_timestamp_format_warns_and_defaults(self, tmp_path, caplog, value):
+        path = _write_toml(
+            tmp_path / "app.toml",
+            f'[output]\ntimestamp_format = "{value}"\n',
+        )
+
+        with caplog.at_level(logging.WARNING, logger="tassall.config"):
+            config = load_app_config(path)
+
+        assert config.timestamp_format == _DEFAULTS.timestamp_format
+        assert "does not render to a usable filename component" in caplog.text
+
+    def test_filename_illegal_timestamp_format_warns_and_defaults(
+        self, tmp_path, caplog
+    ):
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[output]\ntimestamp_format = "%H:%M"\n',
+        )
+
+        with caplog.at_level(logging.WARNING, logger="tassall.config"):
+            config = load_app_config(path)
+
+        assert config.timestamp_format == _DEFAULTS.timestamp_format
+        assert "does not render to a usable filename component" in caplog.text
+
+    def test_output_unknown_key_warns_without_unknown_section(self, tmp_path, caplog):
+        path = _write_toml(
+            tmp_path / "app.toml",
+            '[output]\ntimestamp_format = "%Y%m%d"\nfuture_key = true\n',
+        )
+
+        config = load_app_config(path)
+
+        assert config.timestamp_format == "%Y%m%d"
+        assert "unknown key output.future_key" in caplog.text
+        assert "unknown section [output]" not in caplog.text
 
     def test_unknown_key_and_section_warn_without_failing(self, tmp_path, caplog):
         path = _write_toml(
@@ -101,6 +182,7 @@ enabled = true
             '[cache]\nmax_age_hours = "12"\n',
             "[cache]\nmax_age_hours = 12.5\n",
             "[logging]\ndefault_level = 3\n",
+            'output = "not-a-table"',
             '[batch]\nworkers = "4"\n',
             "[batch]\nworkers = true\n",
         ],
@@ -246,4 +328,5 @@ def test_committed_toml_has_exact_app_config_defaults():
         },
         "cache": {"max_age_hours": 12},
         "logging": {"default_level": "quiet"},
+        "output": {"timestamp_format": "%Y%m%dT%H%M%S"},
     }

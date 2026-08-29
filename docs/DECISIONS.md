@@ -5,6 +5,31 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-29] Output timestamp format is application configuration (#260)
+
+**Decision:** `timestamp_format` moves from the model INI surface to
+`tassall.toml` as `output.timestamp_format` and is now honored by both batch and
+per-run IDs. The CLI loads it once and injects it into the Orchestrator;
+`OrchestratorConfig` carries it when worker processes rebuild their local
+Orchestrators. `Model` no longer has the field, ModelStore no longer hydrates or
+requires it, and stale INI values are inert.
+
+The shipped default is `%Y%m%dT%H%M%S`, preserving the Orchestrator's actual
+historical filenames. It deliberately differs from the old INI value
+`%Y%m%d_%H%M%S`, which was never consumed. Present non-string TOML values fail
+fast; strings that do not probe-render to a usable filename component warn and
+fall back to the shipped default.
+
+**Rationale:** Artifact naming describes how the application operates, not what
+a model backtests. Moving the setting completes the application/model config
+boundary while preserving fresh-install behavior and ensuring serial and
+parallel batches use the same format.
+
+**Supersedes:** The [2026-07-30] "ModelStore shared defaults come only from
+configured INI" entry remains authoritative for its other listed fields, but
+its inclusion of `timestamp_format` in the required model-default set is
+superseded here.
+
 ## [2026-08-29] Default YF risk-free chain unsuppressed (#268)
 
 **Decision:** `configs/riskfree.ini` maps YF to bare `BIL` instead of `BIL>`,

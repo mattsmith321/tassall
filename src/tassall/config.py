@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tomllib
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ _DEFAULTS = AppConfig(
     config_dir=Path("configs"),
     cache_max_age_hours=12,
     default_log_level="quiet",
+    timestamp_format="%Y%m%dT%H%M%S",
     batch_workers=None,
 )
 
@@ -37,8 +39,12 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     ),
     "cache": frozenset({"max_age_hours"}),
     "logging": frozenset({"default_level"}),
+    "output": frozenset({"timestamp_format"}),
     "batch": frozenset({"workers"}),
 }
+
+_TIMESTAMP_PROBE = datetime(2001, 12, 31, 23, 59, 59)
+_FILENAME_ILLEGAL = set('<>:"/\\|?*') | {chr(c) for c in range(32)}
 
 
 def _table(data: dict[str, Any], section: str, config_path: Path) -> dict[str, Any]:
@@ -95,6 +101,27 @@ def _batch_workers(table: dict[str, Any], config_path: Path) -> int | None:
     return value
 
 
+def _timestamp_format(table: dict[str, Any], config_path: Path) -> str:
+    """Return a probe-validated output timestamp format."""
+    value = table.get("timestamp_format", _DEFAULTS.timestamp_format)
+    if type(value) is not str:
+        raise AppConfigError(f"{config_path}: output.timestamp_format must be a string")
+    try:
+        rendered = _TIMESTAMP_PROBE.strftime(value)
+    except ValueError:
+        rendered = ""
+    if not rendered.strip() or any(c in _FILENAME_ILLEGAL for c in rendered):
+        logger.warning(
+            "%s: output.timestamp_format %r does not render to a usable "
+            "filename component; using default %s",
+            config_path,
+            value,
+            _DEFAULTS.timestamp_format,
+        )
+        return _DEFAULTS.timestamp_format
+    return value
+
+
 def load_app_config(path: Path | None = None) -> AppConfig:
     """
     Load ``tassall.toml`` and overlay present keys onto loader defaults.
@@ -119,6 +146,7 @@ def load_app_config(path: Path | None = None) -> AppConfig:
     paths = _table(data, "paths", config_path)
     cache = _table(data, "cache", config_path)
     logging_config = _table(data, "logging", config_path)
+    output = _table(data, "output", config_path)
     batch = _table(data, "batch", config_path)
 
     max_age = cache.get("max_age_hours", _DEFAULTS.cache_max_age_hours)
@@ -168,5 +196,6 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         ),
         cache_max_age_hours=max_age,
         default_log_level=default_level,
+        timestamp_format=_timestamp_format(output, config_path),
         batch_workers=_batch_workers(batch, config_path),
     )

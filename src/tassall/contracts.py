@@ -90,6 +90,7 @@ class AppConfig:
     config_dir: Path
     cache_max_age_hours: int
     default_log_level: str
+    timestamp_format: str
     batch_workers: int | None
 
 
@@ -103,6 +104,7 @@ class OrchestratorConfig:
     config_dir: Path
     data_dir: Path
     today: date
+    timestamp_format: str
 
 
 # ---------------------------------------------------------------------------
@@ -497,7 +499,6 @@ class Model:
     start_balance: float = 10_000.0
     source: str = "YF"
     off_calendar_sources: list[str] = field(default_factory=list)
-    timestamp_format: str = "%Y%m%d_%H%M%S"
 
     # Reference tickers — all strategies
     risk_free_ticker: TickerConfig = field(

@@ -1232,6 +1232,7 @@ def _create_orchestrator(
         max_cache_age_hours=app_config.cache_max_age_hours,
         config_dir=app_config.config_dir,
         data_dir=app_config.data_dir,
+        timestamp_format=app_config.timestamp_format,
     )
 
 

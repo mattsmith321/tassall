@@ -92,5 +92,4 @@ def basic_model() -> Model:
             backfill=TickerConfig(ticker="CPIAUCNS", source="FRED"),
         ),
         source="YF",
-        timestamp_format="%Y%m%d_%H%M%S",
     )

@@ -700,7 +700,6 @@ class ModelStore:
             inflation_ticker=self._parse_ticker(
                 self._require_default(raw, "inflation_ticker", model_name), source
             ),
-            timestamp_format=self._require_default(raw, "timestamp_format", model_name),
         )
 
     def _finish_hydration(
