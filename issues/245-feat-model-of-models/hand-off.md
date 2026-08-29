@@ -267,3 +267,202 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-28)
+
+Findings:
+
+1. **BLOCKER — D3's re-windowing destroys the requested bounds that the
+   promised shortfall reporting needs.** `_apply_overrides()` returns a Model
+   whose `start_date` / `end_date` are the clipped intersection. Simulation's
+   `_window_shortfalls()` compares `effective_start` / `effective_end` against
+   those Model fields, so an otherwise exact clipped run reports both flags
+   False. `format_effective_window()` then prints the clipped Model dates
+   undecorated; the original requested dates no longer exist in either Model or
+   BacktestResult. The same conflict affects D6's promised synthetic trailing
+   `CoverageGap`: its contract says `window_start` / `window_end` are the model
+   simulation window, but after re-windowing the earliest constituent ends at
+   the new model end and has no trailing gap. The spec must define how the
+   original requested window survives separately from the execution window and
+   which layer produces the composite shortfall flags/coverage record without
+   violating the current rule that Simulation owns `BacktestResult` window
+   flags. Add assertions on the displayed/summary dates and asterisks, not only
+   the effective bounds and log text.
+
+2. **BLOCKER — the stated all-constituents-live policy still excludes plain
+   constituents in a mixed basket.** Scope says a composite clips to the
+   all-constituents-live intersection, and review #1 explicitly covered model
+   constituents "and any plain tickers." D3 computes the intersection only
+   from completed MODEL simulations, then says plain-ticker availability keeps
+   today's any-asset-live behavior. Thus `MODEL|Satellite + CORE` can still
+   start while `CORE` is absent and book its target weight as dead 0.0 return.
+   This is the same invalid-blend condition D3 is intended to remove. Either
+   include each plain constituent's resampled first/last genuine availability
+   in the intersection (which changes sequencing because real data is fetched
+   after the current D3 calculation), or explicitly obtain an owner decision
+   that mixed composites are model-only-live and change the Scope wording and
+   tests accordingly. Add mixed-basket late-start and early-end tests.
+
+3. **BLOCKER — D3a's constituent-grid anchor is insufficient for every
+   coarser cadence D4 allows.** It works for equal grids: an ME constituent
+   starting 2020-01-31 receives a 2019-12-31 anchor. It does not work for, for
+   example, a weekly constituent with effective start 2020-01-10 inside an ME
+   composite: the W-FRI anchor is 2020-01-03, in the same January bucket.
+   Simulation resamples prices to ME before `pct_change()`, so there is still no
+   prior ME bucket value and the first composite return is lost. The same issue
+   occurs for D/B -> W or ME. Synthetic construction must retain/place a
+   calculation-only price at the prior **composite** period boundary (while
+   preserving False availability and genuine observation bounds), or D4 must
+   stop allowing coarser grids. Extend the first-period acceptance matrix to W
+   -> ME and D/B -> W, not only the equal-frequency CSV blend.
+
+4. **BLOCKER — the merge can reintroduce post-end data and the "real-only
+   fetch model" is not contract-sound as described.** Constituents run over the
+   original requested window, then the composite end is retracted. Unless every
+   synthetic curve is sliced to the final composite signal window before
+   merge, later-ending constituents enlarge `PriceData.prices` past the clipped
+   `Model.end_date`, violating the hard execution-tail guardrail that the
+   signal frame always stops at end_date. D6 lists index enlargement but never
+   pins the upper bound. Specify the exact slice/anchor window and test
+   `prices.index.max() <= Model.end_date` after an early-ending intersection.
+
+   Also, a `dataclasses.replace(composite, tickers=real_tickers)`-style fetch
+   Model leaves `PortfolioConfig.weights` count/sum inconsistent (and cannot
+   form a valid empty traded list for a model-only blend), violating the Model
+   contract even if MarketData happens not to read those fields. Define a
+   contract-valid filtered-fetch API/input rather than relying on an invalid
+   transient Model, or spell out a valid construction.
+
+5. **BLOCKER — D8 still does not cover the actual Excel collision rules.**
+   XlsxWriter compares sheet names case-insensitively and rejects names that
+   start or end with an apostrophe in addition to the listed length/character
+   rules. The per-run workbook also always creates `Parameters`, `Metrics`,
+   `Trades`, and `Possession` sheets, not just `Model`, `Offensive`, and
+   `Defensive`. A constituent named `Metrics`, `MODEL`, `spy` beside real
+   `SPY`, or `'Core` can therefore pass the stated matrix and still fail the
+   reporting smoke. Require case-insensitive/casefolded comparison for MODEL
+   duplicates, real tickers, reserved unified keys, benchmark, and all fixed
+   workbook tab names; reject leading/trailing apostrophes; add mixed-case
+   tests for each collision class.
+
+6. **BLOCKER — the frequency rule is not exhaustive over the accepted Model
+   surface.** `trading_frequency` is documented and parsed as a general pandas
+   period alias; standalone models are not restricted to only D, B, W-MON
+   through W-FRI, and ME. D4's rank has no behavior for other valid aliases
+   such as quarterly/yearly frequencies, leaving the direct cadence helper
+   unable to implement the stated "constituent runs standalone today" rule
+   deterministically. Define ranks/alignment for the complete accepted surface,
+   or explicitly reject composite/constituent frequencies outside the v1 set
+   with a clear error and a test.
+
+7. **BLOCKER — D6's validation call cannot both receive merged PriceData and
+   remain "immediately after `MarketData.fetch()` unchanged."** The proposed
+   order is `fetch(real-only) -> merge -> validate`, while the hard repo
+   guardrail and current call site are literally `fetch -> validate`. Resolve
+   this explicitly: for example, preserve the immediate validation of the
+   real-only result and validate again after merge, or expose one Market
+   Data-owned assembly call that returns the final merged PriceData and place
+   the validator immediately after that. Update the architecture wording to
+   identify the final PriceData assembly seam; do not claim the call position
+   is unchanged while inserting merge work between fetch and validation.
+
+8. **D4's weekly-to-`"D"` compatibility mapping is operationally safe on the
+   current composite path, with a documentation caveat.** Runtime consumers are
+   Orchestrator's exact-`"ME"` check and Indicator's all-ME-vs-D simplification;
+   PORTFOLIO bypasses Indicator, the new direct cadence check carries the real
+   weekly identity, and PORTFOLIO is signal-close only. Therefore no current
+   consumer mistakes the mapped weekly synthetic for executable daily data.
+   The contract currently calls this value the source's *native frequency*, so
+   the updated docstring/layer doc must describe the synthetic value as the
+   legacy compatibility bucket rather than claiming it is literally native.
+
+9. **D1/D2 and D7 otherwise fold review #1 cleanly.** Explicit/implicit
+   backfill handling, pre-recursion self-check, same-catalog resolution, shared
+   hydration/post-override validation, canonical memo identity/reset, and the
+   serial-vs-worker memo guarantees are implementable as stated. The
+   `portfolio_weights` projection now correctly names all required CLI and
+   Orchestrator seams and limits v1 to one nested PortfolioConfig field.
+   Thread the catalog scope explicitly through post-override validation rather
+   than storing mutable per-call scope on ModelStore.
+
+10. **The first-weight claim needs a direct regression even after the anchor
+    fix.** `rebal_dates.add(index[0])` targets the first fetched/merged period,
+    which is normally a pre-start warmup or anchor row, not necessarily the
+    clipped live start. Existing drift happens before Simulation truncates.
+    Missing synthetic returns currently tend to freeze drift, but that is not
+    the mechanism D3 claims and changes when calculation anchors are repaired.
+    Require the clipped first live row to be initialized explicitly at target,
+    and test a mid-year intersection under `rebalance_frequency=YE` and
+    `rebalance_frequency=none`; do not rely on the unrelated earliest-index
+    rebalance.
+
+11. **Minor D6 ambiguity:** when `source_tickers` exists because a real asset
+    uses backfill, define the synthetic column's values (normally the canonical
+    section label on genuine/live rows, with anchor/absence policy stated), not
+    only its presence and shape. Otherwise the constituent asset tab's Ticker
+    column becomes blank or misleading solely because another asset has a
+    backfill chain.
+
+NO-GO — findings 1–7 and 10 still require spec-level decisions or explicitly
+named implementation behavior. Draft v2 faithfully resolves the parser,
+catalog, memo, nested-sweep, and basic merge findings, but its revised window,
+anchor, bounded-signal, reporting, Excel-identity, cadence-domain, and
+post-fetch-validation semantics are not yet implementable without guessing.
+
+## Spec-review request #3 (Claude, 2026-08-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/245-feat-model-of-models/spec.md (on branch
+feat/model-of-models; now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. All eleven
+findings were accepted; no owner-approved semantic changed - the folds
+replace v2 mechanisms. What changed:
+- Findings 1/2/10 -> D3 rewritten around one mechanism: the composite
+  Model's window is NEVER altered; the all-live policy lives in
+  BuyAndHoldPortfolio, which restricts its allocation index to periods
+  where EVERY traded column (synthetic per D3a live spans AND plain per
+  merged availability) is live; Simulation untouched, deriving effective
+  bounds and shortfall flags against the untouched requested window;
+  explicit first-live-row target initialization with YE/none tests;
+  display/decoration assertions added. Check this restriction is
+  implementable in the strategy given how Simulation consumes the
+  allocation index, and that shortfall/CoverageGap truthfulness claims
+  hold.
+- Finding 3 -> D3a: anchor placed on the COMPOSITE period grid (prior
+  composite bucket resolves to 1.0 under resample-last); first-period
+  matrix extended to W->ME and D->ME unit tests.
+- Findings 4/7 -> D6 rewritten: ONE Market Data-owned assembly call
+  (fetch_composite-style) that filters MODEL configs from collection
+  internally (no transient invalid Model), fetches real tickers, merges,
+  returns final PriceData; the validator runs immediately after the
+  assembly call; forward bound pinned (synthetics sliced;
+  prices.index.max() <= end_date tested); source_tickers synthetic
+  labeling defined (finding 11).
+- Finding 5 -> D8: casefolded comparisons across every collision class,
+  fixed workbook tab names enumerated from the presenter, apostrophe
+  rules, mixed-case tests.
+- Finding 6 -> D4: closed v1 cadence domain {D, B, W-MON..W-FRI, ME} with
+  clear rejection outside it; standalone models unaffected.
+- Finding 8 -> D4/docs: synthetic source_frequencies documented as the
+  legacy compatibility bucket, not native frequency.
+- Finding 9 -> D1/D2: catalog scope passed as explicit parameters at both
+  validator call sites, never mutable ModelStore state.
+Verify each fold is faithful and implementable as written, and flag
+anything the rewrite newly broke or left ambiguous.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

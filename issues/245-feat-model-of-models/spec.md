@@ -4,7 +4,7 @@
 section names (mixed with tickers), composed via model-as-synthetic-price-series
 **Files:** see Files section
 **Branch:** feat/model-of-models  (this PR closes #245)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (reviews #1-#2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -14,11 +14,11 @@ Read `docs/AGENTS.md` before touching any code.
 
 Run N existing models as one weighted portfolio (e.g. 50% MJS-Classic-Best
 + 50% MJS-Vanguard-Best), simulated and reported as a single model: one
-equity curve, one metrics block, one Excel workbook. Evidence and prior art
-are in issue #245: the offline 50/50 blend of the two family flagships
-beats every single model and every single-model approximation (+1.3pp CAGR,
--5.9pp MaxDD vs the best approximation), and PV ("Core-Satellite"),
-AllocateSmartly, and BestFolio all ship this feature.
+equity curve, one metrics block, one Excel results workbook. Evidence and
+prior art are in issue #245: the offline 50/50 blend of the two family
+flagships beats every single model and every single-model approximation
+(+1.3pp CAGR, -5.9pp MaxDD vs the best approximation), and PV
+("Core-Satellite"), AllocateSmartly, and BestFolio all ship this feature.
 
 The decided direction (issue #245, review of 2026-08-28): extend the
 existing `PORTFOLIO` strategy - no new strategy key. A portfolio
@@ -34,7 +34,8 @@ Mixing model references with plain tickers in one basket is allowed
 
 - `MODEL|<Section-Name>` token support in PORTFOLIO `tickers:`.
 - Constituent execution, synthetic-series composition, and the batch memo.
-- Composite window clipping to the all-constituents-live intersection (D3).
+- The composite all-live window policy (D3): a composite allocates only in
+  periods where EVERY traded column - synthetic AND plain - is live.
 - Standard single-model reporting for the composite, with constituents
   appearing as the per-asset columns.
 - Sweeping the composite's `portfolio_weights` (nested projection, D7).
@@ -54,9 +55,10 @@ Mixing model references with plain tickers in one basket is allowed
 
 ## Design
 
-All seven open questions from issue #245 were resolved with the owner
-(2026-08-28); review #1's blockers were adjudicated with the owner
-(2026-08-28) and are folded below. Decisions and rationale:
+The seven open questions from issue #245 were resolved with the owner
+(2026-08-28). Review #1's blockers were adjudicated with the owner and
+folded (draft v2); review #2's blockers correct the v2 mechanisms without
+changing any owner-approved semantic and are folded here (draft v3).
 
 ### D1. Token syntax: `MODEL|<Section-Name>` (owner-approved)
 
@@ -83,9 +85,8 @@ Mechanics:
 - `ModelStore._parse_ticker` yields a normal `TickerConfig` with
   `source="MODEL"` and `ticker=<Section-Name>`. No `TickerConfig` schema
   change; `MODEL` is a value, not a new field.
-- `MODEL` is NEVER registered in the source registry. The Orchestrator
-  resolves all `MODEL` constituents before Market Data fetch; if a `MODEL`
-  token ever reaches the Fetcher it fails fast through the existing
+- `MODEL` is NEVER registered in the source registry. If a `MODEL` token
+  ever reaches the Fetcher it fails fast through the existing
   unregistered-source `ValueError` (enforcement backstop; a test pins it).
 - Explicit backfill chains (`>`) and validity windows on a `MODEL` token
   are rejected at parse time. The implicit `backfills.ini` registry lookup
@@ -100,9 +101,12 @@ Mechanics:
   installed after hydration by the Orchestrator, and
   `_validate_model_overrides()` currently checks only trade-execution and
   weekly-LBP rules. The MODEL-reference validation (placement, existence,
-  flat-only, self-reference, collisions per D8) is factored as a shared
-  validator invoked BOTH at hydration and after override application, so
-  `--set` / `--sweep tickers=...` cannot bypass it.
+  flat-only, self-reference, collisions per D8, cadence domain per D4) is
+  factored as a shared validator invoked BOTH at hydration and after
+  override application, so `--set` / `--sweep tickers=...` cannot bypass
+  it. The catalog scope is passed to the validator explicitly as a
+  parameter at both call sites - never stored as mutable per-call state on
+  `ModelStore` (review #2 finding 9).
 
 ### D2. Flat-only recursion; catalog-scoped resolution (owner-approved)
 
@@ -119,15 +123,15 @@ rejects the composite with a clear `ModelError` if:
 section per-call, but `load_section()` / `_hydrate()` do not currently
 carry that resolution scope. Reference resolution must hydrate the
 referenced section against the SAME per-call catalog (`config_dir`) as the
-composite - this requires threading the catalog scope through the
-resolution path (or resolving references at the `load()` seam where the
-scope is known). A composite and its constituents always resolve from one
-catalog.
+composite - threading the catalog scope through the resolution path as
+explicit parameters (or resolving references at the `load()` seam where
+the scope is known). A composite and its constituents always resolve from
+one catalog.
 
 Plain ticker-basket PORTFOLIOs are legal constituents (they contain no
 `MODEL|` tokens). Lifting flat-only later is additive.
 
-### D3. Window imposition and all-constituents-live clipping (owner-approved)
+### D3. Window imposition and the all-live allocation policy (owner-approved; mechanism revised per review #2)
 
 Each constituent runs with `start_date` / `end_date` overridden to the
 composite's requested window. Everything else - universe, lookbacks,
@@ -139,172 +143,215 @@ per the constituent's own INI.
   the existing `_apply_overrides()` path, which preserves derived
   `warmup_days` and re-runs `_finalize_open_run()` against the
   store-scoped `today` - so the composite and its constituents share one
-  `today` and `open_run` resolution. A bare `dataclasses.replace()` is NOT
-  sufficient (stale `open_run`).
+  `today` and `open_run` resolution. A bare `dataclasses.replace()` is
+  NOT sufficient (stale `open_run`).
 - Constituent `start_balance` is irrelevant by construction: the equity
   curve is consumed through returns, which are scale-invariant.
 
-**All-constituents-live clipping (replaces the v1 claim review #1 refuted):**
-the existing PORTFOLIO/Simulation machinery starts a fixed basket when ANY
-asset is live and books a missing asset's return as 0.0 - correct and
-regression-pinned for plain baskets, wrong for a blend (a 60/40 with one
-sleeve live would report 60% of one sleeve plus dead weight, which is not
-the blend under evaluation). Therefore, for composites only (any `MODEL`
-constituent present):
+**All-live allocation policy** (owner-approved semantics; the v2
+re-windowing mechanism is replaced - review #2 findings 1, 2, 10):
 
-- After all constituent simulations complete, the Orchestrator computes
-  the intersection of constituent live windows: composite live start =
-  max(constituent `effective_start`), composite live end =
-  min(constituent `effective_end`).
-- The composite Model's `start_date` / `end_date` are advanced/retracted
-  to that intersection (through the same override/finalize path as above)
-  BEFORE the composite simulation runs. Plain-ticker availability inside
-  the clipped window then behaves exactly as today.
-- Clipping is logged, and requested-vs-effective shortfalls surface
-  through the existing `effective_start`/`effective_end` +
-  `start_shortfall`/`end_shortfall`-style reporting; never fatal (repo's
-  no-strict-coverage stance).
-- Because the composite's first period is all-live by construction, the
-  first period initializes at target weights via the existing
-  `rebal_dates.add(index[0])` behavior - no new drift-state code.
-- Simulation-layer semantics and the two regression-pinned tests are
-  untouched; the policy lives entirely at the composition seam.
+The composite Model's `start_date` / `end_date` are NEVER altered; they
+remain the requested window that shortfall reporting and `CoverageGap`
+records compare against. The policy lives in the PORTFOLIO strategy
+(`BuyAndHoldPortfolio`), which already builds the allocation:
 
-### D3a. Synthetic-series construction: anchor-preserving (new; review #1 finding 2)
+- When the model contains any `MODEL` constituent, the strategy restricts
+  its allocation/trading index to the periods where EVERY traded column is
+  live: synthetic columns per their genuine live spans (D3a) and plain
+  columns per merged `PriceData.availability`, both evaluated on the
+  composite's resampled period grid. Mixed baskets are therefore covered:
+  `MODEL|Satellite + CORE` waits for `CORE` too (review #2 finding 2).
+- Rationale (unchanged from the owner decision): today's any-asset-live
+  start with 0.0 returns for absent assets is correct and
+  regression-pinned for plain baskets, but wrong for a blend - a 60/40
+  with one sleeve absent is not the blend under evaluation.
+- Simulation is untouched. It receives the restricted allocation, applies
+  its normal warmup truncation and dead-zone clipping, and derives
+  `effective_start` / `effective_end` and the shortfall flags by comparing
+  against the UNTOUCHED requested `Model.start_date` / `end_date` - so a
+  clipped composite reports `start_shortfall` / `end_shortfall` correctly
+  through existing machinery (review #2 finding 1), and
+  `format_effective_window()` displays requested-vs-effective with its
+  usual decoration. Tests assert the displayed/summary dates and
+  shortfall markers, not only the effective bounds.
+- **First live row initializes at target weights EXPLICITLY** (review #2
+  finding 10): the strategy's rebalance-date set must include the first
+  row of the RESTRICTED index (the first all-live period), not rely on
+  `rebal_dates.add(index[0])` of the full fetched grid (normally a
+  warmup/anchor row) or on missing-return drift freezing. Tested with a
+  mid-window intersection under `rebalance_frequency=YE` and
+  `rebalance_frequency=none`.
+- Both edges: a late-starting constituent restricts the front; an
+  early-ending constituent (or plain ticker) restricts the tail. Never
+  fatal; logged; flagged (repo's no-strict-coverage stance).
+
+### D3a. Synthetic-series construction: composite-boundary anchor (revised per review #2 finding 3)
 
 `BacktestResult.portfolio_value` starts at the first LIVE period
 (`portfolio_value[0] = start_balance * (1 + period_returns[0])`) - the
 first real return is already compounded in. A synthetic price series that
-begins there would lose that first return to `pct_change()` NaN. The
-construction is therefore anchor-preserving:
+begins there would lose that first return to `pct_change()` NaN.
 
-- synthetic series = an anchor value `1.0` placed one constituent trading
-  period BEFORE the constituent's `effective_start` (on the constituent's
-  own period grid), followed by `cumprod(1 + period_returns)` - i.e.
-  `portfolio_value / start_balance` with a prepended `1.0` anchor row.
-- The anchor row is a real price value in the merged `prices` frame (so
-  the composite's `pct_change` recovers the constituent's first return)
-  but is NOT genuine availability: `availability` at the anchor row is
-  False, and the anchor must not enter `observation_bounds` as a first
-  observation or otherwise move a constituent's live start earlier. D3's
-  clipping uses `effective_start`, not the anchor, so the anchor cannot
-  advance the composite window.
-- The merge may enlarge the composite's price index to hold anchor rows
-  (PORTFOLIO `warmup_days` is 0, so the fetched frame starts near
-  `start_date`; anchor labels can precede it). All merged frames stay
-  index-aligned (D6).
-- An acceptance test asserts the FIRST composite period return equals the
-  hand-computed weighted combination of the constituents' first returns -
-  not just later periods.
+- Base construction: synthetic series = `portfolio_value / start_balance`
+  on the constituent's live period labels.
+- **Anchor placement is on the COMPOSITE period grid**, not the
+  constituent's: a calculation-only price of `1.0` is placed so that the
+  composite-period bucket immediately PRECEDING the constituent's first
+  live composite bucket resolves to `1.0` under the composite's
+  `resample(...).last()`. (A constituent-grid anchor is insufficient for
+  coarser composites: a weekly constituent starting 2020-01-10 would put
+  a W-FRI anchor at 2020-01-03 - the same January ME bucket - and the
+  first monthly return would still be lost. The anchor must land in the
+  prior composite bucket, e.g. 2019-12-31.)
+- The anchor is a price value only: `availability` False, excluded from
+  `observation_bounds`, and it cannot advance the constituent's live span
+  used by D3 (which derives from the constituent's `effective_start`, not
+  from anchor rows).
+- The merge may enlarge the composite's price index backward to hold
+  anchor rows; the forward bound is pinned by D6 (never past the
+  requested `end_date`).
+- The first-period acceptance matrix covers equal grids (ME->ME via the
+  CSV blend) AND coarser composites: W->ME and D->ME at unit level
+  (synthetic constituent results constructed directly), asserting the
+  first composite period return in each.
 
-### D4. Frequency compatibility: direct cadence check (owner-approved, revised)
+### D4. Frequency compatibility: direct cadence check over a closed v1 domain (owner-approved, revised)
 
-Review #1 established that `validate_frequency_compatibility()` has no
-general cadence comparison (it only rejects `"ME"` sources under a fixed
-sub-monthly set, and the `source_frequencies` vocabulary is documented as
-`"D"`/`"ME"` only). Rather than teach the general validator a weekly
-vocabulary, compatibility for composites is enforced by a NEW direct check
-at the composition seam, where constituent `trading_frequency` values are
-known exactly:
+Compatibility for composites is enforced by a NEW direct check at the
+composition seam (part of the shared validator, D1), where constituent
+`trading_frequency` values are known exactly. The existing
+`validate_frequency_compatibility()` has no general cadence comparison
+(review #1) and is left unchanged.
 
-- Rule: the composite's `trading_frequency` must be coarser-or-equal to
-  every constituent's, with cadence rank `D`/`B` < `W-*` < `ME`.
+- **Closed v1 domain (review #2 finding 6):** for a composite, both the
+  composite's and every constituent's `trading_frequency` must be in
+  {`D`, `B`, `W-MON`..`W-FRI`, `ME`}. `trading_frequency` is a general
+  pandas alias for standalone models (quarterly etc. remain legal
+  standalone); a composite or constituent outside the v1 set is rejected
+  with a clear error naming the frequency. No rank behavior is defined
+  outside the domain.
+- Rule inside the domain: composite cadence must be coarser-or-equal to
+  every constituent's, rank `D`/`B` < `W-*` < `ME`.
 - Weekly handling: bare `W` normalizes to `W-FRI` (existing input-seam
-  convention). A weekly composite over a weekly constituent requires the
-  SAME anchor alias (`W-FRI` vs `W-THU` mismatch is rejected) - weekly
-  grids with different anchors do not align.
-- Violations are a clear pre-simulation error naming both frequencies.
+  convention). Weekly-over-weekly requires the SAME anchor alias
+  (`W-FRI` vs `W-THU` is rejected) - differing weekly grids do not align.
 - Synthetic columns report into `PriceData.source_frequencies` using the
-  EXISTING documented vocabulary: `"ME"` for monthly constituents, `"D"`
-  otherwise (weekly/daily are both sub-monthly for the general validator's
-  purposes). The general validator continues to run unmoved on the merged
-  PriceData and needs no changes.
+  existing `"D"`/`"ME"` vocabulary: `"ME"` for monthly constituents,
+  `"D"` otherwise. Review #2 finding 8 confirmed this is operationally
+  safe on the composite path (PORTFOLIO bypasses Indicator; the direct
+  check carries the real weekly identity; PORTFOLIO is signal-close
+  only). The contract docstring and layer doc must describe the synthetic
+  value as the legacy compatibility bucket - NOT as the literal native
+  frequency (finding 8's caveat).
 
 `trading_calendar`: the composite's canonical calendar derives from its
 real fetched tickers (risk-free and benchmark at minimum are always real
-in v1) and is KEPT UNCHANGED by the merge. Review #1 confirmed there is no
-reusable post-fetch "calendar definer" hook, and `_build_trading_calendar()`
-does not consider PORTFOLIO tickers as definers - so unchanged-by-merge is
-both the correct mechanism and the cheap one. A test covers a synthetic
-period label absent from the real price index (calendar stays a
-sorted/unique subset of the enlarged index; no synthetic label enters it).
+in v1) and is KEPT UNCHANGED by the merge. There is no post-fetch
+"calendar definer" hook, and `_build_trading_calendar()` does not consider
+PORTFOLIO tickers as definers - unchanged-by-merge is both correct and
+cheap. A test covers a synthetic period label absent from the real price
+index (the calendar stays a sorted/unique subset of the enlarged index; no
+synthetic label enters it).
 
 ### D5. trade_execution ownership (owner-approved)
 
 Constituents run with their own INI `trade_execution`, never coerced -
 execution basis is part of a constituent's validated identity. PORTFOLIO
 is currently restricted to `signal_close`; the composite therefore runs
-`signal_close`, and the merge API asserts that precondition, which is why
-`execution_prices` / native execution provenance remain untouched by the
-merge. For model constituents the execution basis is baked into their
+`signal_close`, and the assembly API asserts that precondition, which is
+why `execution_prices` / native execution provenance remain untouched by
+the merge. For model constituents the execution basis is baked into their
 returns. Documented in MODEL-CONFIG and the layer doc.
 
-### D6. The composition seam and the merge API (revised per review #1 finding 4)
+### D6. The composition seam: one Market Data assembly call (revised per review #2 findings 4, 7)
 
-The Orchestrator conducts. Review #1 finding 10's factoring is adopted:
-the current `_execute_loaded_run()` returns only a summary record, so a
-small result-producing single-run helper is extracted from it, and
-composition uses separate helpers for reference resolution, real-only
-fetch-model construction, synthetic anchoring, and the merge - keeping
-every function within the xenon gate.
+The Orchestrator conducts. Review #1 finding 10's factoring stands: a
+result-producing single-run helper is extracted from
+`_execute_loaded_run()`, with separate helpers for reference resolution,
+synthetic anchoring, and the nested override projection.
 
-1. Hydrate the composite; the shared validator (D1/D2/D8) runs; the
-   cadence check (D4) runs against the hydrated constituents.
+1. Hydrate the composite; the shared validator (D1/D2/D8, cadence D4)
+   runs; post-override it runs again.
 2. For each `MODEL` constituent: load via the catalog-scoped path, impose
    the window (D3), and run it through the extracted single-run helper
    (fetch -> coverage logging -> frequency validation -> strategy.run),
    consulting the memo first (D7).
-3. Build each synthetic series per D3a; compute the D3 intersection and
-   re-window the composite.
-4. **Real-only fetch:** `_collect_configs()` would hand `model.tickers`
-   (including MODEL tokens) to the Fetcher, so the Orchestrator constructs
-   an explicit real-only fetch model - the composite minus its `MODEL`
-   constituents (plain tickers, risk-free, benchmark, inflation) - and
-   calls `MarketData.fetch()` on that. The direct-Fetcher failure for a
-   MODEL token remains the tested backstop, not the mechanism.
-5. Merge the synthetic columns into the fetched `PriceData` via a NEW
-   Market Data-owned API (`MarketData.merge_synthetic_series(...)`):
-   PriceData surgery lives in the layer that owns the contract. The merge
-   preserves EVERY PriceData invariant:
-   - `prices` / `returns` / `availability` share one index and one column
-     universe after the merge; the index may be enlarged by anchor rows
-     and by constituent period labels absent from the real index.
-   - `availability` for synthetic columns is captured BEFORE any fill:
-     True exactly on the constituent's live period labels (anchor row
-     False; leading rows before its live start False; trailing rows after
-     its live end False).
-   - `prices` are ffilled after availability capture; `returns` equal
-     `prices.pct_change()` of the merged ffilled frame.
-   - `date_range` equals the merged price index bounds.
-   - `source_tickers`, when present for any real backfill chain, is
-     reindexed/extended so its index and columns still match `prices`.
-   - `observation_bounds` covers every synthetic column with its genuine
-     first/last live points (anchor excluded); `tickers` and
-     `source_frequencies` cover every synthetic column (D4 vocabulary).
-   - A constituent ending before the composite's requested end produces
-     the required trailing `coverage_gaps` records - but D3's clipping
-     retracts the composite window to min(constituent `effective_end`),
-     so a stale ffilled sleeve can never be traded inside the live window.
-   - `trading_calendar` remains sorted, unique, unchanged by the merge,
-     and a subset of the (enlarged) price index.
-   - The API asserts the `signal_close` precondition (D5) and leaves
-     `execution_prices` / `native_observations` / `terminal_observations`
-     untouched.
-6. `validate_frequency_compatibility` runs on the merged PriceData in the
-   same guardrail position as today (unchanged, per D4).
-7. The PORTFOLIO strategy runs verbatim - constituent columns are assets.
+3. Build each synthetic series per D3a.
+4. **One Market Data-owned assembly call** produces the composite's final
+   PriceData (review #2 finding 7): e.g.
+   `MarketData.fetch_composite(model, synthetic_series, frequencies)`.
+   Internally it:
+   - excludes `source == "MODEL"` ticker configs from fetch collection
+     (`_collect_configs()` filtering lives inside Market Data; no
+     contract-invalid transient "real-only Model" is ever constructed -
+     review #2 finding 4b; the direct-Fetcher failure remains the tested
+     backstop for stray MODEL tokens),
+   - fetches the real tickers (plain constituents, risk-free, benchmark,
+     inflation) exactly as today,
+   - merges the synthetic columns per the invariants below,
+   - returns the final merged PriceData.
+5. `Orchestrator.validate_frequency_compatibility(prices, model)` runs
+   IMMEDIATELY after the assembly call - the fetch-then-validate guardrail
+   is preserved with the assembly call as the single Market Data seam for
+   composites (plain models keep the verbatim `fetch()` -> validate path).
+   `docs/ARCHITECTURE.md` and CLAUDE.md wording are updated to name the
+   assembly seam rather than claiming nothing moved.
+6. The PORTFOLIO strategy runs with the D3 all-live policy - constituent
+   columns are assets.
+
+**Merge invariants** (inside the assembly call):
+
+- `prices` / `returns` / `availability` share one index and one column
+  universe after the merge; the index may be enlarged BACKWARD by anchor
+  rows and by constituent period labels absent from the real index.
+- **Forward bound (review #2 finding 4a):** every synthetic series is
+  sliced to the composite's signal window before merging;
+  `prices.index.max() <= model.end_date` always (the hard execution-tail
+  guardrail: the signal frame never extends past `end_date`). Tested
+  directly, including an early-ending-intersection case. (Constituents
+  run over the requested window, and the Model window is never retracted
+  under D3, so nothing produces post-end labels; the slice makes the
+  bound explicit and tested.)
+- `availability` for synthetic columns is captured BEFORE any fill: True
+  exactly on the constituent's live period labels (anchor rows False,
+  leading rows False, trailing rows False).
+- `prices` are ffilled after availability capture; `returns` equal
+  `prices.pct_change()` of the merged ffilled frame.
+- `date_range` equals the merged price index bounds.
+- `source_tickers`, when present because any real asset uses a backfill
+  chain, is reindexed/extended so its index and columns still match
+  `prices`; synthetic columns carry the canonical section label on their
+  genuine live rows and are absent/NaN on anchor and non-live rows
+  (review #2 finding 11) - so the constituent's asset tab Ticker column
+  reads correctly.
+- `observation_bounds` covers every synthetic column with its genuine
+  first/last live points (anchors excluded); `tickers` and
+  `source_frequencies` cover every synthetic column (D4 vocabulary and
+  doc caveat).
+- A constituent or plain ticker ending before the composite's requested
+  end produces the normal trailing `coverage_gaps` records against the
+  UNTOUCHED requested window (consistent with the `CoverageGap` contract;
+  D3 keeps the window intact precisely so these records stay truthful).
+  The D3 all-live restriction ensures a stale ffilled sleeve is never
+  traded.
+- `trading_calendar` remains sorted, unique, unchanged by the merge, and
+  a subset of the (enlarged) price index.
+- The API asserts the `signal_close` precondition (D5) and leaves
+  `execution_prices` / `native_observations` / `terminal_observations`
+  untouched.
 
 `contracts.py` changes are docstring-level plus (if needed) optional
 fields; ALL dataclasses stay in `contracts.py`.
 
 ### D7. Sweeps and the constituent memo (owner-approved, revised)
 
-**`portfolio_weights` sweeping is a nested projection, not a parser tweak**
-(review #1 finding 5): `portfolio_weights` is `PortfolioConfig.weights`,
-not a `Model` field; `_coerce_value()` derives valid names from `Model`;
+**`portfolio_weights` sweeping is a nested projection, not a parser
+tweak:** `portfolio_weights` is `PortfolioConfig.weights`, not a `Model`
+field; `_coerce_value()` derives valid names from `Model`;
 `_parse_sweep_arg()` special-cases only LBP weight aliases; and the
 Orchestrator's `_partition_overrides()` / `_apply_overrides()` know only
-Model, LBP, and scalar-TAA targets. The spec therefore requires:
+Model, LBP, and scalar-TAA targets. Required:
 
 - CLI: `_parse_sweep_arg` / `_coerce_value` learn `portfolio_weights` as a
   named nested target carrying a space-separated int list; brace-sweep
@@ -325,7 +372,7 @@ Model, LBP, and scalar-TAA targets. The spec therefore requires:
 Out of scope: namespaced overrides reaching inside a constituent. Tuning a
 constituent = sweep it standalone, then blend the tuned result.
 
-**Constituent-result memo** (required; precision per review #1 finding 9):
+**Constituent-result memo** (required):
 
 - Key: resolved canonical `(config file, section)` identity plus the
   normalized imposed window plus the catalog scope. Composite-level
@@ -339,12 +386,14 @@ constituent = sweep it standalone, then blend the tuned result.
   parallel test asserts per-worker-safe, result-equivalent behavior (not
   global exact-once).
 
-### D8. Synthetic column identity: reject collisions (owner-approved; review #1 finding 7)
+### D8. Synthetic column identity: reject collisions (owner-approved; extended per review #2 finding 5)
 
 Constituent section names become pandas column keys and reach the Excel
 workbook. Hydration-time validation (part of the shared D1 validator, so
 it also runs post-override) rejects the composite with a clear
-`ModelError` when a referenced section name:
+`ModelError` when a referenced section name - ALL comparisons
+case-insensitive (casefolded), because XlsxWriter compares sheet names
+case-insensitively:
 
 - duplicates another `MODEL` reference in the same composite,
 - collides with any real ticker in the composite's resolved universe
@@ -352,12 +401,17 @@ it also runs post-override) rejects the composite with a clear
   per-asset column universe the unified DataFrames use),
 - collides with a reserved unified column key (`model`, `offensive`,
   `defensive`) or the benchmark column key,
-- is Excel-unsafe: longer than 31 characters or containing any of
-  `[ ] : * ? / \`.
+- collides with any FIXED workbook tab name (`Parameters`, `Metrics`,
+  `Trades`, `Possession`, and any other fixed tabs the Excel presenter
+  creates - the implementation enumerates them from the presenter, not
+  from this list),
+- is Excel-unsafe: longer than 31 characters, containing any of
+  `[ ] : * ? / \`, or beginning/ending with an apostrophe.
 
 Reject-don't-rename (owner decision): the owner controls section names;
 auto-renaming machinery would hide a problem better surfaced. Tests cover
-each rejection class.
+each rejection class, including mixed-case variants (`spy` beside real
+`SPY`, a constituent named `Metrics`, `'Core`).
 
 ## Implementation
 
@@ -366,56 +420,69 @@ Tiers, each leaving the suite green:
 1. **Parsing and validation (Model Store + shared validator).** `MODEL|`
    token parsing; D1 placement rules; backfill bypass (explicit and
    implicit); D2 catalog-scoped resolution and flat-only/existence/
-   self-reference ordering; D8 collision matrix; the shared validator
-   callable from both hydration and the post-override seam. Tests at this
-   tier need no simulation.
-2. **Composition (Orchestrator + Market Data).** Extract the
+   self-reference ordering; D4 cadence-domain and rank checks; D8
+   collision matrix (casefolded); the shared validator callable from both
+   hydration and the post-override seam with explicit catalog-scope
+   parameters. Tests at this tier need no simulation.
+2. **Composition (Orchestrator + Market Data + strategy).** Extract the
    result-producing single-run helper from `_execute_loaded_run()`;
    constituent execution with imposed windows via `_apply_overrides()`;
-   the memo (keying/reset per D7); D3a anchored synthetic series; D3
-   intersection clipping; D4 cadence check; real-only fetch-model
-   construction; the merge API with the full D6 invariant set; Fetcher
+   the memo (keying/reset per D7); D3a composite-boundary anchored
+   synthetic series; the Market Data assembly call with the full D6
+   invariant set (including the forward bound and `source_tickers`
+   values); the D3 all-live allocation restriction and explicit
+   first-live-row target initialization in `BuyAndHoldPortfolio`; Fetcher
    backstop test; post-override validation wiring.
 3. **Reporting and sweeps.** Verify constituent columns flow through the
    unified DataFrames and workbook (section names as asset labels,
-   workbook builds); the D7 nested `portfolio_weights` projection through
-   CLI and Orchestrator; memo-effectiveness under a weights sweep.
+   workbook builds); requested-vs-effective window display with shortfall
+   decoration asserted; the D7 nested `portfolio_weights` projection
+   through CLI and Orchestrator; memo-effectiveness under a weights sweep.
 
 ## Tests
 
 Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
 
-- **Model Store / validator:** MODEL token parse (source="MODEL", section
-  name preserved); rejection matrix - MODEL token in ASSET/TAA fields and
-  reference slots, explicit backfill/validity syntax, implicit
-  `backfills.ini` bypass; missing section; flat-only; self-reference
-  rejected before recursion; catalog-scope resolution (composite +
-  constituent from one per-call `config_dir`); weights count over mixed
-  baskets; D8 collision matrix (duplicate ref, real-ticker collision,
-  reserved keys, >31 chars, illegal characters); post-override
-  enforcement (`--set tickers=MODEL|...` into a non-PORTFOLIO or invalid
-  reference is rejected).
+- **Model Store / validator:** MODEL token parse; rejection matrix -
+  placement, explicit backfill/validity syntax, implicit `backfills.ini`
+  bypass; missing section; flat-only; self-reference rejected before
+  recursion; catalog-scope resolution (composite + constituent from one
+  per-call `config_dir`, scope passed as parameters); weights count over
+  mixed baskets; D4 domain rejection (e.g. a quarterly constituent) and
+  rank/alias matrix; D8 collision matrix incl. mixed-case and apostrophe
+  cases; post-override enforcement (`--set tickers=MODEL|...` invalid
+  reference rejected).
 - **Composition (deterministic, offline):** blend two CSV-backed ASSET
   models with known return series; assert the composite's period returns
   equal the hand-computed weighted combination (50/50 and 60/40),
-  INCLUDING the first composite period (D3a anchor); mixed basket (one
-  model + one plain ticker); drift + rebalance semantics match existing
-  PORTFOLIO math on the synthetic columns.
-- **Window clipping (D3):** a late-starting constituent clips the
-  composite's live start to the intersection with a logged shortfall (not
-  an error, and NOT the plain-basket any-asset behavior); an
-  early-ending constituent clips the live end; the two regression-pinned
-  plain-PORTFOLIO tests still pass untouched.
-- **Cadence check (D4):** D (and B) composite over a W constituent
-  rejected; W composite over ME constituent rejected; ME over W and ME
-  over ME pass; W-FRI over W-FRI passes; W-FRI over W-THU rejected; bare
-  `W` normalizes to `W-FRI` before comparison.
-- **Merge invariants (D6):** aligned indexes/columns across the three
-  frames; availability-before-fill for synthetic columns (anchor False,
-  leading False, trailing False); `returns == prices.pct_change()`;
-  `date_range` equals merged bounds; `source_tickers` reindexed when a
-  real backfill chain is present; trailing `coverage_gaps` for an
-  early-ending constituent; `trading_calendar` unchanged, sorted, unique,
+  INCLUDING the first composite period; mixed basket (one model + one
+  plain ticker); drift + rebalance semantics match existing PORTFOLIO
+  math on the synthetic columns.
+- **D3a anchor matrix:** first-period correctness for ME->ME (CSV blend),
+  and W->ME and D->ME at unit level with directly constructed constituent
+  results.
+- **All-live policy (D3):** late-starting MODEL constituent restricts the
+  front; early-ending constituent restricts the tail; mixed-basket cases
+  where the PLAIN ticker is the late starter and the early ender (the
+  composite waits/stops for it too); `Model.start_date`/`end_date` remain
+  the requested dates; `effective_start`/`effective_end` and
+  `start_shortfall`/`end_shortfall` reflect the restriction; the
+  displayed/summary window shows requested-vs-effective with the usual
+  decoration; the two regression-pinned plain-PORTFOLIO tests pass
+  untouched; first live row initializes at target under
+  `rebalance_frequency=YE` and `none` with a mid-window intersection.
+- **Cadence check (D4):** D and B composites over a W constituent
+  rejected; W over ME rejected; ME over W and ME over ME pass; W-FRI over
+  W-FRI passes; W-FRI over W-THU rejected; bare `W` normalizes to
+  `W-FRI`; out-of-domain frequency (quarterly) rejected for composites
+  while remaining legal standalone.
+- **Merge invariants (D6):** aligned indexes/columns; availability-before-
+  fill for synthetic columns (anchor False, leading False, trailing
+  False); `returns == prices.pct_change()`; `date_range` equals merged
+  bounds; `prices.index.max() <= model.end_date` including an
+  early-ending-intersection case; `source_tickers` reindexed with
+  synthetic labels on live rows only; trailing `coverage_gaps` against
+  the requested window; `trading_calendar` unchanged, sorted, unique,
   subset of the enlarged index, with a synthetic period label absent from
   the real index; `signal_close` precondition asserted; execution
   surfaces untouched.
@@ -448,22 +515,26 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
 - ALL dataclasses stay in `src/tassall/contracts.py`; never split it.
 - Layer boundaries per `docs/ARCHITECTURE.md`: warmup truncation only in
   Simulation; `shift(1)` only in Allocation (PORTFOLIO path takes
-  neither); Presentation computes nothing;
-  `validate_frequency_compatibility` stays immediately post-fetch in the
-  Orchestrator, unchanged, now receiving the merged PriceData. The D3
-  clipping and D4 cadence check live at the composition seam
-  (Orchestrator), not inside Simulation.
+  neither); Presentation computes nothing. For composites, the single
+  Market Data assembly call is the fetch seam and
+  `validate_frequency_compatibility` runs immediately after it (plain
+  models keep the verbatim `fetch()` -> validate sequence); the
+  architecture/guardrail wording is updated to name the assembly seam
+  (D6). The D3 all-live policy lives in the PORTFOLIO strategy; the D4
+  cadence check lives in the shared validator; Simulation is untouched
+  and retains sole ownership of window flags and truncation.
 - Registry keys are stable: no new strategy key; `MODEL` is a reserved
   pseudo-source that must never enter the source registry.
 - Plain-PORTFOLIO behavior is regression-pinned and untouched (see Scope).
-- The `next_close` execution tail rules are untouched: synthetic series
+- The `next_close` execution-tail rules are untouched: synthetic series
   are built from live post-warmup equity curves only, never from
-  execution surfaces; the merge asserts the `signal_close` precondition.
-- Factoring (review #1 finding 10): extract a result-producing single-run
-  helper from `_execute_loaded_run()`; separate helpers for reference
-  resolution, real-only fetch-model construction, synthetic anchoring,
-  merge, and the nested override projection; each new helper gets
-  targeted unit coverage; xenon max-absolute B, CC <= 10 throughout.
+  execution surfaces; `prices.index.max() <= end_date` always; the
+  assembly call asserts the `signal_close` precondition.
+- Factoring: extract a result-producing single-run helper from
+  `_execute_loaded_run()`; separate helpers for reference resolution,
+  synthetic anchoring, the assembly/merge, the all-live restriction, and
+  the nested override projection; each new helper gets targeted unit
+  coverage; xenon max-absolute B, CC <= 10 throughout.
 - CI gate set: ruff format, ruff check, mypy src/, pytest, xenon,
   pip-audit.
 
@@ -471,24 +542,27 @@ Per `docs/AGENTS.md` -> Testing Conventions. New coverage:
 
 - `docs/layers/model-store.md` - token grammar addition (`MODEL|`,
   placement rules, flat-only, backfill bypass), catalog-scoped
-  resolution, the shared validator and its post-override seam, D8
-  collision policy.
-- `docs/layers/market-data.md` - the merge API and its invariant set,
-  synthetic-series anchoring, frequency-vocabulary mapping,
-  calendar-unchanged-by-merge.
+  resolution, the shared validator and its post-override seam, D4 cadence
+  domain, D8 collision policy.
+- `docs/layers/market-data.md` - the assembly call and its invariant set,
+  synthetic-series anchoring, the `source_frequencies` compatibility-
+  bucket caveat (finding 8: the synthetic value is a legacy bucket, not a
+  native frequency), calendar-unchanged-by-merge, `source_tickers`
+  synthetic labeling.
 - `docs/layers/strategies.md` - PORTFOLIO section: model constituents,
-  window clipping semantics for composites vs plain baskets (D3),
+  the all-live allocation policy for composites vs the any-live
+  plain-basket behavior (D3), first-live-row initialization,
   execution-basis ownership (D5).
-- `docs/layers/simulation.md` - only if the shortfall reporting wording
-  needs a composite note; Simulation code is untouched.
-- `docs/ARCHITECTURE.md` - orchestration flow note for composite runs.
+- `docs/ARCHITECTURE.md` + CLAUDE.md guardrail wording - the composite
+  assembly seam and the validator's position immediately after it (D6).
 - `docs/MODEL-CONFIG.md` - INI field reference: `tickers:` with `MODEL|`
-  tokens, worked example, collision rules, sweepable `portfolio_weights`.
+  tokens, worked example, collision rules, cadence domain, sweepable
+  `portfolio_weights`.
 - `docs/USAGE.md` - brief: running and sweeping a blend.
 - `docs/DECISIONS.md` - new dated entry: model-of-models direction (extend
-  PORTFOLIO, MODEL| grammar, flat-only v1, all-live clipping for
-  composites, composition at the Orchestrator/Market Data seam); notes
-  #258/#259 as the split-out consumers. Never edit old entries.
+  PORTFOLIO, MODEL| grammar, flat-only v1, all-live allocation policy for
+  composites, single Market Data assembly seam); notes #258/#259 as the
+  split-out consumers. Never edit old entries.
 
 ## Files
 
@@ -497,13 +571,15 @@ Expected to change (implementation may add helpers within these areas):
 - `src/tassall/contracts.py` (docstrings; optional fields if needed)
 - `src/tassall/model_store/model_store.py` (+ the shared validator's home)
 - `src/tassall/orchestrator.py`
-- `src/tassall/market_data/market_data.py` (merge API)
+- `src/tassall/market_data/market_data.py` (assembly call)
 - `src/tassall/market_data/__init__.py` (exports, if the API surfaces there)
+- `src/tassall/strategies/buy_and_hold.py` (all-live restriction,
+  first-live-row initialization)
 - `src/tassall/presentation/cli.py` (nested `portfolio_weights` sweep target)
 - `tests/model_store/test_model_store.py`, `tests/test_orchestrator.py`,
   `tests/market_data/test_market_data.py`, `tests/test_integration.py`,
-  `tests/presentation/test_cli_sweep.py` (+ new test modules where the
-  conventions call for them)
+  `tests/presentation/test_cli_sweep.py`, strategy tests (+ new test
+  modules where the conventions call for them)
 - Docs per the Docs section
 
 ## Deferred
@@ -514,6 +590,8 @@ Expected to change (implementation may add helpers within these areas):
   flat-only).
 - Namespaced sweep overrides into constituents; sweeping `PortfolioConfig`
   fields other than `portfolio_weights`.
+- Composite/constituent trading frequencies outside the v1 cadence domain
+  (quarterly and other aliases stay standalone-only).
 - Dynamic (non-static) blend weights; AllocateSmartly-style tranching.
 - Cross-process constituent-memo sharing.
 - Any change to plain-PORTFOLIO availability semantics.
