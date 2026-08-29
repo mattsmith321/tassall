@@ -2970,7 +2970,7 @@ def write_metrics_sheet(
     df = build_metrics_table(metrics, model)
 
     # ---------------------------------------------------------------------------
-    # Left table — Metric / Strategy / Benchmark
+    # Left table — Metric / model / benchmark
     # ---------------------------------------------------------------------------
     _write_metrics_left_table(ws, df, model, styles)
 
