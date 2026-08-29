@@ -3,7 +3,7 @@
 **Type:** mod - reshape a noisy Analytics error message; no behavior change
 **Files:** `src/tassall/analytics/analytics.py`, `tests/analytics/test_analytics.py`, `docs/layers/analytics.md`, `docs/DECISIONS.md`
 **Branch:** mod/compact-missing-rf-error  (this PR closes #269)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** GO v1 (approved for implementation; review #1 clean)
 
 Read `docs/AGENTS.md` before touching any code.
 
