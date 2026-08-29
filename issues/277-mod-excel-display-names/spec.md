@@ -4,7 +4,7 @@
 surface of the `--excel-results` workbook
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`
 **Branch:** mod/excel-display-names  (this PR closes #277)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -31,9 +31,13 @@ which model one belongs to is cell A3 of the `Model` tab or the tiny filename
 in the title bar.
 
 After this change, each display name is derived ONCE in excel.py and reused
-on every surface, so the model key (e.g. "TDM") and the single benchmark form
-`Benchmark (TICKER)` appear consistently everywhere, and the scattered
-literals cannot drift apart again.
+on every IDENTITY surface - everywhere the workbook names the model or the
+benchmark as an entity - so the model key (e.g. "TDM") and the benchmark
+display form `Benchmark (TICKER)` appear consistently there, and the
+scattered literals cannot drift apart again. Non-identity surfaces
+deliberately keep their existing forms: role labels ("Model Return" /
+"Benchmark Return"), the Parameters tab's `SOURCE|TICKER` configuration
+rendering, and the benchmark's bare-ticker asset-role tab.
 
 ## Scope
 
@@ -62,6 +66,9 @@ Out of scope:
 - The workbook `title` property (excel.py:414) and fallback filename
   (excel.py:711): both already use `metrics.model_name` == the model key -
   unchanged.
+- The Parameters tab's reference-ticker rendering (`SOURCE|TICKER` when a
+  ticker's source differs from the run source): that is configuration
+  display, not identity display - unchanged.
 
 ## Design
 
@@ -139,8 +146,10 @@ Both row names become explicit:
 Mechanism: `build_summary_row` (excel.py:905) gains an optional
 `display_name: str | None = None` parameter used as
 `"Name": display_name or m.model_name`. Verified safe: `build_summary_row`
-is called only at excel.py:1813/1815 (orchestrator imports only
-`format_effective_window`). `_write_summary_section` does not currently know
+is called only at excel.py:1813/1815. (The orchestrator's excel.py imports
+are `ExcelPresenter`, `write_batch_summary`, and `format_effective_window`;
+only the last is a summary-row helper, and `build_summary_row` itself has
+no callers outside excel.py.) `_write_summary_section` does not currently know
 the sheet name - thread `sheet_name` (or the resolved display string) into it
 from `write_hub_sheet`.
 
@@ -155,10 +164,34 @@ stay `"Metric"/"Strategy"/"Benchmark"` - they are plumbing, not user-facing,
 and keeping them stable avoids rewriting every row-builder dict and its
 tests. Only the written headers change: pass the two display names into
 `_write_metrics_left_table` from `write_metrics_sheet` (which has `model`).
-Excel table column names must be unique and non-empty - both hold since the
-model display and benchmark display are distinct non-empty strings. Widen
-columns B/C from 22 to 24 if "Benchmark (LONG-NAME)" clips; cosmetic,
+Widen columns B/C from 22 to 24 if "Benchmark (LONG-NAME)" clips; cosmetic,
 implementer's judgment.
+
+**Header-collision policy (owner-approved, 2026-08-29).** Excel table
+column names must be unique case-insensitively, and a model's name is a
+free-form INI section name - `[Metric]`, `[metric]`, or even
+`[Benchmark (VFINX)]` are legal, so the dynamic headers CAN collide.
+Current behavior: `_add_table` (excel.py:672-700) dedups exact-case
+duplicates by appending `_N`, but its `seen` map is case-sensitive, so a
+case-only duplicate reaches xlsxwriter, which warns
+(`Duplicate header name in add_table()`), returns -2, and silently omits
+the whole table - a latent bug for every table in the file. Policy:
+graceful deterministic fallback, NO name rejection anywhere.
+
+- Harden `_add_table`'s dedup to case-insensitive (casefold the `seen`
+  key while preserving each header's original casing). This fixes the
+  latent drop-the-table bug file-wide, not just for the Metrics tab.
+- A pathologically named model therefore gets a deterministic suffixed
+  header (e.g. second "Metric" -> "Metric_1") in that corner of the
+  Metrics tab, and the workbook plus `tbl_metrics` stay fully valid.
+  Documented, accepted trade-off; no validation is added at any boundary
+  (rejecting such names would push presentation cosmetics into Model
+  Store - layer creep, out of scope).
+- The header cells written by `_write_metrics_left_table`
+  (excel.py:2874-2877) and the table column names passed to `_add_table`
+  must end up IDENTICAL in collision cases: compute the safe (deduped)
+  header list once and use it for both writes (implementer's choice how
+  to factor this; the invariant is no cell-vs-table-header mismatch).
 
 ### 6. Trades tab heading (excel.py:2711)
 
@@ -215,6 +248,15 @@ Add:
   Trades heading = "Test Model Trades".
 - A guard that the four swept strings contain no em-dash (assert on the
   written/logged strings, not a source scan).
+- Header-collision cases (finding 1 of spec review #1), asserting BOTH the
+  written header cells and that `tbl_metrics` is actually created (no
+  xlsxwriter duplicate-header warning / omitted table):
+  - exact-case collision: model named "Metric" -> deterministic suffixed
+    header, table intact;
+  - case-only collision: model named "metric" -> deduped case-insensitively,
+    table intact (this is the latent-bug regression test);
+  - model name equal to the benchmark display (e.g. "Benchmark (VFINX)") ->
+    same policy between columns B and C.
 
 Acceptance:
 - Full suite green: `python -m pytest tests/ -v`.
@@ -246,8 +288,12 @@ On close (`/close-issue`):
   (~line 157) and the Trades heading.
 - Decision-log entry in `docs/decisions/2026-08.md` + index line in
   `docs/DECISIONS.md`: the display-name convention (one derivation point;
-  model key everywhere; `Benchmark (TICKER)` as the only benchmark form;
-  source prefix retired from user-facing output).
+  the model key and `Benchmark (TICKER)` as the identity forms on every
+  display-name surface - legends, chart titles, summary rows, Metrics
+  headers, Trades heading; the source-prefixed `MetricsResult.model_name`
+  retired from those surfaces). The entry must NOT overclaim: role labels,
+  the Parameters tab's `SOURCE|TICKER` configuration rendering, and the
+  benchmark's bare-ticker asset tab deliberately keep their forms.
 
 ## Files
 

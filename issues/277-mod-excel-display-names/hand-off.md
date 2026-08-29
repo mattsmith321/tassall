@@ -45,3 +45,109 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-29)
+
+Findings:
+
+1. **Blocking - the Metrics-table uniqueness claim is false for permitted model
+   names, and the current table helper does not provide a semantics-preserving
+   fallback.** A hydrated model name comes from its INI section name; a section
+   named `[Metric]` is valid, and there is no model-name validation that excludes
+   it. With visible headers `['Metric', 'Metric', 'Benchmark (...)']`,
+   `_add_table()` rewrites the second exact-case duplicate to `Metric_1`, so the
+   actual visible/table header is no longer the required model display. With a
+   case-only collision such as model name `metric`, `_add_table()` does not
+   deduplicate it because its `seen` map is case-sensitive, while xlsxwriter
+   3.2.9 requires case-insensitive uniqueness: `Worksheet.add_table()` warns
+   `Duplicate header name in add_table(): 'metric'`, returns `-2`, and omits the
+   table. A model name equal to its rendered benchmark display (for example,
+   `Benchmark (SPY)`) creates the same exact/case-insensitive collision between
+   columns B and C. Revise Design item 5 with an explicit owner-approved policy
+   for these cases (preserve the display requirement via a deterministic
+   disambiguation, reject such names at a defined boundary, or deliberately
+   accept a documented fallback) and add exact- plus case-insensitive collision
+   tests that assert both the written headers and `tbl_metrics` creation. Empty
+   hydrated names/tickers are already rejected by the Model Store path; direct
+   dataclass construction is not the production concern here.
+
+2. **Blocking documentation/scope ambiguity - “the only benchmark form” and
+   “source prefix retired from user-facing output” are broader than the designed
+   change.** The unchanged Parameters tab intentionally renders a differing
+   benchmark source as `SOURCE|TICKER`, and other explicitly unchanged role
+   labels include `Benchmark Return`. Design item 3 also deliberately keeps the
+   benchmark asset tab's bare ticker. Narrow the Goal and Docs wording to
+   benchmark *identity/display-name surfaces* (and say that the source-prefixed
+   `MetricsResult.model_name` is retired only from those surfaces), or expand the
+   design and file/test scope. As written, the close-out decision entry requested
+   by the spec would record a convention the workbook does not follow.
+
+3. **The caller/consumer safety claims hold, with one editorial correction.**
+   The only production calls to `build_summary_row()` are the two calls in
+   `_write_summary_section()` at excel.py:1813/1815. No production code outside
+   that path reads `benchmark_metrics.model_name`; the Metrics sheet reads other
+   fields from the nested result. Orchestrator does not import
+   `build_summary_row`, but the parenthetical “orchestrator imports only
+   `format_effective_window`” is literally inaccurate: it also imports
+   `ExcelPresenter` and `write_batch_summary`. This does not change the signature
+   safety conclusion, but the spec should say that `format_effective_window` is
+   the only imported helper relevant to this builder.
+
+4. **The remaining threading, sentinel, and test-impact inventories are sound.**
+   `_write_hub_charts_if_available()` already owns `model`; passing it into
+   `_write_hub_charts()` / `_hub_chart_series_specs()` need not alter the
+   `hub_sheet_names`, `bm_metrics is not None`, or `col_key != bm_ticker` gates,
+   and the proposed list construction preserves the #130 series order. Nothing
+   reads the hub Performance Summary's `Name` cells or keys behavior on the
+   lowercase universe `MetricsResult.model_name` values. The non-comment
+   em-dash string inventory is complete: the log string (1148), allocation
+   placeholder plus both comparisons (1386, 2998, 3001), chart title (2124), and
+   unavailable-data string (2282). Current line references are accurate enough
+   to implement. The listed test updates cover the affected existing assertions;
+   the missing tests are the collision cases in finding 1.
+
+NO-GO (resolve findings 1 and 2 before implementation)
+
+## Spec-review request #2 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/277-mod-excel-display-names/spec.md (on branch
+mod/excel-display-names, revised to draft v2).
+Scrutinize especially:
+- This is a re-review to confirm review #1 folded cleanly. Both blocking
+  findings were accepted; finding 1's policy was owner-adjudicated as
+  graceful deterministic fallback with NO name rejection. What changed in
+  draft v2:
+  - Design item 5 gained the header-collision policy: `_add_table`'s dedup
+    becomes case-insensitive (casefold key, original casing preserved),
+    fixing the latent omitted-table bug file-wide; pathological names get a
+    deterministic suffixed header; the written header cells and the table
+    column names must be computed once and stay identical in collision
+    cases. Tests section gained the three collision cases (exact, case-only,
+    model-name == benchmark display) asserting written headers AND table
+    creation.
+  - Goal, Out of scope, and Docs wording narrowed to benchmark
+    identity/display-name surfaces (finding 2): role labels, the Parameters
+    tab `SOURCE|TICKER` rendering, and the benchmark's bare-ticker asset tab
+    are explicitly out, and the close-out decision entry is instructed not
+    to overclaim.
+  - The orchestrator-imports parenthetical corrected per finding 3.
+- Check the folded collision policy is complete and implementable: no
+  remaining path where a legal model name breaks table creation or leaves a
+  header-cell/table-name mismatch.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
