@@ -46,10 +46,12 @@ commands are in `docs/CHEATSHEET.md`. The loop in brief:
    for small changes).
 5. **Verify + review** (`/review-implementation`): full suite green, a real CLI
    run for any runtime surface, `/code-review` on the branch diff.
-6. **Close out** (`/close-issue`): update touched `docs/layers/*.md`, append a
-   `docs/DECISIONS.md` entry for architectural changes (never silently edit old
-   ones), then commit -> PR (`Closes #N`) -> CI -> squash-merge -> sync. Push,
-   PR, and merge are outward steps that wait for Matt's go.
+6. **Close out** (`/close-issue`): update touched `docs/layers/*.md`; for an
+   architectural change, append an entry to the current
+   `docs/decisions/YYYY-MM.md` shard and add its line to `docs/DECISIONS.md`
+   (never silently edit old entries); then commit -> PR (`Closes #N`) -> CI ->
+   squash-merge -> sync. Push, PR, and merge are outward steps that wait for
+   Matt's go.
 
 Codex runs interactively in a separate terminal (`gpt-5.6-sol`, pinned in
 `~/.codex/config.toml`) to spread usage across quotas; the hand-off is
@@ -98,7 +100,11 @@ This is Conventional Commits plus one local token, `mod`. Examples: branch
   **dash** means a doc/concept (`market-data.md`), an **underscore** means
   code (`market_data/`). Layer docs are named for the concept, not the
   module.
-- **DECISIONS.md entries** are headed `## [YYYY-MM-DD] Title`, newest first.
+- **Decision-log entries** are headed `## [YYYY-MM-DD] Title` in
+  `docs/decisions/YYYY-MM.md`. Shards and the `docs/DECISIONS.md` index are
+  oldest first: append at the current shard's bottom and add the matching index
+  line. Entry-specific citations point to the shard; general references point
+  to the index.
 - **Git flow:** branch per change → PR → merge → sync; small/low-stakes
   edits may go straight to `main`. Command reference: `docs/CHEATSHEET.md`.
 
@@ -188,7 +194,8 @@ live in the layer docs. These are the rules that apply everywhere:
 
 - ruff is the single lint-and-format tool; config lives in `[tool.ruff]` in
   `pyproject.toml` (`line-length = 88`, lint selects `E, F, I`, ignores
-  `E501` because `ruff format` owns line width). See `docs/DECISIONS.md` →
+  `E501` because `ruff format` owns line width). See
+  `docs/decisions/2026-07.md` →
   "Ruff as Linter and Formatter" for rationale.
 - Before committing, run `ruff format .` then `ruff check .` — both must be
   clean across `src/`, `tests/`, and `utilities/` (no per-file exemptions).
@@ -216,7 +223,7 @@ live in the layer docs. These are the rules that apply everywhere:
 
 - Runtime deps are declared with `>=` floors in `pyproject.toml` and pinned
   in the committed root `requirements.txt` (compiled with `uv pip compile`).
-  See `docs/DECISIONS.md` → "Locked Dependencies via a Compiled
+  See `docs/decisions/2026-07.md` → "Locked Dependencies via a Compiled
   requirements.txt".
 - **After adding or changing a runtime dependency, regenerate the lock:**
   `uv pip compile pyproject.toml -o requirements.txt` — and commit it.

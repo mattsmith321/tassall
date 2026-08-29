@@ -22,7 +22,7 @@ The following are explicitly deferred pending a decision-flags design session:
   - PUNT fallback (Gate 2 fail / all assets DD-disqualified)
   - "Decision flags" parameter design in Model
 
-See DECISIONS.md entry [2026-03] Decision Layer — Pass-Through.
+See docs/decisions/2026-03.md entry [2026-03] Decision Layer — Pass-Through.
 
 ## DecisionData contract
 

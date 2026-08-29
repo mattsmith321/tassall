@@ -509,7 +509,7 @@ so far live only in code/spec docs:
   registry lookup, and recursion guard are Model Store concerns; the
   resulting `TickerConfig.backfill` chain is consumed by the Fetcher.
 - **`ModelConfig` → `Model`; `strategy_store` → `model_store`** — a model is
-  a model; the store stores Models (see DECISIONS.md naming log).
+  a model; the store stores Models (see `docs/decisions/2026-03.md` naming log).
 
 ---
 

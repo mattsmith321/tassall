@@ -101,7 +101,8 @@ In scope / out of scope.
 
 ## Design
 The agreed approach and the owner-approved decisions from Step 2. Note any
-`docs/DECISIONS.md` entry this supersedes (never silently edit old entries).
+decision-log entry (in `docs/decisions/YYYY-MM.md`; find it via the
+`docs/DECISIONS.md` index) this supersedes (never silently edit old entries).
 
 ## Implementation
 Sequencing / tiers if the change lands in stages.
@@ -114,8 +115,9 @@ Hard constraints, including the xenon complexity gate (max-absolute B, cyclomati
 complexity <= 10) when code is touched.
 
 ## Docs
-Which docs to update on close (touched `docs/layers/*.md`, a `docs/DECISIONS.md`
-entry for architectural changes, guardrails).
+Which docs to update on close (touched `docs/layers/*.md`; for architectural
+changes a decision-log entry in the current `docs/decisions/YYYY-MM.md` shard
+plus its `docs/DECISIONS.md` index line; guardrails).
 
 ## Files
 The concrete file list.

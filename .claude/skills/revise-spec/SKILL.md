@@ -68,7 +68,8 @@ it drives the fork in Step 5. Go through the findings one at a time:
 
 ## Step 3: Fold into the spec and bump Status
 
-Apply the accepted changes to the spec. Note any `docs/DECISIONS.md` entry the
+Apply the accepted changes to the spec. Note any decision-log entry (in
+`docs/decisions/YYYY-MM.md`; find it via the `docs/DECISIONS.md` index) the
 revision supersedes (never silently edit old entries). Then update the
 `**Status:**` line.
 

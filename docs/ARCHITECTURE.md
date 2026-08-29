@@ -118,8 +118,9 @@ tassall/                          ← repo root
 │
 ├── docs/
 │   ├── ARCHITECTURE.md           ← this file (big picture only)
-│   ├── DECISIONS.md              ← architectural decision log (ADR)
+│   ├── DECISIONS.md              ← architectural decision-log index
 │   ├── AGENTS.md                 ← agent orientation: build status, conventions, DO/DON'T
+│   ├── decisions/                ← monthly decision-log shards (oldest first)
 │   └── layers/                   ← per-layer deep-dive documents (one per layer)
 │
 ├── tassall.toml                  ← app-operation config (CWD-discovered; not models)
