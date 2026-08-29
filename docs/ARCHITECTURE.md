@@ -305,7 +305,8 @@ the owning layer's doc.
 - Every source adapter declares `source_frequency`; `PriceData.source_frequencies`
   carries it per ticker.
 - The Orchestrator calls `validate_frequency_compatibility(prices, model)`
-  immediately after `MarketData.fetch()` and before any downstream layer —
+  immediately after `MarketData.fetch()` (or the single
+  `MarketData.fetch_composite()` assembly seam) and before any downstream layer —
   monthly-native data rejects sub-monthly trading or lookback units with
   `FrequencyCompatibilityError`. Detail: `docs/layers/market-data.md`.
 
@@ -328,7 +329,7 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     config = model_store.load(spec.model_name)      # resolve + hydrate (model-store.md)
     config = _apply_overrides(config, spec.overrides)   # sweep/--set runs only
     strategy_class = STRATEGY_REGISTRY.get(config.strategy)  # unknown key → fail fast
-    prices = market_data.fetch(config)
+    prices = market_data.fetch(config)  # composites use fetch_composite after constituent runs
     # log trailing coverage-gap warnings (PriceData.coverage_gaps)
     Orchestrator.validate_frequency_compatibility(prices, config)  # fail fast
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
@@ -368,14 +369,22 @@ batch as infrastructure errors.
   each replacement through Model Store, and rederives the unit-aware
   calendar-day `warmup_days` span. The derived field cannot be overridden
   directly.
+- **Model constituents:** a PORTFOLIO `MODEL|Section` reference is loaded from
+  the same catalog, receives the composite's requested window through the
+  normal override path, and runs through the result-only helper. Its anchored
+  equity curve is assembled by Market Data. A per-batch memo reuses the exact
+  constituent result across serial weight sweeps (worker-local under spawn).
+- **Portfolio weight override:** `portfolio_weights` is the sole v1 projection
+  into `PortfolioConfig`; it rebuilds the nested value and reuses Model Store's
+  count, integer, and sum validation.
 - **Scalar TAA possession overrides:** the flat `possession_mode` and
   `possession_breadth_threshold` projection aliases target `TaaConfig`. They
   compose after any LBP rebuild and reuse the Model Store possession validators.
   The BREADTH+RANK check runs once against the fully composed `TaaConfig`, so it
   also covers weighting-only LBP overrides. Scalar-only changes do not rederive
   `warmup_days`; only an LBP rebuild can change warmup.
-- `validate_frequency_compatibility` must stay immediately after
-  `market_data.fetch()` — do not move or remove it.
+- `validate_frequency_compatibility` must stay immediately after the applicable
+  Market Data fetch/assembly call — do not move or remove it.
 - Presentation receives `Model` (for the Parameters tab and tab gating) —
   the original "never receives Model" rule is superseded; see
   `docs/layers/presentation.md`.

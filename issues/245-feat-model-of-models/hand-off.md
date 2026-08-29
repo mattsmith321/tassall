@@ -801,3 +801,43 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation complete (Codex, 2026-08-28)
+
+Implemented spec v5 across all three tiers on `feat/model-of-models`:
+
+- Added strict `MODEL|Section` parsing and reference validation, including
+  catalog, flat-model, cadence, self-reference, ambiguity, and Excel-name
+  collision checks. The shared reserved worksheet names live in Contracts so
+  Model Store remains independent of Presentation.
+- Added result-only constituent orchestration with per-batch memoization,
+  composite-window override projection, synthetic normalized curves, and
+  composite market-data assembly. Sparse synthetic observations retain their
+  availability semantics, terminal observations are clamped to `end_date`,
+  combined coverage is reported once, and the real trading calendar remains
+  unchanged.
+- Added composite all-live allocation behavior inside the Buy and Hold loop,
+  including no drift during gaps, target-weight re-entry, and named-span errors
+  for empty requested-window overlap. The plain-PORTFOLIO regression boundary
+  remains green.
+- Added complete-vector `portfolio_weights` CLI overrides and sweeps, shared
+  fixed worksheet names, the committed CSV-backed acceptance blend, integration
+  and focused regression tests, and the required architecture/config/usage and
+  layer documentation.
+
+Verification:
+
+- `python -m ruff format .` -- clean (84 files unchanged on final pass)
+- `python -m ruff check .` -- passed
+- `python -m mypy src` -- passed (46 source files)
+- `python -m pytest tests/` -- 2247 passed, 1 skipped
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` --
+  passed; all changed blocks remain at B / cyclomatic complexity <= 10
+- `python -m pip_audit -r requirements.txt --desc` -- no known vulnerabilities
+- `.venv\\Scripts\\tassall.exe CSV-Blend-Test --config-dir configs/test
+  --excel-results` -- passed. The generated workbook used constituent section
+  names `Cash-Sleeve-Test` and `Savings-Sleeve-Test` as asset sheets and its
+  first Model return was `0.000037485`, matching the 50/50 CSV inputs.
+- `git diff --check` -- passed
+
+No push, PR, merge, or `main` change was performed.

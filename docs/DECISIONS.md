@@ -5,6 +5,26 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-28] PORTFOLIO model constituents use anchored synthetic equity curves (#245)
+
+**Decision:** Extend the existing `PORTFOLIO` strategy with explicit
+`MODEL|Section-Name` constituents rather than add a strategy key. References
+are flat-only and catalog-scoped. Each constituent runs as its own validated
+model over the composite's unchanged requested window; its normalized equity
+curve, with a calculation-only prior-composite-bucket anchor, becomes a
+synthetic price column assembled by Market Data.
+
+Composite allocation requires every synthetic and plain traded column to be
+live. Ineligible rows carry all-NaN weights, hold cash for a 0.0 internal-period
+return, skip drift, and reset to target on re-entry; Simulation retains ownership
+of warmup truncation, dead-edge clipping, and effective-window flags. Partial
+terminal synthetic buckets clamp to `end_date`, never extending the signal
+frame. V1 also adds complete-vector `portfolio_weights` sweeps and a per-batch,
+worker-local constituent-result memo. Nested blends, constituent overrides,
+dynamic weights, benchmark-as-model, and comparison output remain deferred.
+
+---
+
 ## [2026-08-28] CUSTOM source renamed to CSV at every layer (#254)
 
 **Decision:** Rename the tracked return-series adapter from `CustomSource` to

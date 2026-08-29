@@ -129,6 +129,9 @@ missing-GSG-tab bug).
    `_check_coverage`'s convention. The clip count and effective-window
    shortfall are logged at DEBUG (the user-facing gap signal is the
    orchestrator `DATA GAP` WARNING plus the Run Summary `*` date-cells).
+   Composite PORTFOLIO eligibility is expressed upstream by Strategy as
+   all-NaN weight rows. Simulation still owns edge clipping: leading/trailing
+   rows move the effective bounds, while internal rows remain in the timeline.
 4. **Portfolio period returns** — row-wise dot product
    `sum(weights[t] × asset_return[t])`. NaN asset returns in live periods
    are treated as 0.0 ("hold at prior value"), logged at DEBUG per affected
@@ -150,8 +153,8 @@ missing-GSG-tab bug).
 - Market Data, Indicator, Signal, Decision, and Allocation all operate on
   the full window including warmup.
 - Truncation happens **once**, here, at `model.start_date`. The dead-zone
-  clip (step 3b) is part of the same ownership — no other layer drops
-  rows.
+  clip (step 3b) is part of the same ownership. Strategy may mark composite
+  periods ineligible with all-NaN weights, but does not delete period rows.
 - Analytics and Presentation never see warmup data or edge dead zones;
   they read the effective window from `BacktestResult`, never recompute it.
 - `period_returns[0]` is a real first-period return, not zero — the last

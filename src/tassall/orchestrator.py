@@ -29,6 +29,7 @@ from tassall.contracts import (
     LbpConfig,
     Model,
     OrchestratorConfig,
+    PortfolioConfig,
     PriceData,
     RunContext,
     RunSpec,
@@ -81,6 +82,8 @@ logger = logging.getLogger(__name__)
 
 RunTask = tuple[RunSpec, Path | None, bool, bool, Path, int, int]
 RunResult = tuple[RunSummaryRecord, list[Path]]
+ConstituentResultKey = tuple[str, str, date, date, str]
+ConstituentResult = tuple[Model, BacktestResult]
 
 # ---------------------------------------------------------------------------
 # Sub-monthly trading frequency aliases.
@@ -151,6 +154,9 @@ class Orchestrator:
         self.simulation_layer = SimulationLayer()
         self.analytics_layer = AnalyticsLayer()
         self.excel_presenter = ExcelPresenter()
+        self._constituent_result_cache: dict[
+            ConstituentResultKey, ConstituentResult
+        ] = {}
 
     def _worker_config(self) -> OrchestratorConfig:
         """Return the typed static configuration used to build workers."""
@@ -253,6 +259,7 @@ class Orchestrator:
             raise ValueError("workers must be at least 1")
 
         self.market_data.reset_batch_cache()
+        self._constituent_result_cache.clear()
 
         # Generate a single batch-level run_id for the log header.
         batch_timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -335,7 +342,12 @@ class Orchestrator:
 
             remaining = _post_load_overrides(spec.overrides)
             if remaining:
-                config = _apply_overrides(config, remaining, self.model_store)
+                config = _apply_overrides(
+                    config,
+                    remaining,
+                    self.model_store,
+                    config_dir=config_dir,
+                )
 
             record = self._execute_loaded_run(
                 spec,
@@ -347,6 +359,7 @@ class Orchestrator:
                 excel_results,
                 output_dir,
                 written_paths,
+                config_dir,
             )
             return record, written_paths
         except BatchInfrastructureError:
@@ -526,25 +539,10 @@ class Orchestrator:
         excel_results: bool,
         output_dir: Path,
         written_paths: list[Path],
+        config_dir: Path | None = None,
     ) -> RunSummaryRecord:
         """Execute one loaded, overridden model and build its success record."""
-        strategy_class = STRATEGY_REGISTRY.get(config.strategy)
-        if strategy_class is None:
-            raise ValueError(
-                f"Unknown strategy: '{config.strategy}'. "
-                f"Registered: {list(STRATEGY_REGISTRY.keys())}"
-            )
-
-        prices = self.market_data.fetch(config)
-
-        # Log coverage warnings immediately after fetch, before any downstream layer.
-        self._log_coverage_gaps(prices, label)
-
-        Orchestrator.validate_frequency_compatibility(prices, config)
-
-        strategy = self._build_strategy(strategy_class)
-        result = strategy.run(prices=prices, model=config)
-        self._log_leading_asset_shortfalls(result, label)
+        prices, result = self._run_loaded_model(config, label, config_dir)
 
         # Read layer outputs from result for logging and debug Excel.
         indicators = result.indicator_data
@@ -590,6 +588,120 @@ class Orchestrator:
             variant,
             display_name=spec.display_name,
         )
+
+    def _run_loaded_model(
+        self,
+        config: Model,
+        label: str,
+        config_dir: Path | None,
+    ) -> tuple[PriceData, BacktestResult]:
+        """Run through strategy output without Analytics or Presentation."""
+        strategy_class = STRATEGY_REGISTRY.get(config.strategy)
+        if strategy_class is None:
+            raise ValueError(
+                f"Unknown strategy: '{config.strategy}'. "
+                f"Registered: {list(STRATEGY_REGISTRY.keys())}"
+            )
+
+        if any(ticker.source == "MODEL" for ticker in config.tickers):
+            prices = self._fetch_composite_prices(config, label, config_dir)
+        else:
+            prices = self.market_data.fetch(config)
+
+        # Log coverage warnings immediately after fetch, before any downstream layer.
+        self._log_coverage_gaps(prices, label)
+
+        Orchestrator.validate_frequency_compatibility(prices, config)
+
+        strategy = self._build_strategy(strategy_class)
+        result = strategy.run(prices=prices, model=config)
+        self._log_leading_asset_shortfalls(result, label)
+        return prices, result
+
+    def _fetch_composite_prices(
+        self,
+        composite: Model,
+        label: str,
+        config_dir: Path | None,
+    ) -> PriceData:
+        """Resolve/run constituents and assemble their synthetic price columns."""
+        synthetic_series: dict[str, pd.Series] = {}
+        source_frequencies: dict[str, str] = {}
+        live_indexes: dict[str, pd.DatetimeIndex] = {}
+        for reference in composite.tickers:
+            if reference.source != "MODEL":
+                continue
+            constituent, result = self._constituent_result(
+                reference.ticker,
+                composite,
+                label,
+                config_dir,
+            )
+            series, live_index = _build_synthetic_series(
+                result,
+                constituent,
+                composite.trading_frequency,
+            )
+            synthetic_series[reference.ticker] = series
+            live_indexes[reference.ticker] = live_index
+            source_frequencies[reference.ticker] = (
+                "ME" if constituent.trading_frequency == "ME" else "D"
+            )
+        return self.market_data.fetch_composite(
+            composite,
+            synthetic_series,
+            source_frequencies,
+            live_indexes,
+        )
+
+    def _constituent_result(
+        self,
+        reference: str,
+        composite: Model,
+        label: str,
+        config_dir: Path | None,
+    ) -> ConstituentResult:
+        """Return one imposed-window constituent result from the batch memo."""
+        matches = self.model_store.resolve(reference, config_dir=config_dir)
+        if len(matches) != 1:
+            raise ModelError(
+                f"Model '{composite.name}': constituent '{reference}' is ambiguous"
+            )
+        file_path, section_name = matches[0]
+        catalog_scope = (config_dir or self._config_dir).resolve()
+        key: ConstituentResultKey = (
+            str(file_path.resolve()),
+            section_name.casefold(),
+            composite.start_date,
+            composite.end_date,
+            str(catalog_scope),
+        )
+        cached = self._constituent_result_cache.get(key)
+        if cached is not None:
+            return cached
+
+        constituent = self.model_store.load_section(
+            file_path,
+            section_name,
+            config_dir=config_dir,
+        )
+        imposed = _apply_overrides(
+            constituent,
+            {
+                "start_date": composite.start_date,
+                "end_date": composite.end_date,
+            },
+            self.model_store,
+            config_dir=config_dir,
+        )
+        result = self._run_loaded_model(
+            imposed,
+            f"{label} / {reference}",
+            config_dir,
+        )[1]
+        cached = (imposed, result)
+        self._constituent_result_cache[key] = cached
+        return cached
 
     def _log_coverage_gaps(self, prices: PriceData, label: str) -> None:
         """Log trailing price-coverage warnings for a fetched price set."""
@@ -750,6 +862,33 @@ class Orchestrator:
 # ---------------------------------------------------------------------------
 # Orchestrator helper functions
 # ---------------------------------------------------------------------------
+
+
+def _build_synthetic_series(
+    result: BacktestResult,
+    constituent: Model,
+    composite_frequency: str,
+) -> tuple["pd.Series", "pd.DatetimeIndex"]:
+    """Convert one constituent equity curve into an anchored price series."""
+    import pandas as pd
+
+    live_index = pd.DatetimeIndex(result.portfolio_value.index)
+    if live_index.empty:
+        raise ValueError(
+            f"Constituent '{constituent.name}' produced an empty portfolio value series"
+        )
+    synthetic = (result.portfolio_value / constituent.start_balance).astype(float)
+    first_live = live_index[0]
+    first_bucket = (
+        pd.Series([1.0], index=pd.DatetimeIndex([first_live]))
+        .resample(composite_frequency)
+        .last()
+        .index[0]
+    )
+    prior_bucket = first_bucket - pd.tseries.frequencies.to_offset(composite_frequency)
+    synthetic.loc[prior_bucket] = 1.0
+    return synthetic.sort_index(), live_index
+
 
 _WORKER_ORCHESTRATOR: Orchestrator | None = None
 
@@ -1170,12 +1309,19 @@ def _validate_weekly_unit_frequency_override(
     return model
 
 
-def _validate_model_overrides(model: Model, model_store: ModelStore) -> Model:
+def _validate_model_overrides(
+    model: Model,
+    model_store: ModelStore,
+    *,
+    config_dir: Path | None = None,
+) -> Model:
     """Apply cross-field validators to one final override result."""
-    return _validate_weekly_unit_frequency_override(
+    validated = _validate_weekly_unit_frequency_override(
         _validate_trade_execution_override(model),
         model_store,
     )
+    model_store.validate_model_references(validated, config_dir=config_dir)
+    return validated
 
 
 def _group_lbp_overrides(
@@ -1296,25 +1442,29 @@ def _apply_lbp_overrides(
 
 def _split_override_groups(
     overrides: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Split overrides into Model, nested LBP, and scalar TAA groups."""
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Split overrides into Model and supported nested projection groups."""
     flat_overrides: dict[str, Any] = {}
     lbp_overrides: dict[str, Any] = {}
     taa_overrides: dict[str, Any] = {}
+    portfolio_overrides: dict[str, Any] = {}
     for key, value in overrides.items():
         if key in LBP_OVERRIDE_KEYS:
             lbp_overrides[key] = value
         elif key in TAA_OVERRIDE_TYPES:
             taa_overrides[key] = value
+        elif key == "portfolio_weights":
+            portfolio_overrides[key] = value
         else:
             flat_overrides[key] = value
-    return flat_overrides, lbp_overrides, taa_overrides
+    return flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides
 
 
 def _validate_override_conflicts(
     flat_overrides: dict[str, Any],
     lbp_overrides: dict[str, Any],
     taa_overrides: dict[str, Any],
+    portfolio_overrides: dict[str, Any],
 ) -> None:
     """Reject conflicting flat and nested override combinations."""
     if (lbp_overrides or taa_overrides) and "taa_config" in flat_overrides:
@@ -1322,16 +1472,23 @@ def _validate_override_conflicts(
             "Cannot combine a direct taa_config override with LBP or TAA projection "
             "overrides; override the nested fields instead of the whole config."
         )
+    if portfolio_overrides and "portfolio_config" in flat_overrides:
+        raise ValueError(
+            "Cannot combine a direct portfolio_config override with "
+            "portfolio_weights; override the nested weights instead."
+        )
 
 
 def _partition_overrides(
     model: Model,
     overrides: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Partition flat/LBP/TAA overrides and run pre-resolution guards."""
     derived_fields = {"open_run", "warmup_days"}
     valid_fields = {f.name for f in dataclasses.fields(model)} - derived_fields
-    flat_overrides, lbp_overrides, taa_overrides = _split_override_groups(overrides)
+    flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides = (
+        _split_override_groups(overrides)
+    )
 
     if "open_run" in flat_overrides:
         raise ValueError(
@@ -1346,14 +1503,43 @@ def _partition_overrides(
 
     unknown = set(flat_overrides) - valid_fields
     if unknown:
-        valid = valid_fields | set(LBP_OVERRIDE_KEYS) | set(TAA_OVERRIDE_TYPES)
+        valid = (
+            valid_fields
+            | set(LBP_OVERRIDE_KEYS)
+            | set(TAA_OVERRIDE_TYPES)
+            | {"portfolio_weights"}
+        )
         raise ValueError(
             f"Unknown Model field(s) in sweep overrides: {sorted(unknown)}. "
             f"Valid fields: {sorted(valid)}"
         )
 
-    _validate_override_conflicts(flat_overrides, lbp_overrides, taa_overrides)
-    return flat_overrides, lbp_overrides, taa_overrides
+    _validate_override_conflicts(
+        flat_overrides,
+        lbp_overrides,
+        taa_overrides,
+        portfolio_overrides,
+    )
+    return flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides
+
+
+def _apply_portfolio_overrides(
+    model: Model,
+    portfolio_overrides: dict[str, Any],
+    model_store: ModelStore,
+) -> PortfolioConfig:
+    """Rebuild and validate the supported nested PortfolioConfig projection."""
+    current = model.portfolio_config
+    if current is None:
+        raise ValueError(
+            f"Model '{model.name}' is not PORTFOLIO; portfolio_weights cannot be overridden"
+        )
+    weights = portfolio_overrides["portfolio_weights"]
+    if not isinstance(weights, list):
+        raise ValueError("portfolio_weights must be a list of integers")
+    rebuilt = dataclasses.replace(current, weights=weights)
+    model_store.validate_portfolio_config(model.name, model.tickers, rebuilt)
+    return rebuilt
 
 
 def _apply_taa_scalar_overrides(
@@ -1389,7 +1575,11 @@ def _apply_taa_scalar_overrides(
 
 
 def _apply_overrides(
-    model: "Model", overrides: dict[str, "Any"], model_store: "ModelStore"
+    model: "Model",
+    overrides: dict[str, "Any"],
+    model_store: "ModelStore",
+    *,
+    config_dir: Path | None = None,
 ) -> "Model":
     """
     Return a new Model with flat, nested LBP, and scalar TAA overrides applied.
@@ -1416,19 +1606,26 @@ def _apply_overrides(
             conflicting direct and projected overrides.
         ModelError: if a rebuilt nested config violates its invariants.
     """
-    flat_overrides, lbp_overrides, taa_overrides = _partition_overrides(
-        model, overrides
+    flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides = (
+        _partition_overrides(model, overrides)
     )
     resolved_flat_overrides = {
         key: _resolve_override_value(key, value, model, model_store)
         for key, value in flat_overrides.items()
     }
+    if portfolio_overrides:
+        resolved_flat_overrides["portfolio_config"] = _apply_portfolio_overrides(
+            model,
+            portfolio_overrides,
+            model_store,
+        )
 
     if not lbp_overrides and not taa_overrides:
         return _finalize_open_run(
             _validate_model_overrides(
                 dataclasses.replace(model, **resolved_flat_overrides),
                 model_store,
+                config_dir=config_dir,
             ),
             model_store._today,
         )
@@ -1463,6 +1660,7 @@ def _apply_overrides(
                     **resolved_flat_overrides,
                 ),
                 model_store,
+                config_dir=config_dir,
             ),
             model_store._today,
         )
@@ -1477,6 +1675,7 @@ def _apply_overrides(
                 **resolved_flat_overrides,
             ),
             model_store,
+            config_dir=config_dir,
         ),
         model_store._today,
     )

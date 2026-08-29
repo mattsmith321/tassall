@@ -48,6 +48,7 @@ from tassall.contracts import (
     COL_KEY_DEFENSIVE,
     COL_KEY_MODEL,
     COL_KEY_OFFENSIVE,
+    RESULT_WORKSHEET_NAMES,
     AllocationSeries,
     AllocationStats,
     AssetLeadingShortfall,
@@ -1225,6 +1226,25 @@ class TestExcelFileOutput:
             files = list(Path(tmpdir).glob("*.xlsx"))
             assert len(files) == 1, f"Expected 1 xlsx file, found: {files}"
             assert path == files[0]
+
+    def test_fixed_result_sheet_names_match_shared_contract(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        metrics = _make_metrics(n=24)
+        metrics.trades_report = _make_trades_report(partial=True)
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=24),
+            metrics,
+            model=_make_model(),
+            output_dir=tmp_path,
+        )
+
+        workbook = openpyxl.load_workbook(path, read_only=True)
+        fixed = tuple(
+            name for name in workbook.sheetnames if name in RESULT_WORKSHEET_NAMES
+        )
+        workbook.close()
+
+        assert fixed == RESULT_WORKSHEET_NAMES
 
     def test_empty_allocation_does_not_warn(self):
         """ASSET (single buy-and-hold) models have no allocation breakdown, so

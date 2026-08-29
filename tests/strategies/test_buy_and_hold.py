@@ -18,6 +18,7 @@ from datetime import date
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from tassall.contracts import (
     BacktestResult,
@@ -505,6 +506,76 @@ class TestPortfolioBehavior:
             allocation_layer=object(),
         )
         assert strategy.simulation_layer is not None
+
+
+class TestCompositePortfolioAvailability:
+    @staticmethod
+    def _model(rebalance_frequency: str = "none") -> Model:
+        model = _make_portfolio_model(
+            tickers=["MODEL-SLEEVE", "CORE"],
+            weights=[50, 50],
+            rebalance_frequency=rebalance_frequency,
+            start_date=date(2003, 1, 1),
+            end_date=date(2003, 4, 30),
+        )
+        model.tickers = [
+            TickerConfig("MODEL-SLEEVE", source="MODEL"),
+            TickerConfig("CORE", source="PV"),
+        ]
+        model.benchmark_ticker = TickerConfig("CORE", source="PV")
+        return model
+
+    @staticmethod
+    def _prices() -> PriceData:
+        index = pd.date_range("2002-12-01", "2003-04-30", freq="D")
+        sleeve = pd.Series(100.0, index=index)
+        core = pd.Series(100.0, index=index)
+        core.loc["2003-02-01":] = 120.0
+        frame = pd.DataFrame({"MODEL-SLEEVE": sleeve, "CORE": core})
+        availability = frame.notna()
+        availability.loc["2003-02-01":"2003-02-28", "MODEL-SLEEVE"] = False
+        return PriceData(
+            prices=frame,
+            returns=frame.pct_change(),
+            availability=availability,
+            date_range=(index[0].date(), index[-1].date()),
+            tickers=list(frame.columns),
+            source_frequencies={"MODEL-SLEEVE": "ME", "CORE": "D"},
+        )
+
+    @pytest.mark.parametrize("rebalance_frequency", ["none", "YE"])
+    def test_internal_gap_holds_cash_and_reenters_at_target(
+        self, rebalance_frequency: str
+    ) -> None:
+        result = _make_portfolio_strategy().run(
+            self._prices(), self._model(rebalance_frequency)
+        )
+
+        february = pd.Timestamp("2003-02-28")
+        march = pd.Timestamp("2003-03-31")
+        assert result.allocations.weights.loc[february].isna().all()
+        assert result.period_returns.loc[february] == 0.0
+        assert np.allclose(result.allocations.weights.loc[march].to_numpy(), [0.5, 0.5])
+        assert february in result.period_returns.index
+
+    def test_empty_requested_intersection_names_live_spans(self) -> None:
+        model = self._model()
+        prices = self._prices()
+        prices.availability.loc[:, :] = False
+        prices.availability.loc["2003-01-01":"2003-02-28", "MODEL-SLEEVE"] = True
+        prices.availability.loc["2003-03-01":"2003-04-30", "CORE"] = True
+
+        with pytest.raises(ValueError, match="MODEL-SLEEVE=.*CORE="):
+            _make_portfolio_strategy().run(prices, model)
+
+    def test_overlap_only_before_start_still_raises(self) -> None:
+        model = self._model()
+        prices = self._prices()
+        prices.availability.loc[:, "MODEL-SLEEVE"] = False
+        prices.availability.loc["2002-12-01":"2002-12-31", "MODEL-SLEEVE"] = True
+
+        with pytest.raises(ValueError, match="requested window"):
+            _make_portfolio_strategy().run(prices, model)
 
 
 # ===========================================================================

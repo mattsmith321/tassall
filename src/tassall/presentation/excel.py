@@ -72,6 +72,7 @@ from tassall.contracts import (
     COL_KEY_OFFENSIVE,
     LBP_WEIGHTING_RANK,
     POSSESSION_MODE_ABSOLUTE,
+    RESULT_WORKSHEET_NAMES,
     BacktestResult,
     CoverageGap,
     CurrentModelSignal,
@@ -86,10 +87,16 @@ from tassall.contracts import (
 
 logger = logging.getLogger("tassall.presentation")
 
-# Sheets
-_SHEET_MODEL = "Model"
-_SHEET_OFFENSIVE = "Offensive"
-_SHEET_DEFENSIVE = "Defensive"
+# Fixed per-model result sheets; shared with Model Store collision validation.
+(
+    _SHEET_MODEL,
+    _SHEET_PARAMETERS,
+    _SHEET_METRICS,
+    _SHEET_TRADES,
+    _SHEET_POSSESSION,
+    _SHEET_OFFENSIVE,
+    _SHEET_DEFENSIVE,
+) = RESULT_WORKSHEET_NAMES
 
 # ---------------------------------------------------------------------------
 # Colour palette (hex) — every colour used in this file lives here.
@@ -2381,7 +2388,7 @@ def write_parameters_sheet(wb: Any, model: Model, styles: dict[str, Any]) -> Non
     Sections: Model Identity, Simulation, Universe Compositions,
               LBP Settings, Decision Parameters, Reference Tickers.
     """
-    ws = wb.add_worksheet("Parameters")
+    ws = wb.add_worksheet(_SHEET_PARAMETERS)
     rows = build_parameters_table(model)
 
     ws.write(0, 0, "Parameter", styles["header"])
@@ -2700,7 +2707,7 @@ def write_trades_sheet(
     if report is None:
         return
 
-    ws = wb.add_worksheet("Trades")
+    ws = wb.add_worksheet(_SHEET_TRADES)
     ws.write(_TRADES_TITLE_ROW, 0, "Model Trades", styles["heading1"])
     next_row = _write_trade_log(ws, report.trades, styles)
     _write_current_model_signal(ws, next_row, report.current_signal, styles)
@@ -2740,7 +2747,7 @@ def write_possession_sheet(
         0-based row index of the first data row (_POSSESSION_DATA_ROW = 2).
         The caller uses this to compute the CF row offset for hub tab highlighting.
     """
-    ws = wb.add_worksheet("Possession")
+    ws = wb.add_worksheet(_SHEET_POSSESSION)
 
     df = build_possession_table(result, model)
     if df is None or df.empty:
@@ -2913,7 +2920,7 @@ def write_metrics_sheet(
     The two tables are top-aligned (both start at row 0). A blank gap column (D)
     separates them visually.
     """
-    ws = wb.add_worksheet("Metrics")
+    ws = wb.add_worksheet(_SHEET_METRICS)
     df = build_metrics_table(metrics, model)
 
     # ---------------------------------------------------------------------------

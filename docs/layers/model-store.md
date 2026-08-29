@@ -319,6 +319,22 @@ weighting-only, and combined changes without validating an intermediate state.
 - Missing source prefix → model-level `source`. Missing `backfills.ini` →
   empty registry, all lookups None (not an error).
 
+### `MODEL|Section-Name` pseudo-source
+
+`MODEL` is reserved for `tickers:` on a `strategy: PORTFOLIO` model. It is not
+registered as a data source: the named section is run by the Orchestrator and
+its equity curve becomes a synthetic traded column. MODEL tokens never consult
+`backfills.ini` and reject inline backfills or validity bounds. They are illegal
+in every other ticker field.
+
+References resolve from the same per-call catalog as the composite. V1 is flat:
+self references, missing/ambiguous sections, and constituents containing another
+MODEL token fail hydration. Composite and constituent cadences are limited to
+`D`, `B`, matching `W-MON`..`W-FRI`, and `ME`; the composite must be no finer
+than its constituents. Section names are casefold-checked against real tickers,
+unified output keys, the fixed result-sheet names in `contracts.py`, duplicates,
+and Excel worksheet-name rules. The same validator runs after CLI overrides.
+
 ### Source-conditional `RISKFREE` alias
 
 `RISKFREE` is a reserved logical ticker token. Before normal `>` parsing,
@@ -385,6 +401,7 @@ Configuration and ticker failures raise `ModelError` with actionable context:
   per-universe overrides present with neither a default LBP nor complete
   per-universe coverage; a no-default universe field set without lengths
 - PORTFOLIO: missing weights; weight/ticker count mismatch; sum ≠ 100
+  (`portfolio_weights` overrides reuse this validation)
 - execution timing: `trade_execution` must be `signal_close` or `next_close`.
   `next_close` is rejected for PORTFOLIO after its `PortfolioConfig` is hydrated;
   ASSET and TAA strategies support it. The Orchestrator repeats both enum and

@@ -35,6 +35,7 @@ from tassall.analytics.analytics import (
 from tassall.contracts import (
     LbpConfig,
     Model,
+    PortfolioConfig,
     PriceData,
     RunContext,
     TaaConfig,
@@ -97,6 +98,105 @@ def make_market_data(
     """Build a MarketData instance with a stub fetcher and optional registry."""
     fetcher = make_stub_fetcher(price_map)
     return MarketData(fetcher=fetcher, registry=registry or {})
+
+
+class TestCompositeAssembly:
+    @staticmethod
+    def _model(*, open_run: bool = False) -> Model:
+        return Model(
+            name="BLEND",
+            description="blend",
+            strategy="PORTFOLIO",
+            trading_frequency="ME",
+            start_date=date(2020, 1, 1),
+            end_date=date(2020, 3, 15),
+            open_run=open_run,
+            tickers=[
+                TickerConfig("Sleeve", source="MODEL"),
+                TickerConfig("CORE", source="CSV"),
+            ],
+            portfolio_config=PortfolioConfig(
+                weights=[50, 50], rebalance_frequency="ME"
+            ),
+            risk_free_ticker=TickerConfig("RF", source="CSV"),
+            benchmark_ticker=TickerConfig("BM", source="CSV"),
+            inflation_ticker=TickerConfig("CPI", source="CSV"),
+        )
+
+    @staticmethod
+    def _synthetic() -> tuple[pd.Series, pd.DatetimeIndex]:
+        live = pd.DatetimeIndex(["2020-01-31", "2020-02-29", "2020-03-31"])
+        index = pd.DatetimeIndex(["2019-12-31", *live])
+        return pd.Series([1.0, 1.1, 1.2, 1.3], index=index), live
+
+    def test_partial_terminal_is_clamped_and_return_preserved(self) -> None:
+        real = {
+            ticker: make_daily_prices(ticker, "2019-12-01", "2020-02-14")
+            for ticker in ("CORE", "RF", "BM", "CPI")
+        }
+        market_data = make_market_data(real)
+        series, live = self._synthetic()
+
+        result = market_data.fetch_composite(
+            self._model(),
+            {"Sleeve": series},
+            {"Sleeve": "ME"},
+            {"Sleeve": live},
+        )
+
+        end = pd.Timestamp("2020-03-15")
+        assert result.prices.index.max() == end
+        assert np.isclose(result.prices.loc[end, "Sleeve"], 1.3)
+        monthly = result.prices["Sleeve"].resample("ME").last().pct_change()
+        assert np.isclose(monthly.loc["2020-03-31"], 1.3 / 1.2 - 1.0)
+        assert result.availability.loc[end, "Sleeve"]
+        assert not result.availability.loc[pd.Timestamp("2019-12-31"), "Sleeve"]
+        assert end not in result.trading_calendar
+        assert result.trading_calendar.equals(
+            result.trading_calendar.unique().sort_values()
+        )
+        assert result.returns.equals(result.prices.pct_change())
+        assert result.date_range == (
+            result.prices.index.min().date(),
+            result.prices.index.max().date(),
+        )
+        assert any(gap.ticker == "CORE" for gap in result.coverage_gaps)
+
+    def test_signal_close_is_required(self) -> None:
+        model = replace(self._model(), trade_execution="next_close")
+        series, live = self._synthetic()
+
+        with pytest.raises(ValueError, match="signal_close"):
+            make_market_data({}).fetch_composite(
+                model,
+                {"Sleeve": series},
+                {"Sleeve": "ME"},
+                {"Sleeve": live},
+            )
+
+    @pytest.mark.parametrize(
+        "real_end, expects_core_gap", [("2020-02-14", True), ("2020-03-15", False)]
+    )
+    def test_open_coverage_uses_combined_frontier(
+        self,
+        real_end: str,
+        expects_core_gap: bool,
+    ) -> None:
+        real = {
+            ticker: make_daily_prices(ticker, "2019-12-01", real_end)
+            for ticker in ("CORE", "RF", "BM", "CPI")
+        }
+        series, live = self._synthetic()
+
+        result = make_market_data(real).fetch_composite(
+            self._model(open_run=True),
+            {"Sleeve": series},
+            {"Sleeve": "ME"},
+            {"Sleeve": live},
+        )
+
+        core_gaps = [gap for gap in result.coverage_gaps if gap.ticker == "CORE"]
+        assert bool(core_gaps) is expects_core_gap
 
 
 # ---------------------------------------------------------------------------

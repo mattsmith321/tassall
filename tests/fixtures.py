@@ -45,6 +45,7 @@ SPY_TEST: Model = load_test_model("SPY-Test")
 PORTFOLIO_TEST: Model = load_test_model("BH-Three-Funds-Test")
 BAA_TEST: Model = load_test_model("BAA-Aggressive-Test")
 PARALLEL_TEST: Model = load_test_model("Cash-Parallel-Test")
+MODEL_BLEND_TEST: Model = load_test_model("CSV-Blend-Test")
 
 __all__ = [
     "load_test_model",
@@ -54,4 +55,5 @@ __all__ = [
     "PORTFOLIO_TEST",
     "BAA_TEST",
     "PARALLEL_TEST",
+    "MODEL_BLEND_TEST",
 ]

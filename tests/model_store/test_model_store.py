@@ -2692,3 +2692,182 @@ class TestOffCalendarSources:
 
         with pytest.raises(ModelError, match="off_calendar_sources"):
             ModelStore(config_dir=tmp_path).load("MODEL")
+
+
+class TestModelConstituentValidation:
+    @staticmethod
+    def _write_catalog(tmp_path: Path, sections: str) -> ModelStore:
+        _write_ini(tmp_path / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(tmp_path / "models.ini", sections)
+        return ModelStore(config_dir=tmp_path)
+
+    def test_model_token_bypasses_backfill_registry(self) -> None:
+        store = make_model_store()
+        store._backfill_registry.lookup = MagicMock(return_value="PV|SHOULD-NOT-LOAD")
+
+        config = store._parse_ticker("model|Core", "YF")
+
+        assert config == TickerConfig(ticker="Core", source="MODEL")
+        store._backfill_registry.lookup.assert_not_called()
+
+    def test_model_token_bypasses_riskfree_alias(self) -> None:
+        config = make_model_store()._parse_ticker("MODEL|RISKFREE", "YF")
+
+        assert config == TickerConfig(ticker="RISKFREE", source="MODEL")
+
+    @pytest.mark.parametrize(
+        "token, match",
+        [
+            ("MODEL|Core>", "backfills"),
+            ("MODEL|Core>PV|SPY", "backfills"),
+            ("MODEL|Core:2020-01-01:", "valid_from"),
+        ],
+    )
+    def test_model_token_rejects_backfills_and_validity(
+        self, token: str, match: str
+    ) -> None:
+        with pytest.raises(ModelError, match=match):
+            make_model_store()._parse_ticker(token, "YF")
+
+    @pytest.mark.parametrize(
+        "sections, match",
+        [
+            (
+                "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: MODEL|OTHER\n"
+                "[OTHER]\nstrategy: ASSET\ndescription: other\ntickers: SPY\n",
+                "only in the 'tickers' field of a PORTFOLIO",
+            ),
+            (
+                "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+                "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+                "tickers: SPY AGG\nportfolio_weights: 50 50\n"
+                "benchmark_ticker: MODEL|CORE\n",
+                "benchmark_ticker",
+            ),
+        ],
+    )
+    def test_model_token_placement_is_restricted(
+        self, tmp_path: Path, sections: str, match: str
+    ) -> None:
+        store = self._write_catalog(tmp_path, sections)
+        target = (
+            "CORE"
+            if sections.startswith("[CORE]\nstrategy: ASSET")
+            and "MODEL|OTHER" in sections
+            else "BLEND"
+        )
+
+        with pytest.raises(ModelError, match=match):
+            store.load(target)
+
+    def test_reference_resolution_uses_per_call_catalog(self, tmp_path: Path) -> None:
+        default_root = tmp_path / "default"
+        scoped_root = tmp_path / "scoped"
+        default_root.mkdir()
+        scoped_root.mkdir()
+        _write_ini(default_root / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(scoped_root / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(
+            scoped_root / "models.ini",
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|CORE AGG\nportfolio_weights: 50 50\n",
+        )
+
+        model = ModelStore(config_dir=default_root).load("BLEND", scoped_root)
+
+        assert model.tickers[0] == TickerConfig(ticker="CORE", source="MODEL")
+
+    def test_self_reference_is_rejected_before_loading(self, tmp_path: Path) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|BLEND AGG\nportfolio_weights: 50 50\n",
+        )
+
+        with pytest.raises(ModelError, match="cannot reference itself"):
+            store.load("BLEND")
+
+    def test_nested_reference_is_rejected_without_recursing(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            "[INNER]\nstrategy: PORTFOLIO\ndescription: inner\n"
+            "tickers: MODEL|CORE AGG\nportfolio_weights: 50 50\n"
+            "[OUTER]\nstrategy: PORTFOLIO\ndescription: outer\n"
+            "tickers: MODEL|INNER VOO\nportfolio_weights: 50 50\n",
+        )
+
+        with pytest.raises(ModelError, match="nested blends"):
+            store.load("OUTER")
+
+    @pytest.mark.parametrize(
+        "reference, other, match",
+        [
+            ("Metrics", "AGG", "reserved output"),
+            ("spy", "SPY", "reserved output"),
+            ("'Core", "AGG", "safe Excel"),
+            ("Bad/Name", "AGG", "safe Excel"),
+        ],
+    )
+    def test_reference_name_collisions_and_excel_safety(
+        self,
+        tmp_path: Path,
+        reference: str,
+        other: str,
+        match: str,
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            f"[{reference}]\nstrategy: ASSET\ndescription: core\ntickers: VOO\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            f"tickers: MODEL|{reference} {other}\nportfolio_weights: 50 50\n",
+        )
+
+        with pytest.raises(ModelError, match=match):
+            store.load("BLEND")
+
+    def test_duplicate_reference_is_case_insensitive(self, tmp_path: Path) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[Core]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|Core MODEL|core\nportfolio_weights: 50 50\n",
+        )
+
+        with pytest.raises(ModelError, match="duplicate MODEL"):
+            store.load("BLEND")
+
+    @pytest.mark.parametrize(
+        "composite_frequency, constituent_frequency, should_pass",
+        [
+            ("ME", "W-FRI", True),
+            ("D", "W-FRI", False),
+            ("W-FRI", "W-THU", False),
+            ("ME", "QE", False),
+            ("QE", "ME", False),
+        ],
+    )
+    def test_composite_cadence_domain_and_order(
+        self,
+        tmp_path: Path,
+        composite_frequency: str,
+        constituent_frequency: str,
+        should_pass: bool,
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: SPY\n"
+            f"trading_frequency: {constituent_frequency}\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|CORE AGG\nportfolio_weights: 50 50\n"
+            f"trading_frequency: {composite_frequency}\n",
+        )
+
+        if should_pass:
+            assert store.load("BLEND").name == "BLEND"
+        else:
+            with pytest.raises(ModelError, match="frequency|domain"):
+                store.load("BLEND")

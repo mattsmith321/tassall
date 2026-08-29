@@ -38,6 +38,7 @@ from tassall.contracts import (
     LBP_WEIGHTING_RANK,
     POSSESSION_MODE_ABSOLUTE,
     POSSESSION_MODE_BREADTH,
+    RESULT_WORKSHEET_NAMES,
     TRADE_EXECUTION_SIGNAL_CLOSE,
     LbpConfig,
     Model,
@@ -127,6 +128,21 @@ _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.in
 _VALID_LBP_UNITS = frozenset({"M", "D", "W"})
 
 _WEEKLY_TRADING_FREQUENCIES = frozenset({"W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"})
+
+_COMPOSITE_TRADING_FREQUENCIES = frozenset(
+    {"D", "B", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI", "ME"}
+)
+
+_COMPOSITE_FREQUENCY_RANK = {
+    "D": 0,
+    "B": 0,
+    "W-MON": 1,
+    "W-TUE": 1,
+    "W-WED": 1,
+    "W-THU": 1,
+    "W-FRI": 1,
+    "ME": 2,
+}
 
 # Default scan root when no explicit per-call config_dir is given. ModelStore
 # instances may replace it through application-config injection.
@@ -222,6 +238,7 @@ class ModelStore:
             file_path,
             section_name,
             source_override=source_override,
+            config_dir=config_dir,
         )
 
     def load_section(
@@ -229,6 +246,9 @@ class ModelStore:
         file_path: Path,
         section_name: str,
         source_override: str | None = None,
+        *,
+        config_dir: Path | None = None,
+        _validate_references: bool = True,
     ) -> Model:
         """
         Load and hydrate one specific section from one specific file.
@@ -246,6 +266,8 @@ class ModelStore:
             section_name,
             config[section_name],
             source_override=source_override,
+            config_dir=config_dir,
+            validate_references=_validate_references,
         )
 
     def raw_verify_values(
@@ -528,6 +550,9 @@ class ModelStore:
         model_name: str,
         raw: configparser.SectionProxy,
         source_override: str | None = None,
+        *,
+        config_dir: Path | None = None,
+        validate_references: bool = True,
     ) -> Model:
         try:
             description = self._require(raw, "description", model_name)
@@ -582,7 +607,7 @@ class ModelStore:
                 portfolio_config,
             )
 
-            return _finalize_open_run(
+            model = _finalize_open_run(
                 Model(
                     name=model_name,
                     description=description,
@@ -596,6 +621,11 @@ class ModelStore:
                     **core,
                 ),
                 self._today,
+            )
+            return self._finish_hydration(
+                model,
+                config_dir,
+                validate_references,
             )
 
         except ModelError:
@@ -642,6 +672,17 @@ class ModelStore:
             ),
             timestamp_format=self._require_default(raw, "timestamp_format", model_name),
         )
+
+    def _finish_hydration(
+        self,
+        model: Model,
+        config_dir: Path | None,
+        validate_references: bool,
+    ) -> Model:
+        """Apply shared reference validation after ordinary hydration."""
+        if validate_references:
+            self.validate_model_references(model, config_dir=config_dir)
+        return model
 
     def _parse_lbp_config(
         self,
@@ -1020,9 +1061,28 @@ class ModelStore:
         weights = self._parse_int_list(raw, "portfolio_weights", model_name)
         rebalance_frequency = raw.get("rebalance_frequency", "YE").strip()
 
+        portfolio_config = PortfolioConfig(
+            weights=weights,
+            rebalance_frequency=rebalance_frequency,
+        )
+        self.validate_portfolio_config(model_name, tickers, portfolio_config)
+        return portfolio_config
+
+    def validate_portfolio_config(
+        self,
+        model_name: str,
+        tickers: list[TickerConfig],
+        portfolio_config: PortfolioConfig,
+    ) -> None:
+        """Validate one hydrated or override-rebuilt PORTFOLIO config."""
+        weights = portfolio_config.weights
         if not weights:
             raise ModelError(
                 f"Model '{model_name}': 'portfolio_weights' is required for PORTFOLIO strategy"
+            )
+        if any(type(weight) is not int for weight in weights):
+            raise ModelError(
+                f"Model '{model_name}': 'portfolio_weights' must contain integers"
             )
         if len(weights) != len(tickers):
             raise ModelError(
@@ -1034,7 +1094,6 @@ class ModelStore:
                 f"Model '{model_name}': 'portfolio_weights' must sum to 100, "
                 f"got {sum(weights)}"
             )
-        return PortfolioConfig(weights=weights, rebalance_frequency=rebalance_frequency)
 
     def _derive_warmup_days(self, taa_config: TaaConfig) -> int:
         """Return the maximum unit-aware calendar-day LBP warmup span.
@@ -1272,6 +1331,10 @@ class ModelStore:
         The > split is performed before | and : so that date bounds and source
         prefixes in backfill tokens are parsed correctly.
         """
+        model_reference = self._parse_model_reference(token)
+        if model_reference is not None:
+            return model_reference
+
         rewritten = self._rewrite_riskfree_token(token, default_source)
         if rewritten is not None:
             return self._parse_ticker(
@@ -1331,6 +1394,29 @@ class ModelStore:
             backfill=backfill,
         )
 
+    @staticmethod
+    def _parse_model_reference(token: str) -> TickerConfig | None:
+        """Parse MODEL|Section before any backfill-registry consultation."""
+        model_head = token.split(">", 1)[0]
+        if "|" not in model_head:
+            return None
+        source_part, model_ticker_part = model_head.split("|", 1)
+        if source_part.strip().upper() != "MODEL":
+            return None
+        if ">" in token:
+            raise ModelError(
+                f"Ticker token '{token}': MODEL references cannot use backfills"
+            )
+        if ":" in model_ticker_part:
+            raise ModelError(
+                f"Ticker token '{token}': MODEL references cannot use "
+                "valid_from or valid_to bounds"
+            )
+        model_name = model_ticker_part.strip()
+        if not model_name:
+            raise ModelError(f"Ticker token '{token}': model section name is empty")
+        return TickerConfig(ticker=model_name, source="MODEL")
+
     def _rewrite_riskfree_token(
         self,
         token: str,
@@ -1377,6 +1463,224 @@ class ModelStore:
     # ------------------------------------------------------------------
     # Validation
     # ------------------------------------------------------------------
+
+    def validate_model_references(
+        self,
+        model: Model,
+        *,
+        config_dir: Path | None = None,
+    ) -> None:
+        """Validate MODEL pseudo-source placement, resolution, and identity."""
+        reference_fields = self._reference_fields(model)
+        model_refs = [config for _, configs in reference_fields for config in configs]
+        if not model_refs:
+            return
+
+        self._validate_reference_placement(model, reference_fields)
+
+        self._validate_composite_frequency(model.name, model.trading_frequency)
+        self._validate_reference_names(model, model_refs)
+
+        for reference in model_refs:
+            self._validate_one_reference(model, reference, config_dir)
+
+    @staticmethod
+    def _validate_reference_placement(
+        model: Model,
+        reference_fields: list[tuple[str, list[TickerConfig]]],
+    ) -> None:
+        """Enforce the v1 MODEL pseudo-source placement rule."""
+        invalid_fields = sorted(
+            {
+                field_name
+                for field_name, configs in reference_fields
+                if field_name != "tickers" and configs
+            }
+        )
+        if model.strategy == "PORTFOLIO" and not invalid_fields:
+            return
+        fields = ", ".join(invalid_fields or ["tickers"])
+        raise ModelError(
+            f"Model '{model.name}': MODEL references are legal only in the "
+            f"'tickers' field of a PORTFOLIO model (offending field(s): {fields})"
+        )
+
+    def _validate_one_reference(
+        self,
+        model: Model,
+        reference: TickerConfig,
+        config_dir: Path | None,
+    ) -> None:
+        """Resolve one flat constituent and validate its cadence."""
+        if reference.ticker.casefold() == model.name.casefold():
+            raise ModelError(
+                f"Model '{model.name}': cannot reference itself as "
+                f"MODEL|{reference.ticker}"
+            )
+        constituent = self._load_unvalidated_reference(reference.ticker, config_dir)
+        if self._all_model_configs(constituent):
+            raise ModelError(
+                f"Model '{model.name}': constituent '{reference.ticker}' contains "
+                "a MODEL reference; nested blends are not supported"
+            )
+        self._validate_constituent_frequency(model, constituent)
+
+    @staticmethod
+    def _reference_fields(
+        model: Model,
+    ) -> list[tuple[str, list[TickerConfig]]]:
+        """Return MODEL configs grouped by their Model field."""
+        fields = [
+            ("tickers", model.tickers),
+            ("offensive_tickers", model.offensive_tickers),
+            ("defensive_tickers", model.defensive_tickers),
+            ("possession_tickers", model.possession_tickers),
+            ("risk_free_ticker", [model.risk_free_ticker]),
+            ("benchmark_ticker", [model.benchmark_ticker]),
+            ("inflation_ticker", [model.inflation_ticker]),
+        ]
+        return [
+            (field_name, [config for config in configs if config.source == "MODEL"])
+            for field_name, configs in fields
+        ]
+
+    @classmethod
+    def _all_model_configs(cls, model: Model) -> list[TickerConfig]:
+        """Return every MODEL pseudo-source config on a hydrated model."""
+        return [
+            config for _, configs in cls._reference_fields(model) for config in configs
+        ]
+
+    def _load_unvalidated_reference(
+        self,
+        reference: str,
+        config_dir: Path | None,
+    ) -> Model:
+        """Hydrate one reference without recursively validating its references."""
+        matches = self.resolve(reference, config_dir=config_dir)
+        if len(matches) > 1:
+            locations = ", ".join(
+                f"{path.as_posix()}:{section}" for path, section in matches
+            )
+            raise ModelError(
+                f"Model '{reference}' is ambiguous — found in multiple files: "
+                f"{locations}. Use a unique section name for MODEL references."
+            )
+        file_path, section_name = matches[0]
+        return self.load_section(
+            file_path,
+            section_name,
+            config_dir=config_dir,
+            _validate_references=False,
+        )
+
+    def _validate_reference_names(
+        self,
+        model: Model,
+        model_refs: list[TickerConfig],
+    ) -> None:
+        """Reject MODEL column names that collide or are unsafe in Excel."""
+        names = [reference.ticker for reference in model_refs]
+        duplicates = self._duplicate_folded_names(names)
+        if duplicates:
+            raise ModelError(
+                f"Model '{model.name}': duplicate MODEL constituent name(s): "
+                f"{duplicates}"
+            )
+
+        reserved = self._reserved_reference_names(model)
+        for name in names:
+            if name.casefold() in reserved:
+                raise ModelError(
+                    f"Model '{model.name}': MODEL constituent '{name}' collides "
+                    "with a reserved output name or real ticker"
+                )
+            if not self._is_safe_excel_name(name):
+                raise ModelError(
+                    f"Model '{model.name}': MODEL constituent '{name}' is not a "
+                    "safe Excel worksheet name"
+                )
+
+    @staticmethod
+    def _duplicate_folded_names(names: list[str]) -> list[str]:
+        folded = [name.casefold() for name in names]
+        return sorted({name for name in folded if folded.count(name) > 1})
+
+    @staticmethod
+    def _reserved_reference_names(model: Model) -> set[str]:
+        real_groups = (
+            model.tickers,
+            model.possession_tickers,
+            model.offensive_tickers,
+            model.defensive_tickers,
+            [model.risk_free_ticker, model.benchmark_ticker, model.inflation_ticker],
+        )
+        real_names = {
+            config.ticker.casefold()
+            for configs in real_groups
+            for config in configs
+            if config.source != "MODEL"
+        }
+        return {
+            "model",
+            "offensive",
+            "defensive",
+            model.benchmark_ticker.ticker.casefold(),
+            *(name.casefold() for name in RESULT_WORKSHEET_NAMES),
+            *real_names,
+        }
+
+    @staticmethod
+    def _is_safe_excel_name(name: str) -> bool:
+        return (
+            len(name) <= 31
+            and not any(character in name for character in "[]:*?/\\")
+            and not name.startswith("'")
+            and not name.endswith("'")
+        )
+
+    def _validate_constituent_frequency(
+        self,
+        composite: Model,
+        constituent: Model,
+    ) -> None:
+        """Enforce the closed v1 composite cadence domain and ordering."""
+        self._validate_composite_frequency(
+            constituent.name,
+            constituent.trading_frequency,
+        )
+        composite_frequency = _normalize_trading_frequency(composite.trading_frequency)
+        constituent_frequency = _normalize_trading_frequency(
+            constituent.trading_frequency
+        )
+        if (
+            composite_frequency.startswith("W-")
+            and constituent_frequency.startswith("W-")
+            and composite_frequency != constituent_frequency
+        ):
+            raise ModelError(
+                f"Model '{composite.name}': weekly frequency "
+                f"'{composite_frequency}' does not align with constituent "
+                f"'{constituent.name}' frequency '{constituent_frequency}'"
+            )
+        if (
+            _COMPOSITE_FREQUENCY_RANK[composite_frequency]
+            < _COMPOSITE_FREQUENCY_RANK[constituent_frequency]
+        ):
+            raise ModelError(
+                f"Model '{composite.name}': trading_frequency "
+                f"'{composite_frequency}' is finer than constituent "
+                f"'{constituent.name}' frequency '{constituent_frequency}'"
+            )
+
+    @staticmethod
+    def _validate_composite_frequency(model_name: str, frequency: str) -> None:
+        normalized = _normalize_trading_frequency(frequency)
+        if normalized not in _COMPOSITE_TRADING_FREQUENCIES:
+            raise ModelError(
+                f"Model '{model_name}': trading_frequency '{frequency}' is outside "
+                f"the composite v1 domain {sorted(_COMPOSITE_TRADING_FREQUENCIES)}"
+            )
 
     def _validate_lbp(
         self,
