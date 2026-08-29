@@ -3606,7 +3606,7 @@ class TestEdgeCases:
         result = _compute_sortino(returns, rf, 12.0)
         assert result == 0.0
 
-    def test_rf_nan_raises(self):
+    def test_rf_nan_raises(self, caplog):
         idx = _monthly_index(12, start="2000-01-31")
         pv = _make_portfolio_value([0.01] * 12, index=idx)
         pr = _make_period_returns([0.01] * 12, index=idx)
@@ -3614,10 +3614,28 @@ class TestEdgeCases:
             ["CASH", "VFINX"], n_daily=800, start="1999-01-01"
         )
         result = _make_stub_backtest_result(pv, pr, price_data=price_data)
-        result.rf_period_returns.loc[idx[-1]] = np.nan
+        result.rf_period_returns.loc[[idx[2], idx[-1]]] = np.nan
 
-        with pytest.raises(ValueError, match="missing periods"):
-            AnalyticsLayer().compute(result, _make_model(), _make_run_context())
+        with caplog.at_level(logging.DEBUG, logger="tassall.analytics"):
+            with pytest.raises(
+                ValueError,
+                match=(
+                    r"missing periods: 2 periods, "
+                    r"2000-03-31 to 2000-12-31"
+                ),
+            ) as exc_info:
+                AnalyticsLayer().compute(result, _make_model(), _make_run_context())
+
+        assert "datetime.date" not in str(exc_info.value)
+        assert any(
+            record.levelno == logging.DEBUG
+            and record.getMessage()
+            == (
+                "Missing risk-free periods for TEST: "
+                "[datetime.date(2000, 3, 31), datetime.date(2000, 12, 31)]"
+            )
+            for record in caplog.records
+        )
 
 
 # ===========================================================================

@@ -167,8 +167,10 @@ class AnalyticsLayer:
         rf_returns = result.rf_period_returns.reindex(result.portfolio_value.index)
         if rf_returns.isna().any():
             missing = [value.date() for value in rf_returns.index[rf_returns.isna()]]
+            logger.debug("Missing risk-free periods for %s: %s", model.name, missing)
             raise ValueError(
-                f"Risk-free execution returns contain missing periods: {missing}"
+                f"Risk-free execution returns contain missing periods: "
+                f"{len(missing)} periods, {missing[0]} to {missing[-1]}"
             )
         logger.debug(
             "RF returns computed: %d periods, mean=%.6f",
