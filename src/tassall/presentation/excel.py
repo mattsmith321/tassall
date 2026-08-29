@@ -713,11 +713,18 @@ def _tab_display(sheet_name: str, model: Model) -> str:
 
 
 def _safe_table_columns(columns: list[str]) -> list[str]:
-    """Return deterministic, case-insensitively unique Excel table headers."""
+    """Return trimmed, case-insensitively unique Excel table headers.
+
+    Whitespace is trimmed before dedup because Excel normalizes table column
+    names on load, so names differing only by surrounding spaces would still
+    collide there even though xlsxwriter accepts them.
+    """
     used: set[str] = set()
     safe_columns: list[str] = []
     for index, column in enumerate(columns):
-        base = str(column) if column else f"Column{index + 1}"
+        base = str(column).strip() if column else ""
+        if not base:
+            base = f"Column{index + 1}"
         candidate = base
         suffix = 0
         while candidate.casefold() in used:
@@ -988,7 +995,7 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
         )
 
     _sec("Model Identity")
-    _row("Name", model.name)
+    _row("Name", _model_display(model))
     _row("Description", model.description)
     _row("Strategy", model.strategy)
     _row("Source", model.source)
@@ -2156,14 +2163,15 @@ def _write_hub_charts(
 
     chart_start_col = _CHART_START_COL + ticker_shift
 
-    # Series order is identical for all four charts on this tab (inputs are
-    # loop-invariant), so resolve it once.
+    # Series order and title prefix are identical for all four charts on this
+    # tab (inputs are loop-invariant), so resolve them once.
     series_specs = _hub_chart_series_specs(
         sheet_name, col_key, model, include_benchmark=has_bm_tab
     )
+    tab_prefix = _tab_display(sheet_name, model)
 
     for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
-        full_title = f"{_tab_display(sheet_name, model)} - {raw_title}"
+        full_title = f"{tab_prefix} - {raw_title}"
         chart = wb.add_chart({"type": "line"})
 
         for series_name, source_sheet in series_specs:
@@ -2970,7 +2978,7 @@ def write_metrics_sheet(
     df = build_metrics_table(metrics, model)
 
     # ---------------------------------------------------------------------------
-    # Left table — Metric / model / benchmark
+    # Left table - Metric / model / benchmark
     # ---------------------------------------------------------------------------
     _write_metrics_left_table(ws, df, model, styles)
 

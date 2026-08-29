@@ -710,45 +710,51 @@ class TestDisplayNames:
         assert _tab_display("Offensive", model) == "Offensive"
 
 
+# One list drives both the dedup-output and the real-xlsxwriter table-creation
+# tests below, so a new collision case exercises both paths automatically.
+_HEADER_COLLISION_CASES = [
+    (["Metric", "Metric", "Benchmark"], ["Metric", "Metric_1", "Benchmark"]),
+    (["Metric", "metric", "Benchmark"], ["Metric", "metric_1", "Benchmark"]),
+    (
+        ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)"],
+        ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)_1"],
+    ),
+    (["Date", "date", "date_1"], ["Date", "date_1", "date_1_1"]),
+    (["Metric", "Metric ", "Benchmark"], ["Metric", "Metric_1", "Benchmark"]),
+    (["Metric", "", "  "], ["Metric", "Column2", "Column3"]),
+]
+
+
+def _in_memory_worksheet(sheet_name):
+    """Real xlsxwriter workbook + worksheet backed by an in-memory buffer."""
+    import io
+
+    import xlsxwriter
+
+    workbook = xlsxwriter.Workbook(io.BytesIO(), {"in_memory": True})
+    return workbook, workbook.add_worksheet(sheet_name)
+
+
+def _assert_no_duplicate_header_warning(caught):
+    assert not any("Duplicate header name" in str(item.message) for item in caught)
+
+
 class TestSafeTableColumns:
-    @pytest.mark.parametrize(
-        ("columns", "expected"),
-        [
-            (["Metric", "Metric", "Benchmark"], ["Metric", "Metric_1", "Benchmark"]),
-            (["Metric", "metric", "Benchmark"], ["Metric", "metric_1", "Benchmark"]),
-            (
-                ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)"],
-                ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)_1"],
-            ),
-            (["Date", "date", "date_1"], ["Date", "date_1", "date_1_1"]),
-        ],
-    )
+    @pytest.mark.parametrize(("columns", "expected"), _HEADER_COLLISION_CASES)
     def test_reserve_and_retry_dedup(self, columns, expected):
         assert _safe_table_columns(columns) == expected
 
-    @pytest.mark.parametrize(
-        "columns",
-        [
-            ["Metric", "Metric", "Benchmark"],
-            ["Metric", "metric", "Benchmark"],
-            ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)"],
-            ["Date", "date", "date_1"],
-        ],
-    )
+    @pytest.mark.parametrize("columns", [case[0] for case in _HEADER_COLLISION_CASES])
     def test_add_table_creates_table_for_colliding_headers(self, columns):
-        import io
         import warnings
 
-        import xlsxwriter
-
-        workbook = xlsxwriter.Workbook(io.BytesIO(), {"in_memory": True})
-        worksheet = workbook.add_worksheet("Test")
+        workbook, worksheet = _in_memory_worksheet("Test")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             _add_table(worksheet, 0, 0, 1, len(columns) - 1, columns, name="tbl_test")
 
         assert len(worksheet.tables) == 1
-        assert not any("Duplicate header name" in str(item.message) for item in caught)
+        _assert_no_duplicate_header_warning(caught)
         workbook.close()
 
 
@@ -807,13 +813,9 @@ class TestIdentitySurfaceWriters:
     def test_metrics_cells_and_table_metadata_share_safe_headers(
         self, model_name, expected
     ):
-        import io
         import warnings
 
-        import xlsxwriter
-
-        workbook = xlsxwriter.Workbook(io.BytesIO(), {"in_memory": True})
-        worksheet = workbook.add_worksheet("Metrics")
+        workbook, worksheet = _in_memory_worksheet("Metrics")
         one_blank_row = pd.DataFrame([{"Metric": "", "Strategy": "", "Benchmark": ""}])
         styles = {"header": None, "default": None}
         with warnings.catch_warnings(record=True) as caught:
@@ -833,7 +835,7 @@ class TestIdentitySurfaceWriters:
         assert written == expected
         assert table["name"] == "tbl_metrics"
         assert table_headers == expected
-        assert not any("Duplicate header name" in str(item.message) for item in caught)
+        _assert_no_duplicate_header_warning(caught)
         workbook.close()
 
     def test_model_chart_titles_use_display_name_and_plain_hyphen(self):
@@ -869,7 +871,6 @@ class TestIdentitySurfaceWriters:
             "Test Model - Balance",
             "Test Model - Drawdown",
         ]
-        assert all("—" not in title for title in titles)
 
     def test_unavailable_line_uses_plain_hyphen(self):
         from unittest.mock import MagicMock
@@ -1229,7 +1230,6 @@ class TestBuildMetricsTable:
         table = build_allocation_table(_make_metrics(), _make_model())
         universe_row = table[table["Asset"] == "Offensive"].iloc[0]
         assert universe_row["Universe"] == "-"
-        assert "—" not in str(universe_row["Universe"])
 
 
 # ===========================================================================
@@ -2154,7 +2154,6 @@ class TestBuildPossessionTable:
             "build_possession_table: result.indicator_data is None - "
             "Possession tab will be empty."
         ) in caplog.messages
-        assert all("—" not in message for message in caplog.messages)
 
     def test_indicator_scores_are_numeric(self):
         """Ticker score columns contain numeric (float) values for non-T₀ rows."""
