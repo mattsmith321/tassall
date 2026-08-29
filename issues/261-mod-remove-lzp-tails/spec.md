@@ -6,7 +6,7 @@ engine catalog
 `configs/riskfree.ini`, `docs/layers/model-store.md`,
 `tests/model_store/test_riskfree.py`
 **Branch:** mod/remove-lzp-tails  (this PR closes #261)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation; review #3 clean GO)
 
 Read `docs/AGENTS.md` before touching any code.
 
