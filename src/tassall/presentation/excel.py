@@ -203,6 +203,7 @@ _MONTHLY_COLS = [
 _ALLOC_PCT_COLS = frozenset({"% of Periods", "Avg Return", "Avg Gain", "Avg Loss"})
 _ALLOC_INT_COLS = frozenset({"Periods Held"})
 _ALLOC_SECTION_MARKERS = frozenset({"-- Assets --", "-- Universes --"})
+_ALLOC_UNIVERSE_PLACEHOLDER = "-"
 
 _METRIC_SECTION_MARKERS = frozenset(
     {
@@ -679,16 +680,7 @@ def _add_table(
     name: str | None = None,
 ) -> None:
     """Add a named Excel Table (TableStyleMedium2) to a worksheet."""
-    seen: dict[str, int] = {}
-    safe_cols = []
-    for col in columns:
-        c = str(col) if col else ""
-        if c in seen:
-            seen[c] += 1
-            c = f"{c}_{seen[c]}"
-        else:
-            seen[c] = 0
-        safe_cols.append(c)
+    safe_cols = _safe_table_columns(columns)
 
     options: dict[str, Any] = {
         "style": _TABLE_STYLE,
@@ -703,6 +695,44 @@ def _add_table(
 # ===========================================================================
 # Utility helpers
 # ===========================================================================
+
+
+def _model_display(model: Model) -> str:
+    """Return the model identity used on workbook display-name surfaces."""
+    return model.name
+
+
+def _benchmark_display(model: Model) -> str:
+    """Return the benchmark identity used on workbook display-name surfaces."""
+    return f"Benchmark ({model.benchmark_ticker.ticker})"
+
+
+def _tab_display(sheet_name: str, model: Model) -> str:
+    """Return a hub tab's display prefix, substituting the model identity."""
+    return _model_display(model) if sheet_name == _SHEET_MODEL else sheet_name
+
+
+def _safe_table_columns(columns: list[str]) -> list[str]:
+    """Return trimmed, case-insensitively unique Excel table headers.
+
+    Whitespace is trimmed before dedup because Excel normalizes table column
+    names on load, so names differing only by surrounding spaces would still
+    collide there even though xlsxwriter accepts them.
+    """
+    used: set[str] = set()
+    safe_columns: list[str] = []
+    for index, column in enumerate(columns):
+        base = str(column).strip() if column else ""
+        if not base:
+            base = f"Column{index + 1}"
+        candidate = base
+        suffix = 0
+        while candidate.casefold() in used:
+            suffix += 1
+            candidate = f"{base}_{suffix}"
+        used.add(candidate.casefold())
+        safe_columns.append(candidate)
+    return safe_columns
 
 
 def _output_path(metrics: MetricsResult, output_dir: Path) -> Path:
@@ -907,6 +937,7 @@ def build_summary_row(
     model: Model,
     start_date_str: str | None = None,
     end_date_str: str | None = None,
+    display_name: str | None = None,
 ) -> dict[str, object]:
     """
     Build a single-row dict for the Performance Summary table.
@@ -916,7 +947,7 @@ def build_summary_row(
     """
     start_bal = model.start_balance
     return {
-        "Name": m.model_name,
+        "Name": display_name if display_name is not None else m.model_name,
         "Start Date": start_date_str or str(model.start_date),
         "End Date": end_date_str or str(model.end_date),
         "Initial Balance": start_bal,
@@ -964,7 +995,7 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
         )
 
     _sec("Model Identity")
-    _row("Name", model.name)
+    _row("Name", _model_display(model))
     _row("Description", model.description)
     _row("Strategy", model.strategy)
     _row("Source", model.source)
@@ -1145,7 +1176,7 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     """
     if result.indicator_data is None:
         logger.warning(
-            "build_possession_table: result.indicator_data is None — "
+            "build_possession_table: result.indicator_data is None - "
             "Possession tab will be empty."
         )
         return None
@@ -1383,7 +1414,7 @@ def build_allocation_table(
         universe_rows.append(
             {
                 "Asset": label,
-                "Universe": "—",
+                "Universe": _ALLOC_UNIVERSE_PLACEHOLDER,
                 "Periods Held": s.periods_held,
                 "% of Periods": s.pct_of_periods,
                 "Avg Return": s.geometric_mean_period,
@@ -1775,6 +1806,7 @@ def _write_summary_rows(
 
 def _write_summary_section(
     ws: Any,
+    sheet_name: str,
     tab_metrics: MetricsResult,
     bm_metrics: MetricsResult | None,
     model: Model,
@@ -1810,9 +1842,25 @@ def _write_summary_section(
     for col_idx, col_name in enumerate(_SUMMARY_COLS):
         ws.write(hdr_row, col_idx, col_name, styles["header"])
 
-    rows = [build_summary_row(tab_metrics, model, start_str, end_str)]
+    rows = [
+        build_summary_row(
+            tab_metrics,
+            model,
+            start_str,
+            end_str,
+            display_name=_tab_display(sheet_name, model),
+        )
+    ]
     if bm_metrics is not None:
-        rows.append(build_summary_row(bm_metrics, model, start_str, end_str))
+        rows.append(
+            build_summary_row(
+                bm_metrics,
+                model,
+                start_str,
+                end_str,
+                display_name=_benchmark_display(model),
+            )
+        )
 
     _write_summary_rows(
         ws,
@@ -2054,7 +2102,7 @@ def _write_monthly_section(
 def _hub_chart_series_specs(
     sheet_name: str,
     col_key: str,
-    bm_ticker: str,
+    model: Model,
     include_benchmark: bool,
 ) -> list[tuple[str, str]]:
     """Ordered (series_name, source_sheet) pairs for a hub tab's charts.
@@ -2067,9 +2115,10 @@ def _hub_chart_series_specs(
     AND benchmark worksheet exists AND this tab is not itself the benchmark),
     named for intent rather than "has a benchmark tab".
     """
-    specs: list[tuple[str, str]] = [(_SHEET_MODEL, _SHEET_MODEL)]
+    bm_ticker = model.benchmark_ticker.ticker
+    specs: list[tuple[str, str]] = [(_model_display(model), _SHEET_MODEL)]
     if include_benchmark and col_key != bm_ticker:
-        specs.append((f"Benchmark ({bm_ticker})", bm_ticker))
+        specs.append((_benchmark_display(model), bm_ticker))
     if sheet_name != _SHEET_MODEL:
         specs.append((sheet_name, sheet_name))
     return specs
@@ -2080,7 +2129,7 @@ def _write_hub_charts(
     ws: Any,
     sheet_name: str,
     col_key: str,
-    bm_ticker: str,
+    model: Model,
     monthly_hdr_row: int,
     n_periods: int,
     has_bm_tab: bool,
@@ -2114,14 +2163,15 @@ def _write_hub_charts(
 
     chart_start_col = _CHART_START_COL + ticker_shift
 
-    # Series order is identical for all four charts on this tab (inputs are
-    # loop-invariant), so resolve it once.
+    # Series order and title prefix are identical for all four charts on this
+    # tab (inputs are loop-invariant), so resolve them once.
     series_specs = _hub_chart_series_specs(
-        sheet_name, col_key, bm_ticker, include_benchmark=has_bm_tab
+        sheet_name, col_key, model, include_benchmark=has_bm_tab
     )
+    tab_prefix = _tab_display(sheet_name, model)
 
     for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
-        full_title = f"{sheet_name} — {raw_title}"
+        full_title = f"{tab_prefix} - {raw_title}"
         chart = wb.add_chart({"type": "line"})
 
         for series_name, source_sheet in series_specs:
@@ -2236,7 +2286,7 @@ def _write_hub_charts_if_available(
             ws,
             sheet_name,
             col_key,
-            bm_ticker,
+            model,
             monthly_hdr_row,
             n_periods,
             has_bm_series,
@@ -2279,12 +2329,13 @@ def write_hub_sheet(
     ws = wb.add_worksheet(sheet_name)
 
     if tab_metrics is None:
-        ws.write(0, 0, f"{sheet_name} — data not available", styles["default"])
+        ws.write(0, 0, f"{sheet_name} - data not available", styles["default"])
         return
 
     # 1. Performance Summary
     next_row = _write_summary_section(
         ws,
+        sheet_name,
         tab_metrics,
         bm_metrics,
         model,
@@ -2702,13 +2753,14 @@ def write_trades_sheet(
     styles: dict[str, Any],
 ) -> None:
     """Render the precomputed TAA-only Model Trades report."""
-    del model  # the v1 gate and every displayed value are precomputed by Analytics
     report = metrics.trades_report
     if report is None:
         return
 
     ws = wb.add_worksheet(_SHEET_TRADES)
-    ws.write(_TRADES_TITLE_ROW, 0, "Model Trades", styles["heading1"])
+    ws.write(
+        _TRADES_TITLE_ROW, 0, f"{_model_display(model)} Trades", styles["heading1"]
+    )
     next_row = _write_trade_log(ws, report.trades, styles)
     _write_current_model_signal(ws, next_row, report.current_signal, styles)
 
@@ -2867,11 +2919,13 @@ def _write_metric_cell(
 
 
 def _write_metrics_left_table(
-    ws: Any, df: pd.DataFrame, styles: dict[str, Any]
+    ws: Any, df: pd.DataFrame, model: Model, styles: dict[str, Any]
 ) -> None:
-    """Write the Metric / Strategy / Benchmark table on the Metrics sheet."""
+    """Write the Metric / model / benchmark table on the Metrics sheet."""
     n = len(df)
-    headers = ["Metric", "Strategy", "Benchmark"]
+    headers = _safe_table_columns(
+        ["Metric", _model_display(model), _benchmark_display(model)]
+    )
 
     for col_idx, col_name in enumerate(headers):
         ws.write(0, col_idx, col_name, styles["header"])
@@ -2924,9 +2978,9 @@ def write_metrics_sheet(
     df = build_metrics_table(metrics, model)
 
     # ---------------------------------------------------------------------------
-    # Left table — Metric / Strategy / Benchmark
+    # Left table - Metric / model / benchmark
     # ---------------------------------------------------------------------------
-    _write_metrics_left_table(ws, df, styles)
+    _write_metrics_left_table(ws, df, model, styles)
 
     # ---------------------------------------------------------------------------
     # Right table — Asset / Universe allocation summary (starts at col 4 = "E")
@@ -2995,10 +3049,12 @@ def _alloc_row_counts(alloc_df: pd.DataFrame) -> tuple[int, int]:
         for i in range(len(alloc_df))
         if alloc_df.iloc[i]["Asset"] not in _ALLOC_SECTION_MARKERS
         and alloc_df.iloc[i]["Asset"] != ""
-        and alloc_df.iloc[i]["Universe"] != "—"
+        and alloc_df.iloc[i]["Universe"] != _ALLOC_UNIVERSE_PLACEHOLDER
     )
     n_universe = sum(
-        1 for i in range(len(alloc_df)) if alloc_df.iloc[i]["Universe"] == "—"
+        1
+        for i in range(len(alloc_df))
+        if alloc_df.iloc[i]["Universe"] == _ALLOC_UNIVERSE_PLACEHOLDER
     )
     return n_assets, n_universe
 
