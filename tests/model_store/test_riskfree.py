@@ -166,11 +166,13 @@ class TestRiskFreeIntegration:
         assert (tiingo.backfill.source, tiingo.backfill.ticker) == ("FRED", "DTB3")
         assert tiingo.backfill.backfill is None
 
-        # YF maps to BIL> (explicit suppression) so the no-key default stays
-        # YF-only (#70).
+        # YF maps to bare BIL and inherits the full registry chain too (#268
+        # lifted the #70-era trailing-> suppression).
         yf = store._parse_ticker("RISKFREE", "YF")
         assert (yf.source, yf.ticker) == ("YF", "BIL")
-        assert yf.backfill is None
+        assert yf.backfill is not None
+        assert (yf.backfill.source, yf.backfill.ticker) == ("FRED", "DTB3")
+        assert yf.backfill.backfill is None
 
         pv = store._parse_ticker("RISKFREE", "PV")
         assert (pv.source, pv.ticker) == ("PV", "CASHX")

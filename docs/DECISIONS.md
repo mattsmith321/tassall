@@ -5,6 +5,33 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-29] Default YF risk-free chain unsuppressed (#268)
+
+**Decision:** `configs/riskfree.ini` maps YF to bare `BIL` instead of `BIL>`,
+so the default risk-free inherits BIL's registered `FRED|DTB3` chain and
+history extends from BIL's 2007 inception back to DTB3's 1954 start. The
+explicit `YF = BIL` line stays in the file (it now matches the built-in code
+default) so all three source mappings remain documented in one place. TIINGO
+(already bare `BIL`) and PV (`CASHX`) are unchanged, as is `banking.ini`'s
+2008 start date (kept for metric comparability; only its floor rationale was
+rewritten).
+
+**Rationale:** The #70-era suppression kept the no-key default YF-only and
+avoided a dependency on the gitignored LZP data. Both halves are dead: #261
+removed the LZP tail from BIL's engine chain, and a FRED key is already
+mandatory for any default run because every model unconditionally fetches the
+`FRED|CPIAUCSL` inflation reference (#121). Meanwhile the 2007 floor made the
+1998-window shelf portfolios (DS-Lazy, FA-Ultimate) fail on a clean checkout
+with missing risk-free periods. Behavior change is confined to pre-2007
+windows: splice keeps primary BIL data where present, so post-2007 results
+are unchanged.
+
+**Supersedes:** Narratively supersedes the `YF = BIL>` suppression recorded
+in the [2026-08-28] #70 inversion work and completes the reversal begun by
+the [2026-07-26] "RISKFREE inherits the risk-free ticker's full backfill
+chain" entry, whose bare-BIL intent the #70 carve-out had re-suppressed for
+YF.
+
 ## [2026-08-29] Missing risk-free period errors summarize the gap (#269)
 
 **Decision:** When Analytics finds missing risk-free execution returns, the
