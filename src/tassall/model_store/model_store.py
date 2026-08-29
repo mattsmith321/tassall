@@ -1527,6 +1527,13 @@ class ModelStore:
 
         self._validate_reference_placement(model, reference_fields)
 
+        if model.trade_execution != TRADE_EXECUTION_SIGNAL_CLOSE:
+            raise ModelError(
+                f"Model '{model.name}': MODEL references require "
+                f"trade_execution '{TRADE_EXECUTION_SIGNAL_CLOSE}' "
+                f"(got '{model.trade_execution}')"
+            )
+
         self._validate_composite_frequency(model.name, model.trading_frequency)
         self._validate_reference_names(model, model_refs)
 
@@ -1643,12 +1650,12 @@ class ModelStore:
         for name in (reference.ticker for reference in model_refs):
             if name.casefold() in reserved:
                 raise ModelError(
-                    f"Model '{model.name}': MODEL constituent '{name}' collides "
+                    f"Model '{model.name}': MODEL reference '{name}' collides "
                     "with a reserved output name or real ticker"
                 )
             if not self._is_safe_excel_name(name):
                 raise ModelError(
-                    f"Model '{model.name}': MODEL constituent '{name}' is not a "
+                    f"Model '{model.name}': MODEL reference '{name}' is not a "
                     "safe Excel worksheet name"
                 )
 

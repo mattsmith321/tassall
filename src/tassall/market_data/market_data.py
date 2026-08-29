@@ -963,6 +963,27 @@ def _emit_trailing_gaps(
     return gaps
 
 
+def _checked_role_tickers(model: "Model") -> list[str]:
+    """Coverage-checked role union in configured first-occurrence order.
+
+    Model.tickers is the ASSET/PORTFOLIO traded list; the three universe
+    lists cover TAA strategies. All four must be checked (GSG bugfix
+    2026-07-19 - ASSET models previously escaped coverage checking).
+    Benchmark, risk-free, and inflation reference roles are excluded.
+    """
+    return list(
+        dict.fromkeys(
+            config.ticker
+            for config in (
+                model.tickers
+                + model.possession_tickers
+                + model.offensive_tickers
+                + model.defensive_tickers
+            )
+        )
+    )
+
+
 def _check_coverage(
     prices: pd.DataFrame,
     model: "Model",
@@ -1001,19 +1022,7 @@ def _check_coverage(
     window_start = pd.Timestamp(model.start_date)
     window_end = pd.Timestamp(model.end_date)
 
-    # Universe tickers only — benchmark and risk-free excluded.
-    # Model.tickers is the ASSET/PORTFOLIO traded list; the three universe
-    # lists cover TAA strategies. Both must be checked (GSG bugfix
-    # 2026-07-19 — ASSET models previously escaped coverage checking).
-    universe_tickers: set[str] = {
-        c.ticker
-        for c in (
-            model.tickers
-            + model.possession_tickers
-            + model.offensive_tickers
-            + model.defensive_tickers
-        )
-    }
+    universe_tickers = _checked_role_tickers(model)
 
     # Internal-gap threshold: 1.5 × one trading period in calendar days.
     # For monthly models (ME) one period ≈ 30.5 days → threshold ≈ 46 days.
@@ -1145,16 +1154,7 @@ def _composite_coverage_rows(
     start = pd.Timestamp(model.start_date)
     end = pd.Timestamp(model.end_date)
     rows: list[_CoverageRow] = []
-    checked_tickers = dict.fromkeys(
-        config.ticker
-        for config in (
-            model.tickers
-            + model.possession_tickers
-            + model.offensive_tickers
-            + model.defensive_tickers
-        )
-    )
-    for ticker in checked_tickers:
+    for ticker in _checked_role_tickers(model):
         if ticker not in availability.columns:
             continue
         live = availability.loc[

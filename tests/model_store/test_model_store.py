@@ -2802,6 +2802,21 @@ class TestModelConstituentValidation:
 
         assert model.benchmark_ticker == TickerConfig("CORE", source="MODEL")
 
+    def test_benchmark_reference_rejects_next_close_host_at_load(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: VOO\n"
+            + self._xdm_section(
+                "HOST",
+                "benchmark_ticker: MODEL|CORE\ntrade_execution: next_close\n",
+            ),
+        )
+
+        with pytest.raises(ModelError, match="trade_execution"):
+            store.load("HOST")
+
     @pytest.mark.parametrize(
         "field",
         [

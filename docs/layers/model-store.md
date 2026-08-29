@@ -332,9 +332,11 @@ through the single `resolve_reference()` helper (resolve + ambiguity check, one
 error wording) - hydration-time validation and Orchestrator execution share it,
 so reference-resolution behavior cannot drift between the two. V1 is flat:
 self references, missing/ambiguous sections, and constituents containing another
-MODEL token fail hydration. Composite and constituent cadences are limited to
-`D`, `B`, matching `W-MON`..`W-FRI`, and `ME`; the composite must be no finer
-than its referenced models. Section names are casefold-checked against real
+MODEL token fail hydration. A host carrying any MODEL reference must use
+`trade_execution: signal_close`; other execution modes fail hydration rather
+than late in composite assembly. Composite and constituent cadences are
+limited to `D`, `B`, matching `W-MON`..`W-FRI`, and `ME`; the composite must
+be no finer than its referenced models. Section names are casefold-checked against real
 tickers, unified output keys, the fixed result-sheet names in `contracts.py`,
 duplicates within the `tickers` role, and Excel worksheet-name rules. A MODEL
 benchmark may match a MODEL constituent only with identical spelling, allowing
