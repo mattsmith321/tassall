@@ -288,3 +288,44 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-29)
+
+Implemented draft v3 on `mod/excel-display-names`:
+
+- Added single-source model, benchmark, and hub-tab display helpers and used
+  them for chart legends/titles, Performance Summary identities, Metrics
+  headers, and the Trades heading while leaving worksheet names, role labels,
+  Parameters ticker rendering, and internal Metrics DataFrame keys unchanged.
+- Added reserve-and-retry, case-insensitive table-header deduplication. Final
+  emitted names are reserved, so exact, case-only, model/benchmark, and suffix-
+  chain collisions remain deterministic and cannot make xlsxwriter omit a
+  table. Metrics computes one safe list for both header cells and `tbl_metrics`
+  metadata.
+- Replaced the scoped user/log em dashes with plain hyphens, including one
+  shared allocation placeholder used by both construction and row counting.
+- Added focused tests for display helpers, summary identities, chart titles and
+  series order, Metrics header/table parity, all collision modes, the generated-
+  suffix regression, Trades/unavailable labels, the allocation sentinel, and
+  the warning text.
+
+Verification:
+
+- `python -m ruff format .` - clean (`85 files left unchanged` after the final
+  pass).
+- `python -m ruff check .` - passed.
+- `python -m mypy src\` - passed (`46 source files`).
+- `python -m pytest tests\ -q` - passed (`2314 passed, 1 skipped`).
+- `python -m xenon --max-absolute B --max-modules B --max-average A src\` -
+  passed.
+- `python -m pip_audit -r requirements.txt --desc` - passed (`No known
+  vulnerabilities found`).
+- Real runtime: `.venv\Scripts\tassall.exe TDM --excel-results` - passed and
+  wrote ignored output `output/TDM_Results_20260829T180506_1.xlsx`. Workbook/XML
+  inspection confirmed summary identities `TDM` / `Benchmark (SPY)`,
+  Offensive/Defensive names, Metrics headers plus `tbl_metrics`, `TDM Trades`,
+  four `TDM - ...` chart titles, four model-first `TDM` / `Benchmark (SPY)`
+  series sets, and no em dash in chart titles.
+
+No push, PR, merge, main-branch change, or documentation close-out was
+performed.

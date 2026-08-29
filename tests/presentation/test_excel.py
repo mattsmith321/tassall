@@ -87,16 +87,25 @@ from tassall.presentation.excel import (
     _SUMMARY_NEUTRAL_PCT_COLS,
     _SUMMARY_PCT_COLS,
     ExcelPresenter,
+    _add_table,
     _apply_batch_3color_scale,
+    _benchmark_display,
     _hub_chart_series_specs,
+    _model_display,
     _output_path,
     _possession_asset_signal_col_letter,
     _possession_ticker_order,
     _resolve_ticker_series,
+    _safe_table_columns,
     _set_hub_column_widths,
     _summary_date_fmt,
+    _tab_display,
+    _write_hub_charts,
     _write_metric_cell,
+    _write_metrics_left_table,
     _write_summary_cell,
+    _write_summary_section,
+    build_allocation_table,
     build_annual_hub_table,
     build_metrics_table,
     build_monthly_hub_table,
@@ -105,6 +114,7 @@ from tassall.presentation.excel import (
     build_summary_row,
     format_effective_window,
     write_batch_summary,
+    write_hub_sheet,
 )
 
 # ===========================================================================
@@ -671,6 +681,214 @@ class TestBuildSummaryRow:
         bm_row = build_summary_row(metrics.benchmark_metrics, _make_model())
         assert not np.isclose(strat_row["CAGR"], bm_row["CAGR"])
 
+    def test_display_name_overrides_metrics_name(self):
+        row = build_summary_row(
+            _make_metrics(model_name="internal"),
+            _make_model(),
+            display_name="Displayed",
+        )
+        assert row["Name"] == "Displayed"
+
+
+class TestDisplayNames:
+    def test_model_display_uses_model_name(self):
+        assert _model_display(_make_model(name="TDM")) == "TDM"
+
+    def test_benchmark_display_uses_bare_ticker(self):
+        assert _benchmark_display(_make_model()) == "Benchmark (VFINX)"
+
+    def test_model_sourced_benchmark_needs_no_special_case(self):
+        model = replace(
+            _make_model(),
+            benchmark_ticker=TickerConfig(ticker="MJS-Blended", source="MODEL"),
+        )
+        assert _benchmark_display(model) == "Benchmark (MJS-Blended)"
+
+    def test_tab_display_substitutes_only_model_sheet(self):
+        model = _make_model(name="TDM")
+        assert _tab_display("Model", model) == "TDM"
+        assert _tab_display("Offensive", model) == "Offensive"
+
+
+class TestSafeTableColumns:
+    @pytest.mark.parametrize(
+        ("columns", "expected"),
+        [
+            (["Metric", "Metric", "Benchmark"], ["Metric", "Metric_1", "Benchmark"]),
+            (["Metric", "metric", "Benchmark"], ["Metric", "metric_1", "Benchmark"]),
+            (
+                ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)"],
+                ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)_1"],
+            ),
+            (["Date", "date", "date_1"], ["Date", "date_1", "date_1_1"]),
+        ],
+    )
+    def test_reserve_and_retry_dedup(self, columns, expected):
+        assert _safe_table_columns(columns) == expected
+
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            ["Metric", "Metric", "Benchmark"],
+            ["Metric", "metric", "Benchmark"],
+            ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)"],
+            ["Date", "date", "date_1"],
+        ],
+    )
+    def test_add_table_creates_table_for_colliding_headers(self, columns):
+        import io
+        import warnings
+
+        import xlsxwriter
+
+        workbook = xlsxwriter.Workbook(io.BytesIO(), {"in_memory": True})
+        worksheet = workbook.add_worksheet("Test")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _add_table(worksheet, 0, 0, 1, len(columns) - 1, columns, name="tbl_test")
+
+        assert len(worksheet.tables) == 1
+        assert not any("Duplicate header name" in str(item.message) for item in caught)
+        workbook.close()
+
+
+class TestIdentitySurfaceWriters:
+    @staticmethod
+    def _styles():
+        from collections import defaultdict
+
+        return defaultdict(lambda: "FORMAT")
+
+    @pytest.mark.parametrize(
+        ("sheet_name", "metrics_name", "expected_name"),
+        [
+            ("Model", "Test Model", "Test Model"),
+            ("Offensive", COL_KEY_OFFENSIVE, "Offensive"),
+            ("Defensive", COL_KEY_DEFENSIVE, "Defensive"),
+        ],
+    )
+    def test_summary_names_use_tab_and_benchmark_displays(
+        self, sheet_name, metrics_name, expected_name
+    ):
+        from unittest.mock import MagicMock
+
+        worksheet = MagicMock()
+        tab_metrics = _make_metrics(model_name=metrics_name, with_benchmark=False)
+        benchmark = _make_metrics(model_name="YF:VFINX", with_benchmark=False)
+
+        _write_summary_section(
+            worksheet,
+            sheet_name,
+            tab_metrics,
+            benchmark,
+            _make_model(),
+            self._styles(),
+        )
+
+        names = [
+            call.args[2]
+            for call in worksheet.write.call_args_list
+            if call.args[:2] in ((2, 0), (3, 0))
+        ]
+        assert names == [expected_name, "Benchmark (VFINX)"]
+
+    @pytest.mark.parametrize(
+        ("model_name", "expected"),
+        [
+            ("Test Model", ["Metric", "Test Model", "Benchmark (VFINX)"]),
+            ("Metric", ["Metric", "Metric_1", "Benchmark (VFINX)"]),
+            ("metric", ["Metric", "metric_1", "Benchmark (VFINX)"]),
+            (
+                "Benchmark (VFINX)",
+                ["Metric", "Benchmark (VFINX)", "Benchmark (VFINX)_1"],
+            ),
+        ],
+    )
+    def test_metrics_cells_and_table_metadata_share_safe_headers(
+        self, model_name, expected
+    ):
+        import io
+        import warnings
+
+        import xlsxwriter
+
+        workbook = xlsxwriter.Workbook(io.BytesIO(), {"in_memory": True})
+        worksheet = workbook.add_worksheet("Metrics")
+        one_blank_row = pd.DataFrame([{"Metric": "", "Strategy": "", "Benchmark": ""}])
+        styles = {"header": None, "default": None}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _write_metrics_left_table(
+                worksheet, one_blank_row, _make_model(name=model_name), styles
+            )
+
+        string_by_index = {
+            index: value for value, index in workbook.str_table.string_table.items()
+        }
+        written = [
+            string_by_index[worksheet.table[0][index].string] for index in range(3)
+        ]
+        table = worksheet.tables[0]
+        table_headers = [column["name"] for column in table["columns"]]
+        assert written == expected
+        assert table["name"] == "tbl_metrics"
+        assert table_headers == expected
+        assert not any("Duplicate header name" in str(item.message) for item in caught)
+        workbook.close()
+
+    def test_model_chart_titles_use_display_name_and_plain_hyphen(self):
+        from unittest.mock import MagicMock
+
+        workbook = MagicMock()
+        worksheet = MagicMock()
+        charts = []
+
+        def make_chart(options):
+            del options
+            chart = MagicMock()
+            charts.append(chart)
+            return chart
+
+        workbook.add_chart.side_effect = make_chart
+        _write_hub_charts(
+            workbook,
+            worksheet,
+            "Model",
+            COL_KEY_MODEL,
+            _make_model(),
+            monthly_hdr_row=10,
+            n_periods=2,
+            has_bm_tab=True,
+            styles=self._styles(),
+        )
+
+        titles = [chart.set_title.call_args.args[0]["name"] for chart in charts]
+        assert titles == [
+            "Test Model - Cumulative Return",
+            "Test Model - Compound Return",
+            "Test Model - Balance",
+            "Test Model - Drawdown",
+        ]
+        assert all("—" not in title for title in titles)
+
+    def test_unavailable_line_uses_plain_hyphen(self):
+        from unittest.mock import MagicMock
+
+        workbook = MagicMock()
+        worksheet = workbook.add_worksheet.return_value
+        write_hub_sheet(
+            workbook,
+            "Offensive",
+            COL_KEY_OFFENSIVE,
+            None,
+            _make_backtest_result(),
+            _make_model(),
+            self._styles(),
+        )
+        worksheet.write.assert_called_once_with(
+            0, 0, "Offensive - data not available", "FORMAT"
+        )
+
 
 class TestHubColumnWidths:
     @pytest.mark.parametrize("ticker_shift", [0, 1])
@@ -1007,6 +1225,12 @@ class TestBuildMetricsTable:
         row = df[df["Metric"] == "Maximum Drawdown"].iloc[0]
         assert float(row["Strategy"]) < 0
 
+    def test_allocation_universe_placeholder_is_plain_hyphen(self):
+        table = build_allocation_table(_make_metrics(), _make_model())
+        universe_row = table[table["Asset"] == "Offensive"].iloc[0]
+        assert universe_row["Universe"] == "-"
+        assert "—" not in str(universe_row["Universe"])
+
 
 # ===========================================================================
 # TestBuildParametersTable
@@ -1155,15 +1379,15 @@ class TestHubChartSeriesSpecs:
                 "Model",
                 COL_KEY_MODEL,
                 True,
-                [("Model", "Model"), ("Benchmark (SPY)", "SPY")],
+                [("Test Model", "Model"), ("Benchmark (SPY)", "SPY")],
             ),
-            ("Model", COL_KEY_MODEL, False, [("Model", "Model")]),
+            ("Model", COL_KEY_MODEL, False, [("Test Model", "Model")]),
             (
                 "Offensive",
                 COL_KEY_OFFENSIVE,
                 True,
                 [
-                    ("Model", "Model"),
+                    ("Test Model", "Model"),
                     ("Benchmark (SPY)", "SPY"),
                     ("Offensive", "Offensive"),
                 ],
@@ -1173,7 +1397,7 @@ class TestHubChartSeriesSpecs:
                 COL_KEY_DEFENSIVE,
                 True,
                 [
-                    ("Model", "Model"),
+                    ("Test Model", "Model"),
                     ("Benchmark (SPY)", "SPY"),
                     ("Defensive", "Defensive"),
                 ],
@@ -1183,7 +1407,7 @@ class TestHubChartSeriesSpecs:
                 "VFINX",
                 True,
                 [
-                    ("Model", "Model"),
+                    ("Test Model", "Model"),
                     ("Benchmark (SPY)", "SPY"),
                     ("VFINX", "VFINX"),
                 ],
@@ -1192,13 +1416,13 @@ class TestHubChartSeriesSpecs:
                 "SPY",
                 "SPY",
                 True,
-                [("Model", "Model"), ("SPY", "SPY")],
+                [("Test Model", "Model"), ("SPY", "SPY")],
             ),
             (
                 "Offensive",
                 COL_KEY_OFFENSIVE,
                 False,
-                [("Model", "Model"), ("Offensive", "Offensive")],
+                [("Test Model", "Model"), ("Offensive", "Offensive")],
             ),
         ],
     )
@@ -1207,7 +1431,10 @@ class TestHubChartSeriesSpecs:
             _hub_chart_series_specs(
                 sheet_name,
                 col_key,
-                "SPY",
+                replace(
+                    _make_model(),
+                    benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+                ),
                 include_benchmark=include_benchmark,
             )
             == expected
@@ -1344,11 +1571,14 @@ class TestExcelFileOutput:
                     for part in chart_parts
                 ]
 
-        benchmark_name = f"Benchmark ({bm_ticker})"
+        model_name = _model_display(model)
+        benchmark_name = _benchmark_display(model)
         for series_names in series_orders:
-            if "Model" in series_names and benchmark_name in series_names:
-                assert series_names.index("Model") < series_names.index(benchmark_name)
-        assert series_orders.count(["Model", benchmark_name]) == 4
+            if model_name in series_names and benchmark_name in series_names:
+                assert series_names.index(model_name) < series_names.index(
+                    benchmark_name
+                )
+        assert series_orders.count([model_name, benchmark_name]) == 4
 
     def test_real_nan_cells_are_blank_on_metrics_sheet(self):
         try:
@@ -1913,12 +2143,18 @@ class TestBuildPossessionTable:
         assert "MISSING" in table.columns
         assert table["MISSING"].isna().all()
 
-    def test_returns_none_when_indicator_data_is_none(self):
+    def test_returns_none_when_indicator_data_is_none(self, caplog):
         """Returns None when result.indicator_data is None."""
         result, model, _, _ = self._make_result_with_preperiod()
         result.indicator_data = None
-        df = build_possession_table(result, model)
+        with caplog.at_level("WARNING", logger="tassall.presentation"):
+            df = build_possession_table(result, model)
         assert df is None
+        assert (
+            "build_possession_table: result.indicator_data is None - "
+            "Possession tab will be empty."
+        ) in caplog.messages
+        assert all("—" not in message for message in caplog.messages)
 
     def test_indicator_scores_are_numeric(self):
         """Ticker score columns contain numeric (float) values for non-T₀ rows."""
@@ -1953,6 +2189,7 @@ class TestWriteTradesSheet:
 
         assert wb.sheetnames[2:5] == ["Metrics", "Trades", "Possession"]
         ws = wb["Trades"]
+        assert ws["A1"].value == "Test Model Trades"
         assert [ws.cell(4, col).value for col in range(1, 10)] == [
             "#",
             "Start Date",
