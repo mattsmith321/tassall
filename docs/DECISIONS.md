@@ -5,6 +5,33 @@ of TASSALL. Each entry captures what was decided, why, and what was explicitly r
 
 Entries are in reverse chronological order (newest first), dated `YYYY-MM-DD`.
 
+## [2026-08-29] Engine backfill catalog names engine-shipped sources only (#261)
+
+**Decision:** The engine's `configs/backfills.ini` carries no `LZP|` segments:
+the 21 chains with LZP tails were truncated to their YF/FRED segments, and the
+seven entries whose only tail was LZP (BNDX, CWB, EFV, EMB, LQD, PFF, VT) were
+deleted outright, leaving 38 entries. The header no longer names the now
+lab-resident `docs/AssetBackfills.xlsx` workbook as this file's source of
+truth: the engine catalog is a frozen example set naming only sources the
+engine ships (YF, FRED), while the lab's own catalog deliberately diverges,
+keeping its LZP tails and the workbook linkage.
+
+**Rationale:** #246 removed all PV/LZP code and config-key knowledge from the
+engine; catalog references to LZP should have left with it. Until they did, on
+a clean checkout every bare-ticker config (the assets.ini and portfolios.ini
+shelves, anything inheriting the bare defaults benchmark) died at fetch time
+on `Source 'LZP' is not registered`. Simple truncation, not chain rework: the
+YF fund/index middles carry the example-grade history, and deep monthly
+history is a lab concern.
+
+**Supersedes:** Narratively supersedes the LZP-tail reasoning in the
+[2026-07-26] "RISKFREE inherits the risk-free ticker's full backfill chain"
+entry: BIL's registered chain is now `BIL>FRED|DTB3`, so the "nearly every
+chain ends in an LZP tail" premise no longer holds. The `YF = BIL>`
+suppression itself is unchanged here; whether to lift it is #268. Companion
+follow-up: #269 (compact the missing-risk-free-periods error surfaced by the
+close-out verification).
+
 ## [2026-08-28] PORTFOLIO model constituents use anchored synthetic equity curves (#245)
 
 **Decision:** Extend the existing `PORTFOLIO` strategy with explicit

@@ -163,9 +163,8 @@ class TestRiskFreeIntegration:
         explicit_bil = store._parse_ticker("BIL", tiingo.source)
         assert tiingo == explicit_bil
         assert tiingo.backfill is not None
-        assert tiingo.backfill.backfill is not None
-        assert tiingo.backfill.backfill.source == "LZP"
-        assert tiingo.backfill.backfill.ticker == "BIL"
+        assert (tiingo.backfill.source, tiingo.backfill.ticker) == ("FRED", "DTB3")
+        assert tiingo.backfill.backfill is None
 
         # YF maps to BIL> (explicit suppression) so the no-key default stays
         # YF-only (#70).
