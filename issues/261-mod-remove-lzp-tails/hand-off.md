@@ -131,3 +131,63 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-29)
+
+- Review #1's test-coupling finding is folded correctly. The Tests section
+  now names the real-catalog integration test, and its proposed assertions
+  match the actual `TickerConfig` structure after truncation: TIINGO BIL has
+  one `FRED|DTB3` backfill node whose `backfill` is `None`. The existing
+  equality assertion against explicit BIL and the YF/PV blocks can remain
+  unchanged. Scope and Files also include this one expectation update, and no
+  other text claims there are no changes under `tests/`.
+- Review #1's acceptance finding is folded correctly. An exact 38-entry count
+  plus absence of BNDX, CWB, EFV, EMB, LQD, PFF, and VT verifies deletion
+  rather than primary-only no-ops, while the `rg` no-match convention is
+  explicit.
+- Blocking - the first Constraints bullet still says "Config and doc files
+  only," which contradicts the now-required edit to
+  `tests/model_store/test_riskfree.py`. Replace it with an accurate boundary,
+  such as "Config and doc files plus the one test expectation named above; no
+  changes under `src/`." The later no-code/xenon rationale can then refer
+  specifically to no production-code changes. The top-level "config-only
+  removal" description may remain because it characterizes the production
+  behavior rather than the verification update.
+- Apart from that stale constraint, the revised spec is internally consistent,
+  introduces no scope creep or layer-boundary conflict, and preserves the
+  previously verified chain table, header framing, runtime coverage, and prose
+  style requirements.
+
+NO-GO (reconcile the Constraints file boundary with the in-scope test update).
+
+## Spec-review request #3 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/261-mod-remove-lzp-tails/spec.md (on branch
+mod/remove-lzp-tails, its first commit).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. The single blocking
+item was accepted; what changed in draft v3 (one edit):
+- The first Constraints bullet now reads "Config and doc files plus the one
+  test expectation named in Tests; no changes under src/. No production-code
+  changes, so the xenon complexity gate is unaffected but still runs in the
+  gate set." - reconciling the file boundary with the in-scope
+  tests/model_store/test_riskfree.py expectation update.
+Nothing else changed from draft v2. Check no remaining spec text contradicts
+the test-file scope.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
