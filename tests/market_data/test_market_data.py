@@ -162,6 +162,45 @@ class TestCompositeAssembly:
         )
         assert any(gap.ticker == "CORE" for gap in result.coverage_gaps)
 
+    def test_source_tickers_extend_with_synthetic_labels(self) -> None:
+        # A real constituent WITH a backfill chain makes source_tickers
+        # non-None; the synthetic column must then carry its section label on
+        # live rows as an object column (#265: reindex materialized it as
+        # float64 and the label assignment raised TypeError).
+        real = {
+            ticker: make_daily_prices(ticker, "2019-12-01", "2020-03-31")
+            for ticker in ("RF", "BM", "CPI")
+        }
+        real["CORE"] = _make_spliced_price_df(
+            canonical="CORE",
+            backfill="OLD-CORE",
+            splice_date="2020-02-01",
+            start="2019-12-02",
+            end="2020-03-31",
+        )
+        market_data = make_market_data(real)
+        series, live = self._synthetic()
+
+        result = market_data.fetch_composite(
+            self._model(),
+            {"Sleeve": series},
+            {"Sleeve": "ME"},
+            {"Sleeve": live},
+        )
+
+        provenance = result.source_tickers
+        assert provenance is not None
+        assert provenance.index.equals(result.prices.index)
+        assert list(provenance.columns) == list(result.prices.columns)
+        sleeve = provenance["Sleeve"]
+        assert sleeve.loc[pd.Timestamp("2020-01-31")] == "Sleeve"
+        # Terminal live observation is clamped onto end_date and stays labeled.
+        assert sleeve.loc[pd.Timestamp("2020-03-15")] == "Sleeve"
+        # The anchor row is a calculation-only price, never labeled provenance.
+        assert pd.isna(sleeve.loc[pd.Timestamp("2019-12-31")])
+        core_early = provenance["CORE"].loc[: pd.Timestamp("2020-01-31")].dropna()
+        assert (core_early == "OLD-CORE").all()
+
     def test_signal_close_is_required(self) -> None:
         model = replace(self._model(), trade_execution="next_close")
         series, live = self._synthetic()

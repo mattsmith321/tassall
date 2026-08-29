@@ -1128,7 +1128,11 @@ def _merge_source_tickers(
         return None
     merged = source_tickers.reindex(index=index, columns=columns)
     for name, live_index in live_indexes.items():
-        merged.loc[merged.index.isin(live_index), name] = name
+        # reindex materializes the new synthetic columns as all-NaN float64;
+        # label values need an object column or pandas rejects the assignment.
+        column = pd.Series(float("nan"), index=index, dtype=object)
+        column[index.isin(live_index)] = name
+        merged[name] = column
     return merged
 
 
