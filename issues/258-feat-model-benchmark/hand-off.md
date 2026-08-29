@@ -43,3 +43,113 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-29)
+
+Findings:
+
+- **Blocking - D7/D8 promise a leading benchmark warning that the specified
+  implementation cannot produce and that conflicts with the current coverage
+  contract.** `_composite_coverage_rows` feeds `_emit_trailing_gaps`, which
+  emits only `gap_type="trailing"`. `CoverageGap` and the 2026-08-14 decision
+  explicitly say Market Data no longer produces leading gaps; Simulation owns
+  leading selectability through `BacktestResult.leading_asset_shortfalls`.
+  Simulation's TAA path considers effective universe members only, and its
+  buy-and-hold path considers `model.tickers` only, so a benchmark-only MODEL
+  ref is absent from that surface too. Its leading NaN returns are then filled
+  with 0.0 by the existing benchmark-return path without any warning. Revise
+  the spec to choose and specify one coherent behavior: either limit D7/D8 and
+  the coverage acceptance test to trailing coverage, or design an explicit
+  benchmark-leading diagnostic with its owning layer, contract, logging,
+  presentation, tests, and documentation spelled out. The current claim that
+  the existing D7 coverage warning handles a data-driven leading shortfall is
+  false.
+
+- **Blocking - D7 leaves open-run frontier semantics ambiguous.** Adding the
+  MODEL benchmark row to the list passed to `_emit_trailing_gaps` makes its
+  `data_end` participate in `max(valid_ends)`. On an open run, a benchmark that
+  is fresher than the traded set will therefore create trailing warnings for
+  traded constituents; real benchmarks remain excluded from that horizon.
+  The spec must decide whether this MODEL-only asymmetry is intentional. If it
+  is not, the design needs a way to diagnose the benchmark against the traded
+  frontier without allowing it to define that frontier. Add an open-run test
+  covering a benchmark ahead of and behind the traded set.
+
+- The documentation/file scope misses two current source-of-truth statements
+  that this feature makes stale. `CLAUDE.md` says only a PORTFOLIO ticker with
+  source MODEL is legal, and the `Model` and `PriceData` docstrings in
+  `src/tassall/contracts.py` describe MODEL columns as PORTFOLIO constituents
+  only. Include those documentation updates even though no dataclass shape
+  changes.
+
+- The requested D5 downstream audit otherwise supports the design. Simulation
+  de-duplicates the ticker-name union and inserts benchmark returns before
+  per-asset returns; Allocation never adds a separate benchmark column;
+  Analytics uses the one dynamic benchmark key; Presentation derives one asset
+  sheet name and suppresses benchmark self-comparison charts; debug dumps emit
+  the already-unified frames. Identical spelling is therefore sufficient for
+  one column to serve both traded and benchmark roles.
+
+- D4 is correct against the current code. `real_names` already reserves every
+  non-MODEL top-level output-column name, including a real benchmark, while the
+  unconditional benchmark entry is the only self-collision for a MODEL
+  benchmark. Deleting it still preserves collisions against different real
+  tickers and result worksheet names.
+
+- D2 and D6 match the current flow: benchmark refs already enter
+  `_reference_fields`, so the host-frequency and per-reference cadence checks
+  run once placement admits them; the PriceData memo key already includes the
+  full benchmark `TickerConfig`; and identical tickers/benchmark refs can skip
+  the second synthetic build without changing the constituent memo key.
+  `validate_frequency_compatibility` remains immediately after either fetch
+  path.
+
+- The sample reference is viable at the configuration layer. `[TDM]` resolves
+  uniquely from `configs/tdm.ini`, both ADM and TDM use the default ME cadence,
+  and both effective example windows start on 2008-01-01. The real networked
+  CLI run remains an implementation acceptance check.
+
+NO-GO (resolve the leading-coverage contradiction and open-run frontier
+semantics, then update the missed guardrail/docstring scope).
+
+## Spec-review request #2 (Claude, 2026-08-29)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/258-feat-model-benchmark/spec.md (on branch
+feat/model-benchmark, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. What changed:
+- Both blockers resolved by DELETION, not a new diagnostic: D7 now excludes
+  the MODEL benchmark column from composite coverage rows entirely
+  (parity with real benchmarks; no Market Data code change at all), and D8
+  now specifies real-benchmark-parity leading behavior (0.0 fill, no
+  host-level warning), with the constituent run's own logs named as the
+  diagnostic surface. Check the revised D7/D8 text is internally coherent
+  and consistent with the 2026-08-14 coverage decision and the current
+  Simulation benchmark-return path.
+- Tests reworked to match: coverage-row tests replaced by exclusion tests
+  (no benchmark row; open-run fresher-benchmark produces no spurious
+  trailing warnings) and a D8 shortfall test asserting 0.0-fill parity.
+  Check these are implementable against the current test surfaces.
+- Docs scope now includes the contracts.py Model/PriceData docstrings and
+  docs/USAGE.md's model-of-models section; CLAUDE.md was checked and
+  carries no placement statement, so it is deliberately not in scope -
+  confirm or refute that.
+- market_data.py is out of the Files list; confirm nothing in the revised
+  design still requires touching it.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

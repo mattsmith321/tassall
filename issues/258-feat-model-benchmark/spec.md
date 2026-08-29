@@ -3,11 +3,11 @@
 **Type:** feat - MODEL references in `benchmark_ticker`, resolved to the
 referenced model's simulated equity curve
 **Files:** `src/tassall/model_store/model_store.py`,
-`src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`,
+`src/tassall/orchestrator.py`, `src/tassall/contracts.py` (docstrings only),
 `configs/adm.ini`, tests, docs (see Docs)
 **Prerequisite:** none (#245 and #265 are merged)
 **Branch:** feat/model-benchmark  (this PR closes #258)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -29,7 +29,8 @@ simulated equity curve, which then flows everywhere the benchmark series is
 used today (metrics, charts, workbook). Downstream layers (Simulation,
 Analytics, Presentation) only ever read `model.benchmark_ticker.ticker` as a
 column name, so no downstream change is needed - the work is in validation
-(Model Store), orchestration, and price assembly (Market Data).
+(Model Store) and orchestration; Market Data's composite assembly already
+handles the benchmark column unchanged (D7).
 
 ## Scope
 
@@ -39,7 +40,6 @@ In scope:
 - Validation changes in `ModelStore.validate_model_references` and helpers.
 - Orchestrator composite-path trigger and synthetic-series assembly for the
   benchmark reference.
-- Composite coverage-row visibility for the MODEL benchmark column.
 - A living sample config (`[ADM-MB]` in `configs/adm.ini` using
   `benchmark_ticker: MODEL|TDM`).
 - Docs per the Docs section.
@@ -50,6 +50,8 @@ Out of scope (see Deferred):
 - MODEL refs in `risk_free_ticker` / `inflation_ticker` (stay rejected).
 - Nested/blend benchmarks (benchmark model containing MODEL refs).
 - Composite-path `trade_execution` support beyond `signal_close`.
+- Benchmark coverage/leading diagnostics at the host level (benchmark
+  columns, real or MODEL, are not coverage-diagnosed; see D7/D8).
 
 ## Design
 
@@ -157,35 +159,49 @@ No change to `_constituent_result`, `_build_synthetic_series`, or the memo
 cache key. The label for the benchmark constituent run follows the existing
 `f"{label} / {reference}"` pattern.
 
-### D7. Market Data: assembly works as-is; coverage rows extended
+### D7. Market Data: no code change; benchmark columns stay outside coverage
+(revised, review #1)
 
-`fetch_composite` needs no assembly change: `_collect_configs` already
+`fetch_composite` needs no change at all: `_collect_configs` already
 includes `benchmark_ticker` (so the ordered-columns pass picks up the
 synthetic benchmark column in stable order) and `exclude_model_sources=True`
 already keeps MODEL configs out of the real fetch. The synthetic benchmark
 series arrives through the same `synthetic_series` /`source_frequencies` /
 `live_indexes` dicts.
 
-One visibility change: `_composite_coverage_rows` iterates `model.tickers`
-only, so a MODEL benchmark column would be invisible to the trailing/leading
-coverage warnings. Extend it to also emit a row for the benchmark reference
-when `benchmark_ticker.source == "MODEL"` and its name is not already covered
-by a tickers row (the D5 coincide case must not produce a duplicate row).
-Real-benchmark coverage behavior in the composite path is NOT changed by this
-spec (that is pre-existing #245 behavior; widening coverage to all real
-columns is out of scope).
+The MODEL benchmark column is EXCLUDED from `_composite_coverage_rows`,
+exactly as real benchmark columns are excluded from coverage today:
+benchmark columns, real or synthetic, are not coverage-diagnosed. Draft v1
+proposed adding a benchmark coverage row; review #1 showed that was doubly
+wrong - the composite coverage machinery emits only `gap_type="trailing"`
+(leading selectability is owned by Simulation per the 2026-08-14 decision),
+and a benchmark row's `data_end` would participate in the open-run
+`max(valid_ends)` trailing frontier, letting a fresher benchmark generate
+spurious trailing warnings against the traded set.
 
-### D8. Warmup/window semantics (decided)
+Data problems in the benchmark model are not silent overall: the benchmark
+constituent runs as a full backtest under the `f"{label} / {reference}"`
+label, and that run logs its OWN coverage gaps and leading-asset shortfalls
+through the normal channels at the layer that owns them.
+
+### D8. Warmup/window semantics (decided; revised, review #1)
 
 Mirror #245's constituent handling verbatim; no new machinery. The benchmark
 constituent runs with imposed host `start_date`/`end_date`; its own Market
 Data warmup fetch reaches back before the imposed start, and its own
 Simulation-layer warmup truncation applies, so in the normal case its equity
 curve is live from the host's first reporting row (with the 1.0 anchor one
-bucket prior). A data-driven leading shortfall (benchmark model's tickers
-lack pre-start history for its warmup) surfaces through the existing
-flagged-but-kept coverage warnings (via D7) - no new fail-fast, consistent
-with the repo's no-strict-coverage posture.
+bucket prior).
+
+A data-driven leading shortfall (benchmark model's tickers lack pre-start
+history for its warmup) behaves at the host level exactly like a
+late-starting REAL benchmark does today: the benchmark column's leading NaN
+returns are filled with 0.0 by the existing benchmark-return path, with no
+host-level warning. No new fail-fast and no new diagnostic - uniform with
+real benchmarks, consistent with the repo's no-strict-coverage posture, and
+the shortfall's cause is visible in the constituent run's own logs (D7). A
+host-level benchmark-leading diagnostic, if ever wanted, is a separate issue
+about benchmarks generally.
 
 ### D9. Inherited composite-path constraint: signal_close
 
@@ -227,8 +243,7 @@ Suggested sequencing (single PR, no tiers):
    includes `benchmark_ticker`.
 2. Orchestrator: D6 trigger + benchmark assembly in
    `_fetch_composite_prices`, and tests.
-3. Market Data: D7 coverage-row extension, and tests.
-4. Config sample (D10), docs, decision-log entry.
+3. Config sample (D10), contracts docstrings, docs, decision-log entry.
 
 ## Tests
 
@@ -271,13 +286,13 @@ Orchestrator (`tests/test_orchestrator.py` /
   fixture runs through Analytics; benchmark-derived metrics/series use the
   synthetic curve (assert the benchmark column equals the constituent's
   resampled equity curve, not any real ticker).
-
-Market Data (`tests/market_data/test_market_data.py` or the coverage tests):
-
-- `_composite_coverage_rows` (via `fetch_composite`) emits a row for the
-  MODEL benchmark column; a short benchmark curve produces a
-  flagged-but-kept leading/trailing warning, not an error; the D5 coincide
-  case emits no duplicate row.
+- D7: composite coverage rows contain NO row for the MODEL benchmark column
+  (parity with real-benchmark exclusion), and an open-run composite with a
+  benchmark fresher than the traded set produces no trailing warnings
+  against the traded constituents.
+- D8 shortfall case: a benchmark constituent whose curve starts after the
+  host's first reporting row runs without error and its leading benchmark
+  returns are 0.0-filled, matching the real-benchmark path.
 
 Acceptance criteria:
 
@@ -289,6 +304,10 @@ Acceptance criteria:
 - Local CI gate set passes, including xenon (max-absolute B, CC <= 10) -
   note `_fetch_composite_prices` and `_validate_reference_names` both grow
   branches; extract helpers rather than exceed the gate.
+
+Test-file note: draft v1's Market Data coverage tests are dropped with the
+D7 revision; the D7 exclusion tests live with the orchestrator/integration
+tests since no Market Data code changes.
 
 ## Constraints
 
@@ -314,10 +333,19 @@ On close (same PR):
   coincide case; signal_close constraint; the `[ADM-MB]` example.
 - `docs/layers/model-store.md`: placement rule update, reserved/duplicate
   name-check semantics for the benchmark slot.
-- `docs/layers/market-data.md`: composite assembly now includes the
-  benchmark synthetic column; coverage-row extension.
+- `docs/layers/market-data.md`: composite assembly may now include a
+  benchmark synthetic column (no Market Data code change; benchmark columns
+  stay outside coverage diagnostics).
 - `docs/ARCHITECTURE.md`: orchestration/composite-seam description mentions
   the benchmark reference where it describes constituent runs.
+- `src/tassall/contracts.py` docstrings (review #1): `Model` ("A PORTFOLIO
+  ticker with source MODEL names a flat model constituent") and `PriceData`
+  ("Composite PORTFOLIO runs may also contain synthetic MODEL columns") no
+  longer describe MODEL columns as PORTFOLIO-constituents-only; update both
+  to admit the benchmark slot on any strategy. No dataclass shape changes.
+- `docs/USAGE.md` (review #1): the model-of-models section describes MODEL
+  tokens as PORTFOLIO `tickers` only; mention the benchmark form.
+  (CLAUDE.md was checked and carries no placement statement - no change.)
 - `docs/decisions/2026-08.md`: decision entry (placement-rule extension,
   uniform host frequency constraint, coincide-dedup semantics) +
   `docs/DECISIONS.md` index line.
@@ -327,11 +355,10 @@ On close (same PR):
 - `src/tassall/model_store/model_store.py` - placement, reserved set,
   name checks.
 - `src/tassall/orchestrator.py` - composite trigger, benchmark assembly.
-- `src/tassall/market_data/market_data.py` - composite coverage rows.
+- `src/tassall/contracts.py` - `Model` / `PriceData` docstrings only.
 - `configs/adm.ini` - `[ADM-MB]` sample section.
 - `tests/model_store/test_model_store.py`, `tests/test_orchestrator.py`,
-  `tests/test_model_blend_integration.py`,
-  `tests/market_data/test_market_data.py` (or sibling coverage test file).
+  `tests/test_model_blend_integration.py`.
 - Docs listed above.
 
 ## Deferred
@@ -340,4 +367,5 @@ On close (same PR):
 - MODEL refs in `risk_free_ticker` / `inflation_ticker`.
 - Multiple simultaneous benchmarks; compare-style output (#259).
 - `next_close` support on the composite path (D9; #245 v1 constraint).
-- Widening composite coverage rows to all real (non-tickers) columns.
+- Host-level benchmark coverage/leading diagnostics (real or MODEL
+  benchmarks alike; would be its own issue about benchmarks generally).
