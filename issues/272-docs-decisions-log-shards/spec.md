@@ -7,9 +7,10 @@ slim index; no entry content changes
 `docs/decisions/2026-08.md`, `docs/AGENTS.md`, `docs/WORKFLOW.md`,
 `docs/ARCHITECTURE.md`, `docs/USAGE.md`, `docs/layers/decisions.md`,
 `docs/layers/model-store.md`, `docs/layers/simulation.md`, `CLAUDE.md`,
+`src/tassall/decisions/decisions.py` (docstring-only),
 `issues/272-docs-decisions-log-shards/migrate_decisions.py`
 **Branch:** docs/decisions-log-shards  (this PR closes #272)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -53,9 +54,15 @@ Out of scope:
   written prose only).
 - Renumbering, rewriting, or merging historical entries.
 - Retargeting the general (non-entry-specific) cross-references; they keep
-  pointing at `docs/DECISIONS.md`, which remains a real file.
-- Any engine code. The migration script lives in `issues/` and is never
-  imported by anything.
+  pointing at `docs/DECISIONS.md`, which remains a real file. This includes
+  `README.md`'s general link, `pyproject.toml`, and source/test comment
+  references (the citation rule is scoped to Markdown documentation; see
+  Design item 6).
+- Any engine code beyond the single docstring-only retarget in
+  `src/tassall/decisions/decisions.py` (Design item 6). The migration
+  script lives in `issues/` and is never imported by anything.
+- Historical `issues/` artifacts: frozen history, explicitly excluded from
+  the reference sweep.
 - The lab repo (`../tassall-lab` has no decision log).
 
 ## Design
@@ -119,10 +126,15 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
    (none are expected; if one appears, stop and resolve manually rather
    than silently suffixing).
 
-6. **Cross-reference sweep** - the rule going forward is: entry-specific
+6. **Cross-reference sweep** - the rule going forward is: in Markdown
+   documentation (`docs/`, `CLAUDE.md`, `README.md`), entry-specific
    citations point at the shard file (keeping the existing
-   `-> "Entry Title"` prose style), general references point at the index.
-   The 26 current occurrences classify as:
+   `-> "Entry Title"` prose style) and general references point at the
+   index. The rule does not govern source/test comments, docstrings, or
+   `pyproject.toml`, whose existing general references stay untouched; and
+   `issues/` artifacts are frozen history, excluded from the sweep
+   entirely. Excluding `docs/DECISIONS.md`'s own title line, `docs/` plus
+   `CLAUDE.md` holds 27 occurrences, classified as:
 
    Retarget to shards (6):
    - `docs/AGENTS.md` ~line 191: `docs/DECISIONS.md` -> "Ruff as Linter and
@@ -140,11 +152,19 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
      `docs/decisions/2026-07.md` (the [2026-07-19] Effective Simulation
      Window entry).
 
-   Keep pointing at the index (general; unchanged): the nine
+   Keep pointing at the index (general; unchanged; 15): the nine
    "Condensed from `docs/DECISIONS.md` (full rationale there)" lines in
    `docs/layers/*.md`, `docs/layers/analytics.md` ~192 (rule line),
    `docs/ARCHITECTURE.md` ~15 and ~413 (doc-map lines), `docs/AGENTS.md`
    ~13 and ~232, `docs/WORKFLOW.md` ~110.
+
+   One retarget outside the 27-occurrence Markdown sweep:
+   `src/tassall/decisions/decisions.py` ~line 25 cites the "Decision
+   Layer - Pass-Through" entry specifically; its docstring retargets to
+   `docs/decisions/2026-03.md`. This is a docstring-only edit, zero
+   behavior, and is the single documented exception to the no-engine-code
+   scope; it exists so no entry-specific citation anywhere contradicts the
+   new rule.
 
    Rewrite as guidance (rule statements the restructure changes):
    - `docs/AGENTS.md` ~line 50 (append rule) and ~line 101 (format rule:
@@ -165,9 +185,15 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
 7. **The migration is scripted and the script is committed** at
    `issues/272-docs-decisions-log-shards/migrate_decisions.py` for audit.
    It is a one-shot tool: stdlib only, no engine imports, not imported by
-   anything, outside the ruff/CI surface (`src/`, `tests/`, `utilities/`).
-   It performs the split AND the verification (below) in one run, failing
-   loudly on any violation.
+   anything. The CI lint gates run repo-wide (`ruff format --check .` /
+   `ruff check .` cover `issues/`), so the script must itself be
+   ruff-format and lint-clean. It has two modes, both failing loudly on
+   any violation:
+   - `migrate`: performs the split and runs the historical baseline
+     fidelity checks (Tests items 1-3) against a retained byte snapshot
+     of the original file.
+   - `verify`: re-runnable final-state completeness check (Tests item 4)
+     over the finished tree, including the appended #272 entry.
 
 8. **This restructure gets its own decision-log entry**, written the new
    way as the first post-migration append: entry appended to
@@ -177,43 +203,76 @@ Owner-approved decisions (resolved 2026-08-29 during /review-issue and
 
 ## Implementation
 
-1. Write `migrate_decisions.py`; run it from the repo root. It:
-   - Reads `docs/DECISIONS.md`, splits on `^## \[` heading lines, and
-     asserts every `^## ` line in the file is such a split point (both
-     counts are 91 today - this guards against a fenced code block that
-     happens to contain a heading-like line).
+1. Write `migrate_decisions.py`; run `migrate` mode from the repo root. It:
+   - Reads `docs/DECISIONS.md` in binary and retains the full byte
+     snapshot before anything is written.
+   - Splits on `^## \[` heading lines and asserts every `^## ` line in
+     the file is such a split point AND that both counts equal 91. This
+     guards against heading-shape drift; it deliberately does not claim
+     to detect a `## [` line inside a fenced code block (review #1
+     verified the three current fences contain none, so the narrow
+     assertion is sufficient for this one-shot input).
+   - Treats each entry as the byte slice from its `## [` through the byte
+     before the next entry's `## [` (the last entry runs to EOF), so the
+     CRLF separators between entries belong to the preceding entry.
    - Groups entries by the heading's `YYYY-MM` prefix, reverses each
-     group's order (stable reversal), and emits the four shards with the
-     pinned header text.
+     group's order (stable reversal, never a date sort), and emits the
+     four shards with the pinned header text, writing bytes verbatim. The
+     one slice that does not end in a blank-line separator (the original
+     EOF entry, which becomes the first entry of 2026-03) gets a single
+     CRLF pair appended at emission; the script asserts this is the only
+     padded slice.
    - Emits the new index with the pinned preamble, month sections, and
      anchor-linked entry lines.
-   - Runs the verification suite (see Tests) and exits non-zero on any
-     failure.
+   - Runs the baseline fidelity checks (Tests items 1-3) and exits
+     non-zero on any failure.
 2. Hand-edit the guidance and cross-reference updates (Design item 6).
 3. Append the #272 decision entry to `docs/decisions/2026-08.md` and its
    index line (Design item 8).
-4. Re-run the script's verification mode if implemented as re-runnable, or
-   eyeball the final grep sweep (Tests item 4).
+4. Run `verify` mode (mandatory, not optional): the final-state check
+   (Tests item 4) over the finished tree. Then run the manual reference
+   sweep (Tests item 5).
 
 ## Tests
 
-Docs-only change; no pytest surface. Acceptance criteria, enforced by the
-migration script (items 1-3) and a manual sweep (item 4):
+No pytest surface changes. Acceptance criteria come in two layers - a
+historical migration baseline (items 1-3, enforced by `migrate` mode
+against the state BEFORE the #272 entry is appended) and a final-state
+check (item 4, enforced by `verify` mode AFTER the append) - plus a manual
+sweep (item 5):
 
-1. **Nothing lost, nothing changed:** re-concatenating all shard entries,
-   re-reversed into the original order, reproduces the original file's
-   entry region (everything from the first `## [` heading to EOF)
-   byte-identically. Entry counts: 91 total; 12 / 1 / 32 / 46 per month.
-2. **Index completeness:** exactly 91 entry lines; each line's target file
-   exists; each anchor slug exactly matches the slug of a heading in that
-   shard; every shard heading is referenced by exactly one index line.
+Baseline (91 historical entries; runs at migration time):
+
+1. **Nothing lost, nothing changed:** the concatenation of the extracted
+   entry byte slices, re-reversed into the original order, equals the
+   retained original snapshot's entry region (first `## [` byte through
+   EOF) as a byte-array comparison - binary I/O throughout, no decoded-
+   text comparison (the working copy is entirely CRLF and a text-mode
+   read could silently normalize it). Entry counts: 91 total;
+   12 / 1 / 32 / 46 per month.
+2. **Emission fidelity:** re-parsing the emitted shards recovers slices
+   identical to the extracted ones except the single documented CRLF-pair
+   padding on the original EOF entry (Implementation step 1); any other
+   difference is a hard failure.
 3. **No duplicate slugs** within any shard (hard failure, no auto-suffix).
-4. **Reference sweep:** `grep -rn "DECISIONS" docs/ CLAUDE.md` output
-   matches the Design item 6 classification - six retargeted, guidance
-   lines rewritten, general references untouched, and no remaining claim
-   that entries are "newest first". The full test suite still passes and
-   the CI gate set is clean (docs and `issues/` are outside the lint
-   surface, so this is a regression guard, not a new gate).
+
+Final state (92 entries; runs after the #272 entry and index line land):
+
+4. **Index completeness:** exactly 92 index entry lines (47 in the
+   2026-08 section); each line's target file exists; each anchor slug
+   exactly matches the slug of a heading in that shard; every shard
+   heading (including the new #272 entry's) is referenced by exactly one
+   index line; no duplicate slugs within any shard.
+
+Manual:
+
+5. **Reference sweep:** `grep -rn "DECISIONS" docs/ CLAUDE.md` output
+   matches the Design item 6 classification - six retargeted, six
+   guidance lines rewritten, fifteen general references untouched, no
+   remaining claim that entries are "newest first" - plus the
+   `decisions.py` docstring retarget. The full test suite still passes
+   and the CI gate set is clean, which now includes ruff over the
+   committed migration script.
 
 After migration the index should land around 120-140 lines and the largest
 shard (2026-08) around 1,000 lines.
@@ -221,14 +280,17 @@ shard (2026-08) around 1,000 lines.
 ## Constraints
 
 - Entry bodies and headings are byte-untouched; the only permitted changes
-  to historical text are its file location and entry order.
+  to historical text are its file location, entry order, and the single
+  documented CRLF-pair separator pad on the original EOF entry.
 - Newly written prose (preamble, shard headers, guidance, the new decision
   entry) uses plain hyphens, never em-dashes.
 - `docs/DECISIONS.md` must remain a real file at its current path.
 - The script must not modify anything outside `docs/DECISIONS.md`,
   `docs/decisions/`, and its own output messages.
-- No engine code; xenon/complexity gates do not apply (script is outside
-  the linted surface, but keep it clean and small anyway).
+- No engine code beyond the `decisions.py` docstring retarget. The script
+  IS inside the CI lint surface (`ruff format --check .` / `ruff check .`
+  run repo-wide): it must be ruff-clean, and keep its functions simple
+  enough that any complexity gate is a non-issue.
 
 ## Docs
 
@@ -248,6 +310,8 @@ branch, not as follow-ups.
 - `docs/AGENTS.md`, `docs/WORKFLOW.md`, `docs/ARCHITECTURE.md`,
   `docs/USAGE.md`, `docs/layers/decisions.md`, `docs/layers/model-store.md`,
   `docs/layers/simulation.md`, `CLAUDE.md` (guidance / cross-ref edits)
+- `src/tassall/decisions/decisions.py` (docstring-only entry-specific
+  retarget)
 
 ## Deferred
 
