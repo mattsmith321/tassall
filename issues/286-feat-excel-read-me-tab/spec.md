@@ -2,9 +2,9 @@
 
 **Type:** feat - static introductory tab in the per-run Excel results workbook
 **Files:** `src/tassall/contracts.py`, `src/tassall/presentation/excel.py`,
-  `tests/test_excel.py`
+  `tests/presentation/test_excel.py`, `tests/model_store/test_model_store.py`
 **Branch:** feat/excel-read-me-tab  (this PR closes #286)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -85,16 +85,21 @@ Approved copy (from the issue review, owner-accepted 2026-08-30):
 
 The constant must use plain hyphens, never em-dashes.
 
+**Wrapped-body style.** Add a `"read_me_body"` entry to `_make_styles()`
+- a copy of `"default"` with `text_wrap: True`. The shared `"default"` format
+must not be mutated (it would affect the rest of the workbook). The writer
+uses `styles["read_me_body"]` for description cells.
+
 **Writer function.** `write_read_me_sheet(wb, styles)` - takes only the
 workbook and styles dict (no model, no result - the content is static). It:
 
 1. Creates the worksheet via `wb.add_worksheet(_SHEET_READ_ME)`.
 2. Writes a title row ("Read Me", `styles["heading1"]`).
 3. Iterates `_READ_ME_CONTENT`, writing each heading in bold and each body
-   in the default style, with a blank row between entries for readability.
-4. Sets column width for readability (column A wide enough for the body text
-   to be scannable without horizontal scrolling - a single wide column with
-   text wrap enabled is sufficient).
+   in `styles["read_me_body"]` (wrapped), with a blank row between entries
+   for readability.
+4. Sets column A width wide enough for the body text to be scannable
+   (text wrap handles overflow into multiple lines).
 5. No tables, no charts, no conditional formatting.
 
 **Call site.** In `ExcelPresenter.render()`, call `write_read_me_sheet`
@@ -116,22 +121,40 @@ Single tier, all in one commit:
 
 1. `contracts.py`: insert `"Read Me"` into `RESULT_WORKSHEET_NAMES`.
 2. `excel.py`: add `_SHEET_READ_ME` to the destructure, add
-   `_READ_ME_CONTENT`, add `write_read_me_sheet`, add the call in `render()`.
-3. `tests/test_excel.py`: add tests (see below).
-4. `docs/layers/presentation.md`: update the tab-order line.
+   `"read_me_body"` to `_make_styles()`, add `_READ_ME_CONTENT`, add
+   `write_read_me_sheet`, add the call in `render()`.
+3. `tests/presentation/test_excel.py`: add tests (see below) and update
+   the two existing positional tests that shift by +1:
+   - `TestWriteTradesSheet.test_trades_sheet_order_log_and_signal_context`
+     (`sheetnames[2:5]` becomes `sheetnames[3:6]`).
+   - `TestWritePossessionSignalsSheet.test_possession_sheet_is_fourth_tab`
+     (`sheetnames[3]` becomes `sheetnames[4]`; also rename the test method
+     to reflect the new position, e.g. `test_possession_sheet_is_fifth_tab`).
+4. `tests/model_store/test_model_store.py`: add Model Store collision test
+   (see below).
+5. `docs/layers/presentation.md`: update the tab-order line.
 
 ## Tests
 
-All in `tests/test_excel.py`:
+### Presentation tests (`tests/presentation/test_excel.py`)
 
 1. **Tab existence and position.** Verify the "Read Me" sheet exists and is
    the second tab (index 1) in a rendered workbook.
-2. **Static content.** Verify the sheet contains each fixed-tab heading
-   (Model, Parameters, Metrics, Trades, Possession Signals, Offensive
-   Signals, Defensive Signals, Offensive, Defensive) and the closing
-   asset-tabs entry.
+2. **Full static content.** Assert every `(heading, body)` pair from
+   `_READ_ME_CONTENT` appears in the sheet cells in order. This pins the
+   owner-approved copy and the plain-hyphen constraint. Do not check
+   headings alone - a writer that emits empty or altered bodies must fail.
 3. **RESULT_WORKSHEET_NAMES consistency.** Verify "Read Me" is in
    `RESULT_WORKSHEET_NAMES` at index 1.
+4. **Positional test updates.** The two existing tests whose hard-coded
+   indices shift must be updated (see Implementation step 3).
+
+### Model Store tests (`tests/model_store/test_model_store.py`)
+
+5. **Collision guard.** Add a test proving that a `MODEL|Read Me` reference
+   is rejected with the reserved-output-name error. This verifies the
+   cross-layer tuple extension is safe. Ideally extend the existing
+   parametrized reserved-name coverage near line 3153.
 
 Acceptance: full test suite green, plus a real `tassall TDM --excel-results`
 CLI run producing a workbook with the Read Me tab in position 2.
@@ -156,7 +179,8 @@ CLI run producing a workbook with the Read Me tab in position 2.
 
 - `src/tassall/contracts.py`
 - `src/tassall/presentation/excel.py`
-- `tests/test_excel.py`
+- `tests/presentation/test_excel.py`
+- `tests/model_store/test_model_store.py`
 - `docs/layers/presentation.md`
 
 ## Deferred
