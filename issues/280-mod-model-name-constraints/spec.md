@@ -3,7 +3,7 @@
 **Type:** mod - load-time validation of model INI section names
 **Files:** `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `tests/model_store/test_model_store.py`, orchestrator override tests, `docs/layers/model-store.md`, `docs/MODEL-CONFIG.md`
 **Branch:** mod/model-name-constraints  (this PR closes #280)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -44,9 +44,9 @@ In scope:
 - Load-time validation of the model section name: reject leading/trailing
   whitespace and the three xlsxwriter formula-dispatch forms (see Design).
   Hard `ModelError`, no warning mode.
-- Make `Model.name` non-overridable via `--set` / `--sweep` (explicit
-  `ValueError` in `_partition_overrides`, same pattern as `open_run` and
-  `warmup_days`).
+- Make `Model.name` non-overridable: explicit `ValueError` in
+  `_partition_overrides` (same pattern as `open_run` and `warmup_days`),
+  reached by the `--set` route.
 - Tests for the rejection cases, the pass-through case, and the override
   rejection.
 - Doc updates (see Docs).
@@ -64,6 +64,15 @@ Out of scope:
   prefixes as hyperlinks, not formulas - a softer failure class than the
   repair-prompt/wrong-cell class driving this change (review #1 concurred).
 - Any broader character blacklist beyond the formula-dispatch principle below.
+- CLI sweep-parser changes. A string `name` sweep (e.g.
+  `--sweep "name={=GEM,GEM}"`) already fails at parse time today - `name` is
+  not a sweepable string field, so `_parse_numeric_sweep()` raises a
+  `ValueError` before any `RunSpec`, model load, or `_partition_overrides()`
+  exists. That pre-existing rejection is retained unchanged (owner decision,
+  review #2): the operation is refused either way, so upgrading its error
+  message is not worth adding `cli.py` to scope. Defense in depth stands
+  regardless - if the parser ever admitted a `name` sweep, the partition
+  guard would still reject it.
 
 ## Design
 
@@ -99,13 +108,16 @@ adjudication 2026-08-30):
    section without validating its name. Docs and acceptance wording must not
    imply validation at resolution or raw-metadata scan time.
 4. **`name` is a non-overridable identity field** - `_partition_overrides`
-   (`src/tassall/orchestrator.py`) rejects `name` in `--set` / `--sweep`
-   overrides with an explicit `ValueError`, the same pattern as `open_run` and
-   `warmup_days`. Rationale: overriding the model's identity has no legitimate
-   use (sweep combinations get `RunSpec.variant` labels; ambiguous bare names
-   get `RunSpec.display_name`), and allowing it would bypass the load-time
-   gate via `dataclasses.replace(model, name=...)`. This keeps name
-   validation single-sited in Model Store.
+   (`src/tassall/orchestrator.py`) rejects `name` wherever it appears in the
+   override dict with an explicit `ValueError`, the same pattern as `open_run`
+   and `warmup_days`. In practice the `--set` route (`--set name==GEM` parses
+   fine) is what reaches this guard; a string `--sweep name=...` dies earlier
+   in the CLI sweep parser (see Scope) and keeps that existing rejection.
+   Rationale: overriding the model's identity has no legitimate use (sweep
+   combinations get `RunSpec.variant` labels; ambiguous bare names get
+   `RunSpec.display_name`), and allowing it would bypass the load-time gate
+   via `dataclasses.replace(model, name=...)`. This keeps name validation
+   single-sited in Model Store.
 5. **Relationship to #245** - a small parallel check, not a merge with
    `_is_safe_excel_name`. The rule sets barely overlap (worksheet rules do not
    apply to the model's own name) and evolve for different reasons.
@@ -191,15 +203,21 @@ noted):
 7. Constituent path: a PORTFOLIO whose `tickers` includes
    `MODEL|<bad-section>` where the referenced section has a leading-`=` name;
    loading the composite fails with the same `ModelError`.
-8. Override guard: `--set`-style override `{"name": "=GEM"}` (and a swept
-   `name`) rejected by `_partition_overrides` with the identity `ValueError` -
-   pinning the deliberate rejection, not post-override validation.
+8. Override guard: a `--set`-style override dict `{"name": "=GEM"}` rejected
+   by `_partition_overrides` with the identity `ValueError` - pinning the
+   deliberate rejection, not post-override validation. No CLI sweep test: the
+   parser-level rejection of string `name` sweeps is pre-existing behavior,
+   out of scope (Scope / Design item 4).
 
-Pass-through case:
+Pass-through cases:
 9. A normally named section (e.g. `[GEM]`) still loads to a hydrated `Model`.
-   Names with an embedded `!` but no trailing cell reference (the dominant
-   catalog shapes like `MJS-Sixth-Sense-Best` need no dedicated case; the
-   suite's existing fixtures cover them).
+10. Near-miss names that an over-broad blacklist would wrongly reject each
+    load to a hydrated `Model`, pinning the exact dispatch conditions:
+    - `[GEM!note]` - embedded `!` but no trailing cell reference;
+    - `[GEM!a1]` - lowercase cell-ref shape, pinning the deliberately
+      case-sensitive regex;
+    - `[{=GEM} suffix]` - starts with `{=` but does not end with `}`, so it
+      is not array-formula-wrapped.
 
 Acceptance criteria:
 - All cases pass; full suite stays green (both catalogs contain no offending

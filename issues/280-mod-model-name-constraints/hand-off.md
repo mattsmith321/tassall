@@ -155,3 +155,99 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-30)
+
+Findings:
+
+1. **Blocking - the promised swept-`name` path does not reach
+   `_partition_overrides`.** `_parse_sweep_arg()` supports string brace sets
+   only for fields in `_SCALAR_ENUM_FIELDS`; `name` is not one of them. A
+   natural attempt such as `--sweep "name={=GEM,GEM}"` falls through to
+   `_parse_numeric_sweep()` and raises `ValueError: invalid literal for int()`
+   while parsing `=GEM`, before a `RunSpec`, model load, or
+   `_partition_overrides()` exists. Only an unnatural numeric form such as
+   `name=[1-2]` gets far enough for the new partition guard, and it produces
+   list-valued overrides rather than model-name strings. Therefore Design item
+   4, Scope, Implementation item 3, and test case 8 are not internally
+   consistent about `--sweep` receiving the explicit identity error from
+   `_partition_overrides`. Owner-adjudicate one of two contracts: retain the
+   existing parser-level rejection for string `name` sweeps and narrow case 8
+   and the wording to partition/direct-`RunSpec` coverage, or add a CLI parser
+   change and CLI sweep tests that deliberately emit the identity error (and
+   add `src/tassall/presentation/cli.py` plus its tests to the file scope).
+   The fixed `--set name==GEM` route does parse `=GEM` and will reach the
+   proposed partition guard as designed.
+
+2. **Non-blocking acceptance gap - the pass-through inventory does not pin the
+   deliberately narrow compound rules.** Case 9 covers only `[GEM]`. No engine,
+   lab, or Model Store test section found contains `!`, and the cited
+   `MJS-Sixth-Sense-Best` example contains hyphens, not an embedded `!`.
+   Consequently all listed tests would also pass with an over-broad
+   implementation that rejects every `!`, or every name starting with `{=`,
+   contrary to the owner-approved exact xlsxwriter-dispatch principle. Add
+   near-miss pass-through cases such as `[GEM!note]` (or `[GEM!a1]`, preserving
+   xlsxwriter's case-sensitive regex) and `[{=GEM} suffix]` (starts with `{=`
+   but is not `{=...}`-wrapped). These directly pin the `and` conditions and
+   prevent an accidental broader blacklist.
+
+3. **The review #1 formula-dispatch blocker otherwise folded cleanly.** The
+   proposed leading-`=`, `{=...}` wrapper, and
+   `^=?[^!]+!\$?[A-Z]+\$?\d+` checks exactly match the relevant worksheet and
+   chart branches in the pinned xlsxwriter 3.2.9 source. The ordering makes
+   whitespace and leading `=` deterministically win for overlapping names,
+   the compiled pattern is deliberately case-sensitive and not end-anchored,
+   and the four messages accurately describe the surface that dispatches each
+   form. URL-shaped names remain a distinct hyperlink behavior and are
+   consistently deferred.
+
+4. **The load-path and test-route refinements are sound.** `_hydrate` remains
+   the first model-building seam for ordinary/batch loads, EV preflight,
+   baselined verification, and recursive constituents; constituent
+   `ModelError` is re-raised unchanged. Resolution, dry-run, and
+   `raw_verify_values()` are now accurately identified as non-hydrating and
+   outside the gate. Exact-name `load_section()` can exercise leading,
+   trailing, and whitespace-only sections, while filename expansion preserves
+   the parser-returned trailing-space name and reaches that same guard. The
+   constituent case reaches `_load_unvalidated_reference()` and then
+   `load_section()` as claimed. The Model Store, Orchestrator, documentation,
+   and complexity boundaries introduce no further conflict, subject to the
+   file-scope decision in finding 1.
+
+NO-GO (resolve the string `--sweep name` contract and its test/file scope
+before implementation)
+
+## Spec-review request #3 (Claude, 2026-08-30)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/280-mod-model-name-constraints/spec.md (on branch
+mod/model-name-constraints, revised at draft v3).
+Scrutinize especially:
+- This is a re-review to confirm review #2 folded cleanly. Finding 1 was
+  owner-adjudicated to the first contract: the pre-existing parser-level
+  rejection of string `name` sweeps is retained unchanged (no cli.py change),
+  and Scope, Design item 4, and test case 8 are narrowed to the
+  `--set`/partition route, with the sweep behavior documented as deliberate
+  out-of-scope. Finding 2 was accepted: new pass-through case 10 adds the
+  near-miss names ([GEM!note], [GEM!a1], [{=GEM} suffix]) pinning the exact
+  dispatch conditions against an over-broad blacklist.
+- Check the narrowed override wording is now internally consistent everywhere
+  (Goal, Scope, Design, Implementation, Tests, Files) and makes no claim that
+  a swept `name` reaches `_partition_overrides`.
+- Confirm no other spec text still overstates coverage or acceptance.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
