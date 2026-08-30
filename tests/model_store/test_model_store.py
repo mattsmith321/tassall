@@ -2713,6 +2713,92 @@ class TestOffCalendarSources:
             ModelStore(config_dir=tmp_path).load("MODEL")
 
 
+class TestModelNameValidation:
+    @staticmethod
+    def _write_model(tmp_path: Path, name: str) -> tuple[ModelStore, Path]:
+        _write_ini(tmp_path / "defaults.ini", _CONFIGURED_DEFAULTS)
+        path = _write_ini(
+            tmp_path / "models.ini",
+            f"[{name}]\nstrategy: ASSET\ndescription: test\ntickers: SPY\n",
+        )
+        return ModelStore(config_dir=tmp_path), path
+
+    @pytest.mark.parametrize(
+        "name, match",
+        [
+            ("=GEM", "model name must not start with '='"),
+            ("{=GEM}", "model name must not be wrapped as"),
+            ("GEM!A1", "model name must not look like a cell reference"),
+        ],
+    )
+    def test_formula_dispatched_names_are_rejected(
+        self,
+        tmp_path: Path,
+        name: str,
+        match: str,
+    ) -> None:
+        store, _ = self._write_model(tmp_path, name)
+
+        with pytest.raises(ModelError, match=match):
+            store.load(name)
+
+    def test_leading_whitespace_is_rejected_by_exact_section_load(
+        self, tmp_path: Path
+    ) -> None:
+        store, path = self._write_model(tmp_path, " GEM")
+
+        with pytest.raises(ModelError, match="leading or trailing whitespace"):
+            store.load_section(path, " GEM")
+
+    def test_trailing_whitespace_is_rejected_after_file_expansion(
+        self, tmp_path: Path
+    ) -> None:
+        store, path = self._write_model(tmp_path, "GEM ")
+
+        assert store.resolve("models.ini") == [(path, "GEM ")]
+        with pytest.raises(ModelError, match="leading or trailing whitespace"):
+            store.load_section(path, "GEM ")
+
+    def test_whitespace_only_name_is_rejected_by_exact_section_load(
+        self, tmp_path: Path
+    ) -> None:
+        store, path = self._write_model(tmp_path, "  ")
+
+        with pytest.raises(ModelError, match="leading or trailing whitespace"):
+            store.load_section(path, "  ")
+
+    def test_invalid_constituent_name_surfaces_its_model_error(
+        self, tmp_path: Path
+    ) -> None:
+        _write_ini(tmp_path / "defaults.ini", _CONFIGURED_DEFAULTS)
+        _write_ini(
+            tmp_path / "models.ini",
+            "[=GEM]\nstrategy: ASSET\ndescription: bad\ntickers: SPY\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|=GEM AGG\nportfolio_weights: 50 50\n",
+        )
+        store = ModelStore(config_dir=tmp_path)
+
+        with pytest.raises(ModelError, match="model name must not start with '='"):
+            store.load("BLEND")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "GEM",
+            "GEM!note",
+            "GEM!a1",
+            "{=GEM} suffix",
+        ],
+    )
+    def test_safe_and_formula_near_miss_names_load(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        store, _ = self._write_model(tmp_path, name)
+
+        assert store.load(name).name == name
+
+
 class TestModelConstituentValidation:
     @staticmethod
     def _write_catalog(tmp_path: Path, sections: str) -> ModelStore:

@@ -633,6 +633,13 @@ class TestApplyOverrides:
                 self._store(today=date(2026, 8, 20)),
             )
 
+    def test_name_override_is_rejected_as_identity(self):
+        with pytest.raises(
+            ValueError,
+            match="Model field 'name' is the model's identity and cannot be overridden",
+        ):
+            _apply_overrides(make_model(), {"name": "=GEM"}, self._store())
+
     @pytest.mark.parametrize(
         "overrides",
         [

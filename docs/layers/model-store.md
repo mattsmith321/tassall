@@ -318,6 +318,23 @@ weighting-only, and combined changes without validating an intermediate state.
 - Missing source prefix → model-level `source`. Missing `backfills.ini` →
   empty registry, all lookups None (not an error).
 
+### Model section names
+
+An INI section header becomes the hydrated `Model.name`. At the start of
+`_hydrate()`, ModelStore rejects names with leading or trailing whitespace and
+the three forms xlsxwriter dispatches as formulas on workbook identity
+surfaces: a leading `=`, a `{=...}` wrapper, or a chart cell-reference shape
+matching `^=?[^!]+!\$?[A-Z]+\$?\d+`. The chart pattern deliberately mirrors
+xlsxwriter 3.2.9: it is case-sensitive and not end-anchored. Other names,
+including ordinary ticker names and near misses such as `GEM!note`, remain
+valid.
+
+This is a load-time validation gate, not a resolution-time rule. Target
+resolution, dry-run, and the raw `verify:` metadata scan do not hydrate a
+model and therefore do not run it. `Model.name` is also a non-overridable
+identity field: the Orchestrator rejects a `name` entry in an override dict and
+authors must rename the INI section instead.
+
 ### `MODEL|Section-Name` pseudo-source
 
 `MODEL` is legal in two placements: `tickers:` on a `strategy: PORTFOLIO`

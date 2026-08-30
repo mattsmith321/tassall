@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import configparser
 import dataclasses
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -120,6 +121,10 @@ def _normalize_trading_frequency(value: str) -> str:
 # INI files that are never part of the scanned model index — they are
 # global support files (shared defaults and registries), not models.
 _INDEX_SKIP_FILENAMES = frozenset({"defaults.ini", "backfills.ini", "riskfree.ini"})
+
+# Mirrors xlsxwriter 3.2.9 Chart._process_names() formula dispatch. Keep this
+# case-sensitive and deliberately not end-anchored.
+_CHART_FORMULA_NAME = re.compile(r"^=?[^!]+!\$?[A-Z]+\$?\d+")
 
 # Supported LBP lookback units. "M" is calendar months, "D" is trading days,
 # and "W" is rebalance-anchored weeks.
@@ -585,6 +590,7 @@ class ModelStore:
         validate_references: bool = True,
     ) -> Model:
         try:
+            self._validate_model_name(model_name)
             description = self._require(raw, "description", model_name)
             strategy = self._require(raw, "strategy", model_name).upper()
             raw_source = (
@@ -664,6 +670,30 @@ class ModelStore:
             raise ModelError(
                 f"Model '{model_name}': unexpected error during hydration — {exc}"
             ) from exc
+
+    @staticmethod
+    def _validate_model_name(model_name: str) -> None:
+        """Reject section names Excel display surfaces cannot render safely."""
+        if model_name != model_name.strip():
+            raise ModelError(
+                f"Model '{model_name}': model name must not have leading "
+                "or trailing whitespace"
+            )
+        if model_name.startswith("="):
+            raise ModelError(
+                f"Model '{model_name}': model name must not start with '=' "
+                "(Excel treats it as a formula)"
+            )
+        if model_name.startswith("{=") and model_name.endswith("}"):
+            raise ModelError(
+                f"Model '{model_name}': model name must not be wrapped as "
+                "'{=...}' (Excel treats it as an array formula)"
+            )
+        if _CHART_FORMULA_NAME.match(model_name):
+            raise ModelError(
+                f"Model '{model_name}': model name must not look like a cell "
+                "reference such as 'GEM!A1' (Excel charts treat it as a formula)"
+            )
 
     def _parse_core(
         self, model_name: str, raw: configparser.SectionProxy, source: str
