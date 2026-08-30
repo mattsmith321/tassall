@@ -1119,6 +1119,14 @@ def _role_ticker_order(model: Model, universe: Universe) -> list[str]:
     return list(dict.fromkeys(config.ticker for config in configs))
 
 
+def _role_signal_col_names(num_assets: int) -> list[str]:
+    """Role-tab asset pick column headers, one per slot (shared by the table
+    builder and the sheet writer so the names cannot silently diverge)."""
+    if num_assets == 1:
+        return ["Asset Signal"]
+    return [f"Asset Signal {slot}" for slot in range(1, num_assets + 1)]
+
+
 def build_role_signals_table(
     result: BacktestResult,
     model: Model,
@@ -1145,11 +1153,10 @@ def build_role_signals_table(
         ticker: score_series.get(ticker, pd.Series(float("nan"), index=full_index))
         for ticker in ticker_cols
     }
-    for slot in range(1, model.num_assets + 1):
+    for slot, output_column in enumerate(
+        _role_signal_col_names(model.num_assets), start=1
+    ):
         source_column = f"next_asset_{slot}"
-        output_column = (
-            "Asset Signal" if model.num_assets == 1 else f"Asset Signal {slot}"
-        )
         data[output_column] = (
             (
                 decision_frame[source_column].reindex(full_index)
@@ -1314,34 +1321,34 @@ def _resolve_ticker_series(
         Returns the actual source ticker per row from source_tickers,
         revealing the backfill splice transition (e.g. VFINX → SPY).
     """
+    # Allocation frames already live on the trading-period index the monthly
+    # table uses, so they reindex label-for-label; a calendar ME resample
+    # would blank every non-month-end row under a weekly trading_frequency.
     if col_key == COL_KEY_MODEL:
         chosen = result.allocations.chosen_assets
         if "final_asset_1" not in chosen.columns:
             return None
-        series = chosen["final_asset_1"]
-    else:
-        source_tickers = (
-            result.price_data.source_tickers if result.price_data is not None else None
-        )
-        if source_tickers is None:
+        return chosen["final_asset_1"]
+
+    source_tickers = (
+        result.price_data.source_tickers if result.price_data is not None else None
+    )
+    if source_tickers is None:
+        return None
+
+    if col_key in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
+        chosen = result.allocations.chosen_universe_assets.get(col_key)
+        if chosen is None or "next_asset_1" not in chosen.columns:
             return None
+        return chosen["next_asset_1"]
 
-        if col_key in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
-            chosen = result.allocations.chosen_universe_assets.get(col_key)
-            if chosen is None or "next_asset_1" not in chosen.columns:
-                return None
-            series = chosen["next_asset_1"]
-        else:
-            if col_key not in source_tickers.columns:
-                return None
-            series = source_tickers[col_key]
-
-    # source_tickers is daily; monthly table index is month-end.
-    # Resample to ME taking the last value in each month so the ticker
-    # in effect at month-end aligns correctly with the return for that period.
+    if col_key not in source_tickers.columns:
+        return None
+    series = source_tickers[col_key]
+    # source_tickers is daily; resample to ME taking the last value in each
+    # month so the ticker in effect at month-end aligns with that period.
     if isinstance(series.index, pd.DatetimeIndex):
         series = series.resample("ME").last()
-
     return series
 
 
@@ -1355,11 +1362,11 @@ def _resolve_possession_series(
     if result.indicator_data is None or not result.indicator_data.by_universe:
         return None
 
+    # The possession series lives on the trading-period index; reindex
+    # label-for-label (no ME resample - see _resolve_ticker_series).
     series = result.allocations.possession
     if series.empty:
         return None
-    if isinstance(series.index, pd.DatetimeIndex):
-        series = series.resample("ME").last()
 
     monthly_index = (
         result.period_returns_df.index
@@ -3011,12 +3018,7 @@ def _role_signal_columns(
     ticker_cols = [
         ticker for ticker in _role_ticker_order(model, universe) if ticker in df.columns
     ]
-    signal_cols = ["Asset Signal"]
-    if model.num_assets > 1:
-        signal_cols = [
-            f"Asset Signal {slot}" for slot in range(1, model.num_assets + 1)
-        ]
-    return ticker_cols, signal_cols
+    return ticker_cols, _role_signal_col_names(model.num_assets)
 
 
 def _write_role_signal_rows(
@@ -3096,7 +3098,7 @@ def write_role_signals_sheet(
     headers = ["Date", *ticker_cols, *signal_cols]
     n_rows = len(df)
     last_row = _SIGNALS_DATA_ROW + n_rows - 1
-    _, is_rank = _resolve_universe_lbp_mode(result, model, universe)
+    has_lbp, is_rank = _resolve_universe_lbp_mode(result, model, universe)
     score_style = styles["ratio"] if is_rank else styles["percent"]
 
     ws.write(_SIGNALS_TITLE_ROW, 0, sheet_name, styles["heading1"])
@@ -3113,7 +3115,6 @@ def write_role_signals_sheet(
         headers,
         name=table_name,
     )
-    has_lbp, is_rank = _resolve_universe_lbp_mode(result, model, universe)
     _format_role_signal_sheet(
         ws, ticker_cols, signal_cols, last_row, has_lbp and not is_rank, styles
     )

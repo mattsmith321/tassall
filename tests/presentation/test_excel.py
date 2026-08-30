@@ -17,7 +17,10 @@ test_excel.py — Presentation layer Excel test suite.
   TestPossessionTickerOrder     — rf-first ordered, deduplicated ticker layout
   TestBuildPossessionTable      — T₀ row semantics, trimming, columns, scores
   TestWritePossessionSignalsSheet — signal tab presence, position, None guard
-  TestPossessionAssetSignalColLetter — Excel column-letter arithmetic
+  TestBuildRoleSignalsTable     — role-tab scores, pick slots, shared T0 index
+  TestWriteRoleSignalsSheets    — role sheets, fallback lines, per-universe CF
+  TestHubChartSourceLayouts     — per-series source-sheet chart columns/rows
+  TestModelWinnerFormulas       — Model-anchored CF letters, offset, gating
   TestResolveTickerSeries       — backfill provenance series per tab type
   TestWriteBatchSummary         — summary workbook, column order, colour scales
   TestRiskFreeTickerTabGating   — rf tab shown/hidden by mode + keep-guard
@@ -3075,6 +3078,30 @@ def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
 
 
 class TestResolveTickerSeries:
+    def test_weekly_trading_index_labels_survive_without_me_collapse(self):
+        # Regression: a calendar ME resample of the allocation-derived series
+        # blanks every non-month-end row under a weekly trading_frequency,
+        # which also kills the Model-anchored winner CF on weekly workbooks.
+        result = _make_backtest_result(n=12)
+        weekly_idx = pd.date_range("2024-01-05", periods=12, freq="W-FRI")
+        weekly_alloc = replace(
+            result.allocations,
+            chosen_assets=pd.DataFrame({"final_asset_1": "VFINX"}, index=weekly_idx),
+            possession=pd.Series("offensive", index=weekly_idx, dtype=object),
+        )
+        result = replace(
+            result,
+            allocations=weekly_alloc,
+            period_returns_df=result.period_returns_df.set_axis(weekly_idx),
+        )
+
+        ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        possession = _resolve_possession_series(COL_KEY_MODEL, result)
+        assert ticker is not None
+        assert possession is not None
+        assert ticker.reindex(weekly_idx).notna().all()
+        assert possession.reindex(weekly_idx).notna().all()
+
     def test_model_ticker_is_independent_of_source_provenance(self):
         result = _make_backtest_result(n=12)
         model_ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
