@@ -2998,6 +2998,7 @@ class TestModelConstituentValidation:
         [
             ("CORE", "CORE", "reserved output"),
             ("Metrics", "VOO", "reserved output"),
+            ("Read Me", "VOO", "reserved output"),
             ("Possession Signals", "VOO", "reserved output"),
             ("Offensive Signals", "VOO", "reserved output"),
             ("Defensive Signals", "VOO", "reserved output"),

@@ -693,6 +693,7 @@ COL_KEY_DEFENSIVE = "defensive"
 # represent without colliding; Presentation consumes the same ordered tuple.
 RESULT_WORKSHEET_NAMES = (
     "Model",
+    "Read Me",
     "Parameters",
     "Metrics",
     "Trades",

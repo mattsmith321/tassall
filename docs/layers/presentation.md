@@ -95,7 +95,7 @@ bare names still write workbooks but suppress opening and print the number
 written. `--excel-dump` follows the same opening rule. Programmatic
 Orchestrator callers opt in separately and default to no GUI launch.
 
-**Tab order:** `Model | Parameters | Metrics | Trades | Possession Signals |
+**Tab order:** `Model | Read Me | Parameters | Metrics | Trades | Possession Signals |
 Offensive Signals | Defensive Signals | Offensive | Defensive | <asset tabs,
 sorted>`. Trades is omitted when `trades_report` is `None`; the three signal
 tabs are always emitted and use a not-available line when their indicator
