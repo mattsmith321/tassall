@@ -302,3 +302,80 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-30)
+
+Findings:
+
+1. **Review #2 blockers are folded consistently.** D4 now gives every
+   strategy a Model `Ticker` sourced from `allocations.chosen_assets`, while
+   only the TAA-capability/data gate adds `Possession`. This produces the
+   stated Model shifts (2 for TAA, 1 for non-TAA), preserves the existing
+   ASSET/PORTFOLIO asset anchor, and deliberately adds the accepted Ticker
+   column to no-backfill workbooks. D5 gates stance formulas on the possession
+   letter and emits asset formulas from the universal ticker letter, so its
+   behavior matches D4 across all four strategy/provenance combinations.
+
+2. **The revised chart design closes the asymmetric-shift defect.** Current
+   `_hub_chart_series_specs()` yields only own-, Model-, and benchmark-sourced
+   series, matching D6's three resolution branches. Model series can use the
+   captured Model shift/header, own series the writing layout, and benchmark
+   series the spoke shift. `PriceData.source_tickers`, when present, is pinned
+   to the same columns as `prices`, so the provenance-based spoke shift is
+   workbook-uniform as the spec assumes. The expanded tests assert exact
+   source sheet/column pairs for the required 2-vs-0, 2-vs-1, and non-TAA
+   1-vs-0/1 matrices rather than testing destination shifts in isolation.
+
+3. **Layout and offset instructions are now executable.** The production
+   header-uniformity claim matches `_write_summary_section()` and the shared
+   derived-frame index/year set. The direct artificial-header unit regression
+   is an appropriate way to pin the otherwise dormant offset path. The D5
+   layout record is consistently a local `typing.NamedTuple`, satisfying the
+   repository's dataclass rule.
+
+4. **Original review scope remains sound.** The all-three-signal-tab fallback,
+   exact shift-2 widths, tuple/Model Store behavior, decision-frame
+   assumptions, deletion set, and authoritative documentation updates are all
+   internally consistent with current code and the repository guardrails.
+
+5. **Non-blocking test wording clarification:** in ASSET/PORTFOLIO workbooks,
+   the fixed Offensive/Defensive result sheets are unavailable one-line sheets
+   and have no monthly header. Interpret the D5/D6 "all hub tabs" header-row
+   uniformity assertion as all *available hub tabs with monthly tables*. This
+   does not affect the design or implementation path.
+
+GO - ready to implement as specced, with finding 5 applied to the test scope.
+
+## Implement request (Claude, 2026-08-30)
+
+Repo access assumed. The spec at issues/279-feat-excel-signal-tabs/spec.md is the source of truth.
+The spec is GO v4; review #3's finding 5 (header-row uniformity assertion
+scoped to available hub tabs with monthly tables) is already folded into the
+Tests section. Follow the five-step sequencing in ## Implementation. Two
+emphases: (1) the chart cross-sheet series resolution (D6) is the piece with
+the least existing scaffolding - resolve each series' column and rows from
+its SOURCE sheet per the three branches, and build the per-series test
+matrix before wiring charts so regressions surface immediately; (2) keep the
+signal-tab builders shared (one shape, parameterized universe) so the xenon
+complexity gate stays clean.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/excel-signal-tabs (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

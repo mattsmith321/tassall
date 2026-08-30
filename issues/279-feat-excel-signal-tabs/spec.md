@@ -3,7 +3,7 @@
 **Type:** feat - rename the Possession tab to signals-only form, add Offensive/Defensive Signals tabs, migrate the hub/asset CF anchor to a new Model-tab Possession column
 **Files:** `src/tassall/contracts.py`, `src/tassall/presentation/excel.py`, `src/tassall/simulation/simulation.py` (comment only), `tests/presentation/test_excel.py`, `tests/model_store/*` (reserved-name cases), `docs/layers/presentation.md`, `docs/layers/decisions.md`, `docs/layers/simulation.md`, `docs/decisions/2026-08.md`, `docs/DECISIONS.md`, `docs/USAGE.md` (if it names the tab)
 **Branch:** feat/excel-signal-tabs  (this PR closes #279)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation; reviews #1-#2 folded, review #3 GO with its non-blocking test-scope wording applied)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -393,12 +393,15 @@ Update existing:
   benchmark-sourced - across Model shift 2 with spoke shift 1, Model
   shift 2 with spoke shift 0, and non-TAA Model shift 1 with spoke shifts
   0 and 1. One destination shift at a time is insufficient.
-- Header-row uniformity: a workbook-level assertion that all hub tabs'
-  monthly header rows are equal in production shapes (the chart row-bound
-  premise), plus a direct unit regression of the winner-formula offset
-  math with artificially differing captured-vs-own header rows (review #2
-  item 3 - a production-shaped fixture cannot create the divergence, so
-  the robustness path is pinned at unit level).
+- Header-row uniformity: a workbook-level assertion that all AVAILABLE hub
+  tabs with monthly tables have equal monthly header rows in production
+  shapes (the chart row-bound premise; in ASSET/PORTFOLIO workbooks the
+  Offensive/Defensive result sheets are unavailable one-line sheets with no
+  monthly header and are excluded - review #3 item 5), plus a direct unit
+  regression of the winner-formula offset math with artificially differing
+  captured-vs-own header rows (review #2 item 3 - a production-shaped
+  fixture cannot create the divergence, so the robustness path is pinned
+  at unit level).
 - Model Store reserved-name tests: `"Possession Signals"`,
   `"Offensive Signals"`, `"Defensive Signals"` now rejected as model names;
   `"Possession"` (no longer reserved) accepted.
