@@ -54,9 +54,10 @@ round-trip verification of written files).
 All types defined in `contracts.py`; producing behavior in each layer's doc.
 
 - **`BacktestResult`** (behavior: `simulation.md`). The unified frames and
-  their column keys drive every hub tab; `indicator_data` feeds the
-  Possession tab's LBP score columns; `price_data.source_tickers` feeds the
-  per-row Ticker column when backfill provenance exists.
+  their column keys drive every hub tab; `indicator_data` feeds all three
+  signal tabs' LBP score columns; `decision_data` feeds their unshifted picks;
+  allocations feed the Model hold labels; and `price_data.source_tickers`
+  feeds spoke-tab Ticker columns when backfill provenance exists.
 - **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys
   decide which per-asset tabs exist; `allocation_stats` fills the Metrics
   sheet's allocation table; `trades_report` gates and fills the Trades sheet;
@@ -94,9 +95,11 @@ bare names still write workbooks but suppress opening and print the number
 written. `--excel-dump` follows the same opening rule. Programmatic
 Orchestrator callers opt in separately and default to no GUI launch.
 
-**Tab order:** `Model | Parameters | Metrics | Trades | Possession | Offensive |
-Defensive | <asset tabs, sorted>`. Trades is omitted when `trades_report` is
-`None`, so out-of-scope runs retain the prior order.
+**Tab order:** `Model | Parameters | Metrics | Trades | Possession Signals |
+Offensive Signals | Defensive Signals | Offensive | Defensive | <asset tabs,
+sorted>`. Trades is omitted when `trades_report` is `None`; the three signal
+tabs are always emitted and use a not-available line when their indicator
+universe is missing or empty.
 
 **Parameters ticker rendering:** Model Identity includes the effective model
 source. Traded, universe, benchmark, risk-free, and inflation tickers render as bare
@@ -159,17 +162,20 @@ silently omitting the table; no name is rejected (load-time constraints are
   yellow `warn_bg` background. Start Date reads
   `BacktestResult.leading_asset_shortfalls`; End Date reads coverage gaps,
 - Annual Returns table with `Inflation` immediately after `Year`,
-- Monthly Returns table (long format; gains a Ticker column when backfill
-  provenance reveals splice transitions),
+- Monthly Returns table (long format). Model always has a held `Ticker` from
+  `allocations.chosen_assets["final_asset_1"]` and TAA Model also has held
+  `Possession` before it. Spoke tabs gain a Ticker only when provenance exists,
 - four stacked line charts (Cumulative Return, Compound Return, Balance,
   Drawdown) with model/benchmark cross-series where those sheets exist. Their
   canonical series/legend order is model, benchmark, universe/asset - rendered
   as the model key then `Benchmark (TICKER)` (#277); the Model tab shows model
-  then benchmark because its own series is the leading model series.
+  then benchmark because its own series is the leading model series. Every
+  chart is anchored at column J. Cross-sheet values use the source sheet's
+  label shift: captured Model layout for Model series, provenance-based spoke
+  layout for benchmark series, and the writing tab's layout for its own series.
 
-When the Ticker column is present, the Model tab uses
-`allocations.chosen_assets["final_asset_1"]`. The Offensive and Defensive
-tabs instead use their own shifted
+The Model Ticker is independent of backfill provenance. The Offensive and
+Defensive tabs use their own shifted
 `allocations.chosen_universe_assets[universe]["next_asset_1"]` series. Each
 sleeve label therefore names the same canonical ticker whose return is shown;
 the existing month-end resample aligns it to the monthly table.
@@ -194,23 +200,25 @@ Turnover variants, and `Market Correlation` on the Metrics sheet
 (`_METRIC_NEUTRAL_PCT_METRICS`); and `Stdev`, `Turnover`, and
 `US Mkt Correlation` on the batch Summary (`_BATCH_NEUTRAL_PCT_COLS`).
 
-**Possession tab:** row T₀ (last warmup period — indicators fired, nothing
-held yet) then one row per live period. Columns: Date, Possession, Asset,
-one LBP-score column per possession-universe output ticker (risk-free first,
-then explicit possession tickers, or offensive tickers when possession is
-derived), Possession Signal, Asset Signal. Separately declared offensive and
-defensive tickers do not add score columns. Hold columns show what was held
-*this* period; Signal columns show what was decided at its close. PERF scores
-use `0.00%`; RANK scores use `0.00`.
+**Signal tabs:** each starts at T₀ (the last warmup period) and continues one
+row per live period, so dates align 1:1. `Possession Signals` contains Date,
+the strict possession determinant scores (risk-free first, then explicit
+possession tickers or derived offensive tickers), `Possession Signal`, and
+slot-1 `Asset Signal`. `Offensive Signals` and `Defensive Signals` contain
+Date, every configured role ticker's score in model order, and the unshifted
+`Asset Signal` pick columns for every configured slot. A configured ticker
+missing from an indicator frame remains as a blank score column. PERF scores
+use `0.00%`; RANK scores use `0.00` and resolve independently per universe.
 
 **Conditional formatting conventions:**
-- Possession column: orange background = offensive, blue = defensive.
+- The Model monthly Possession column and Possession Signal column use orange
+  for offensive and blue for defensive.
 - Winner highlight (Excel 'Good' style — `#C6EFCE` fill, `#006100` font,
   bold): on hub tabs, the Return cell of periods where that tab was the held
-  possession/asset — implemented as cross-sheet
-  `INDIRECT("Possession!...")` formulas with a computed row offset.
+  possession/asset - implemented as cross-sheet `INDIRECT("Model!...")`
+  formulas using the captured Model column letters and header-row offset.
   (Was gold + orange border before the 2026-07-19 colour consolidation.)
-- The Possession tab has no per-cell winner highlight. A faithful stored-data
+- Signal tabs have no per-cell winner highlight. A faithful stored-data
   design with explicit ABSOLUTE/BREADTH semantics is deferred to #184.
 - Green/red sign CF on return columns and PERF score columns (Excel
   'Good'/'Bad' fonts). RANK scores have no sign CF.
@@ -509,9 +517,10 @@ that so far live only in code/spec docs:
 - **Hub-and-spoke workbook design** — every comparable series (model,
   universes, benchmark, assets) gets the same tab layout, so navigation is
   uniform and charts can cross-reference sheets by name.
-- **Winner CF keys on hold-era columns** — hub-tab highlights reference the
-  Possession tab's Possession/Asset (what was held), not the Signal
-  columns (what was decided), so highlighted returns align with holdings.
+- **Winner CF keys on Model hold-era columns** - hub-tab highlights reference
+  Model's Possession/Ticker labels (what was held), not signal-tab decisions,
+  so highlighted returns align with holdings. The earlier Possession-tab
+  anchor is superseded.
 - **Risk-free tab: two-part gate + keep-guard** — pipeline-ran AND
   ABSOLUTE mode; membership/benchmark force-keeps. Metrics computation is
   never gated, only the tab.

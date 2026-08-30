@@ -24,8 +24,9 @@ logic below is deferred, not missing by accident.
 Buy-and-hold strategies bypass this layer and construct a minimal stub
 `DecisionData` in `buy_and_hold.py` (all periods held, `offensive`).
 
-**Consumers:** Allocation (drives weights), and Presentation's Possession tab
-(reads `final_possession` / `final_assets` as the "Signal" columns).
+**Consumers:** Allocation (drives weights), and Presentation's three signal
+tabs (reads `final_possession`, `final_assets`, and `universe_assets` as the
+unshifted Signal columns).
 
 ---
 
