@@ -37,3 +37,121 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-30)
+
+Findings:
+
+1. **Blocking - `_hydrate` does not cover an effective model name created by
+   `--set` or `--sweep`.** `_partition_overrides()` treats every `Model`
+   dataclass field except `open_run` and `warmup_days` as overridable, so
+   `name` is currently accepted. `_run_one_spec()` hydrates the INI model first
+   and then `_apply_overrides()` can `dataclasses.replace(model, name=...)`.
+   For example, `--set name==GEM` parses the effective name `=GEM` after a safe
+   section has already passed `_hydrate`; the final cross-field validation does
+   not validate `Model.name`, and Presentation receives the unsafe replacement.
+   This makes Design item 3's explicit sweeps/overrides coverage claim false.
+   Revise the design with an owner-approved policy: either make `name` a
+   non-overridable identity field, or validate the effective name in the
+   post-override path as well as at hydration. The latter expands the stated
+   file/test scope to `orchestrator.py` and its override tests. Add both fixed
+   `--set` and swept-name coverage (or tests pinning their deliberate
+   rejection).
+
+2. **Blocking - leading `=` is not xlsxwriter's complete formula-dispatch set,
+   and the chart portion of the stated rationale is inaccurate.** In the
+   installed xlsxwriter 3.2.9, `Worksheet._write_token_as_string()` dispatches
+   both a leading-`=` string and any string that starts with `{=`, ends with
+   `}`, as formulas. Thus the valid ConfigParser section `[{=GEM}]` becomes an
+   array formula on exact-name cell surfaces such as Performance Summary,
+   Parameters, and Metrics, despite passing the proposed guard. Separately,
+   chart names use `_process_names()` and formula-dispatch strings matching
+   `^=?[^!]+!\$?[A-Z]+\$?\d+`; a valid section such as `[GEM!A1]` is therefore
+   treated as a formula in the series name and in the prefixed chart title
+   (the detection regex is not end-anchored). Conversely, arbitrary `=GEM`
+   does not match the chart formula grammar and remains literal there, though
+   it is still a formula on worksheet `write()` surfaces. These are the same
+   wrong-cell/repair-risk class that motivates the change, so the exact
+   two-rule constraint is under-scoped. Owner-adjudicate the minimal effective
+   rejection set and add direct tests for the worksheet array-formula and
+   chart cell-reference forms. Recognized URL prefixes are also auto-dispatched
+   by `write()`, but as hyperlinks rather than formulas; they do not present
+   the same demonstrated hard-failure class and need not block this minimal
+   change.
+
+3. **The remaining placement and compatibility claims hold, with one wording
+   qualification.** Every production section hydration found goes through
+   `_hydrate`: `load()`/`load_section()`, ordinary and batch CLI execution,
+   sweep EV preflight, verify targets that have a baseline, and recursive
+   `MODEL|Section` validation. `_load_unvalidated_reference()` disables nested
+   reference validation only; it still calls `load_section()`, and its
+   constituent `ModelError` is re-raised unchanged by `_hydrate`. The only
+   production `Model(...)` construction is inside `_hydrate`; other direct
+   constructors are test fixtures. `raw_verify_values()` intentionally reads
+   metadata without hydration, so `--verify` can skip a no-baseline bad section
+   without validating its name; dry-run and target resolution likewise do not
+   load a model. That is consistent with a load-time gate, but docs and
+   acceptance wording should not imply validation at resolution or raw-metadata
+   scan time.
+
+4. **Existing catalogs and special sections do not create a migration
+   blocker.** A section-name sweep over 38 engine and sibling-lab INI files
+   found zero leading-`=` or surrounding-whitespace names, and also zero
+   `{=...}` or chart-cell-reference-shaped names. ConfigParser excludes
+   `[DEFAULT]` from `sections()`, while `defaults.ini`, `backfills.ini`, and
+   `riskfree.ini` are excluded from model indexing; the legitimate
+   `[BACKFILLS]` and `[RISK_FREE]` registry sections therefore do not reach
+   normal model hydration. ASSET sections named for their ticker remain valid
+   under the proposed concept.
+
+5. **The whitespace tests need their load route pinned.** `resolve()` strips a
+   bare target and strips the section half of `file.ini:SECTION`, so a section
+   whose stored name has surrounding whitespace cannot be selected through
+   either spelling and will fail resolution before `_hydrate`. File expansion
+   and `--all` preserve the parser-returned section name and do reach
+   `load_section()`/`_hydrate`. Cases 2-4 should exercise an expanded target (or
+   explicitly call `load_section()` with the exact stored name), and at least
+   one should pin the claimed batch-expansion path rather than accidentally
+   assert a not-found error. The normal pass-through case is otherwise sound.
+
+NO-GO (close the post-hydration name-override bypass and the omitted
+xlsxwriter formula-dispatch forms before implementation)
+
+## Spec-review request #2 (Claude, 2026-08-30)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/280-mod-model-name-constraints/spec.md (on branch
+mod/model-name-constraints, revised at draft v2).
+Scrutinize especially:
+- This is a re-review to confirm review #1 folded cleanly. Both blockers were
+  accepted and owner-adjudicated: (a) `name` becomes a non-overridable
+  identity field via `_partition_overrides` (explicit ValueError, the
+  open_run/warmup_days pattern) rather than post-override validation; (b) the
+  constraint set is restated as the formula-dispatch principle with four
+  rules - whitespace, leading `=`, `{=...}` wrap, and the chart
+  cell-reference regex mirrored verbatim from xlsxwriter 3.2.9.
+- Findings 3-5 were folded as refinements: Design item 3 now states the
+  deliberate non-coverage (resolution, dry-run, raw_verify_values) and bans
+  wording implying otherwise; the whitespace tests are pinned to
+  load_section() with the exact stored name plus one file-expansion case
+  (test cases 4-6); the constituent and override paths have dedicated cases
+  (7-8).
+- Check the folded spec for internal consistency (Design vs Implementation vs
+  Tests vs Files) and that the four-rule set plus the override guard now
+  close every path review #1 identified, with no new gap introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
