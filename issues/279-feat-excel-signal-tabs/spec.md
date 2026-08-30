@@ -3,7 +3,7 @@
 **Type:** feat - rename the Possession tab to signals-only form, add Offensive/Defensive Signals tabs, migrate the hub/asset CF anchor to a new Model-tab Possession column
 **Files:** `src/tassall/contracts.py`, `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`, `tests/model_store/*` (reserved-name cases), `docs/layers/presentation.md`, `docs/decisions/2026-08.md`, `docs/DECISIONS.md`
 **Branch:** feat/excel-signal-tabs  (this PR closes #279)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -43,7 +43,8 @@ computation beyond the reindex/fillna presentational assembly the existing
 ## Scope
 
 In scope:
-- `RESULT_WORKSHEET_NAMES` in `contracts.py` (rename + two additions).
+- `RESULT_WORKSHEET_NAMES` in `contracts.py` (rename + two additions), plus
+  the stale-consumer docstring/doc sync listed under Docs.
 - `excel.py`: Possession tab rename/trim, two new signal-tab writers, Model
   tab Possession column, winner-CF formula migration, chart placement
   decoupling, deletion of the production-dead
@@ -53,7 +54,8 @@ In scope:
 Out of scope:
 - Any change to signal computation (Indicator/Signal/Decision layers
   untouched; `contracts.py` changes are limited to the
-  `RESULT_WORKSHEET_NAMES` tuple).
+  `RESULT_WORKSHEET_NAMES` tuple plus docstring consumer-reference sync -
+  no field or behavior changes).
 - The `Offensive`/`Defensive` role sleeve *result* tabs (untouched; the
   ` Signals` suffix keeps names distinct).
 - Per-cell winner-score highlighting on score columns (stays deferred, #184).
@@ -122,7 +124,16 @@ Date | <determinant scores: rf + possession tickers> | Possession Signal | Asset
   values; rename them `_SIGNALS_*` since the same layout is shared by all
   three signal tabs (D3).
 - `build_possession_table` drops the `Possession`/`Asset` columns and the
-  `allocations` reads that fed them; everything else is unchanged.
+  `allocations` reads that fed them; everything else is unchanged EXCEPT the
+  fallback gate: the table is built only when the `"possession"` frame in
+  `indicator_data.by_universe` is present and non-empty. Buy-and-hold
+  results carry non-None `IndicatorData(by_universe={})` plus stub decision
+  frames; today that renders a Possession table of stub `"offensive"`
+  signal values with empty score columns. After this change all three
+  signal tabs use the same rule: missing/empty universe frame -> the
+  not-available fallback line (D3). Owner-accepted behavior change for
+  ASSET/PORTFOLIO workbooks: the stub table is replaced by the fallback
+  line (review #1 item 5).
 
 ### D3. `Offensive Signals` / `Defensive Signals` tabs (new)
 
@@ -182,18 +193,46 @@ Date (A) | Possession (B) | Ticker (C) | Return | Cumulative Return | Compound R
   written as strings like the Ticker column.
 - The column carries the orange/blue stance fill (`cf_off_bg`/`cf_def_bg`,
   self-referencing formula CF, same pattern as today's Possession-tab col B).
-- Presence rule: the column is included when the possession series has any
-  non-NaN value on the monthly index (TAA strategies). Buy-and-hold /
-  PORTFOLIO workbooks have no possession concept: no column, Model tab
-  unchanged from today. This mirrors the existing conditional `Ticker`
-  column (`has_ticker`).
+- Presence rule (review #1 item 1): data presence alone is NOT sufficient -
+  both buy-and-hold allocation builders deliberately fill
+  `allocations.possession` with `"offensive"` on every row
+  (`buy_and_hold.py:144,239`). The gate is TAA capability AND data
+  presence: include the column only when `result.indicator_data` is
+  non-None with non-empty `by_universe` (the same marker that makes the
+  signal tabs real) and the possession series has a non-NaN value on the
+  monthly index. ASSET/PORTFOLIO workbooks therefore get no column and no
+  possession letter in the Model layout record; their Model tab is
+  unchanged from today.
+- Model `Ticker` column decoupled from splice provenance (review #1 item
+  2, owner-approved): `_resolve_ticker_series` currently returns None for
+  every tab when `price_data.source_tickers` is None - which is normal
+  real Market Data output whenever no backfill chain is active
+  (`market_data.py:515`), not a stub edge. The Model branch never actually
+  needs `source_tickers` (its series is `allocations.chosen_assets
+  ["final_asset_1"]`); the early return is legacy coupling. Change: for
+  `COL_KEY_MODEL` only, derive the Ticker series from `chosen_assets`
+  under the same TAA gate as the Possession column, independent of
+  `source_tickers`. The Offensive/Defensive and asset-tab branches keep
+  the `source_tickers` gate unchanged (the asset tabs' Ticker column IS
+  splice provenance).
+  Owner-accepted consequence: a no-backfill TAA workbook's Model tab
+  gains the Possession and Ticker columns it lacked (shift 2 vs the
+  spokes' shift 0 in that workbook), preserving asset winner highlighting
+  there instead of losing it.
 - The Offensive/Defensive/asset tabs get NO possession column (accepted
   asymmetry: the Model tab is one column wider than the spokes).
-- Column widths: extend `_set_hub_column_widths` for the extra shift; the
-  physical columns are shared with the never-shifted Performance Summary
-  (the #210 note at `excel.py:2249-2254`), so keep col B and C at 14 to
-  protect the summary's Start Date column, and shift the monthly-column
-  widths one further.
+- Column widths (review #1 item 3): extend `_set_hub_column_widths` for
+  the extra shift. The physical columns are shared with the never-shifted
+  Performance Summary (the #210 note at `excel.py:2249-2254`), and the
+  summary's fixed `set_column(5, len(_SUMMARY_COLS) - 1, 14)` write is
+  applied last and WINS for physical columns 5 onward - a naive
+  "shift the monthly widths one further" would ask col F for 16
+  (Compound Return) while the summary write forces 14. Summary uniformity
+  wins. Pinned final widths for the shift-2 Model tab: A=20, B=14
+  (Possession / summary Start Date), C=14 (Ticker), D=14 (Return), E=18
+  (Cumulative Return), F onward=14 (Compound Return, Balance, Drawdown
+  under the summary override). The shift-2 width test asserts exactly
+  these.
 - The generalized shift: today's `ticker_shift` (0/1) becomes the count of
   label columns preceding `Return` (0/1/2). `_write_monthly_data_rows`
   writes Possession then Ticker before the numeric columns; header list and
@@ -231,27 +270,25 @@ Mechanism:
   layout, never from the writing tab's own rows.
 - Formula emission is gated on column existence: hub stance formulas only
   when the layout has a possession letter; asset-tab formulas only when it
-  has a ticker letter. When absent (non-TAA workbooks; TAA with
-  `source_tickers is None` in stub fixtures), `winner_cf_formula` is None
-  and the Return column simply keeps its sign CF - matching today's
-  effective no-highlight behavior on those workbooks.
-- Behavior note (accepted edge): today's asset-tab CF keys on the Possession
-  tab's Asset column, which exists for TAA even when `source_tickers` is
-  None; after this change that stub-only edge loses the asset highlight.
-  Real Market Data always populates `source_tickers`.
+  has a ticker letter. With the D4 decoupling, every TAA workbook has both
+  letters (backfill or not), so asset winner highlighting survives
+  no-backfill runs; non-TAA workbooks have neither, `winner_cf_formula` is
+  None, and the Return column simply keeps its sign CF - matching today's
+  effective no-highlight behavior there.
 
 ### D6. Chart placement decoupling
 
 `_write_hub_charts` currently computes `chart_start_col = _CHART_START_COL +
 ticker_shift` (`excel.py:2164`), so the Model tab's charts would drift one
-column right at shift 2. Replace with a fixed insertion column equal to
-today's effective placement on real workbooks: `_CHART_INSERT_COL = 9`
-(column J; today `_CHART_START_COL = 8` plus the universal `ticker_shift =
-1`). All tabs place charts at J regardless of shift - identically aligned,
-and unmoved vs current real output. The chart *series* references (`dcol`)
-keep deriving from the per-tab shift and follow the Possession column
-insertion automatically. Edge: a shift-0 workbook (no `source_tickers`)
-gets charts at J instead of today's I - accepted for uniformity.
+column right at shift 2. Replace with a fixed insertion column:
+`_CHART_INSERT_COL = 9` (column J). All tabs place charts at J regardless
+of shift - identically aligned. For workbooks with backfill provenance
+(shift 1 everywhere today) this is exactly the current placement, so those
+files are unmoved. Correction from review #1 item 2: no-backfill runs are
+real production output with shift 0 and charts at I today; under the fixed
+rule their charts move I -> J (owner-accepted, uniform with everything
+else). The chart *series* references (`dcol`) keep deriving from the
+per-tab shift and follow the Possession column insertion automatically.
 
 ### D7. Deletions
 
@@ -292,8 +329,17 @@ Update existing:
 - `build_possession_table` unit tests: dropped columns; T0 semantics
   unchanged.
 - Monthly-table tests: Model tab gains `Possession` at col B when TAA;
-  absent for PORTFOLIO/buy-and-hold fixtures; header list, widths, sign-CF
-  columns follow the shift.
+  header list, widths, sign-CF columns follow the shift. The non-TAA
+  regression cases MUST be built from the actual ASSET and PORTFOLIO stub
+  shapes (possession series filled with `"offensive"`, `by_universe={}`),
+  not an artificially empty possession series: no Possession column, no
+  Ticker-from-chosen_assets column, Model tab byte-equal to today.
+- Model Ticker decoupling: a production-shaped TAA result with
+  `source_tickers=None` (no backfill) still gets both Model label columns
+  from `allocations`, asset-tab winner CF present, spokes at shift 0; a
+  with-backfill TAA result is unchanged. Both shapes covered.
+- Shift-2 width pins: A=20, B=14, C=14, D=14, E=18, F+=14 asserted
+  exactly.
 - Winner-formula tests: formulas reference `Model!$B`/`$C`; offset
   arithmetic; emission gated on layout (None for non-TAA).
 - Chart tests: insertion column fixed at 9 for shifts 0/1/2; series `dcol`
@@ -308,9 +354,11 @@ New:
   columns from `universe_assets`; `Asset Signal` naming for N=1 vs
   `Asset Signal 1..N` for N>1; configured-but-absent ticker yields a blank
   column; missing universe frame returns None.
-- Sheet-level: both role tabs written in every workbook (TAA multi-asset,
-  TAA single-asset defensive, and the not-available fallback for
-  buy-and-hold); row-1:1 alignment of the three signal tabs (same index).
+- Sheet-level: all three signal tabs written in every workbook (TAA
+  multi-asset, TAA single-asset defensive, and the not-available fallback
+  for buy-and-hold - including an explicit assertion that a buy-and-hold
+  `Possession Signals` tab shows the fallback line, not the old stub
+  table); row-1:1 alignment of the three signal tabs (same index).
 - Per-universe sign-CF resolution: PERF universe gets sign CF, RANK universe
   does not, mixed per-universe weightings resolve independently.
 - Cross-tab offset regression: a fixture where the Model tab's summary has
@@ -354,6 +402,18 @@ Acceptance (beyond the suite):
 - `docs/layers/presentation.md`: workbook tab table/layout section updated
   for the three signal tabs, the Model-tab Possession column, and the
   Model-anchored CF design.
+- Factual consumer references to the old `Possession` tab (review #1 item
+  4 - these are documentation-sync updates, not contract or behavior
+  changes):
+  - `contracts.py` docstrings: `IndicatorData` (~553), `DecisionData`
+    (~627), `BacktestResult` (~774) name the old tab and the old consumer
+    set; update them, including `DecisionData.universe_assets` gaining
+    Presentation as a consumer.
+  - `docs/layers/decisions.md` (~27-28): the Presentation-consumer line
+    lists only `final_possession`/`final_assets`; add `universe_assets`.
+  - `src/tassall/simulation/simulation.py` (~135): comment names the old
+    tab; update the wording only.
+  - `docs/layers/simulation.md` (~208): same.
 - `docs/decisions/2026-08.md`: one entry (signals-only signal tabs; hold
   state relocated to the Model tab; CF anchor migration), plus its index
   line in `docs/DECISIONS.md`. Notes narrative supersession of the
@@ -363,13 +423,17 @@ Acceptance (beyond the suite):
 
 ## Files
 
-- `src/tassall/contracts.py` - `RESULT_WORKSHEET_NAMES` only.
+- `src/tassall/contracts.py` - `RESULT_WORKSHEET_NAMES` plus the
+  docstring consumer-reference updates listed under Docs (no field or
+  behavior changes).
 - `src/tassall/presentation/excel.py` - the bulk of the change.
+- `src/tassall/simulation/simulation.py` - one comment wording update.
 - `tests/presentation/test_excel.py` - updates + new tests.
 - `tests/model_store/` (whichever module holds the #280 reserved-name
   cases) - updated reserved-name expectations.
-- `docs/layers/presentation.md`, `docs/decisions/2026-08.md`,
-  `docs/DECISIONS.md`.
+- `docs/layers/presentation.md`, `docs/layers/decisions.md`,
+  `docs/layers/simulation.md`, `docs/decisions/2026-08.md`,
+  `docs/DECISIONS.md`, `docs/USAGE.md` (if it names the tab).
 
 ## Deferred
 
