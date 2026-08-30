@@ -4,7 +4,7 @@
 **Files:** `src/tassall/contracts.py`, `src/tassall/presentation/excel.py`,
   `tests/presentation/test_excel.py`, `tests/model_store/test_model_store.py`
 **Branch:** feat/excel-read-me-tab  (this PR closes #286)
-**Status:** draft v2 (review #1 folded)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -140,21 +140,31 @@ Single tier, all in one commit:
 
 1. **Tab existence and position.** Verify the "Read Me" sheet exists and is
    the second tab (index 1) in a rendered workbook.
-2. **Full static content.** Assert every `(heading, body)` pair from
-   `_READ_ME_CONTENT` appears in the sheet cells in order. This pins the
-   owner-approved copy and the plain-hyphen constraint. Do not check
-   headings alone - a writer that emits empty or altered bodies must fail.
+2. **Full static content.** Define the expected `(heading, body)` pairs as
+   independent literals in the test - do NOT read from `_READ_ME_CONTENT`,
+   because asserting against the same constant the writer reads makes the
+   test self-referential (changing the constant would change both sides).
+   Assert the worksheet cells match these independent literals in order.
+   Include an explicit assertion that no body cell contains an em-dash
+   character to regression-protect the plain-hyphen constraint.
 3. **RESULT_WORKSHEET_NAMES consistency.** Verify "Read Me" is in
    `RESULT_WORKSHEET_NAMES` at index 1.
 4. **Positional test updates.** The two existing tests whose hard-coded
    indices shift must be updated (see Implementation step 3).
+5. **Wrap and width.** Assert that body cells have text wrap enabled and
+   that column A receives a deliberate width, so the readability requirement
+   cannot silently regress.
 
 ### Model Store tests (`tests/model_store/test_model_store.py`)
 
-5. **Collision guard.** Add a test proving that a `MODEL|Read Me` reference
-   is rejected with the reserved-output-name error. This verifies the
-   cross-layer tuple extension is safe. Ideally extend the existing
-   parametrized reserved-name coverage near line 3153.
+6. **Collision guard via benchmark_ticker.** Add a test proving that a
+   `benchmark_ticker: MODEL|Read Me` reference is rejected with the
+   reserved-output-name error. Use the `benchmark_ticker:` field (a scalar),
+   NOT `tickers:` (which whitespace-splits and would parse `MODEL|Read Me`
+   as two tokens, never reaching the guard). Add
+   `("Read Me", "VOO", "reserved output")` to
+   `test_benchmark_reference_name_validation` or an equivalent dedicated
+   test.
 
 Acceptance: full test suite green, plus a real `tassall TDM --excel-results`
 CLI run producing a workbook with the Read Me tab in position 2.

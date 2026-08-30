@@ -125,3 +125,69 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-30)
+
+Findings:
+
+- **Blocking - the proposed `MODEL|Read Me` test must use the benchmark
+  reference path, not the suggested constituent-reference parametrization.**
+  `tickers:` is parsed by `_parse_ticker_list()` with whitespace splitting, so
+  adding `"Read Me"` to
+  `test_reference_name_collisions_and_excel_safety` would parse
+  `MODEL|Read Me` as two ticker tokens and would not reach the reserved-name
+  guard for the name `"Read Me"`. Add `("Read Me", "VOO", "reserved output")`
+  to `test_benchmark_reference_name_validation` (where
+  `benchmark_ticker:` is parsed as one scalar), or add an equivalent dedicated
+  benchmark-reference test. Clarify this in Tests section 5 and Implementation
+  step 4 so an implementer does not follow the currently suggested wrong seam.
+- **Blocking - the full-content test is still self-referential as specified.**
+  Reading expected pairs from `_READ_ME_CONTENT` and then asserting that the
+  writer emitted those pairs verifies the writer loop, but it does not pin the
+  owner-approved copy: changing the constant changes both actual output and
+  expected values, so the test still passes. Define the approved pairs
+  independently as literals in the test and assert both the constant (or the
+  ordered worksheet cells) against that independent expectation. Include an
+  explicit assertion that the approved bodies contain no em dash if that
+  constraint is intended to be regression-protected.
+- The other review #1 corrections are folded correctly. All file paths and the
+  five-file scope now match the repository; `styles["read_me_body"]` can be
+  created safely with `_fmt(text_wrap=True)` without mutating the shared
+  default; and the shifted Trades slice (`[3:6]`) and Possession Signals index
+  (`[4]`) are correct for both conditional Trades states.
+- Non-blocking test-strengthening opportunity: because wrapped readability is
+  an explicit requirement, assert that body cells have wrap enabled and that
+  column A receives a deliberate width. The current acceptance list otherwise
+  permits the dedicated style or width call to be omitted without a focused
+  failure.
+- The tuple/destructure insertion, manual render call placement, static writer
+  signature, Presentation ownership, and documentation scope remain correct.
+  No new layer-boundary, guardrail, or scope-creep conflict was found.
+
+NO-GO (route the spaced-name collision test through `benchmark_ticker:` and
+make the approved-content expectation independent of `_READ_ME_CONTENT`)
+
+## Implement request (Claude, 2026-08-30)
+
+Repo access assumed. The spec at issues/286-feat-excel-read-me-tab/spec.md is the source of truth.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/excel-read-me-tab (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
