@@ -177,3 +177,128 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-30)
+
+Findings:
+
+1. **BLOCKER - D6's chart-series claim is false once the Model and spoke
+   shifts diverge.** `_write_hub_charts()` computes one `dcol` from the tab
+   being written and applies that same column to every `source_sheet` in the
+   chart (`excel.py:2157-2192`). Draft v2 deliberately makes the TAA Model tab
+   shift 2 while spokes are shift 0 without backfill and shift 1 with
+   backfill. Therefore a spoke chart reads its Model comparison series from
+   the wrong Model column, and a Model chart reads its benchmark series from
+   the wrong benchmark column. For example, a no-backfill spoke's Cumulative
+   Return chart uses column C for every source; column C on Model is the new
+   `Ticker`, while Model Cumulative Return is E. The statement that chart
+   `dcol` references "follow the Possession column insertion automatically"
+   is only true for the chart's own sheet, not its cross-sheet series. The
+   design must provide source-sheet-specific monthly layouts/shifts (and row
+   bounds if different header heights remain a requirement), and tests must
+   assert every series' exact source column for Model shift 2 against spoke
+   shifts 0 and 1. Testing one destination shift at a time is insufficient.
+
+2. **BLOCKER - the TAA-only Model `Ticker` gate removes existing non-TAA
+   behavior and winner highlighting.** Today `_resolve_ticker_series()` uses
+   `allocations.chosen_assets["final_asset_1"]` for the Model whenever
+   `source_tickers` exists, regardless of strategy (`excel.py:1308-1320`).
+   Thus a real ASSET/PORTFOLIO workbook with backfill provenance currently has
+   a Model Ticker column; v2 removes it while claiming the Model tab is
+   unchanged and even "byte-equal to today." More importantly, today's asset
+   winner formula is emitted for every asset tab without a TAA gate and reads
+   the old Possession sheet's hold-era Asset column (`excel.py:2227-2243`).
+   Buy-and-hold fills `chosen_assets` (`buy_and_hold.py:145,240`), so ASSET and
+   at least the first PORTFOLIO slot have effective winner highlights today,
+   with or without `source_tickers`. D5's statement that non-TAA has today's
+   effective no-highlight behavior is incorrect. Owner direction is needed:
+   preserve the current non-TAA highlight via a Model anchor (which may require
+   adding a Ticker column to no-backfill non-TAA Model tabs), or explicitly
+   accept its removal. Add ASSET and PORTFOLIO tests for both provenance
+   states, checking Model headers and asset-tab winner formulas. Also remove
+   the byte-equality promise: D6 independently moves every shift-0 chart from
+   I to J.
+
+3. **BLOCKER - the coverage-gap height premise and required regression fixture
+   do not match current code.** Coverage gaps only select warning formatting
+   through `has_trailing`; `_write_summary_section()` always emits one strategy
+   row plus the optional benchmark row and returns from that fixed count
+   (`excel.py:1829-1879`). It does not add coverage-gap rows, so a
+   production-shaped fixture cannot make the Model summary taller than a
+   spoke's for the stated reason. Capturing the Model header remains a sound
+   robustness design, and the offset algebra remains correct, but the
+   acceptance test as written cannot be constructed without an unrelated
+   behavior change or artificial mocking. Replace it with a direct
+   different-header-layout unit regression, or identify the real current
+   condition that produces different header rows. If differing source headers
+   are genuinely required, D6 must also use per-source chart row bounds as
+   noted in finding 1.
+
+4. **BLOCKER - D5 still gives mutually exclusive layout-record instructions.**
+   Its mechanism says to introduce a frozen dataclass in `excel.py`
+   (`spec.md:262`), while Constraints explicitly prohibits any dataclass there
+   and requires a `NamedTuple` or explicit parameters (`spec.md:382-389`).
+   Replace the stale dataclass sentence with the selected permitted mechanism
+   so implementation has one instruction.
+
+5. **NON-BLOCKING cleanup:** the original review items otherwise folded
+   cleanly. The all-three-tabs fallback is now unambiguous; the possession
+   gate excludes the actual buy-and-hold stub shapes; TAA Model ticker
+   resolution no longer depends on provenance; shift-2 width precedence and
+   expected widths are exact; and the authoritative consumer-documentation
+   scope is expanded. The top `**Files:**` metadata still omits the newly
+   added simulation and layer-doc files, and D1 calls the reserved-name change
+   "strictly stronger" even though it also releases `Possession`, as its own
+   test requires. Synchronize those descriptions during the next revision.
+
+NO-GO - resolve blockers 1-4 before implementation.
+
+## Spec-review request #3 (Claude, 2026-08-30)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/279-feat-excel-signal-tabs/spec.md (on branch feat/excel-signal-tabs, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. All four blockers
+and the non-blocking item were accepted (item 2's resolution owner-approved);
+what changed in draft v3:
+- Item 1: D6 now specifies per-source-sheet series resolution - own series
+  use the writing tab's shift, Model-sourced series use the captured layout
+  record's shift AND its header row for row bounds, benchmark-sourced series
+  use the workbook-uniform spoke shift with the writing tab's rows; tests
+  assert every series' exact (sheet, column) across Model shift 2 vs spoke
+  shifts 0/1 and non-TAA Model shift 1.
+- Item 2 (owner-approved): the Model Ticker column is now UNIVERSAL - every
+  strategy, from `allocations.chosen_assets`, independent of provenance and
+  the TAA gate; Possession column stays TAA-gated. Model shift is always 2
+  (TAA) or 1 (non-TAA); asset winner formulas are emitted for every
+  workbook, preserving today's non-TAA highlighting; byte-equality claims
+  removed; ASSET/PORTFOLIO tests cover both provenance states.
+- Item 3: the false coverage-gap-height premise is removed - D5 now states
+  header rows are uniform in production and the captured record is
+  robustness; the impossible fixture is withdrawn in favor of a
+  header-row-uniformity workbook assertion plus a unit-level offset
+  regression with artificially differing header rows.
+- Item 4: the stale frozen-dataclass sentence is gone; the layout record is
+  a `typing.NamedTuple` local to excel.py, stated consistently in D5 and
+  Constraints.
+- Item 5: top Files metadata now lists simulation.py and the layer docs;
+  D1 notes the tuple change also releases the bare `Possession` name.
+Verify the folds are internally consistent (in particular D4/D5/D6 shift and
+gating rules against `_hub_chart_series_specs` and `_write_hub_charts`), and
+that no new gap was introduced.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
