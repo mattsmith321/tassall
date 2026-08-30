@@ -3,7 +3,7 @@
 **Type:** mod - load-time validation of model INI section names
 **Files:** `src/tassall/model_store/model_store.py`, `src/tassall/orchestrator.py`, `tests/model_store/test_model_store.py`, orchestrator override tests, `docs/layers/model-store.md`, `docs/MODEL-CONFIG.md`
 **Branch:** mod/model-name-constraints  (this PR closes #280)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation; review #3 GO, editorial fix folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -258,9 +258,9 @@ At close (Claude's housekeeping, not Codex):
   `_validate_model_name`, call in `_hydrate`.
 - `src/tassall/orchestrator.py` - `name` in the non-overridable set +
   explicit guard in `_partition_overrides`.
-- `tests/model_store/test_model_store.py` - cases 1-7, 9 above.
-- Orchestrator override tests (existing file for `_partition_overrides` /
-  sweep overrides) - case 8.
+- `tests/model_store/test_model_store.py` - cases 1-7, 9-10 above.
+- Orchestrator override tests (existing file for `_partition_overrides`
+  partition overrides) - case 8.
 - `docs/layers/model-store.md`, `docs/MODEL-CONFIG.md` - doc notes.
 
 ## Deferred

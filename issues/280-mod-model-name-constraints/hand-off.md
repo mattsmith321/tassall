@@ -251,3 +251,79 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-30)
+
+Findings:
+
+1. **No blocking findings.** The review #2 sweep-contract blocker is resolved
+   consistently across Goal, Scope, Design, Implementation, and Tests. A fixed
+   `--set name==GEM` is parsed as the string `=GEM`, reaches
+   `_partition_overrides()`, and will receive the specified identity
+   `ValueError`. A string-valued `--sweep name={...}` is now explicitly and
+   repeatedly identified as retaining its pre-existing parser-level rejection;
+   the spec no longer claims that path reaches `_partition_overrides()` or
+   requires a CLI sweep test or `cli.py` change. The partition guard still
+   provides defense in depth for any programmatic override dict containing
+   `name`.
+
+2. **The exact constraint boundary and acceptance coverage are complete.** The
+   whitespace, leading-`=`, `{=...}` wrapper, and chart-cell-reference checks
+   still mirror the relevant pinned xlsxwriter 3.2.9 dispatch branches. Cases
+   1-7 exercise each failure and the recursive constituent route; cases 9-10
+   now prove both ordinary loading and the important near misses
+   (`GEM!note`, lowercase `GEM!a1`, and a `{=` prefix without a closing wrapper).
+   This prevents implementation from broadening the owner-approved rules to an
+   arbitrary `!` or `{=` blacklist.
+
+3. **The placement, non-coverage, docs, and guardrails remain sound.** All
+   production model construction still enters through `_hydrate`, while
+   resolution, dry-run, and raw verify metadata scans are accurately excluded.
+   Exact `load_section()` and filename expansion cover whitespace names through
+   reachable paths, and recursive constituent errors remain unwrapped. The
+   Model Store owns the load-time rule; the Orchestrator change is confined to
+   its existing override partition; no contract, layer, complexity, catalog,
+   or special-section conflict remains.
+
+4. **Non-blocking editorial cleanup:** the Files inventory says
+   `tests/model_store/test_model_store.py` covers cases `1-7, 9`, omitting the
+   newly added case 10, although the Tests section unambiguously places all
+   model-name load cases in that file. It also describes the Orchestrator test
+   location as covering "partition / sweep overrides" after the sweep case was
+   removed. Update that inventory to `1-7, 9-10` and "partition overrides"
+   during implementation or close-out; neither typo makes the implementation
+   ambiguous.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-30)
+
+Repo access assumed. The spec at issues/280-mod-model-name-constraints/spec.md
+is the source of truth.
+Single commit, no tiers. Emphasis: mirror the xlsxwriter dispatch conditions
+exactly as specced (Design item 1) - the near-miss pass-through cases (test
+case 10) exist to reject any broader blacklist. Review #3's editorial finding
+(Files inventory) is already folded at GO v4; nothing else from the review
+rounds remains open.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/model-name-constraints (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
