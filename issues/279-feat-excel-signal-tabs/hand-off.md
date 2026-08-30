@@ -346,49 +346,6 @@ Findings:
 
 GO - ready to implement as specced, with finding 5 applied to the test scope.
 
-## Implementation result (Codex, 2026-08-30)
-
-Implemented the GO v4 specification on `feat/excel-signal-tabs`.
-
-Changes:
-
-- Replaced the old Possession worksheet contract with the ordered
-  `Possession Signals`, `Offensive Signals`, and `Defensive Signals` block.
-  Possession Signals is signals-only, and both role tabs share one
-  parameterized builder/writer with T0-plus-live alignment, per-universe LBP
-  formatting, all configured pick slots, and stable fallback sheets.
-- Added Model Monthly Returns hold labels: TAA workbooks render Possession and
-  universal Ticker columns; ASSET/PORTFOLIO workbooks render universal Ticker
-  only. Model stance formatting, shift-2 widths, and source-independent ticker
-  resolution are covered by unit and workbook tests.
-- Migrated role/asset winner formulas to captured Model layout columns and
-  header offsets. Charts now anchor at column J and resolve each series from
-  its source sheet's shift and row layout. The required TAA/non-TAA and
-  provenance source-layout matrix is pinned by tests.
-- Updated Model Store reserved-name coverage, layer contract consumer text,
-  Presentation/Decision/Simulation docs, and the August decision log/index.
-  Removed the retired column constants/helper and rewrote the Excel module
-  layout documentation.
-
-Verification:
-
-- `python -m ruff format --check .` - 85 files formatted.
-- `python -m ruff check .` - passed.
-- `python -m mypy src/` - passed, 46 source files.
-- `python -m xenon --max-absolute B --max-modules B --max-average A src/` - passed.
-- `python -m pytest tests/` - 2353 passed, 1 skipped.
-- `python -m pip_audit -r requirements.txt --desc` - no known vulnerabilities.
-- `.venv\\Scripts\\tassall.exe TDM --excel-results` - passed and wrote
-  `output/TDM_Results_20260830T105546_1.xlsx`.
-- openpyxl inspection confirmed the required tab order, signal headers/table
-  names, aligned row counts, Model `Date | Possession | Ticker` layout,
-  Model-anchored role and asset formulas (`$B` / `$C`), uniform monthly header
-  row 29, and chart anchors at column J on every inspected hub/asset tab.
-- `git diff --check` - passed.
-
-Implementation is complete. Matt's real-Excel visual/formula verification pass
-remains the owner acceptance step specified in the issue.
-
 ## Implement request (Claude, 2026-08-30)
 
 Repo access assumed. The spec at issues/279-feat-excel-signal-tabs/spec.md is the source of truth.
@@ -465,3 +422,38 @@ Verification:
 
 Implementation is complete. Matt's real-Excel visual/formula verification pass
 remains the owner acceptance step specified in the issue.
+
+## Verification record (Claude, 2026-08-30)
+
+/review-implementation ALL-CLEAR, independently verified:
+
+- Full suite 2353 passed / 1 skipped; all CI gates clean (ruff format, ruff
+  check, mypy 46 files, xenon max-absolute B, pip-audit).
+- Real `tassall TDM --excel-results` run; own openpyxl inspection confirmed
+  tab order, signals-only shapes (Possession Signals: Date | BIL | SPY |
+  Possession Signal | Asset Signal with T0 row; role tabs incl. single-asset
+  Defensive), 223-row 1:1 signal-tab alignment, Model Date | Possession |
+  Ticker at header row 29, winner CF `Model!$B` / `Model!$C` at offset 0
+  (date-for-date verified against 2008-05-31 defensive/BND), stance CF on
+  Model col B.
+- One trivial fix applied directly: stale tab-order comment (939e068).
+
+Matt-run /code-review: 6 findings, 4 applied in edde4c5, 2 declined:
+
+- APPLIED (real bug): ME resample in `_resolve_ticker_series` /
+  `_resolve_possession_series` blanked allocation-derived Model labels and
+  killed winner CF for weekly trading_frequency models; allocation series now
+  reindex label-for-label and only the daily source_tickers branch resamples;
+  weekly regression test added.
+- APPLIED (cleanups): shared `_role_signal_col_names` helper (naming cannot
+  silently diverge between builder and writer); single
+  `_resolve_universe_lbp_mode` call per role sheet; test-module docstring
+  index refreshed.
+- DECLINED: slot-1-only PORTFOLIO Ticker label (pre-existing semantics
+  deliberately preserved per spec review #2 item 2); shift-2 col F width 14
+  (the owner-pinned spec decision from review #1 item 3, not a clobber).
+
+Post-fix: suite 2354 passed / 1 skipped, all gates clean. Housekeeping: an
+accidental verbatim duplicate of the Implementation result entry (mis-ordered
+above the implement request) was removed; the original entry stands. Owner
+acceptance: Matt's real-Excel formula/visual pass.
