@@ -141,6 +141,67 @@ _TDM_END_BAL = 155_759.0
 
 _STYLES = {"exception_date": "EXC", "warn_bg": "WARN"}
 
+_EXPECTED_READ_ME_CONTENT = (
+    (
+        "Model",
+        "The main results tab. Shows a performance summary comparing the model "
+        "to its benchmark, annual and monthly returns in a long-format table, "
+        "and return charts.",
+    ),
+    (
+        "Parameters",
+        "Lists the model's configuration: strategy type, simulation dates, "
+        "universe compositions, lookback period settings, decision parameters, "
+        "and reference tickers.",
+    ),
+    (
+        "Metrics",
+        "Side-by-side strategy vs benchmark statistics (CAGR, max drawdown, "
+        "Sharpe, Sortino, Ulcer Performance Index, and others), plus an asset "
+        "and universe allocation summary showing how often each asset was held.",
+    ),
+    (
+        "Trades",
+        "A log of every trade the model made: dates, assets moved in and out, "
+        "returns per holding period, and the current signal at the end of the run.",
+    ),
+    (
+        "Possession Signals",
+        "The lookback indicator scores that determine which universe (offensive "
+        "or defensive) the model is in at each period. Shows per-ticker scores, "
+        "the composite possession signal, and the resulting asset signal.",
+    ),
+    (
+        "Offensive Signals",
+        "The lookback indicator scores for each offensive asset at each period. "
+        "Shows the raw scores that drive asset selection within the offensive "
+        "universe.",
+    ),
+    (
+        "Defensive Signals",
+        "The lookback indicator scores for each defensive asset at each period. "
+        "Shows the raw scores that drive asset selection within the defensive "
+        "universe.",
+    ),
+    (
+        "Offensive",
+        "Performance results for the offensive universe as a whole: summary "
+        "statistics, annual and monthly returns, and charts - the same layout as "
+        "the Model tab but scoped to offensive periods.",
+    ),
+    (
+        "Defensive",
+        "Performance results for the defensive universe as a whole: summary "
+        "statistics, annual and monthly returns, and charts - the same layout as "
+        "the Model tab but scoped to defensive periods.",
+    ),
+    (
+        "Asset tabs",
+        "The remaining tabs show the same performance view for each individual "
+        "asset in the model's universes, plus the risk-free asset when applicable.",
+    ),
+)
+
 
 def _monthly_index(n: int, start: str = "1998-01-31") -> pd.DatetimeIndex:
     return pd.date_range(start=start, periods=n, freq="ME")
@@ -1593,6 +1654,39 @@ class TestExcelFileOutput:
 
         assert fixed == RESULT_WORKSHEET_NAMES
 
+    def test_read_me_sheet_position_content_and_readability(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=24),
+            _make_metrics(n=24),
+            model=_make_model(),
+            output_dir=tmp_path,
+        )
+
+        workbook = openpyxl.load_workbook(path)
+        assert workbook.sheetnames[1] == "Read Me"
+        worksheet = workbook["Read Me"]
+        written = tuple(cell.value for cell in worksheet["A"] if cell.value is not None)
+        expected = (
+            "Read Me",
+            *(
+                value
+                for heading_body in _EXPECTED_READ_ME_CONTENT
+                for value in heading_body
+            ),
+        )
+        assert written == expected
+
+        body_rows = range(4, 4 + 3 * len(_EXPECTED_READ_ME_CONTENT), 3)
+        body_cells = [worksheet.cell(row, 1) for row in body_rows]
+        assert all(cell.alignment.wrap_text is True for cell in body_cells)
+        assert all("\N{EM DASH}" not in str(cell.value) for cell in body_cells)
+        assert worksheet.column_dimensions["A"].width >= 80
+        workbook.close()
+
+    def test_read_me_name_is_second_in_shared_contract(self):
+        assert RESULT_WORKSHEET_NAMES[1] == "Read Me"
+
     def test_taa_model_layout_asset_winner_and_available_hub_rows(self, tmp_path):
         openpyxl = pytest.importorskip("openpyxl")
         result = _make_backtest_result(n=24)
@@ -2391,7 +2485,7 @@ class TestWriteTradesSheet:
     def test_trades_sheet_order_log_and_signal_context(self, tmp_path):
         wb = self._render(tmp_path, _make_trades_report(partial=True))
 
-        assert wb.sheetnames[2:5] == ["Metrics", "Trades", "Possession Signals"]
+        assert wb.sheetnames[3:6] == ["Metrics", "Trades", "Possession Signals"]
         ws = wb["Trades"]
         assert ws["A1"].value == "Test Model Trades"
         assert [ws.cell(4, col).value for col in range(1, 10)] == [
@@ -2668,7 +2762,7 @@ class TestWritePossessionSignalsSheet:
             assert "Possession Signals" in wb.sheetnames
             wb.close()
 
-    def test_possession_sheet_is_fourth_tab(self):
+    def test_possession_sheet_is_fifth_tab(self):
         """Possession Signals follows Metrics when Trades is absent."""
         try:
             import openpyxl
@@ -2687,7 +2781,7 @@ class TestWritePossessionSignalsSheet:
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
-            assert wb.sheetnames[3] == "Possession Signals"
+            assert wb.sheetnames[4] == "Possession Signals"
             wb.close()
 
     def test_render_succeeds_with_none_indicator_data(self):

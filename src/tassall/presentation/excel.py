@@ -49,6 +49,7 @@ logger = logging.getLogger("tassall.presentation")
 # Fixed per-model result sheets; shared with Model Store collision validation.
 (
     _SHEET_MODEL,
+    _SHEET_READ_ME,
     _SHEET_PARAMETERS,
     _SHEET_METRICS,
     _SHEET_TRADES,
@@ -63,6 +64,67 @@ _ROLE_SIGNAL_SHEETS = {
     Universe.OFFENSIVE: (_SHEET_OFFENSIVE_SIGNALS, "tbl_offensive_signals"),
     Universe.DEFENSIVE: (_SHEET_DEFENSIVE_SIGNALS, "tbl_defensive_signals"),
 }
+
+_READ_ME_CONTENT: tuple[tuple[str, str], ...] = (
+    (
+        "Model",
+        "The main results tab. Shows a performance summary comparing the model "
+        "to its benchmark, annual and monthly returns in a long-format table, "
+        "and return charts.",
+    ),
+    (
+        "Parameters",
+        "Lists the model's configuration: strategy type, simulation dates, "
+        "universe compositions, lookback period settings, decision parameters, "
+        "and reference tickers.",
+    ),
+    (
+        "Metrics",
+        "Side-by-side strategy vs benchmark statistics (CAGR, max drawdown, "
+        "Sharpe, Sortino, Ulcer Performance Index, and others), plus an asset "
+        "and universe allocation summary showing how often each asset was held.",
+    ),
+    (
+        "Trades",
+        "A log of every trade the model made: dates, assets moved in and out, "
+        "returns per holding period, and the current signal at the end of the run.",
+    ),
+    (
+        "Possession Signals",
+        "The lookback indicator scores that determine which universe (offensive "
+        "or defensive) the model is in at each period. Shows per-ticker scores, "
+        "the composite possession signal, and the resulting asset signal.",
+    ),
+    (
+        "Offensive Signals",
+        "The lookback indicator scores for each offensive asset at each period. "
+        "Shows the raw scores that drive asset selection within the offensive "
+        "universe.",
+    ),
+    (
+        "Defensive Signals",
+        "The lookback indicator scores for each defensive asset at each period. "
+        "Shows the raw scores that drive asset selection within the defensive "
+        "universe.",
+    ),
+    (
+        "Offensive",
+        "Performance results for the offensive universe as a whole: summary "
+        "statistics, annual and monthly returns, and charts - the same layout as "
+        "the Model tab but scoped to offensive periods.",
+    ),
+    (
+        "Defensive",
+        "Performance results for the defensive universe as a whole: summary "
+        "statistics, annual and monthly returns, and charts - the same layout as "
+        "the Model tab but scoped to defensive periods.",
+    ),
+    (
+        "Asset tabs",
+        "The remaining tabs show the same performance view for each individual "
+        "asset in the model's universes, plus the risk-free asset when applicable.",
+    ),
+)
 
 # ---------------------------------------------------------------------------
 # Colour palette (hex) — every colour used in this file lives here.
@@ -397,8 +459,9 @@ class ExcelPresenter:
             _SHEET_DEFENSIVE,
         } | asset_sheet_names
 
-        # Tab order: Model | Parameters | Metrics | Trades | Possession Signals |
-        # Offensive Signals | Defensive Signals | Offensive | Defensive | assets
+        # Tab order: Model | Read Me | Parameters | Metrics | Trades |
+        # Possession Signals | Offensive Signals | Defensive Signals |
+        # Offensive | Defensive | assets
         coverage_gaps = result.price_data.coverage_gaps if result.price_data else []
         spoke_label_shift = _spoke_label_shift(result)
         model_layout = write_hub_sheet(
@@ -415,6 +478,7 @@ class ExcelPresenter:
             coverage_gaps=coverage_gaps,
             spoke_label_shift=spoke_label_shift,
         )
+        write_read_me_sheet(wb, styles)
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, result, styles)
         write_trades_sheet(wb, metrics, model, styles)
@@ -487,6 +551,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
     s: dict[str, Any] = {}
 
     s["default"] = _fmt()
+    s["read_me_body"] = _fmt(text_wrap=True)
     s["bold"] = _fmt(bold=True)
 
     s["heading1"] = wb.add_format(
@@ -2541,6 +2606,20 @@ def write_asset_sheet(
         model_layout=model_layout,
         spoke_label_shift=spoke_label_shift,
     )
+
+
+def write_read_me_sheet(wb: Any, styles: dict[str, Any]) -> None:
+    """Write the static workbook orientation tab."""
+    ws = wb.add_worksheet(_SHEET_READ_ME)
+    ws.write(0, 0, _SHEET_READ_ME, styles["heading1"])
+
+    row_idx = 2
+    for heading, body in _READ_ME_CONTENT:
+        ws.write(row_idx, 0, heading, styles["bold"])
+        ws.write(row_idx + 1, 0, body, styles["read_me_body"])
+        row_idx += 3
+
+    ws.set_column(0, 0, 90)
 
 
 def write_parameters_sheet(wb: Any, model: Model, styles: dict[str, Any]) -> None:

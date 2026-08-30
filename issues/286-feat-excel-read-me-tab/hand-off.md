@@ -191,3 +191,40 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-30)
+
+Implemented the approved v3 spec on `feat/excel-read-me-tab`:
+
+- Added `"Read Me"` as the second shared result worksheet name and updated the
+  Presentation tuple destructure without shifting existing bindings.
+- Added the static owner-approved tab descriptions, a dedicated wrapped-body
+  style, and `write_read_me_sheet(wb, styles)`, called immediately after the
+  Model writer. The sheet uses bold headings, wrapped descriptions, blank-row
+  spacing, and a deliberate width for column A.
+- Updated the Presentation tab-order documentation.
+- Added independent-literal workbook coverage for position, exact ordered
+  content, the no-em-dash constraint, wrapping, column width, and shared-tuple
+  position. Updated the two existing hard-coded tab-position assertions.
+- Extended the Model Store benchmark-reference parametrization to prove
+  `benchmark_ticker: MODEL|Read Me` is rejected as a reserved output name.
+
+Verification:
+
+- Focused tests: `python -m pytest tests\presentation\test_excel.py
+  tests\model_store\test_model_store.py -q` - 522 passed.
+- Format: `python -m ruff format .` - completed (4 files reformatted).
+- Lint: `python -m ruff check .` - clean.
+- Types: `python -m mypy src/` - clean (46 source files).
+- Complexity: `python -m xenon --max-absolute B --max-modules B
+  --max-average A src/` - clean.
+- Dependency audit: `python -m pip_audit -r requirements.txt --desc` - no
+  known vulnerabilities.
+- Full suite: `python -m pytest tests\ -q` - 2,357 passed, 1 skipped.
+- Real runtime: `.venv\Scripts\tassall.exe TDM --excel-results` - succeeded.
+  Inspected `output/TDM_Results_20260830T143055_1.xlsx`: first six tabs are
+  `Model`, `Read Me`, `Parameters`, `Metrics`, `Trades`, and
+  `Possession Signals`; the Read Me sheet has all 21 expected non-empty cells,
+  wrapped body formatting, and column-A width 90.7109375.
+
+Implementation complete; ready for Claude's review and outward git/GH steps.
