@@ -397,8 +397,8 @@ class ExcelPresenter:
             _SHEET_DEFENSIVE,
         } | asset_sheet_names
 
-        # Tab order: Model | Parameters | Metrics | Trades | Possession |
-        # Offensive | Defensive | assets
+        # Tab order: Model | Parameters | Metrics | Trades | Possession Signals |
+        # Offensive Signals | Defensive Signals | Offensive | Defensive | assets
         coverage_gaps = result.price_data.coverage_gaps if result.price_data else []
         spoke_label_shift = _spoke_label_shift(result)
         model_layout = write_hub_sheet(
