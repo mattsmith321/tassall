@@ -327,3 +327,37 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-30)
+
+Implemented GO v4 on `mod/model-name-constraints`:
+
+- Added the Model Store load-time name gate as the first `_hydrate()` action.
+  It rejects surrounding whitespace, leading `=`, exact `{=...}` wrappers,
+  and the case-sensitive, non-end-anchored chart cell-reference pattern that
+  mirrors xlsxwriter 3.2.9.
+- Made `Model.name` a non-overridable identity field in the Orchestrator's
+  existing override partition, with the specified `ValueError` directing
+  authors to rename the INI section.
+- Added focused coverage for all four rejection rules, exact whitespace load
+  paths including filename expansion, recursive constituent propagation, the
+  override guard, ordinary names, and the three formula-dispatch near misses.
+- Documented the load-time rules and resolution/raw-metadata non-coverage in
+  the authoritative Model Store layer doc and model-authoring reference.
+
+Verification:
+
+- `python -m ruff format .` - passed (`4 files reformatted, 81 unchanged`).
+- `python -m ruff check .` - passed.
+- `python -m mypy src\` - passed (`46 source files`).
+- Focused Model Store + Orchestrator tests - passed (`543 passed`).
+- `python -m pytest tests\ -q` - passed (`2330 passed, 1 skipped`).
+- `python -m xenon --max-absolute B --max-modules B --max-average A src\` -
+  passed.
+- `python -m pip_audit -r requirements.txt --desc` - passed (`No known
+  vulnerabilities found`).
+- Real runtime: `.venv\Scripts\tassall.exe TDM` - passed and produced the
+  expected one-model Run Summary through 2026-08-30.
+- `git diff --check` - passed.
+
+No push, PR, merge, or main-branch change was performed.
