@@ -1,60 +1,19 @@
-"""
-excel.py — Presentation layer Excel output (xlsxwriter implementation).
+"""Presentation-layer Excel output using xlsxwriter.
 
-Hub-and-spoke layout:
-  Model | Parameters | Metrics | Trades | Possession | Offensive | Defensive | [asset tabs]
+The fixed workbook tabs group three signal audit sheets before the Offensive
+and Defensive result sheets. Possession Signals contains determinant scores
+and the resulting stance and asset signals. Offensive Signals and Defensive
+Signals contain role-universe scores and the resulting unshifted asset picks.
+All three share a T0-plus-live date layout.
 
-Each hub tab has three zones:
-  - Performance Summary table (top, row 0), preceded by a Heading 1 title
-  - Annual Returns table + Monthly Returns table (long format, one row per period)
-  - 4 stacked line charts: Cumulative Return, Compound Return, Balance, Drawdown
+The Model Monthly Returns table owns the hold-era labels. TAA models show
+Possession and Ticker; non-TAA models show Ticker. Winner conditional formats
+on role and asset Return cells use the Model table's captured columns and
+header row. Charts are inserted at fixed column J, while each cross-sheet
+series resolves its values from the source sheet's own label shift.
 
-Possession tab layout:
-  Row 0: "Possession" heading (heading1)
-  Row 1: table header
-  Row 2: T₀ pre-period row (last warmup period — signal fired, nothing held yet)
-  Row 3+: T₁ onwards, aligned 1:1 with the hub-spoke Monthly Returns data rows
-
-  Columns: Date | Possession | Asset | <indicator tickers...> | Possession Signal | Asset Signal
-
-  "Possession" and "Asset" = what was held this period (from AllocationSeries).
-  Indicator ticker columns = LBP composite score for each ticker as of this date.
-  "Possession Signal" and "Asset Signal" = what was decided at close of this period
-  (from DecisionData — drives the next period's hold).
-
-  Ticker column ordering:
-    1. Risk-free ticker (BIL)
-    2. Possession universe tickers (in model order), or offensive tickers when
-       the possession universe is derived
-    Duplicates suppressed — each ticker appears once in its first eligible position.
-
-  The T₀ row has empty Possession/Asset (nothing held yet) but has indicator
-  scores and signal columns — showing what fired the first live decision.
-
-CF design:
-  Possession tab:
-    - "Possession" column (col B) only: orange bg = offensive, blue bg = defensive.
-      Single-column formula CF, self-referencing.
-    - PERF indicator score columns: sign CF (green/red font).
-    - RANK indicator score columns: no sign CF.
-
-  Hub-spoke tabs (Offensive, Defensive, asset tabs):
-    - "Return" cell only in the Monthly Returns table.
-    - Offensive/Defensive tabs key on Possession col (B) — the hold-era value.
-    - Asset tabs key on Asset col (C) — also the hold-era value.
-    - Both use the same row offset so alignment is consistent: the Return at row T
-      on a hub tab maps to the Possession/Asset hold value at row T on the Possession tab.
-    - Offensive tab:  =INDIRECT("Possession!$B"&(ROW()-offset))="offensive"
-    - Defensive tab:  =INDIRECT("Possession!$B"&(ROW()-offset))="defensive"
-    - Asset tabs:     =INDIRECT("Possession!$C"&(ROW()-offset))="<ticker>"
-    - Model tab: no winner highlight (aggregate, not a single-winner concept).
-    - offset = monthly_hdr_row - _POSSESSION_DATA_ROW (computed per-tab in write_hub_sheet).
-
-Zero computation — all values come directly from BacktestResult, MetricsResult,
-or upstream-populated RunSummaryRecord fields. Batch Score formulas render and
-recalculate the Analytics-provided value; Presentation only sorts by that provided
-value. Exception: resampling period_returns to annual for the Annual table is pure
-presentational grouping (acceptable in Presentation layer); no business logic.
+Values come directly from BacktestResult, MetricsResult, or upstream-populated
+RunSummaryRecord fields. Presentation only reindexes, groups, and formats them.
 """
 
 from __future__ import annotations
@@ -62,7 +21,7 @@ from __future__ import annotations
 import logging
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 
@@ -93,10 +52,17 @@ logger = logging.getLogger("tassall.presentation")
     _SHEET_PARAMETERS,
     _SHEET_METRICS,
     _SHEET_TRADES,
-    _SHEET_POSSESSION,
+    _SHEET_POSSESSION_SIGNALS,
+    _SHEET_OFFENSIVE_SIGNALS,
+    _SHEET_DEFENSIVE_SIGNALS,
     _SHEET_OFFENSIVE,
     _SHEET_DEFENSIVE,
 ) = RESULT_WORKSHEET_NAMES
+
+_ROLE_SIGNAL_SHEETS = {
+    Universe.OFFENSIVE: (_SHEET_OFFENSIVE_SIGNALS, "tbl_offensive_signals"),
+    Universe.DEFENSIVE: (_SHEET_DEFENSIVE_SIGNALS, "tbl_defensive_signals"),
+}
 
 # ---------------------------------------------------------------------------
 # Colour palette (hex) — every colour used in this file lives here.
@@ -140,7 +106,7 @@ _ANNUAL_TABLE_COLS = 6  # Year + Inflation + Return + Cum Return + Compound + Ba
 _MONTHLY_TABLE_COLS = (
     6  # Date + Return + Cumulative Return + Compound Return + Balance + Drawdown
 )
-_CHART_START_COL = 8  # = _ANNUAL_TABLE_COLS + 2
+_CHART_INSERT_COL = 9  # fixed column J on every hub tab
 
 # Chart sizing / positioning — adjust these to move/resize all charts at once
 _CHART_TOP_ROW_OFFSET = (
@@ -199,6 +165,16 @@ _MONTHLY_COLS = [
     "Balance",
     "Drawdown",
 ]
+
+
+class _ModelTabLayout(NamedTuple):
+    """Physical Model monthly-table coordinates consumed cross-sheet."""
+
+    monthly_hdr_row: int
+    label_shift: int
+    possession_col_letter: str | None
+    ticker_col_letter: str | None
+
 
 _ALLOC_PCT_COLS = frozenset({"% of Periods", "Avg Return", "Avg Gain", "Avg Loss"})
 _ALLOC_INT_COLS = frozenset({"Periods Held"})
@@ -348,24 +324,13 @@ _BATCH_CF_DIRECTIONS: dict[str, bool] = {
 }
 
 # ---------------------------------------------------------------------------
-# Possession tab layout constants (0-based row indices)
+# Signal-tab layout constants (0-based row indices)
 # ---------------------------------------------------------------------------
-# Table header row and first data row (T₀ pre-period row).
-_POSSESSION_TITLE_ROW = 0  # "Possession" heading1
-_POSSESSION_HDR_ROW = 1  # named table header row
-_POSSESSION_DATA_ROW = 2  # first data row = T₀ (last warmup period)
+# Table header row and first data row (T0 pre-period row).
+_SIGNALS_TITLE_ROW = 0
+_SIGNALS_HDR_ROW = 1
+_SIGNALS_DATA_ROW = 2
 # T₁ (first live period) is at row 3
-
-# Fixed column indices within the Possession table (0-based).
-_POSS_COL_DATE = 0
-_POSS_COL_POSSESSION = 1
-_POSS_COL_ASSET = 2
-# Indicator ticker columns: indices 3 .. (3 + n_tickers - 1)  — dynamic width
-# "Possession Signal" and "Asset Signal" follow after the last ticker column.
-
-# CF reference column letter for Possession column (B = index 1).
-# Used in cross-sheet CF formulas on hub tabs.
-_POSS_CF_POSSESSION_COL = "B"  # Excel column letter for Possession (col index 1)
 
 # Trades tab layout constants (0-based row indices).
 _TRADES_TITLE_ROW = 0
@@ -435,7 +400,8 @@ class ExcelPresenter:
         # Tab order: Model | Parameters | Metrics | Trades | Possession |
         # Offensive | Defensive | assets
         coverage_gaps = result.price_data.coverage_gaps if result.price_data else []
-        write_hub_sheet(
+        spoke_label_shift = _spoke_label_shift(result)
+        model_layout = write_hub_sheet(
             wb,
             _SHEET_MODEL,
             COL_KEY_MODEL,
@@ -447,11 +413,14 @@ class ExcelPresenter:
             bm_metrics=bm_metrics,
             hub_sheet_names=hub_sheet_names,
             coverage_gaps=coverage_gaps,
+            spoke_label_shift=spoke_label_shift,
         )
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, result, styles)
         write_trades_sheet(wb, metrics, model, styles)
-        write_possession_sheet(wb, result, model, styles)
+        write_possession_signals_sheet(wb, result, model, styles)
+        write_role_signals_sheet(wb, result, model, Universe.OFFENSIVE, styles)
+        write_role_signals_sheet(wb, result, model, Universe.DEFENSIVE, styles)
 
         off_metrics = (metrics.universe_metrics or {}).get(COL_KEY_OFFENSIVE)
         def_metrics = (metrics.universe_metrics or {}).get(COL_KEY_DEFENSIVE)
@@ -466,6 +435,8 @@ class ExcelPresenter:
             annual_inflation=metrics.annual_inflation,
             bm_metrics=bm_metrics,
             hub_sheet_names=hub_sheet_names,
+            model_layout=model_layout,
+            spoke_label_shift=spoke_label_shift,
         )
         write_hub_sheet(
             wb,
@@ -478,6 +449,8 @@ class ExcelPresenter:
             annual_inflation=metrics.annual_inflation,
             bm_metrics=bm_metrics,
             hub_sheet_names=hub_sheet_names,
+            model_layout=model_layout,
+            spoke_label_shift=spoke_label_shift,
         )
 
         for ticker in sorted(asset_sheet_names):
@@ -489,6 +462,8 @@ class ExcelPresenter:
                 model,
                 styles,
                 hub_sheet_names=hub_sheet_names,
+                model_layout=model_layout,
+                spoke_label_shift=spoke_label_shift,
             )
 
         wb.close()
@@ -1044,7 +1019,7 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
 def _possession_ticker_order(model: Model) -> list[str]:
     """
     Return the ordered, deduplicated list of ticker column names for the
-    Possession tab indicator score columns.
+    Possession Signals indicator score columns.
 
     Order:
       1. Risk-free ticker (e.g. BIL)
@@ -1077,44 +1052,26 @@ def _possession_ticker_order(model: Model) -> list[str]:
     return ordered
 
 
-def _possession_asset_signal_col_letter(model: Model) -> str:
-    """
-    Return the Excel column letter for the 'Asset Signal' column on the
-    Possession tab, derived from the model's ticker layout.
-
-    Retained after the Asset-Signal winner CF was removed: the guard tests use
-    it to assert no CF references the Asset Signal column, and the faithful
-    winner highlight deferred to #184 will need it again.
-
-    Possession tab column layout (0-based indices):
-      0: Date
-      1: Possession
-      2: Asset  (not used — skipped)
-      3 .. 3+n-1: indicator ticker columns (n = len(_possession_ticker_order))
-      3+n: Possession Signal
-      3+n+1: Asset Signal  ← this function returns its letter
-
-    Parameters
-    ----------
-    model : Model
-
-    Returns
-    -------
-    str — Excel column letter, e.g. "H" or "I".
-    """
-    n_tickers = len(_possession_ticker_order(model))
-    asset_sig_idx = 3 + n_tickers + 1  # 0-based
-    return _xl_col(asset_sig_idx)
-
-
 def _build_possession_scores(
     result: BacktestResult,
     ticker_cols: list[str],
     full_index: pd.DatetimeIndex,
 ) -> dict[str, pd.Series]:
     """Build per-ticker LBP score series from the possession universe only."""
+    return _build_universe_scores(result, "possession", ticker_cols, full_index)
+
+
+def _build_universe_scores(
+    result: BacktestResult,
+    universe_key: str,
+    ticker_cols: list[str],
+    full_index: pd.DatetimeIndex,
+) -> dict[str, pd.Series]:
+    """Build aligned per-ticker LBP score series for one signal universe."""
     score_series: dict[str, pd.Series] = {}
-    ind_df = result.indicator_data.by_universe.get("possession")
+    if result.indicator_data is None:
+        return score_series
+    ind_df = result.indicator_data.by_universe.get(universe_key)
     if ind_df is None or ind_df.empty:
         return score_series
 
@@ -1138,9 +1095,76 @@ def _build_possession_scores(
     return score_series
 
 
+def _signal_full_index(
+    result: BacktestResult,
+    decision_index: pd.DatetimeIndex,
+) -> pd.DatetimeIndex | None:
+    """Return the shared T0-through-live date window for a signal worksheet."""
+    live_index = result.period_returns.index
+    if live_index.empty:
+        return None
+    pre_periods = decision_index[decision_index < live_index[0]]
+    if len(pre_periods) == 0:
+        return live_index
+    return pd.DatetimeIndex([pre_periods[-1]]).append(live_index)
+
+
+def _role_ticker_order(model: Model, universe: Universe) -> list[str]:
+    """Return role-universe tickers in configured model order, deduplicated."""
+    configs = (
+        model.offensive_tickers
+        if universe == Universe.OFFENSIVE
+        else model.defensive_tickers
+    )
+    return list(dict.fromkeys(config.ticker for config in configs))
+
+
+def build_role_signals_table(
+    result: BacktestResult,
+    model: Model,
+    universe: Universe,
+) -> pd.DataFrame | None:
+    """Build an Offensive or Defensive Signals table from indicator and decision data."""
+    if result.indicator_data is None:
+        return None
+    universe_key = universe.value
+    indicator_frame = result.indicator_data.by_universe.get(universe_key)
+    if indicator_frame is None or indicator_frame.empty:
+        return None
+
+    decision_frame = result.decision_data.universe_assets.get(universe_key)
+    if decision_frame is None:
+        decision_frame = pd.DataFrame(index=indicator_frame.index)
+    full_index = _signal_full_index(result, result.decision_data.final_possession.index)
+    if full_index is None:
+        return None
+
+    ticker_cols = _role_ticker_order(model, universe)
+    score_series = _build_universe_scores(result, universe_key, ticker_cols, full_index)
+    data: dict[str, pd.Series] = {
+        ticker: score_series.get(ticker, pd.Series(float("nan"), index=full_index))
+        for ticker in ticker_cols
+    }
+    for slot in range(1, model.num_assets + 1):
+        source_column = f"next_asset_{slot}"
+        output_column = (
+            "Asset Signal" if model.num_assets == 1 else f"Asset Signal {slot}"
+        )
+        data[output_column] = (
+            (
+                decision_frame[source_column].reindex(full_index)
+                if source_column in decision_frame.columns
+                else pd.Series("", index=full_index)
+            )
+            .fillna("")
+            .astype(object)
+        )
+    return pd.DataFrame(data, index=full_index)
+
+
 def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame | None:
     """
-    Build the Possession tab data table.
+    Build the Possession Signals tab data table.
 
     Index: DatetimeIndex covering T₀ (last warmup period) through the last live
     period. T₀ is the period immediately before result.period_returns.index[0];
@@ -1149,9 +1173,6 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
 
     Columns
     -------
-    Possession        — hold this period (from allocations.possession); "" on T₀.
-    Asset             — asset held this period (from allocations.chosen_assets
-                        "final_asset_1"); "" on T₀.
     <ticker columns>  — LBP composite score per ticker (from indicator_data).
                         Ordered by _possession_ticker_order(model).
     Possession Signal — possession decided at close of this period
@@ -1159,11 +1180,7 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     Asset Signal      — asset decided at close of this period
                         (from decision_data.final_assets "final_asset_1").
 
-    The T₀ row has empty Possession/Asset (nothing was held yet) but has
-    indicator scores and signal columns, showing what fired the first live
-    decision.
-
-    Returns None if indicator_data is not available on result.
+    Returns None when possession-universe indicator data is unavailable.
 
     Parameters
     ----------
@@ -1177,8 +1194,12 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     if result.indicator_data is None:
         logger.warning(
             "build_possession_table: result.indicator_data is None - "
-            "Possession tab will be empty."
+            "Possession Signals tab will be empty."
         )
+        return None
+
+    possession_frame = result.indicator_data.by_universe.get("possession")
+    if possession_frame is None or possession_frame.empty:
         return None
 
     live_index = result.period_returns.index  # T₁ .. T_N (DatetimeIndex)
@@ -1192,22 +1213,9 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     )  # date → "offensive"|"defensive"|NaN
     dec_assets = result.decision_data.final_assets  # date × slot DataFrame
 
-    t1 = live_index[0]
-    pre_periods = dec_poss.index[dec_poss.index < t1]
-    if len(pre_periods) > 0:
-        t0_index = dec_poss.index[[dec_poss.index.get_loc(pre_periods[-1])]]
-        full_index = t0_index.append(live_index)
-    else:
-        full_index = live_index
-
-    # ---------- Possession / Asset (hold columns) ----------
-    # Allocations start at T₁. Reindex to full_index so T₀ becomes NaN → "".
-    hold_poss = result.allocations.possession.reindex(full_index)
-    hold_asset = (
-        result.allocations.chosen_assets["final_asset_1"].reindex(full_index)
-        if "final_asset_1" in result.allocations.chosen_assets.columns
-        else pd.Series("", index=full_index)
-    )
+    full_index = _signal_full_index(result, dec_poss.index)
+    if full_index is None:
+        return None
 
     # ---------- LBP indicator score columns ----------
     # IndicatorData.by_universe[universe] has MultiIndex columns: (ticker, indicator_name).
@@ -1226,8 +1234,6 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
 
     # ---------- Assemble ----------
     data: dict[str, pd.Series] = {}
-    data["Possession"] = hold_poss.fillna("").astype(object)
-    data["Asset"] = hold_asset.fillna("").astype(object)
     for ticker in ticker_cols:
         data[ticker] = score_series.get(
             ticker, pd.Series(float("nan"), index=full_index)
@@ -1242,12 +1248,14 @@ def build_monthly_hub_table(
     col_key: str,
     result: BacktestResult,
     ticker_series: pd.Series | None = None,
+    possession_series: pd.Series | None = None,
 ) -> pd.DataFrame | None:
     """
     Build the Monthly Returns table for a hub tab (long format, one row per period).
 
-    Columns: [Ticker |] Return | Cumulative Return | Compound Return | Balance | Drawdown
-    The Ticker column is inserted first when ticker_series is non-None.
+    Columns: [Possession |] [Ticker |] Return | Cumulative Return |
+    Compound Return | Balance | Drawdown. Optional labels are inserted in
+    that order before the numeric columns.
     Index: DatetimeIndex (monthly periods).
 
     Returns None if required data is missing for col_key.
@@ -1274,8 +1282,10 @@ def build_monthly_hub_table(
 
     idx = period_ret.index
     data = {}
+    if possession_series is not None:
+        data["Possession"] = possession_series.reindex(idx).fillna("").values
     if ticker_series is not None:
-        data["Ticker"] = ticker_series.reindex(idx).values
+        data["Ticker"] = ticker_series.reindex(idx).fillna("").values
 
     data["Return"] = period_ret.values
     data["Cumulative Return"] = cum_ret.values
@@ -1293,10 +1303,9 @@ def _resolve_ticker_series(
     """
     Derive the Ticker column series for the Monthly Returns table.
 
-    Returns None if source_tickers is not available (no backfill chains).
-
     For the Model tab:
-        Returns the model's canonical held asset per period from allocations.
+        Always returns the model's canonical held asset per period from allocations,
+        independent of source provenance availability.
 
     For Offensive/Defensive tabs:
         Returns that sleeve's shifted canonical pick per period from allocations.
@@ -1305,29 +1314,27 @@ def _resolve_ticker_series(
         Returns the actual source ticker per row from source_tickers,
         revealing the backfill splice transition (e.g. VFINX → SPY).
     """
-    source_tickers = (
-        result.price_data.source_tickers if result.price_data is not None else None
-    )
-
-    if source_tickers is None:
-        return None
-
     if col_key == COL_KEY_MODEL:
         chosen = result.allocations.chosen_assets
         if "final_asset_1" not in chosen.columns:
             return None
         series = chosen["final_asset_1"]
-
-    elif col_key in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
-        chosen = result.allocations.chosen_universe_assets.get(col_key)
-        if chosen is None or "next_asset_1" not in chosen.columns:
-            return None
-        series = chosen["next_asset_1"]
-
     else:
-        if col_key not in source_tickers.columns:
+        source_tickers = (
+            result.price_data.source_tickers if result.price_data is not None else None
+        )
+        if source_tickers is None:
             return None
-        series = source_tickers[col_key]
+
+        if col_key in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
+            chosen = result.allocations.chosen_universe_assets.get(col_key)
+            if chosen is None or "next_asset_1" not in chosen.columns:
+                return None
+            series = chosen["next_asset_1"]
+        else:
+            if col_key not in source_tickers.columns:
+                return None
+            series = source_tickers[col_key]
 
     # source_tickers is daily; monthly table index is month-end.
     # Resample to ME taking the last value in each month so the ticker
@@ -1336,6 +1343,30 @@ def _resolve_ticker_series(
         series = series.resample("ME").last()
 
     return series
+
+
+def _resolve_possession_series(
+    col_key: str,
+    result: BacktestResult,
+) -> pd.Series | None:
+    """Return Model's held TAA stance, or None when the TAA pipeline did not run."""
+    if col_key != COL_KEY_MODEL:
+        return None
+    if result.indicator_data is None or not result.indicator_data.by_universe:
+        return None
+
+    series = result.allocations.possession
+    if series.empty:
+        return None
+    if isinstance(series.index, pd.DatetimeIndex):
+        series = series.resample("ME").last()
+
+    monthly_index = (
+        result.period_returns_df.index
+        if result.period_returns_df is not None
+        else series.index
+    )
+    return series if series.reindex(monthly_index).notna().any() else None
 
 
 def build_allocation_table(
@@ -1932,7 +1963,7 @@ def _write_monthly_data_rows(
     ws: Any,
     monthly_df: pd.DataFrame,
     hdr_row: int,
-    has_ticker: bool,
+    label_columns: list[str],
     col_return: int,
     col_balance: int,
     col_drawdown: int,
@@ -1952,12 +1983,12 @@ def _write_monthly_data_rows(
         )
 
         # Ticker (col 1) — only when backfill is active
-        if has_ticker:
-            ticker_val = row.get("Ticker", "")
+        for label_col, label_name in enumerate(label_columns, start=1):
+            label_val = row.get(label_name, "")
             ws.write_string(
                 excel_row,
-                1,
-                ticker_val if isinstance(ticker_val, str) else "",
+                label_col,
+                label_val if isinstance(label_val, str) else "",
                 styles["default"],
             )
 
@@ -2046,21 +2077,18 @@ def _write_monthly_section(
     if monthly_df is None or monthly_df.empty:
         return 0
 
-    has_ticker = "Ticker" in monthly_df.columns
-    ticker_shift = 1 if has_ticker else 0
+    label_columns = [
+        column for column in ("Possession", "Ticker") if column in monthly_df.columns
+    ]
+    label_shift = len(label_columns)
 
-    col_return = 1 + ticker_shift
-    col_cum_ret = 2 + ticker_shift
-    col_comp_ret = 3 + ticker_shift
-    col_balance = 4 + ticker_shift
-    col_drawdown = 5 + ticker_shift
+    col_return = 1 + label_shift
+    col_cum_ret = 2 + label_shift
+    col_comp_ret = 3 + label_shift
+    col_balance = 4 + label_shift
+    col_drawdown = 5 + label_shift
 
-    col_headers = (
-        ["Date", "Ticker"]
-        + ["Return", "Cumulative Return", "Compound Return", "Balance", "Drawdown"]
-        if has_ticker
-        else _MONTHLY_COLS
-    )
+    col_headers = ["Date", *label_columns, *_MONTHLY_COLS[1:]]
 
     ws.write(start_row, 0, "Monthly Returns", styles["heading1"])
     hdr_row = start_row + 1
@@ -2073,7 +2101,7 @@ def _write_monthly_section(
         ws,
         monthly_df,
         hdr_row,
-        has_ticker,
+        label_columns,
         col_return,
         col_balance,
         col_drawdown,
@@ -2095,6 +2123,15 @@ def _write_monthly_section(
         winner_cf_formula,
         styles,
     )
+
+    if "Possession" in label_columns:
+        first_data_excel_row = hdr_row + 2
+        _apply_stance_cf(
+            ws,
+            f"B{first_data_excel_row}:B{last_data_row + 1}",
+            f"B{first_data_excel_row}",
+            styles,
+        )
 
     return n_periods
 
@@ -2134,7 +2171,9 @@ def _write_hub_charts(
     n_periods: int,
     has_bm_tab: bool,
     styles: dict[str, Any],
-    ticker_shift: int = 0,
+    label_shift: int = 0,
+    model_layout: _ModelTabLayout | None = None,
+    spoke_label_shift: int = 0,
 ) -> None:
     """
     Write 4 stacked line charts to the right of the data tables.
@@ -2142,26 +2181,23 @@ def _write_hub_charts(
     All charts source from the Monthly Returns table on this sheet.
     Charts: Cumulative Return | Compound Return | Balance | Drawdown
 
-    ticker_shift: 1 when a Ticker column precedes Return in the monthly table,
-    0 otherwise. Shifts all dcol references and the chart insertion column.
+    Each series resolves columns and rows from its source sheet's layout.
+    Model may have two label columns, while all spoke tabs share the
+    provenance-driven spoke_label_shift.
     Positioning is controlled by the module-level _CHART_* constants.
     """
     if n_periods == 0:
         return
 
-    first_data_row = monthly_hdr_row + 1  # 0-based first data row in monthly table
-    last_data_row = monthly_hdr_row + n_periods
     date_col = 0  # "Date" column index in monthly table
 
     # (monthly_table_col_idx, title, y_format, y_axis_label)
     chart_defs = [
-        (2 + ticker_shift, "Cumulative Return", "0%", "Cumulative Return"),
-        (3 + ticker_shift, "Compound Return", "0%", "Compound Return"),
-        (4 + ticker_shift, "Balance", "$#,##0", "Portfolio Value ($)"),
-        (5 + ticker_shift, "Drawdown", "0%", "Drawdown"),
+        (2, "Cumulative Return", "0%", "Cumulative Return"),
+        (3, "Compound Return", "0%", "Compound Return"),
+        (4, "Balance", "$#,##0", "Portfolio Value ($)"),
+        (5, "Drawdown", "0%", "Drawdown"),
     ]
-
-    chart_start_col = _CHART_START_COL + ticker_shift
 
     # Series order and title prefix are identical for all four charts on this
     # tab (inputs are loop-invariant), so resolve them once.
@@ -2170,20 +2206,32 @@ def _write_hub_charts(
     )
     tab_prefix = _tab_display(sheet_name, model)
 
-    for chart_idx, (dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
+    for chart_idx, (base_dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
         full_title = f"{tab_prefix} - {raw_title}"
         chart = wb.add_chart({"type": "line"})
 
         for series_name, source_sheet in series_specs:
+            if source_sheet == sheet_name:
+                source_hdr_row = monthly_hdr_row
+                source_shift = label_shift
+            elif source_sheet == _SHEET_MODEL and model_layout is not None:
+                source_hdr_row = model_layout.monthly_hdr_row
+                source_shift = model_layout.label_shift
+            else:
+                source_hdr_row = monthly_hdr_row
+                source_shift = spoke_label_shift
+            first_data_row = source_hdr_row + 1
+            last_data_row = source_hdr_row + n_periods
+            data_col = base_dcol + source_shift
             chart.add_series(
                 {
                     "name": series_name,
                     "values": [
                         source_sheet,
                         first_data_row,
-                        dcol,
+                        data_col,
                         last_data_row,
-                        dcol,
+                        data_col,
                     ],
                     "categories": [
                         source_sheet,
@@ -2214,7 +2262,7 @@ def _write_hub_charts(
         chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
 
         chart_row = _CHART_TOP_ROW_OFFSET + chart_idx * _CHART_HEIGHT_ROWS
-        ws.insert_chart(chart_row, chart_start_col, chart)
+        ws.insert_chart(chart_row, _CHART_INSERT_COL, chart)
 
     logger.debug("_write_hub_charts [%s]: 4 charts inserted", sheet_name)
 
@@ -2224,41 +2272,52 @@ def _write_hub_charts(
 # ===========================================================================
 
 
-def _compute_winner_formula(col_key: str, row_offset: int) -> str | None:
-    """Return the Possession-sheet winner formula for a hub tab."""
-    poss_col = "B"  # Possession column on Possession tab (col index 1, hold value)
-    asset_col = "C"  # Asset column on Possession tab (col index 2, hold value)
+def _compute_winner_formula(
+    col_key: str,
+    monthly_hdr_row: int,
+    model_layout: _ModelTabLayout | None,
+) -> str | None:
+    """Return a winner formula keyed to Model's held stance or ticker column."""
+    if model_layout is None or col_key == COL_KEY_MODEL:
+        return None
+    row_offset = monthly_hdr_row - model_layout.monthly_hdr_row
 
     if col_key == COL_KEY_OFFENSIVE:
-        return f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="offensive"'
+        source_col = model_layout.possession_col_letter
+        winner = "offensive"
     elif col_key == COL_KEY_DEFENSIVE:
-        return f'=INDIRECT("Possession!${poss_col}"&(ROW()-{row_offset}))="defensive"'
-    elif col_key == COL_KEY_MODEL:
-        return None  # Model tab shows aggregate — no single-winner highlight
+        source_col = model_layout.possession_col_letter
+        winner = "defensive"
     else:
         # Asset tab — col_key is the bare ticker string (e.g. "VFINX").
         # Key on Asset (col C) — the hold-era column — not Asset Signal.
         # Asset Signal is the decision made at period T, driving the hold at T+1.
         # Asset is the hold in effect at T, matching the Return on this tab at T.
-        return f'=INDIRECT("Possession!${asset_col}"&(ROW()-{row_offset}))="{col_key}"'
+        source_col = model_layout.ticker_col_letter
+        winner = col_key
+    if source_col is None:
+        return None
+    return f'=INDIRECT("Model!${source_col}"&(ROW()-{row_offset}))="{winner}"'
 
 
-def _set_hub_column_widths(ws: Any, ticker_shift: int) -> None:
+def _set_hub_column_widths(ws: Any, label_shift: int) -> None:
     """Set shared summary, annual, and monthly hub-table column widths."""
     ws.set_column(0, 0, 20)  # Name / Year / Date
-    if ticker_shift:
+    if label_shift:
         # Physical column 1 is shared with the never-shifted Performance
         # Summary, whose Start Date lives there: a worksheet column has one
         # width, so it gets 14 (not the ~10 a ticker needs) to keep
         # YYYY-MM-DD dates un-clipped and match unshifted tabs (#210).
         ws.set_column(1, 1, 14)  # Ticker (new) / summary Start Date
-    ws.set_column(1 + ticker_shift, 1 + ticker_shift, 14)  # Inflation / Return
-    ws.set_column(2 + ticker_shift, 2 + ticker_shift, 18)  # Return / Cumulative
-    ws.set_column(3 + ticker_shift, 3 + ticker_shift, 16)  # Cumulative / Compound
-    ws.set_column(4 + ticker_shift, 4 + ticker_shift, 14)  # Compound / Balance
-    ws.set_column(5 + ticker_shift, 5 + ticker_shift, 14)  # Balance / Drawdown
+    if label_shift == 2:
+        ws.set_column(2, 2, 14)  # Ticker
+    ws.set_column(1 + label_shift, 1 + label_shift, 14)  # Inflation / Return
+    ws.set_column(2 + label_shift, 2 + label_shift, 18)  # Return / Cumulative
+    ws.set_column(3 + label_shift, 3 + label_shift, 16)  # Cumulative / Compound
+    ws.set_column(4 + label_shift, 4 + label_shift, 14)  # Compound / Balance
+    ws.set_column(5 + label_shift, 5 + label_shift, 14)  # Balance / Drawdown
     # Performance Summary metrics remain at fixed indices 5..14 regardless of
-    # ticker_shift; keep their widths uniform and independent of metric order.
+    # label_shift; keep their widths uniform and independent of metric order.
     ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)
 
 
@@ -2273,7 +2332,9 @@ def _write_hub_charts_if_available(
     monthly_hdr_row: int,
     n_periods: int,
     styles: dict[str, Any],
-    ticker_shift: int,
+    label_shift: int,
+    model_layout: _ModelTabLayout | None,
+    spoke_label_shift: int,
 ) -> None:
     """Write hub charts when monthly data is available."""
     bm_ticker = model.benchmark_ticker.ticker
@@ -2291,8 +2352,49 @@ def _write_hub_charts_if_available(
             n_periods,
             has_bm_series,
             styles,
-            ticker_shift=ticker_shift,
+            label_shift=label_shift,
+            model_layout=model_layout,
+            spoke_label_shift=spoke_label_shift,
         )
+
+
+def _spoke_label_shift(result: BacktestResult) -> int:
+    """Return the workbook-uniform provenance label shift for spoke tabs."""
+    source_tickers = (
+        result.price_data.source_tickers if result.price_data is not None else None
+    )
+    return 1 if source_tickers is not None else 0
+
+
+def _build_monthly_hub_layout(
+    col_key: str,
+    result: BacktestResult,
+    monthly_hdr_row: int,
+) -> tuple[pd.DataFrame | None, _ModelTabLayout]:
+    """Build one monthly frame and record its physical label coordinates."""
+    ticker_series = _resolve_ticker_series(col_key, result)
+    possession_series = _resolve_possession_series(col_key, result)
+    monthly_df = build_monthly_hub_table(
+        col_key,
+        result,
+        ticker_series=ticker_series,
+        possession_series=possession_series,
+    )
+    label_shift = 0
+    if monthly_df is not None:
+        label_shift = sum(
+            column in monthly_df.columns for column in ("Possession", "Ticker")
+        )
+    possession_letter = "B" if possession_series is not None else None
+    ticker_letter = None
+    if ticker_series is not None:
+        ticker_letter = _xl_col(1 + (1 if possession_series is not None else 0))
+    return monthly_df, _ModelTabLayout(
+        monthly_hdr_row,
+        label_shift,
+        possession_letter,
+        ticker_letter,
+    )
 
 
 def write_hub_sheet(
@@ -2307,7 +2409,9 @@ def write_hub_sheet(
     bm_metrics: MetricsResult | None = None,
     hub_sheet_names: set[str] | None = None,
     coverage_gaps: "list[CoverageGap] | None" = None,
-) -> None:
+    model_layout: _ModelTabLayout | None = None,
+    spoke_label_shift: int | None = None,
+) -> _ModelTabLayout | None:
     """
     Write a hub tab (Model, Offensive, Defensive, or asset ticker).
 
@@ -2330,7 +2434,7 @@ def write_hub_sheet(
 
     if tab_metrics is None:
         ws.write(0, 0, f"{sheet_name} - data not available", styles["default"])
-        return
+        return None
 
     # 1. Performance Summary
     next_row = _write_summary_section(
@@ -2358,35 +2462,29 @@ def write_hub_sheet(
 
     # 3. Monthly Returns table (blank row separator, then heading inside writer)
     monthly_start = annual_start + (n_years + 2 if n_years > 0 else 0) + 1
-    ticker_series = _resolve_ticker_series(col_key, result)
-    ticker_shift = 1 if ticker_series is not None else 0
-    monthly_df = build_monthly_hub_table(col_key, result, ticker_series=ticker_series)
+    monthly_hdr_row = monthly_start + 1
+    monthly_df, local_layout = _build_monthly_hub_layout(
+        col_key, result, monthly_hdr_row
+    )
+    label_shift = local_layout.label_shift
     n_periods = 0
     if monthly_df is not None and not monthly_df.empty:
-        # Compute winner CF formula for the Return column.
-        # The formula references the Possession tab using INDIRECT so that each row
-        # in the monthly table looks up its corresponding Possession row.
-        #
-        # Row alignment:
-        #   Hub monthly data row 1 (1-based) = monthly_hdr_row + 2
-        #   Possession data row 1 (1-based)  = _POSSESSION_DATA_ROW + 2
-        #   offset = hub_first_data_row - poss_first_data_row
-        #          = (monthly_hdr_row + 2) - (_POSSESSION_DATA_ROW + 2)
-        #          = monthly_hdr_row - _POSSESSION_DATA_ROW
-        #
-        # monthly_hdr_row = monthly_start + 1 (heading at monthly_start, header at +1)
-        monthly_hdr_row_local = monthly_start + 1
-        row_offset = monthly_hdr_row_local - _POSSESSION_DATA_ROW
-        winner_formula = _compute_winner_formula(col_key, row_offset)
+        # A spoke's first monthly data row maps to Model's first monthly data
+        # row through the captured header-row offset.
+        winner_formula = _compute_winner_formula(
+            col_key,
+            monthly_hdr_row,
+            local_layout if col_key == COL_KEY_MODEL else model_layout,
+        )
 
         n_periods = _write_monthly_section(
             ws, monthly_df, monthly_start, styles, winner_cf_formula=winner_formula
         )
 
     # monthly_hdr_row is the table header row inside _write_monthly_section
-    monthly_hdr_row = monthly_start + 1  # heading1 at monthly_start, header at +1
-
     # 4. Charts (sourced from monthly table)
+    if spoke_label_shift is None:
+        spoke_label_shift = _spoke_label_shift(result)
     _write_hub_charts_if_available(
         wb,
         ws,
@@ -2398,11 +2496,14 @@ def write_hub_sheet(
         monthly_hdr_row,
         n_periods,
         styles,
-        ticker_shift,
+        label_shift,
+        local_layout if col_key == COL_KEY_MODEL else model_layout,
+        spoke_label_shift,
     )
 
     # Column widths (covers summary, annual, and monthly columns)
-    _set_hub_column_widths(ws, ticker_shift)
+    _set_hub_column_widths(ws, label_shift)
+    return local_layout
 
 
 def write_asset_sheet(
@@ -2413,6 +2514,8 @@ def write_asset_sheet(
     model: Model,
     styles: dict[str, Any],
     hub_sheet_names: set[str] | None = None,
+    model_layout: _ModelTabLayout | None = None,
+    spoke_label_shift: int | None = None,
 ) -> None:
     """Write a hub tab for a single asset ticker."""
     tab_metrics = (metrics.asset_metrics or {}).get(ticker)
@@ -2428,6 +2531,8 @@ def write_asset_sheet(
         annual_inflation=metrics.annual_inflation,
         bm_metrics=bm_metrics,
         hub_sheet_names=hub_sheet_names,
+        model_layout=model_layout,
+        spoke_label_shift=spoke_label_shift,
     )
 
 
@@ -2472,8 +2577,6 @@ def _write_possession_data_rows(
     ws: Any,
     df: pd.DataFrame,
     data_row: int,
-    poss_col_idx: int,
-    asset_col_idx: int,
     ticker_cols: list[str],
     ticker_start: int,
     poss_sig_idx: int,
@@ -2494,18 +2597,6 @@ def _write_possession_data_rows(
             styles["date_ym"],
         )
 
-        # Possession (col 1)
-        poss_val = row.get("Possession", "")
-        ws.write(
-            excel_row, poss_col_idx, poss_val if poss_val else "", styles["default"]
-        )
-
-        # Asset (col 2)
-        asset_val = row.get("Asset", "")
-        ws.write(
-            excel_row, asset_col_idx, asset_val if asset_val else "", styles["default"]
-        )
-
         # Indicator score columns
         for col_offset, ticker in enumerate(ticker_cols):
             col_idx = ticker_start + col_offset
@@ -2521,10 +2612,31 @@ def _write_possession_data_rows(
         ws.write(excel_row, asset_sig_idx, as_val if as_val else "", styles["default"])
 
 
+def _apply_stance_cf(
+    ws: Any,
+    cell_range: str,
+    first_cell: str,
+    styles: dict[str, Any],
+) -> None:
+    """Colour offensive and defensive stance cells."""
+    for stance, style_name in (
+        ("offensive", "cf_off_bg"),
+        ("defensive", "cf_def_bg"),
+    ):
+        ws.conditional_format(
+            cell_range,
+            {
+                "type": "formula",
+                "criteria": f'=${first_cell}="{stance}"',
+                "format": styles[style_name],
+            },
+        )
+
+
 def _write_possession_cf(
     ws: Any,
     n_rows: int,
-    poss_col_idx: int,
+    stance_col_idx: int,
     ticker_cols: list[str],
     ticker_start: int,
     ticker_end: int,
@@ -2536,25 +2648,17 @@ def _write_possession_cf(
 ) -> None:
     """Apply Possession-table state and PERF sign conditional formatting."""
     if n_rows > 0:
-        poss_col_letter = _xl_col(poss_col_idx)  # "B"
+        stance_col_letter = _xl_col(stance_col_idx)
 
-        # 1. Possession column only: orange = offensive, blue = defensive.
-        poss_range = f"{poss_col_letter}{data_row + 1}:{poss_col_letter}{last_row + 1}"
-        ws.conditional_format(
-            poss_range,
-            {
-                "type": "formula",
-                "criteria": f'=${poss_col_letter}{data_row + 1}="offensive"',
-                "format": styles["cf_off_bg"],
-            },
+        # 1. Possession Signal: orange = offensive, blue = defensive.
+        stance_range = (
+            f"{stance_col_letter}{data_row + 1}:{stance_col_letter}{last_row + 1}"
         )
-        ws.conditional_format(
-            poss_range,
-            {
-                "type": "formula",
-                "criteria": f'=${poss_col_letter}{data_row + 1}="defensive"',
-                "format": styles["cf_def_bg"],
-            },
+        _apply_stance_cf(
+            ws,
+            stance_range,
+            f"{stance_col_letter}{data_row + 1}",
+            styles,
         )
 
         # 2. Sign CF on PERF indicator scores only. RANK values are always
@@ -2571,17 +2675,28 @@ def _resolve_possession_lbp_mode(
     result: BacktestResult, model: Model
 ) -> tuple[bool, bool]:
     """Return (has_lbp, is_rank) for Possession-sheet formatting."""
+    return _resolve_universe_lbp_mode(result, model, Universe.POSSESSION)
+
+
+def _resolve_universe_lbp_mode(
+    result: BacktestResult,
+    model: Model,
+    universe: Universe,
+) -> tuple[bool, bool]:
+    """Return (has_lbp, is_rank) for one universe signal worksheet."""
     # Check for produced scores first: indicator_config() raises when a TAA
     # model has a taa_config but no resolvable LBP config, and Presentation
     # must not introduce that raise path. Scores exist only if a config
     # produced them, so indicator_config() is safe to call below.
-    poss_scores = (result.indicator_data.by_universe or {}).get("possession")
-    if poss_scores is None or poss_scores.empty:
+    if result.indicator_data is None:
         return False, False
-    poss_cfg = model.indicator_config(Universe.POSSESSION, "LBP")
-    if poss_cfg is None:
+    scores = (result.indicator_data.by_universe or {}).get(universe.value)
+    if scores is None or scores.empty:
         return False, False
-    return True, poss_cfg.weighting == LBP_WEIGHTING_RANK
+    config = model.indicator_config(universe, "LBP")
+    if config is None:
+        return False, False
+    return True, config.weighting == LBP_WEIGHTING_RANK
 
 
 def _write_trade_headers(ws: Any, row: int, styles: dict[str, Any]) -> None:
@@ -2772,59 +2887,52 @@ def write_trades_sheet(
     ws.freeze_panes(_TRADES_LOG_HDR_ROW + 1, 0)
 
 
-def write_possession_sheet(
+def write_possession_signals_sheet(
     wb: Any, result: BacktestResult, model: Model, styles: dict[str, Any]
 ) -> int:
     """
-    Write the Possession tab.
+    Write the Possession Signals tab.
 
     Layout (0-based rows):
-      Row 0: "Possession" heading1
+      Row 0: "Possession Signals" heading1
       Row 1: table header
       Row 2: T₀ pre-period row (last warmup period — indicators + signal, no hold)
       Row 3+: T₁ onward, one row per live period
 
-    Columns: Date | Possession | Asset | <LBP scores...> | Possession Signal | Asset Signal
+    Columns: Date | <LBP scores...> | Possession Signal | Asset Signal
 
-    Named table: tbl_possession.
+    Named table: tbl_possession_signals.
 
     Conditional formatting:
-      - Possession column: orange bg = offensive, blue bg = defensive.
+      - Possession Signal column: orange bg = offensive, blue bg = defensive.
       - PERF indicator score columns: green/red sign CF; RANK has no sign CF.
       - No per-cell possession winner highlight (deferred to #184).
 
     Returns
     -------
     int
-        0-based row index of the first data row (_POSSESSION_DATA_ROW = 2).
-        The caller uses this to compute the CF row offset for hub tab highlighting.
+        0-based row index of the first data row (_SIGNALS_DATA_ROW = 2).
     """
-    ws = wb.add_worksheet(_SHEET_POSSESSION)
+    ws = wb.add_worksheet(_SHEET_POSSESSION_SIGNALS)
 
     df = build_possession_table(result, model)
     if df is None or df.empty:
-        ws.write(0, 0, "Possession data not available.", styles["default"])
-        return _POSSESSION_DATA_ROW
+        ws.write(0, 0, "Possession Signals data not available.", styles["default"])
+        return _SIGNALS_DATA_ROW
 
     ticker_cols = _possession_ticker_order(model)
     # Only keep tickers that are actually present in df
     ticker_cols = [t for t in ticker_cols if t in df.columns]
 
-    headers = (
-        ["Date", "Possession", "Asset"]
-        + ticker_cols
-        + ["Possession Signal", "Asset Signal"]
-    )
+    headers = ["Date"] + ticker_cols + ["Possession Signal", "Asset Signal"]
     n_cols = len(headers)
     n_rows = len(df)
-    hdr_row = _POSSESSION_HDR_ROW  # = 1
-    data_row = _POSSESSION_DATA_ROW  # = 2  (first data row, 0-based)
+    hdr_row = _SIGNALS_HDR_ROW
+    data_row = _SIGNALS_DATA_ROW
     last_row = data_row + n_rows - 1  # 0-based, inclusive
 
     # Identify column indices for CF
-    poss_col_idx = headers.index("Possession")  # = 1
-    asset_col_idx = headers.index("Asset")  # = 2
-    ticker_start = 3
+    ticker_start = 1
     ticker_end = ticker_start + len(ticker_cols) - 1  # inclusive
     poss_sig_idx = headers.index("Possession Signal")
     asset_sig_idx = headers.index("Asset Signal")
@@ -2832,7 +2940,7 @@ def write_possession_sheet(
     has_lbp, is_rank = _resolve_possession_lbp_mode(result, model)
 
     # --- Heading ---
-    ws.write(_POSSESSION_TITLE_ROW, 0, "Possession", styles["heading1"])
+    ws.write(_SIGNALS_TITLE_ROW, 0, "Possession Signals", styles["heading1"])
 
     # --- Header row ---
     for col_idx, col_name in enumerate(headers):
@@ -2843,8 +2951,6 @@ def write_possession_sheet(
         ws,
         df,
         data_row,
-        poss_col_idx,
-        asset_col_idx,
         ticker_cols,
         ticker_start,
         poss_sig_idx,
@@ -2854,12 +2960,18 @@ def write_possession_sheet(
     )
 
     # --- Named table ---
-    _add_table(ws, hdr_row, 0, last_row, n_cols - 1, headers, name="tbl_possession")
+    _add_table(
+        ws,
+        hdr_row,
+        0,
+        last_row,
+        n_cols - 1,
+        headers,
+        name="tbl_possession_signals",
+    )
 
     # --- Column widths ---
     ws.set_column(0, 0, 12)  # Date
-    ws.set_column(1, 1, 14)  # Possession
-    ws.set_column(2, 2, 12)  # Asset
     for col_idx in range(ticker_start, ticker_start + len(ticker_cols)):
         ws.set_column(col_idx, col_idx, 10)
     ws.set_column(poss_sig_idx, poss_sig_idx, 18)  # Possession Signal
@@ -2869,7 +2981,7 @@ def write_possession_sheet(
     _write_possession_cf(
         ws,
         n_rows,
-        poss_col_idx,
+        poss_sig_idx,
         ticker_cols,
         ticker_start,
         ticker_end,
@@ -2881,13 +2993,131 @@ def write_possession_sheet(
     )
 
     logger.debug(
-        "write_possession_sheet: %d rows written, %d ticker columns, data_start_row=%d",
+        "write_possession_signals_sheet: %d rows written, %d ticker columns, "
+        "data_start_row=%d",
         n_rows,
         len(ticker_cols),
-        _POSSESSION_DATA_ROW,
+        _SIGNALS_DATA_ROW,
     )
 
-    return _POSSESSION_DATA_ROW
+    return _SIGNALS_DATA_ROW
+
+
+def _role_signal_columns(
+    model: Model,
+    universe: Universe,
+    df: pd.DataFrame,
+) -> tuple[list[str], list[str]]:
+    ticker_cols = [
+        ticker for ticker in _role_ticker_order(model, universe) if ticker in df.columns
+    ]
+    signal_cols = ["Asset Signal"]
+    if model.num_assets > 1:
+        signal_cols = [
+            f"Asset Signal {slot}" for slot in range(1, model.num_assets + 1)
+        ]
+    return ticker_cols, signal_cols
+
+
+def _write_role_signal_rows(
+    ws: Any,
+    df: pd.DataFrame,
+    ticker_cols: list[str],
+    signal_cols: list[str],
+    score_style: Any,
+    styles: dict[str, Any],
+) -> None:
+    """Write shared Date, score, and asset-pick rows for a role signal tab."""
+    for offset, (dt, row) in enumerate(df.iterrows()):
+        excel_row = _SIGNALS_DATA_ROW + offset
+        ws.write_datetime(
+            excel_row,
+            0,
+            dt.to_pydatetime() if hasattr(dt, "to_pydatetime") else dt,
+            styles["date_ym"],
+        )
+        for column, ticker in enumerate(ticker_cols, start=1):
+            _write_possession_score_cell(
+                ws, excel_row, column, row.get(ticker), score_style
+            )
+        for column, signal_col in enumerate(signal_cols, start=1 + len(ticker_cols)):
+            value = row.get(signal_col, "")
+            ws.write_string(
+                excel_row,
+                column,
+                value if isinstance(value, str) else "",
+                styles["default"],
+            )
+
+
+def _format_role_signal_sheet(
+    ws: Any,
+    ticker_cols: list[str],
+    signal_cols: list[str],
+    last_row: int,
+    has_sign_cf: bool,
+    styles: dict[str, Any],
+) -> None:
+    """Set role signal widths and optional PERF score formatting."""
+    ws.set_column(0, 0, 12)
+    if ticker_cols:
+        ws.set_column(1, len(ticker_cols), 10)
+    if signal_cols:
+        ws.set_column(1 + len(ticker_cols), len(ticker_cols) + len(signal_cols), 14)
+    if ticker_cols and has_sign_cf:
+        _apply_sign_cf(
+            ws,
+            f"B{_SIGNALS_DATA_ROW + 1}:{_xl_col(len(ticker_cols))}{last_row + 1}",
+            styles,
+        )
+
+
+def write_role_signals_sheet(
+    wb: Any,
+    result: BacktestResult,
+    model: Model,
+    universe: Universe,
+    styles: dict[str, Any],
+) -> int:
+    """Write an Offensive Signals or Defensive Signals audit worksheet."""
+    sheet_config = _ROLE_SIGNAL_SHEETS.get(universe)
+    if sheet_config is None:
+        raise ValueError(
+            "role signal worksheets require an offensive or defensive universe"
+        )
+    sheet_name, table_name = sheet_config
+    ws = wb.add_worksheet(sheet_name)
+    df = build_role_signals_table(result, model, universe)
+    if df is None or df.empty:
+        ws.write(0, 0, f"{sheet_name} data not available.", styles["default"])
+        return _SIGNALS_DATA_ROW
+
+    ticker_cols, signal_cols = _role_signal_columns(model, universe, df)
+    headers = ["Date", *ticker_cols, *signal_cols]
+    n_rows = len(df)
+    last_row = _SIGNALS_DATA_ROW + n_rows - 1
+    _, is_rank = _resolve_universe_lbp_mode(result, model, universe)
+    score_style = styles["ratio"] if is_rank else styles["percent"]
+
+    ws.write(_SIGNALS_TITLE_ROW, 0, sheet_name, styles["heading1"])
+    for column, header in enumerate(headers):
+        ws.write(_SIGNALS_HDR_ROW, column, header, styles["header"])
+    _write_role_signal_rows(ws, df, ticker_cols, signal_cols, score_style, styles)
+
+    _add_table(
+        ws,
+        _SIGNALS_HDR_ROW,
+        0,
+        last_row,
+        len(headers) - 1,
+        headers,
+        name=table_name,
+    )
+    has_lbp, is_rank = _resolve_universe_lbp_mode(result, model, universe)
+    _format_role_signal_sheet(
+        ws, ticker_cols, signal_cols, last_row, has_lbp and not is_rank, styles
+    )
+    return _SIGNALS_DATA_ROW
 
 
 def _write_metric_cell(

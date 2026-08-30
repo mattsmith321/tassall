@@ -16,7 +16,7 @@ test_excel.py — Presentation layer Excel test suite.
   TestEdgeCases                 — no benchmark, single period, missing col_key
   TestPossessionTickerOrder     — rf-first ordered, deduplicated ticker layout
   TestBuildPossessionTable      — T₀ row semantics, trimming, columns, scores
-  TestWritePossessionSheet      — Possession tab presence, position, None guard
+  TestWritePossessionSignalsSheet — signal tab presence, position, None guard
   TestPossessionAssetSignalColLetter — Excel column-letter arithmetic
   TestResolveTickerSeries       — backfill provenance series per tab type
   TestWriteBatchSummary         — summary workbook, column order, colour scales
@@ -90,11 +90,13 @@ from tassall.presentation.excel import (
     _add_table,
     _apply_batch_3color_scale,
     _benchmark_display,
+    _compute_winner_formula,
     _hub_chart_series_specs,
     _model_display,
+    _ModelTabLayout,
     _output_path,
-    _possession_asset_signal_col_letter,
     _possession_ticker_order,
+    _resolve_possession_series,
     _resolve_ticker_series,
     _safe_table_columns,
     _set_hub_column_widths,
@@ -111,6 +113,7 @@ from tassall.presentation.excel import (
     build_monthly_hub_table,
     build_parameters_table,
     build_possession_table,
+    build_role_signals_table,
     build_summary_row,
     format_effective_window,
     write_batch_summary,
@@ -184,7 +187,7 @@ def _make_allocation(
     idx = _monthly_index(n, start=start)
     weights = pd.DataFrame({t: 1.0 / len(tickers) for t in tickers}, index=idx)
     poss = pd.Series(["offensive"] * n, index=idx, name="possession")
-    chosen = pd.DataFrame({"chosen_asset_1": [tickers[0]] * n}, index=idx)
+    chosen = pd.DataFrame({"final_asset_1": [tickers[0]] * n}, index=idx)
     sigp = pd.Series(idx, index=idx, name="signal_period")
     return AllocationSeries(
         weights=weights,
@@ -924,6 +927,28 @@ class TestHubColumnWidths:
         assert not any(dim.min <= 16 <= dim.max for dim in dimensions)
         loaded.close()
 
+    def test_shift_two_width_requests_match_model_layout(self):
+        from unittest.mock import MagicMock
+
+        worksheet = MagicMock()
+        _set_hub_column_widths(worksheet, 2)
+
+        expected = {
+            (0, 0): 20,
+            (1, 1): 14,
+            (2, 2): 14,
+            (3, 3): 14,
+            (4, 4): 18,
+            (5, 5): 16,
+            (6, 6): 14,
+            (7, 7): 14,
+            (5, len(_SUMMARY_COLS) - 1): 14,
+        }
+        actual = {
+            call.args[:2]: call.args[2] for call in worksheet.set_column.call_args_list
+        }
+        assert actual == expected
+
 
 # ===========================================================================
 # TestBuildAnnualHubTable
@@ -1441,7 +1466,99 @@ class TestHubChartSeriesSpecs:
         )
 
 
+class TestHubChartSourceLayouts:
+    @pytest.mark.parametrize(
+        ("model_shift", "spoke_shift"),
+        [(2, 0), (2, 1), (1, 0), (1, 1)],
+    )
+    def test_each_series_uses_its_source_sheet_layout(self, model_shift, spoke_shift):
+        from unittest.mock import MagicMock
+
+        workbook = MagicMock()
+        worksheet = MagicMock()
+        charts = []
+
+        def make_chart(options):
+            del options
+            chart = MagicMock()
+            charts.append(chart)
+            return chart
+
+        workbook.add_chart.side_effect = make_chart
+        model = replace(
+            _make_model(),
+            benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+        )
+        model_layout = _ModelTabLayout(20, model_shift, "B", "C")
+        _write_hub_charts(
+            workbook,
+            worksheet,
+            "Offensive",
+            COL_KEY_OFFENSIVE,
+            model,
+            monthly_hdr_row=30,
+            n_periods=2,
+            has_bm_tab=True,
+            styles={},
+            label_shift=spoke_shift,
+            model_layout=model_layout,
+            spoke_label_shift=spoke_shift,
+        )
+
+        for base_column, chart in zip((2, 3, 4, 5), charts, strict=True):
+            series = [call.args[0] for call in chart.add_series.call_args_list]
+            assert [item["values"] for item in series] == [
+                ["Model", 21, base_column + model_shift, 22, base_column + model_shift],
+                ["SPY", 31, base_column + spoke_shift, 32, base_column + spoke_shift],
+                [
+                    "Offensive",
+                    31,
+                    base_column + spoke_shift,
+                    32,
+                    base_column + spoke_shift,
+                ],
+            ]
+            assert [item["categories"] for item in series] == [
+                ["Model", 21, 0, 22, 0],
+                ["SPY", 31, 0, 32, 0],
+                ["Offensive", 31, 0, 32, 0],
+            ]
+        assert all(call.args[1] == 9 for call in worksheet.insert_chart.call_args_list)
+
+
+class TestModelWinnerFormulas:
+    def test_formula_uses_model_columns_and_captured_header_offset(self):
+        layout = _ModelTabLayout(10, 2, "B", "C")
+
+        assert _compute_winner_formula(COL_KEY_OFFENSIVE, 13, layout) == (
+            '=INDIRECT("Model!$B"&(ROW()-3))="offensive"'
+        )
+        assert _compute_winner_formula(COL_KEY_DEFENSIVE, 13, layout) == (
+            '=INDIRECT("Model!$B"&(ROW()-3))="defensive"'
+        )
+        assert _compute_winner_formula("SPY", 13, layout) == (
+            '=INDIRECT("Model!$C"&(ROW()-3))="SPY"'
+        )
+
+    def test_stance_formula_is_gated_but_asset_formula_is_universal(self):
+        layout = _ModelTabLayout(10, 1, None, "B")
+
+        assert _compute_winner_formula(COL_KEY_OFFENSIVE, 10, layout) is None
+        assert _compute_winner_formula(COL_KEY_DEFENSIVE, 10, layout) is None
+        assert _compute_winner_formula("SPY", 10, layout) == (
+            '=INDIRECT("Model!$B"&(ROW()-0))="SPY"'
+        )
+        assert _compute_winner_formula(COL_KEY_MODEL, 10, layout) is None
+
+
 class TestExcelFileOutput:
+    @staticmethod
+    def _monthly_header_row(worksheet):
+        for row in range(1, worksheet.max_row + 1):
+            if worksheet.cell(row, 1).value == "Monthly Returns":
+                return row + 1
+        return None
+
     def test_file_is_created(self):
         """render() produces a file at the expected path."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1472,6 +1589,103 @@ class TestExcelFileOutput:
         workbook.close()
 
         assert fixed == RESULT_WORKSHEET_NAMES
+
+    def test_taa_model_layout_asset_winner_and_available_hub_rows(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        result = _make_backtest_result(n=24)
+        metrics = _make_metrics(n=24)
+        metrics.universe_metrics = {
+            COL_KEY_OFFENSIVE: metrics,
+            COL_KEY_DEFENSIVE: metrics,
+        }
+        metrics.asset_metrics = {"VFINX": metrics}
+        path = ExcelPresenter().render(
+            result, metrics, model=_make_model(), output_dir=tmp_path
+        )
+        workbook = openpyxl.load_workbook(path)
+
+        model_header_row = self._monthly_header_row(workbook["Model"])
+        assert model_header_row is not None
+        model_headers = [cell.value for cell in workbook["Model"][model_header_row][:8]]
+        assert model_headers == [
+            "Date",
+            "Possession",
+            "Ticker",
+            "Return",
+            "Cumulative Return",
+            "Compound Return",
+            "Balance",
+            "Drawdown",
+        ]
+        available = ["Model", "Offensive", "Defensive", "VFINX"]
+        assert {self._monthly_header_row(workbook[name]) for name in available} == {
+            model_header_row
+        }
+        for name in available:
+            assert workbook[name]._charts
+            assert {chart.anchor._from.col for chart in workbook[name]._charts} == {9}
+        formulas = [
+            formula
+            for rule_group in workbook["VFINX"].conditional_formatting
+            for rule in rule_group.rules
+            for formula in rule.formula
+        ]
+        assert any('INDIRECT("Model!$C"' in formula for formula in formulas)
+        workbook.close()
+
+    @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
+    @pytest.mark.parametrize("with_provenance", [False, True])
+    def test_buy_and_hold_model_uses_universal_ticker_anchor(
+        self, tmp_path, strategy, with_provenance
+    ):
+        openpyxl = pytest.importorskip("openpyxl")
+        if with_provenance:
+            result = _make_result_with_source_tickers(n=12)
+            for frame in (
+                result.period_returns_df,
+                result.portfolio_values_df,
+                result.drawdown_df,
+            ):
+                frame["SPY"] = frame[COL_KEY_MODEL]
+        else:
+            result = _make_backtest_result(
+                n=12, tickers=["SPY", "VFINX", "VBMFX", "CASH"]
+            )
+            result.allocations.chosen_assets["final_asset_1"] = "SPY"
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        model = replace(
+            _make_model(),
+            strategy=strategy,
+            tickers=[TickerConfig(ticker="SPY", source="YF")],
+            offensive_tickers=[],
+            defensive_tickers=[],
+            taa_config=None,
+            portfolio_config=(
+                PortfolioConfig(weights=[100]) if strategy == "PORTFOLIO" else None
+            ),
+        )
+        metrics = _make_metrics(n=12)
+        metrics.asset_metrics = {"SPY": metrics}
+        path = ExcelPresenter().render(
+            result, metrics, model=model, output_dir=tmp_path
+        )
+        workbook = openpyxl.load_workbook(path)
+
+        header_row = self._monthly_header_row(workbook["Model"])
+        assert header_row is not None
+        assert [cell.value for cell in workbook["Model"][header_row][:3]] == [
+            "Date",
+            "Ticker",
+            "Return",
+        ]
+        formulas = [
+            formula
+            for group in workbook["SPY"].conditional_formatting
+            for rule in group.rules
+            for formula in rule.formula
+        ]
+        assert any('INDIRECT("Model!$B"' in formula for formula in formulas)
+        workbook.close()
 
     def test_empty_allocation_does_not_warn(self):
         """ASSET (single buy-and-hold) models have no allocation breakdown, so
@@ -1529,7 +1743,7 @@ class TestExcelFileOutput:
             assert "Model" in wb.sheetnames
             assert "Parameters" in wb.sheetnames
             assert "Metrics" in wb.sheetnames
-            assert "Possession" in wb.sheetnames
+            assert "Possession Signals" in wb.sheetnames
             assert "Offensive" in wb.sheetnames
             assert "Defensive" in wb.sheetnames
             wb.close()
@@ -1992,11 +2206,11 @@ class TestBuildPossessionTable:
         assert df.index[1] == live_idx[0]
 
     def test_required_columns_present(self):
-        """Table has Possession, Asset, ticker scores, Possession Signal, Asset Signal."""
+        """Table has ticker scores plus possession and asset signals."""
         result, model, _, _ = self._make_result_with_preperiod()
         df = build_possession_table(result, model)
-        assert "Possession" in df.columns
-        assert "Asset" in df.columns
+        assert "Possession" not in df.columns
+        assert "Asset" not in df.columns
         assert "Possession Signal" in df.columns
         assert "Asset Signal" in df.columns
 
@@ -2008,21 +2222,6 @@ class TestBuildPossessionTable:
         for t in ticker_order:
             if t in ["VFINX", "VBMFX"]:  # only those in indicator_data
                 assert t in df.columns, f"Missing ticker column: {t}"
-
-    def test_t0_row_has_empty_possession_and_asset(self):
-        """The T₀ row has empty strings for Possession and Asset (nothing held yet)."""
-        result, model, full_idx, live_idx = self._make_result_with_preperiod()
-        df = build_possession_table(result, model)
-        t0 = full_idx[0]
-        assert df.loc[t0, "Possession"] == ""
-        assert df.loc[t0, "Asset"] == ""
-
-    def test_live_rows_have_possession(self):
-        """Live rows (T₁ onward) have non-empty Possession values."""
-        result, model, full_idx, live_idx = self._make_result_with_preperiod()
-        df = build_possession_table(result, model)
-        t1 = live_idx[0]
-        assert df.loc[t1, "Possession"] != ""
 
     def test_t0_row_has_signal_columns(self):
         """The T₀ row has Possession Signal and Asset Signal populated."""
@@ -2066,8 +2265,6 @@ class TestBuildPossessionTable:
 
         assert table is not None
         assert list(table.columns) == [
-            "Possession",
-            "Asset",
             "CASH",
             "CAN2",
             "CAN1",
@@ -2110,7 +2307,7 @@ class TestBuildPossessionTable:
         table = build_possession_table(result, model)
 
         assert table is not None
-        assert list(table.columns[2:5]) == ["CASH", "OFF2", "OFF1"]
+        assert list(table.columns[:3]) == ["CASH", "OFF2", "OFF1"]
         assert table.iloc[0]["OFF2"] == 0.12
 
     def test_missing_possession_score_renders_blank_configured_column(self):
@@ -2152,8 +2349,13 @@ class TestBuildPossessionTable:
         assert df is None
         assert (
             "build_possession_table: result.indicator_data is None - "
-            "Possession tab will be empty."
+            "Possession Signals tab will be empty."
         ) in caplog.messages
+
+    def test_returns_none_when_possession_frame_is_missing(self):
+        result, model, _, _ = self._make_result_with_preperiod()
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        assert build_possession_table(result, model) is None
 
     def test_indicator_scores_are_numeric(self):
         """Ticker score columns contain numeric (float) values for non-T₀ rows."""
@@ -2186,7 +2388,7 @@ class TestWriteTradesSheet:
     def test_trades_sheet_order_log_and_signal_context(self, tmp_path):
         wb = self._render(tmp_path, _make_trades_report(partial=True))
 
-        assert wb.sheetnames[2:5] == ["Metrics", "Trades", "Possession"]
+        assert wb.sheetnames[2:5] == ["Metrics", "Trades", "Possession Signals"]
         ws = wb["Trades"]
         assert ws["A1"].value == "Test Model Trades"
         assert [ws.cell(4, col).value for col in range(1, 10)] == [
@@ -2317,8 +2519,103 @@ class TestWriteTradesSheet:
         assert "Trades" not in openpyxl.load_workbook(path, read_only=True).sheetnames
 
 
-class TestWritePossessionSheet:
-    """write_possession_sheet produces a readable Possession tab."""
+class TestBuildRoleSignalsTable:
+    @staticmethod
+    def _result_with_role_frames(n=3):
+        result = _make_backtest_result(n=n)
+        full_index = _monthly_index(n + 1, start="1997-12-31")
+        result.indicator_data = IndicatorData(
+            by_universe={
+                "possession": _make_indicator_frame(
+                    full_index, {"VFINX": 0.1, "VBMFX": -0.1}
+                ),
+                "offensive": _make_indicator_frame(full_index, {"VFINX": 0.2}),
+                "defensive": _make_indicator_frame(full_index, {"VBMFX": -0.2}),
+            },
+            trading_frequency="ME",
+        )
+        result.decision_data.final_possession = pd.Series(
+            ["offensive"] * len(full_index), index=full_index
+        )
+        result.decision_data.final_assets = pd.DataFrame(
+            {"final_asset_1": ["VFINX"] * len(full_index)}, index=full_index
+        )
+        result.decision_data.universe_assets = {
+            "offensive": pd.DataFrame(
+                {
+                    "next_asset_1": ["VFINX"] * len(full_index),
+                    "next_asset_2": ["VGTSX"] * len(full_index),
+                },
+                index=full_index,
+            ),
+            "defensive": pd.DataFrame(
+                {
+                    "next_asset_1": ["VBMFX"] * len(full_index),
+                    "next_asset_2": ["CASH"] * len(full_index),
+                },
+                index=full_index,
+            ),
+        }
+        return result
+
+    def test_single_asset_name_scores_picks_and_blank_configured_ticker(self):
+        result = self._result_with_role_frames()
+        model = replace(
+            _make_model(),
+            offensive_tickers=[
+                TickerConfig(ticker="VFINX", source="YF"),
+                TickerConfig(ticker="VGTSX", source="YF"),
+            ],
+        )
+
+        table = build_role_signals_table(result, model, Universe.OFFENSIVE)
+
+        assert table is not None
+        assert list(table.columns) == ["VFINX", "VGTSX", "Asset Signal"]
+        assert len(table) == 4
+        assert (table["VFINX"] == 0.2).all()
+        assert table["VGTSX"].isna().all()
+        assert (table["Asset Signal"] == "VFINX").all()
+
+    def test_multi_asset_names_include_every_slot(self):
+        result = self._result_with_role_frames()
+        model = replace(_make_model(), num_assets=2)
+
+        table = build_role_signals_table(result, model, Universe.DEFENSIVE)
+
+        assert table is not None
+        assert list(table.columns) == [
+            "VBMFX",
+            "Asset Signal 1",
+            "Asset Signal 2",
+        ]
+        assert (table["Asset Signal 1"] == "VBMFX").all()
+        assert (table["Asset Signal 2"] == "CASH").all()
+
+    def test_three_signal_tables_share_the_same_t0_and_live_index(self):
+        result = self._result_with_role_frames()
+        model = _make_model()
+
+        possession = build_possession_table(result, model)
+        offensive = build_role_signals_table(result, model, Universe.OFFENSIVE)
+        defensive = build_role_signals_table(result, model, Universe.DEFENSIVE)
+
+        assert possession is not None
+        assert offensive is not None
+        assert defensive is not None
+        assert possession.index.equals(offensive.index)
+        assert possession.index.equals(defensive.index)
+
+    def test_missing_role_frame_returns_none(self):
+        result = self._result_with_role_frames()
+        result.indicator_data.by_universe.pop("offensive")
+        assert (
+            build_role_signals_table(result, _make_model(), Universe.OFFENSIVE) is None
+        )
+
+
+class TestWritePossessionSignalsSheet:
+    """The Possession Signals sheet exposes decisions without hold columns."""
 
     @staticmethod
     def _render_and_load(tmp_path, result, model):
@@ -2344,10 +2641,10 @@ class TestWritePossessionSheet:
         headers = [cell.value for cell in ws[2]]
         poss_signal_col = headers.index("Possession Signal") + 1
         last_score_letter = ws.cell(2, poss_signal_col - 1).column_letter
-        return f"D3:{last_score_letter}{ws.max_row}"
+        return f"B3:{last_score_letter}{ws.max_row}"
 
     def test_possession_sheet_exists_in_output(self):
-        """render() always produces a Possession sheet."""
+        """render() always produces a Possession Signals sheet."""
         try:
             import openpyxl
         except ImportError:
@@ -2365,11 +2662,11 @@ class TestWritePossessionSheet:
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
-            assert "Possession" in wb.sheetnames
+            assert "Possession Signals" in wb.sheetnames
             wb.close()
 
     def test_possession_sheet_is_fourth_tab(self):
-        """Possession tab is always the 4th sheet (index 3) in the workbook."""
+        """Possession Signals follows Metrics when Trades is absent."""
         try:
             import openpyxl
         except ImportError:
@@ -2387,7 +2684,7 @@ class TestWritePossessionSheet:
             check_path = Path(tmpdir) / "check.xlsx"
             shutil.copy2(files[0], check_path)
             wb = openpyxl.load_workbook(check_path, read_only=True)
-            assert wb.sheetnames[3] == "Possession"
+            assert wb.sheetnames[3] == "Possession Signals"
             wb.close()
 
     def test_render_succeeds_with_none_indicator_data(self):
@@ -2413,10 +2710,10 @@ class TestWritePossessionSheet:
         model = _make_model(weighting=weighting)
 
         wb = self._render_and_load(tmp_path, result, model)
-        ws = wb["Possession"]
+        ws = wb["Possession Signals"]
         headers = [cell.value for cell in ws[2]]
         poss_signal_col = headers.index("Possession Signal") + 1
-        for col in range(4, poss_signal_col):
+        for col in range(2, poss_signal_col):
             assert ws.cell(3, col).number_format == expected_format
         wb.close()
 
@@ -2425,10 +2722,14 @@ class TestWritePossessionSheet:
         model = _make_model(weighting="PERF")
 
         wb = self._render_and_load(tmp_path, result, model)
-        ws = wb["Possession"]
+        ws = wb["Possession Signals"]
         rules = self._cf_rules(ws)
+        headers = [cell.value for cell in ws[2]]
         score_range = self._score_range(ws)
-        possession_range = f"B3:B{ws.max_row}"
+        possession_letter = ws.cell(
+            2, headers.index("Possession Signal") + 1
+        ).column_letter
+        possession_range = f"{possession_letter}3:{possession_letter}{ws.max_row}"
 
         sign_rules = [
             (cell_range, rule) for cell_range, rule in rules if rule.type == "cellIs"
@@ -2453,17 +2754,9 @@ class TestWritePossessionSheet:
         assert len(stance_rules) == 2
         assert {cell_range for cell_range, _ in stance_rules} == {possession_range}
         assert {rule.formula[0] for _, rule in stance_rules} == {
-            '$B3="offensive"',
-            '$B3="defensive"',
+            f'${possession_letter}3="offensive"',
+            f'${possession_letter}3="defensive"',
         }
-
-        asset_signal_letter = _possession_asset_signal_col_letter(model)
-        emitted_formulas = [
-            formula for _, rule in rules for formula in (rule.formula or [])
-        ]
-        assert all(
-            f"${asset_signal_letter}" not in formula for formula in emitted_formulas
-        )
         wb.close()
 
     def test_rank_has_stance_cf_but_no_sign_or_winner_cf(self, tmp_path):
@@ -2471,7 +2764,7 @@ class TestWritePossessionSheet:
         model = _make_model(weighting="RANK")
 
         wb = self._render_and_load(tmp_path, result, model)
-        ws = wb["Possession"]
+        ws = wb["Possession Signals"]
         rules = self._cf_rules(ws)
         assert not [rule for _, rule in rules if rule.type == "cellIs"]
         stance_rules = [
@@ -2480,13 +2773,11 @@ class TestWritePossessionSheet:
             if rule.type == "expression"
         ]
         assert len(stance_rules) == 2
-        assert {cell_range for cell_range, _ in stance_rules} == {f"B3:B{ws.max_row}"}
-        asset_signal_letter = _possession_asset_signal_col_letter(model)
-        assert all(
-            f"${asset_signal_letter}" not in formula
-            for _, rule in rules
-            for formula in (rule.formula or [])
-        )
+        headers = [cell.value for cell in ws[2]]
+        stance_letter = ws.cell(2, headers.index("Possession Signal") + 1).column_letter
+        assert {cell_range for cell_range, _ in stance_rules} == {
+            f"{stance_letter}3:{stance_letter}{ws.max_row}"
+        }
         wb.close()
 
     @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
@@ -2504,10 +2795,10 @@ class TestWritePossessionSheet:
         result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
 
         wb = self._render_and_load(tmp_path, result, model)
-        ws = wb["Possession"]
+        ws = wb["Possession Signals"]
         rules = self._cf_rules(ws)
         assert not [rule for _, rule in rules if rule.type == "cellIs"]
-        assert ws["D3"].value is None
+        assert ws["A1"].value == "Possession Signals data not available."
         wb.close()
 
     def test_model_c_uses_default_perf_through_indicator_and_presentation(
@@ -2578,10 +2869,10 @@ class TestWritePossessionSheet:
         )
         result.indicator_data = indicator_data
         wb = self._render_and_load(tmp_path, result, model)
-        ws = wb["Possession"]
+        ws = wb["Possession Signals"]
         headers = [cell.value for cell in ws[2]]
         poss_signal_col = headers.index("Possession Signal") + 1
-        for col in range(4, poss_signal_col):
+        for col in range(2, poss_signal_col):
             assert ws.cell(3, col).number_format == "0.00%"
         sign_rules = [
             (cell_range, rule)
@@ -2596,62 +2887,60 @@ class TestWritePossessionSheet:
         wb.close()
 
 
-# ===========================================================================
-# TestPossessionAssetSignalColLetter
-# ===========================================================================
+class TestWriteRoleSignalsSheets:
+    @staticmethod
+    def _render(tmp_path, result, model):
+        import openpyxl
 
-
-class TestPossessionAssetSignalColLetter:
-    """_possession_asset_signal_col_letter returns the correct Excel column letter."""
-
-    def test_no_possession_tickers(self):
-        """
-        With no possession universe tickers, layout is:
-          A=Date, B=Possession, C=Asset, D=CASH, E=VFINX,
-          F=Possession Signal, G=Asset Signal
-        risk_free=CASH, offensive=[VFINX] → 2 ticker cols
-        asset_sig_idx = 3 + 2 + 1 = 6 → col G
-        """
-        model = Model(
-            name="T",
-            description="",
-            strategy="XDM",
-            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
-            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
-            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+        path = ExcelPresenter().render(
+            result, _make_metrics(n=3), model=model, output_dir=tmp_path
         )
-        assert _possession_asset_signal_col_letter(model) == "G"
+        return openpyxl.load_workbook(path)
 
-    def test_with_possession_ticker(self):
-        """
-        Explicit possession replaces separate offensive/defensive score columns:
-          ticker cols = CASH, VEIEX → 2 tickers
-          asset_sig_idx = 3 + 2 + 1 = 6 → col G
-        """
-        model = Model(
-            name="T",
-            description="",
-            strategy="XDM",
-            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
-            possession_tickers=[TickerConfig(ticker="VEIEX", source="YF")],
-            offensive_tickers=[TickerConfig(ticker="VFINX", source="YF")],
-            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
-        )
-        assert _possession_asset_signal_col_letter(model) == "G"
+    def test_role_tabs_have_tables_and_single_asset_signal_header(self, tmp_path):
+        result = TestBuildRoleSignalsTable._result_with_role_frames()
+        workbook = self._render(tmp_path, result, _make_model())
 
-    def test_single_ticker(self):
-        """
-        Minimal model: risk_free only, no other tickers.
-          ticker cols = CASH → 1 ticker
-          asset_sig_idx = 3 + 1 + 1 = 5 → col F
-        """
-        model = Model(
-            name="T",
-            description="",
-            strategy="XDM",
-            risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
+        for sheet_name, table_name, ticker in (
+            ("Offensive Signals", "tbl_offensive_signals", "VFINX"),
+            ("Defensive Signals", "tbl_defensive_signals", "VBMFX"),
+        ):
+            sheet = workbook[sheet_name]
+            assert [cell.value for cell in sheet[2]] == [
+                "Date",
+                ticker,
+                "Asset Signal",
+            ]
+            assert table_name in sheet.tables
+        workbook.close()
+
+    def test_empty_indicator_stub_writes_all_three_fallback_lines(self, tmp_path):
+        result = _make_backtest_result(n=3)
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        workbook = self._render(tmp_path, result, _make_model())
+
+        for sheet_name in (
+            "Possession Signals",
+            "Offensive Signals",
+            "Defensive Signals",
+        ):
+            sheet = workbook[sheet_name]
+            assert sheet["A1"].value == f"{sheet_name} data not available."
+            assert not sheet.tables
+        workbook.close()
+
+    def test_per_universe_rank_mode_suppresses_only_its_sign_cf(self, tmp_path):
+        result = TestBuildRoleSignalsTable._result_with_role_frames()
+        rank = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="RANK")
+        model = replace(
+            _make_model(),
+            taa_config=replace(_make_model().taa_config, offensive_lbp=rank),
         )
-        assert _possession_asset_signal_col_letter(model) == "F"
+        workbook = self._render(tmp_path, result, model)
+
+        assert len(workbook["Offensive Signals"].conditional_formatting) == 0
+        assert len(workbook["Defensive Signals"].conditional_formatting) == 1
+        workbook.close()
 
 
 # ===========================================================================
@@ -2695,6 +2984,47 @@ class TestBuildMonthlyHubTableTicker:
         df = build_monthly_hub_table(COL_KEY_MODEL, result, ticker_series=ticker_series)
         assert list(df["Ticker"][:12]) == ["VFINX"] * 12
         assert list(df["Ticker"][12:]) == ["SPY"] * 12
+
+    def test_taa_model_has_possession_and_ticker_without_provenance(self):
+        result = _make_backtest_result(n=12)
+        possession = _resolve_possession_series(COL_KEY_MODEL, result)
+        ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+
+        df = build_monthly_hub_table(
+            COL_KEY_MODEL,
+            result,
+            ticker_series=ticker,
+            possession_series=possession,
+        )
+
+        assert df is not None
+        assert list(df.columns[:2]) == ["Possession", "Ticker"]
+        assert (df["Possession"] == "offensive").all()
+        assert (df["Ticker"] == "VFINX").all()
+
+    @pytest.mark.parametrize("with_provenance", [False, True])
+    def test_buy_and_hold_stub_gets_ticker_but_not_possession(self, with_provenance):
+        result = (
+            _make_result_with_source_tickers(n=12)
+            if with_provenance
+            else _make_backtest_result(n=12)
+        )
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        assert (result.allocations.possession == "offensive").all()
+
+        possession = _resolve_possession_series(COL_KEY_MODEL, result)
+        ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        df = build_monthly_hub_table(
+            COL_KEY_MODEL,
+            result,
+            ticker_series=ticker,
+            possession_series=possession,
+        )
+
+        assert possession is None
+        assert ticker is not None
+        assert df is not None
+        assert list(df.columns[:1]) == ["Ticker"]
 
 
 # ===========================================================================
@@ -2745,10 +3075,11 @@ def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
 
 
 class TestResolveTickerSeries:
-    def test_returns_none_when_source_tickers_is_none(self):
+    def test_model_ticker_is_independent_of_source_provenance(self):
         result = _make_backtest_result(n=12)
-        # source_tickers defaults to None
-        assert _resolve_ticker_series(COL_KEY_MODEL, result) is None
+        model_ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        assert model_ticker is not None
+        assert (model_ticker == "VFINX").all()
         assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result) is None
         assert _resolve_ticker_series("SPY", result) is None
 

@@ -2998,6 +2998,9 @@ class TestModelConstituentValidation:
         [
             ("CORE", "CORE", "reserved output"),
             ("Metrics", "VOO", "reserved output"),
+            ("Possession Signals", "VOO", "reserved output"),
+            ("Offensive Signals", "VOO", "reserved output"),
+            ("Defensive Signals", "VOO", "reserved output"),
             ("Bad/Name", "VOO", "safe Excel"),
         ],
     )
@@ -3137,6 +3140,33 @@ class TestModelConstituentValidation:
 
         with pytest.raises(ModelError, match=match):
             store.load("BLEND")
+
+    def test_signal_worksheet_names_are_reserved_for_model_references(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[CORE]\nstrategy: ASSET\ndescription: core\ntickers: VOO\n",
+        )
+        model = store.load("CORE")
+
+        assert {
+            "possession signals",
+            "offensive signals",
+            "defensive signals",
+        } <= store._reserved_reference_names(model)
+
+    def test_retired_possession_worksheet_name_is_available(
+        self, tmp_path: Path
+    ) -> None:
+        store = self._write_catalog(
+            tmp_path,
+            "[Possession]\nstrategy: ASSET\ndescription: available\ntickers: VOO\n"
+            "[BLEND]\nstrategy: PORTFOLIO\ndescription: blend\n"
+            "tickers: MODEL|Possession AGG\nportfolio_weights: 50 50\n",
+        )
+
+        assert store.load("BLEND").tickers[0].ticker == "Possession"
 
     def test_duplicate_reference_is_case_insensitive(self, tmp_path: Path) -> None:
         store = self._write_catalog(

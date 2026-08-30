@@ -132,7 +132,7 @@ class SimulationLayer:
             Output of the Market Data layer — daily adj_close prices for all tickers.
         indicators : IndicatorData
             Output of the Indicator layer — carried forward into BacktestResult
-            unchanged. Used by the Presentation layer (Possession tab LBP scores).
+            unchanged. Used by Presentation for the three signal-tab LBP scores.
         signals : SignalData
             Output of the Signal layer — carried forward into BacktestResult unchanged.
         decisions : DecisionData

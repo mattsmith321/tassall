@@ -550,8 +550,8 @@ class IndicatorData:
 
     Produced by: IndicatorLayer.compute() (TAA strategies); buy-and-hold
                  strategies construct the empty stub by_universe={}.
-    Consumed by: Signal and Simulation layers; Presentation (Possession tab LBP
-                 scores, via BacktestResult.indicator_data).
+    Consumed by: Signal and Simulation layers; Presentation (the three signal
+                 worksheets' LBP scores, via BacktestResult.indicator_data).
 
     by_universe keys are Universe.value strings ("possession", "offensive",
     "defensive"). Each DataFrame:
@@ -624,7 +624,8 @@ class DecisionData:
     Produced by: DecisionLayer.compute() (currently a confirmed
                  pass-through: every non-warmup period is "best_asset",
                  overridden=False); buy-and-hold strategies construct stubs.
-    Consumed by: Allocation; Presentation (Possession tab Signal columns).
+    Consumed by: Allocation; Presentation (Possession, Offensive, and
+                 Defensive Signals worksheet columns).
 
     decisions stores STRING enum values ("best_asset"), object dtype — not
     DecisionReason members — so NaN warmup rows coexist with values and
@@ -695,7 +696,9 @@ RESULT_WORKSHEET_NAMES = (
     "Parameters",
     "Metrics",
     "Trades",
-    "Possession",
+    "Possession Signals",
+    "Offensive Signals",
+    "Defensive Signals",
     "Offensive",
     "Defensive",
 )
@@ -771,7 +774,7 @@ class BacktestResult:
     allocations: AllocationSeries
     price_data: PriceData
     indicator_data: IndicatorData  # carried forward for Presentation layer
-    # (LBP scores used by Possession tab)
+    # (LBP scores used by the three signal worksheets)
     signal_data: SignalData
     decision_data: DecisionData
 

@@ -346,6 +346,49 @@ Findings:
 
 GO - ready to implement as specced, with finding 5 applied to the test scope.
 
+## Implementation result (Codex, 2026-08-30)
+
+Implemented the GO v4 specification on `feat/excel-signal-tabs`.
+
+Changes:
+
+- Replaced the old Possession worksheet contract with the ordered
+  `Possession Signals`, `Offensive Signals`, and `Defensive Signals` block.
+  Possession Signals is signals-only, and both role tabs share one
+  parameterized builder/writer with T0-plus-live alignment, per-universe LBP
+  formatting, all configured pick slots, and stable fallback sheets.
+- Added Model Monthly Returns hold labels: TAA workbooks render Possession and
+  universal Ticker columns; ASSET/PORTFOLIO workbooks render universal Ticker
+  only. Model stance formatting, shift-2 widths, and source-independent ticker
+  resolution are covered by unit and workbook tests.
+- Migrated role/asset winner formulas to captured Model layout columns and
+  header offsets. Charts now anchor at column J and resolve each series from
+  its source sheet's shift and row layout. The required TAA/non-TAA and
+  provenance source-layout matrix is pinned by tests.
+- Updated Model Store reserved-name coverage, layer contract consumer text,
+  Presentation/Decision/Simulation docs, and the August decision log/index.
+  Removed the retired column constants/helper and rewrote the Excel module
+  layout documentation.
+
+Verification:
+
+- `python -m ruff format --check .` - 85 files formatted.
+- `python -m ruff check .` - passed.
+- `python -m mypy src/` - passed, 46 source files.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` - passed.
+- `python -m pytest tests/` - 2353 passed, 1 skipped.
+- `python -m pip_audit -r requirements.txt --desc` - no known vulnerabilities.
+- `.venv\\Scripts\\tassall.exe TDM --excel-results` - passed and wrote
+  `output/TDM_Results_20260830T105546_1.xlsx`.
+- openpyxl inspection confirmed the required tab order, signal headers/table
+  names, aligned row counts, Model `Date | Possession | Ticker` layout,
+  Model-anchored role and asset formulas (`$B` / `$C`), uniform monthly header
+  row 29, and chart anchors at column J on every inspected hub/asset tab.
+- `git diff --check` - passed.
+
+Implementation is complete. Matt's real-Excel visual/formula verification pass
+remains the owner acceptance step specified in the issue.
+
 ## Implement request (Claude, 2026-08-30)
 
 Repo access assumed. The spec at issues/279-feat-excel-signal-tabs/spec.md is the source of truth.
@@ -379,3 +422,46 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-30)
+
+Implemented the GO v4 specification on `feat/excel-signal-tabs`.
+
+Changes:
+
+- Replaced the old Possession worksheet contract with the ordered
+  `Possession Signals`, `Offensive Signals`, and `Defensive Signals` block.
+  Possession Signals is signals-only, and both role tabs share one
+  parameterized builder/writer with T0-plus-live alignment, per-universe LBP
+  formatting, all configured pick slots, and stable fallback sheets.
+- Added Model Monthly Returns hold labels: TAA workbooks render Possession and
+  universal Ticker columns; ASSET/PORTFOLIO workbooks render universal Ticker
+  only. Model stance formatting, shift-2 widths, and source-independent ticker
+  resolution are covered by unit and workbook tests.
+- Migrated role/asset winner formulas to captured Model layout columns and
+  header offsets. Charts now anchor at column J and resolve each series from
+  its source sheet's shift and row layout. The required TAA/non-TAA and
+  provenance source-layout matrix is pinned by tests.
+- Updated Model Store reserved-name coverage, layer contract consumer text,
+  Presentation/Decision/Simulation docs, and the August decision log/index.
+  Removed the retired column constants/helper and rewrote the Excel module
+  layout documentation.
+
+Verification:
+
+- `python -m ruff format --check .` - 85 files formatted.
+- `python -m ruff check .` - passed.
+- `python -m mypy src/` - passed, 46 source files.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` - passed.
+- `python -m pytest tests/` - 2353 passed, 1 skipped.
+- `python -m pip_audit -r requirements.txt --desc` - no known vulnerabilities.
+- `.venv\\Scripts\\tassall.exe TDM --excel-results` - passed and wrote
+  `output/TDM_Results_20260830T105546_1.xlsx`.
+- openpyxl inspection confirmed the required tab order, signal headers/table
+  names, aligned row counts, Model `Date | Possession | Ticker` layout,
+  Model-anchored role and asset formulas (`$B` / `$C`), uniform monthly header
+  row 29, and chart anchors at column J on every inspected hub/asset tab.
+- `git diff --check` - passed.
+
+Implementation is complete. Matt's real-Excel visual/formula verification pass
+remains the owner acceptance step specified in the issue.

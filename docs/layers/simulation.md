@@ -205,7 +205,8 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 - **SimulationLayer assembles `BacktestResult`** — not the Orchestrator;
   the layer that computes the series owns the contract construction.
 - **`indicator_data` carried on `BacktestResult`** — originally deferred,
-  added when the Presentation Possession tab needed LBP scores.
+  added when Presentation first needed LBP scores; all three signal tabs now
+  consume the carried-forward universe frames.
 - **Dot-product design absorbs future cash rows** — when Decision's
   TIMEOUT lands, a risk-free-weighted row simulates correctly with no new
   code here.
