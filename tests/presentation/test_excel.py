@@ -2513,7 +2513,7 @@ class TestWriteTradesSheet:
         assert "Next: offensive - SPY" in values
         assert "Possession Gate (1 positive, threshold 1 -> offensive)" in values
         assert any(
-            cell.value == "SPY" and cell.fill.fgColor.rgb == "FFC6EFCE"
+            cell.value == "SPY" and cell.fill.fgColor.rgb == "FFFDF0CF"
             for row in ws.iter_rows()
             for cell in row
         )
@@ -2585,7 +2585,7 @@ class TestWriteTradesSheet:
 
         assert "Next: offensive - no eligible asset" in values
         assert not any(
-            cell.fill.fgColor.rgb == "FFC6EFCE"
+            cell.fill.fgColor.rgb == "FFFDF0CF"
             for row in ws.iter_rows()
             for cell in row
         )
@@ -4273,9 +4273,8 @@ class TestBatchSummaryShortfallHighlight:
 
 
 class TestExcelStyleVocabulary:
-    """The winner highlight renders as Excel 'Good' (#C6EFCE fill, #006100
-    font) and the coverage-gap warning as Excel 'Neutral' (#FFEB9C fill,
-    #9C6500 font)."""
+    """The winner highlight renders as selected gold (#FDF0CF fill) and the
+    coverage-gap warning as Excel 'Neutral' (#FFEB9C fill, #9C6500 font)."""
 
     def _render_and_load(self, tmpdir, result=None):
         import shutil
@@ -4296,7 +4295,7 @@ class TestExcelStyleVocabulary:
         shutil.copy2(files[0], check_path)
         return openpyxl.load_workbook(check_path)
 
-    def test_hub_winner_cf_is_excel_good_style(self):
+    def test_hub_winner_cf_is_selected_style(self):
         try:
             import openpyxl  # noqa: F401
         except ImportError:
@@ -4305,7 +4304,7 @@ class TestExcelStyleVocabulary:
         with tempfile.TemporaryDirectory() as tmpdir:
             wb = self._render_and_load(tmpdir)
             ws = wb["Offensive"]
-            good_fill = good_font = False
+            selected_fill = False
             for cf in ws.conditional_formatting:
                 for rule in cf.rules:
                     dxf = rule.dxf
@@ -4316,17 +4315,10 @@ class TestExcelStyleVocabulary:
                             if (
                                 color is not None
                                 and color.rgb
-                                and str(color.rgb).endswith("C6EFCE")
+                                and str(color.rgb).endswith("FDF0CF")
                             ):
-                                good_fill = True
-                                if (
-                                    dxf.font is not None
-                                    and dxf.font.color
-                                    and str(dxf.font.color.rgb).endswith("006100")
-                                ):
-                                    good_font = True
-            assert good_fill, "no CF rule with the Excel 'Good' fill found"
-            assert good_font, "winner CF fill found but without 'Good' font"
+                                selected_fill = True
+            assert selected_fill, "no CF rule with the selected gold fill found"
             wb.close()
 
     def test_warn_bg_is_excel_neutral_style(self):

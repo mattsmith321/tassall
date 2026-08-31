@@ -139,10 +139,12 @@ _CLR_HEADER_BG = "#D9D9D9"
 _CLR_HEADING_TEXT = "#17375E"  # heading1/heading2 font (dark navy)
 _CLR_HEADING_BD = "#4472C4"  # heading underline (accent blue)
 _CLR_MONTH_HDR_BD = "#AAAAAA"
-_CLR_OFFENSIVE_BG = "#FFE5CC"
-_CLR_OFFENSIVE_BD = "#FFB399"
-_CLR_DEFENSIVE_BG = "#CCEBFF"
-_CLR_DEFENSIVE_BD = "#99CCFF"
+_CLR_OFFENSIVE_BG = "#DBF5E0"
+_CLR_OFFENSIVE_BD = "#8CCB9C"
+_CLR_DEFENSIVE_BG = "#FFD9DE"
+_CLR_DEFENSIVE_BD = "#F0A0AA"
+_CLR_SELECTED_BG = "#FDF0CF"
+_CLR_SELECTED_BD = "#FDF0CF"
 _CLR_GOOD_TEXT = "#006100"  # Excel 'Good' font
 _CLR_GOOD_BG = "#C6EFCE"  # Excel 'Good' fill
 _CLR_BAD_TEXT = "#9C0006"  # Excel 'Bad' font
@@ -610,23 +612,28 @@ def _make_styles(wb: Any) -> dict[str, Any]:
         {"bg_color": _CLR_NEUTRAL_BG, "font_color": _CLR_NEUTRAL_TEXT}
     )
     s["cf_bad"] = wb.add_format({"bg_color": _CLR_BAD_BG, "font_color": _CLR_BAD_TEXT})
-    # Winner highlight — Excel 'Good' style + bold. Used on hub-spoke Return
-    # cells when that tab was the selected possession/asset for that period.
     s["cf_winner"] = wb.add_format(
-        {"bg_color": _CLR_GOOD_BG, "font_color": _CLR_GOOD_TEXT, "bold": True}
+        {
+            "bg_color": _CLR_SELECTED_BG,
+            "border": 1,
+            "border_color": _CLR_SELECTED_BD,
+            "bold": True,
+        }
     )
     s["good_percent"] = _fmt(
         num_format="0.00%",
         align="right",
-        bg_color=_CLR_GOOD_BG,
-        font_color=_CLR_GOOD_TEXT,
+        bg_color=_CLR_SELECTED_BG,
+        border=1,
+        border_color=_CLR_SELECTED_BD,
         bold=True,
     )
     s["good_ratio"] = _fmt(
         num_format="0.00",
         align="right",
-        bg_color=_CLR_GOOD_BG,
-        font_color=_CLR_GOOD_TEXT,
+        bg_color=_CLR_SELECTED_BG,
+        border=1,
+        border_color=_CLR_SELECTED_BD,
         bold=True,
     )
 
