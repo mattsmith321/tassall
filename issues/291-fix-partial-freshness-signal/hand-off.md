@@ -48,3 +48,145 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-08-31)
+
+Findings:
+
+- Blocking: step 4's claim that a candidate with no `True` availability row is
+  already represented by a trailing "no valid rows" gap is not guaranteed by
+  the current code. `_check_coverage()` examines the unmasked `prices` frame,
+  while the new helper examines `availability`. For example, a monthly ticker
+  can have its only raw observation earlier in the anchor month but before a
+  `valid_from` that is itself on or before the anchor. It is intended to be
+  active at the anchor, has no `True` availability row, but `_check_coverage()`
+  sees a raw row in the same month and emits no trailing gap because monthly
+  trailing comparison is period-granular. Step 3 does not exclude it and step
+  4 then drops it, so it silently escapes both trailing and partial reporting.
+  The spec must define the no-available-row outcome from the availability
+  surface rather than assume the existing price-based check owns it, and add a
+  regression covering this valid-from/same-period case (plus the weekly
+  analogue if weekly behavior is retained).
+
+- Blocking: the helper's bounds are underspecified against the actual frame it
+  receives. `availability` includes warmup rows and may include outer-join rows
+  after the last canonical anchor. Computing the first/last `True` row over the
+  whole passed frame can put `data_start` before `model.start_date`, or let an
+  off-calendar trailing observation produce `data_end > window_end` even though
+  `window_end` is the anchor. That violates the existing `CoverageGap` contract
+  and the proposed partial-field definition. The spec should explicitly use a
+  simulation-bounded, anchor-bounded slice (normally
+  `[model.start_date, anchor]`) for the no-data check and emitted data bounds.
+  Test 8 currently proves only that an off-calendar row is not selected as the
+  anchor; it also needs to prove that a post-anchor row cannot distort
+  `data_end` or the no-data classification. With that clarification, using the
+  latest `trading_calendar`/availability intersection as the comparison row is
+  otherwise consistent for daily, weekly, and monthly models and keeps the
+  split itself off the raw outer-join tail.
+
+- Blocking: the statement that synthetic MODEL columns are covered by their
+  own constituent runs is false on a constituent-result cache hit.
+  `_constituent_result()` returns the cached `(Model, BacktestResult)` at lines
+  680-682 without calling `_run_loaded_model()`, and therefore without calling
+  `_log_coverage_gaps()`. Since composite-level detection then excludes the
+  synthetic column, a second parent (or repeated run spec with the same
+  constituent, catalog, and date window) receives no partial warning for that
+  constituent. The spec must define whether cached partial gaps are replayed
+  under each parent's label or propagated onto another parent-visible surface,
+  and add a two-parent/cache-hit orchestrator regression. The proposed
+  `_emit_coverage=False` gate and composite-level detection do correctly avoid
+  double emission for real columns on a cache miss.
+
+- Config-intended absence needs one implementation detail made normative.
+  `_collect_configs()` permits the same ticker under different sources, while
+  `_build_availability_mask()` resolves duplicate ticker configs with a
+  last-entry-wins `config_by_ticker` dictionary. The new helper must use the
+  identical mapping rule when re-deriving `valid_from`/`valid_to`; merely saying
+  it receives the same list does not guarantee that. A focused test should pin
+  the behavior or the model shape should be declared unsupported.
+
+- The trailing-dedupe ordering is sound once the no-`True` hole above is fixed:
+  running after trailing emission and removing already trailing-gapped stale
+  tickers prevents a ticker from carrying both records. Partial records can
+  retain `_checked_role_tickers()` first-occurrence order. The existing
+  trailing records are sorted by `_check_coverage()`, so the spec should avoid
+  implying that every gap type in the combined list follows configured order.
+
+- `CurrentModelSignal` is mutable, not frozen, and adding
+  `awaiting: list[str] = field(default_factory=list)` after the existing
+  non-default fields is backward-compatible with the current constructors.
+  Keeping `selected_asset` intact while Presentation suppresses it on the Next
+  line also preserves truthful score context as intended.
+
+- The Excel plan is implementable with the current writers: terminal blank
+  score cells are written explicitly before the named table and the PERF sign
+  conditional-format ranges are added later. Test 14 should explicitly cover
+  Possession, Offensive, and Defensive tables, assert the table refs and CF
+  ranges are unchanged, and cover both PERF (sign CF present) and RANK (no sign
+  CF), not just inspect one terminal fill. The TAA-only note should also be
+  corrected: ASSET/PORTFOLIO have no Trades report, but the current presenter
+  still creates the three signal worksheets as "data not available" sheets;
+  the practical result remains CLI-only because there are no score cells to
+  mark.
+
+- "Byte-identical" is not a usable acceptance criterion for complete-row Excel
+  output after registering a new workbook format, and generated XLSX packages
+  also contain package metadata. Replace it with semantic regression assertions
+  for values, formulas, cell formats, table refs, and conditional-format ranges.
+  The computational backtest can still be required to remain unchanged.
+
+NO-GO (resolve the no-availability escape, anchor-bounded metadata, and cached-constituent warning loss before implementation)
+
+## Spec-review request #2 (Claude, 2026-08-31)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/291-fix-partial-freshness-signal/spec.md (on branch
+fix/partial-freshness-signal, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. All three blockers
+and every non-blocking finding were accepted; nothing was rejected. What
+changed in draft v2:
+- Detection steps 3-7 rewritten: normative last-entry-wins config_by_ticker
+  mapping (step 3); a new bounded-slice rule [model.start_date, anchor] for
+  all availability reads, data bounds, and classification (step 4);
+  zero-True config-active candidates now join the stale partition and emit
+  via the _check_coverage no-valid-rows date convention (steps 5 and 7),
+  closing the no-availability escape; trailing dedupe wording covers the
+  no-valid-price-rows case (step 6).
+- Composite-path claim corrected: synthetic constituents are covered on
+  cache miss via _run_loaded_model and on cache hit via a new Orchestrator
+  replay - _constituent_result's cache-hit path now calls
+  _log_coverage_gaps(cached[1].price_data, f"{label} / {reference}") before
+  returning.
+- Ordering paragraph added: partial records keep first-occurrence order
+  among themselves; no global ordering guaranteed across gap types.
+- TAA-only note corrected (placeholder signal sheets still created for
+  ASSET/PORTFOLIO; practical result CLI-only).
+- Tests renumbered and extended: test 8 now covers post-anchor and warmup
+  bound distortion; new tests 11 (no-availability escape regression, monthly
+  + weekly), 12 (duplicate-config mapping), 14 (two-parent cache-hit
+  replay); test 17 covers all three signal tables, PERF and RANK modes, and
+  unchanged table refs / CF ranges.
+- "Byte-identical" acceptance criteria replaced with semantic regression
+  assertions (computational backtest unchanged; Excel values, formulas, cell
+  formats, table refs, CF ranges preserved).
+Confirm each blocker is genuinely resolved as folded - in particular that
+the no-valid-rows date convention applied to partial gaps cannot itself
+violate the CoverageGap contract, and that the cache-hit replay cannot
+double-log on the cache-miss path.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
