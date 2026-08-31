@@ -3,7 +3,7 @@
 **Type:** fix - flag a partial terminal data row instead of declaring a signal from it
 **Files:** `src/tassall/contracts.py`, `src/tassall/market_data/market_data.py`, `src/tassall/orchestrator.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, tests per layer, `docs/layers/market-data.md`, `docs/layers/analytics.md`, `docs/layers/presentation.md`
 **Branch:** fix/partial-freshness-signal  (this PR closes #291)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -70,9 +70,12 @@ def _detect_partial_last_row(
     trading_calendar: pd.DatetimeIndex,
     configs: list[TickerConfig],
     model: Model,
-    exclude: set[str] = frozenset(),
+    exclude: AbstractSet[str] = frozenset(),
 ) -> list[CoverageGap]
 ```
+
+(`AbstractSet` from `collections.abc` - a mutable `set[str]` annotation with
+a `frozenset` default fails the strict mypy gate.)
 
 Semantics, in order:
 
@@ -120,11 +123,14 @@ Semantics, in order:
    `CoverageGap(ticker=t, gap_type="partial", data_start=<first True
    availability date in the bounded slice>, data_end=<last True availability
    date in the bounded slice>, window_start=model.start_date,
-   window_end=<anchor date>)`. A no-`True`-row ticker (step 5) follows the
-   existing `_check_coverage` no-valid-rows convention: its `True` rows
-   anywhere in the full passed frame supply the bounds if any exist
-   (warmup-only availability), else `data_start = data_end =
-   model.start_date`.
+   window_end=<anchor date>)`. Emitted bounds live WHOLLY inside the bounded
+   slice - never read the full passed frame for them (a warmup-only or
+   post-anchor row would put `data_start` before `window_start` or
+   `data_end` after `window_end`, violating the `CoverageGap` contract and
+   step 4). A no-`True`-row ticker (step 5) therefore uses the explicit
+   in-bounds fallback `data_start = data_end = model.start_date`; the
+   full-frame no-valid-rows convention `_check_coverage` applies to trailing
+   gaps is deliberately NOT borrowed here.
 
 Call sites (both, mirroring how trailing gaps are emitted today):
 
@@ -284,8 +290,10 @@ Market Data (`_detect_partial_last_row` unit tests + fetch-path integration):
     ticker with raw price rows in the anchor month but a `valid_from` on or
     before the anchor that leaves it zero `True` availability rows in the
     bounded slice is flagged as `partial` (stale partition) with the
-    no-valid-rows date convention - it must not silently escape both gap
-    types. Weekly analogue included.
+    in-bounds fallback bounds `data_start = data_end = model.start_date` -
+    it must not silently escape both gap types, and its emitted bounds must
+    stay inside `[model.start_date, anchor]` even when its only availability
+    rows are warmup-only or post-anchor. Weekly analogue included.
 12. Duplicate ticker configs (same ticker under different sources): the
     helper's `valid_from`/`valid_to` re-derivation follows the same
     last-entry-wins mapping as `_build_availability_mask` (pin with a

@@ -190,3 +190,94 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-08-31)
+
+Findings:
+
+- Blocking: detection step 7 reopens the anchor-bounds defect that step 4 and
+  test 8 say is closed. Step 4 normatively limits every availability read and
+  emitted bound to `[model.start_date, anchor]`, and test 8 requires both
+  warmup and post-anchor rows to be unable to distort `data_start` or
+  `data_end`. Step 7 then directs a zero-`True` bounded candidate to read
+  `True` rows "anywhere in the full passed frame" for its bounds. That can
+  produce `data_start < window_start` from a warmup-only row or
+  `data_end > window_end` from a post-anchor off-calendar row, directly
+  contradicting step 4 and the proposed partial-gap contract. The latter is
+  not merely theoretical: a ranked source with only a post-anchor row in the
+  same monthly/weekly period can evade period-granular trailing detection,
+  join the partial stale partition, and then receive a bound after the
+  canonical anchor. Resolve this by keeping partial-gap bounds wholly inside
+  the bounded slice; for a zero-`True` bounded candidate, use the explicit
+  `model.start_date` fallback (or define another in-bounds sentinel). If the
+  existing trailing no-valid convention is intentionally retained as an
+  exception, state that such a ticker is necessarily trailing-owned and
+  removed by step 6, so it never supplies partial-gap bounds. As written,
+  steps 4 and 7 plus tests 8 and 11 cannot all be implemented faithfully.
+
+- Blocking: the proposed signature is incompatible with strict mypy:
+  `exclude: set[str] = frozenset()` gives a `frozenset` default to a `set`
+  parameter. Use a read-only abstraction such as
+  `exclude: AbstractSet[str] = frozenset()`, type it as a `frozenset`, or use
+  a `None` default and construct the empty set inside. The current signature
+  cannot pass the repository's mandatory strict type gate if copied as
+  specified.
+
+- The cache-hit replay is otherwise correctly folded and does not double-log
+  on a miss. The miss branch bypasses the cache-hit replay and logs once from
+  `_run_loaded_model`; the hit branch replays once before returning. The
+  parent then logs its own composite `PriceData`, whose synthetic columns are
+  excluded from partial detection, so the constituent partial warning is not
+  duplicated there. Test 14 pins the important two-parent behavior.
+
+- The prior config-mapping and no-availability classification findings are
+  otherwise addressed: last-entry-wins is now normative, active zero-`True`
+  candidates join the stale partition, and trailing dedupe occurs before
+  partial emission. Once the step-7 bounds conflict is removed, no ticker
+  needs to carry both gap types or silently escape both.
+
+- The revised ordering language, mutable-dataclass compatibility, corrected
+  ASSET/PORTFOLIO placeholder-sheet note, three-table PERF/RANK Excel test
+  coverage, unchanged table/CF assertions, and semantic rather than byte-wise
+  regression criteria all match the current code and close review #1's
+  non-blocking findings. No layer-boundary or deferred-feature scope conflict
+  remains in those areas.
+
+NO-GO (make zero-True partial bounds obey the bounded-slice rule and correct the helper's typed default)
+
+## Spec-review request #3 (Claude, 2026-08-31)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/291-fix-partial-freshness-signal/spec.md (on branch
+fix/partial-freshness-signal, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly. Both blockers were
+accepted; nothing was rejected. What changed in draft v3:
+- Step 7 no longer borrows the full-frame no-valid-rows convention: emitted
+  partial-gap bounds now live wholly inside the bounded slice
+  [model.start_date, anchor], and a zero-True bounded candidate uses the
+  explicit in-bounds fallback data_start = data_end = model.start_date. Test
+  11 now asserts the fallback bounds stay in-bounds even when the ticker's
+  only availability rows are warmup-only or post-anchor.
+- The helper signature's exclude parameter is retyped
+  `exclude: AbstractSet[str] = frozenset()` (collections.abc) with a note on
+  the strict mypy gate.
+Confirm steps 4-7 and tests 8 and 11 are now mutually implementable with no
+remaining bounds contradiction, and that no other spec text still references
+the dropped full-frame convention.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
