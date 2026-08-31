@@ -124,6 +124,10 @@ Producer behavior for `trades_report`:
   `DecisionData`. Terminal LBP scores are display context only. In BREADTH mode,
   the positive count uses exactly Signal's configured possession-asset set,
   including an explicitly listed risk-free ticker.
+- `CurrentModelSignal.awaiting` preserves partial-gap ticker order from Market
+  Data. A non-empty list marks the terminal stance and selected asset as having
+  been computed from a partial ranked field. The selected asset remains stored
+  so Presentation can show truthful score context without declaring it the pick.
 
 Producer behavior for trading activity:
 - the semantic gate admits every `ASSET` model, plus TAA models with

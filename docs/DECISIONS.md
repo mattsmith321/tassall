@@ -119,3 +119,4 @@ this index.
 - 2026-08-29 [Excel workbook display names are single-sourced (#277)](decisions/2026-08.md#2026-08-29-excel-workbook-display-names-are-single-sourced-277)
 - 2026-08-30 [Model names constrained at Model Store load (#280)](decisions/2026-08.md#2026-08-30-model-names-constrained-at-model-store-load-280)
 - 2026-08-30 [Excel signal tabs separate decisions from held results (#279)](decisions/2026-08.md#2026-08-30-excel-signal-tabs-separate-decisions-from-held-results-279)
+- 2026-08-31 [Partial canonical last rows suppress terminal pick declarations (#291)](decisions/2026-08.md#2026-08-31-partial-canonical-last-rows-suppress-terminal-pick-declarations-291)

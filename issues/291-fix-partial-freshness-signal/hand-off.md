@@ -355,3 +355,45 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-08-31)
+
+Implemented the GO v4 spec on `fix/partial-freshness-signal`:
+
+- Added canonical partial-last-row detection for plain and composite Market
+  Data paths, including config-active filtering, bounded data dates, zero-row
+  fallback bounds, trailing dedupe, synthetic MODEL exclusion, and deterministic
+  partial ordering. `_emit_coverage=False` suppresses inner composite emission.
+- Added `CoverageGap` partial semantics and backward-compatible
+  `CurrentModelSignal.awaiting`, aggregated Orchestrator warnings, and cached
+  constituent warning replay.
+- Propagated awaited tickers through Analytics. Excel now suppresses the
+  provisional Next pick with a Bad-red partial message and marks awaited
+  terminal signal-score cells with the Neutral-yellow warning fill while
+  preserving tables and conditional-format ranges.
+- Added focused Market Data, Orchestrator, Analytics, contracts, and Excel
+  regressions, including monthly/weekly zero-availability cases and both PERF
+  and RANK workbook modes.
+- Updated the three layer docs and appended the #291 architectural decision and
+  index entry.
+
+Implementation note: Python 3.12 exposes `AbstractSet` through `typing`, not
+`collections.abc` (`collections.abc` names the interface `Set`), so the helper
+uses `typing.AbstractSet` while preserving the spec's approved annotation and
+strict-mypy behavior.
+
+Verification:
+
+- `python -m ruff format --check .` - clean (86 files formatted)
+- `python -m ruff check .` - clean
+- `.venv\Scripts\python.exe -m mypy src\` - clean (46 source files)
+- `.venv\Scripts\python.exe -m xenon --max-absolute B --max-modules B --max-average A src\` - clean
+- `_detect_partial_last_row` radon CC - B (10)
+- `.venv\Scripts\python.exe -m pytest tests\ -q` - 2378 passed, 1 skipped
+- `.venv\Scripts\python.exe -m pip_audit -r requirements.txt --desc` - no known vulnerabilities
+- `.venv\Scripts\tassall.exe PV-Growth --excel-results` - successful real
+  mixed ETF/mutual-fund monthly run; emitted one partial warning for `LSGBX` on
+  canonical row `2026-08-31` and wrote the workbook
+- `git diff --check` - clean
+
+No push, PR, merge, or `main` operation performed.

@@ -388,11 +388,22 @@ offensive + defensive; the benchmark and risk-free are exempt), clipped to
   no checked ticker has a valid row, no frontier is computed and only these
   no-valid records are returned. Configured tickers absent from the frame remain
   silently excluded.
+- **Partial last rows** are recorded when the last canonical
+  `trading_calendar` row splits checked ranked tickers into available and
+  unavailable groups. Detection reads only `[model.start_date, anchor]`, so
+  warmup and post-anchor outer-join rows cannot affect classification or gap
+  bounds. Config-inactive tickers and synthetic MODEL columns are excluded;
+  an existing trailing record takes precedence. Plain fetches emit after
+  `_check_coverage()`. Composite assembly emits once at the outer seam for real
+  ranked columns, while constituent runs own their synthetic inputs. A
+  zero-availability partial ticker uses `model.start_date` for both data bounds.
+  Uniformly fresh or uniformly stale fields are not partial.
 - **Internal gaps** — a contiguous NaN run longer than 1.5× one trading period
   in calendar days raises `DataCoverageError`, aborting that model's run.
   Caught per-model in `Orchestrator.run_batch()` — batch continues.
 
-Coverage records are emitted in deterministic ticker order. Monthly horizon
+Partial records retain checked-role first-occurrence order among themselves;
+the combined gap list has no cross-type ordering contract. Monthly horizon
 comparisons use year/month granularity, weekly comparisons use ISO year/week,
 and daily/business-day comparisons use exact dates.
 

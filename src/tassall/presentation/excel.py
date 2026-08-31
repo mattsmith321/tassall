@@ -652,6 +652,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
     # cells when a per-ticker gap exists without a model-level window
     # shortfall.
     s["warn_bg"] = _fmt(bg_color=_CLR_NEUTRAL_BG, font_color=_CLR_NEUTRAL_TEXT)
+    s["bad_bold"] = _fmt(bold=True, bg_color=_CLR_BAD_BG, font_color=_CLR_BAD_TEXT)
 
     # Effective-window shortfall — Excel 'Bad' style, used on Start/End
     # Date cells whose value is an asterisk-decorated effective date.
@@ -2675,6 +2676,7 @@ def _write_possession_data_rows(
     poss_sig_idx: int,
     asset_sig_idx: int,
     is_rank: bool,
+    awaiting: set[str],
     styles: dict[str, Any],
 ) -> None:
     """Write all Possession-table data rows."""
@@ -2694,7 +2696,12 @@ def _write_possession_data_rows(
         for col_offset, ticker in enumerate(ticker_cols):
             col_idx = ticker_start + col_offset
             val = row.get(ticker)
-            _write_possession_score_cell(ws, excel_row, col_idx, val, score_style)
+            cell_style = (
+                styles["warn_bg"]
+                if row_offset == len(df) - 1 and ticker in awaiting
+                else score_style
+            )
+            _write_possession_score_cell(ws, excel_row, col_idx, val, cell_style)
 
         # Possession Signal
         ps_val = row.get("Possession Signal", "")
@@ -2947,8 +2954,15 @@ def _write_current_model_signal(
         f"Current Model Signal - as of {signal.signal_date}",
         styles["heading1"],
     )
-    selected = signal.selected_asset or "no eligible asset"
-    ws.write(row + 1, 0, f"Next: {signal.stance} - {selected}", styles["bold"])
+    if signal.awaiting:
+        awaited = ", ".join(signal.awaiting)
+        next_text = f"Next: {signal.stance} - PARTIAL DATA (awaiting: {awaited})"
+        next_style = styles["bad_bold"]
+    else:
+        selected = signal.selected_asset or "no eligible asset"
+        next_text = f"Next: {signal.stance} - {selected}"
+        next_style = styles["bold"]
+    ws.write(row + 1, 0, next_text, next_style)
     next_row = row + 3
     for table in signal.context_tables:
         next_row = _write_signal_context(ws, next_row, table, signal, styles) + 1
@@ -3031,6 +3045,11 @@ def write_possession_signals_sheet(
     asset_sig_idx = headers.index("Asset Signal")
 
     has_lbp, is_rank = _resolve_possession_lbp_mode(result, model)
+    awaiting = {
+        gap.ticker
+        for gap in result.price_data.coverage_gaps
+        if gap.gap_type == "partial"
+    }
 
     # --- Heading ---
     ws.write(_SIGNALS_TITLE_ROW, 0, "Possession Signals", styles["heading1"])
@@ -3049,6 +3068,7 @@ def write_possession_signals_sheet(
         poss_sig_idx,
         asset_sig_idx,
         is_rank,
+        awaiting,
         styles,
     )
 
@@ -3113,6 +3133,7 @@ def _write_role_signal_rows(
     ticker_cols: list[str],
     signal_cols: list[str],
     score_style: Any,
+    awaiting: set[str],
     styles: dict[str, Any],
 ) -> None:
     """Write shared Date, score, and asset-pick rows for a role signal tab."""
@@ -3125,8 +3146,13 @@ def _write_role_signal_rows(
             styles["date_ym"],
         )
         for column, ticker in enumerate(ticker_cols, start=1):
+            cell_style = (
+                styles["warn_bg"]
+                if offset == len(df) - 1 and ticker in awaiting
+                else score_style
+            )
             _write_possession_score_cell(
-                ws, excel_row, column, row.get(ticker), score_style
+                ws, excel_row, column, row.get(ticker), cell_style
             )
         for column, signal_col in enumerate(signal_cols, start=1 + len(ticker_cols)):
             value = row.get(signal_col, "")
@@ -3186,11 +3212,18 @@ def write_role_signals_sheet(
     last_row = _SIGNALS_DATA_ROW + n_rows - 1
     has_lbp, is_rank = _resolve_universe_lbp_mode(result, model, universe)
     score_style = styles["ratio"] if is_rank else styles["percent"]
+    awaiting = {
+        gap.ticker
+        for gap in result.price_data.coverage_gaps
+        if gap.gap_type == "partial"
+    }
 
     ws.write(_SIGNALS_TITLE_ROW, 0, sheet_name, styles["heading1"])
     for column, header in enumerate(headers):
         ws.write(_SIGNALS_HDR_ROW, column, header, styles["header"])
-    _write_role_signal_rows(ws, df, ticker_cols, signal_cols, score_style, styles)
+    _write_role_signal_rows(
+        ws, df, ticker_cols, signal_cols, score_style, awaiting, styles
+    )
 
     _add_table(
         ws,

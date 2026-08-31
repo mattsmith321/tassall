@@ -56,6 +56,7 @@ from tassall.contracts import (
     AllocationStats,
     AssetLeadingShortfall,
     BacktestResult,
+    CoverageGap,
     CurrentModelSignal,
     DecisionData,
     IndicatorData,
@@ -139,7 +140,7 @@ _TDM_PERIODS = 338
 _TDM_START_BAL = 10_000.0
 _TDM_END_BAL = 155_759.0
 
-_STYLES = {"exception_date": "EXC", "warn_bg": "WARN"}
+_STYLES = {"exception_date": "EXC", "warn_bg": "WARN", "bad_bold": "BAD"}
 
 _EXPECTED_READ_ME_CONTENT = (
     (
@@ -458,6 +459,7 @@ def _make_trades_report(
     selected_asset: str | None = "SPY",
     breadth: bool = True,
     open_only: bool = False,
+    awaiting: list[str] | None = None,
 ) -> ModelTradesReport:
     trades = []
     if not open_only:
@@ -520,6 +522,7 @@ def _make_trades_report(
             stance="offensive",
             selected_asset=selected_asset,
             context_tables=[possession, offensive],
+            awaiting=awaiting or [],
         ),
     )
 
@@ -2518,6 +2521,23 @@ class TestWriteTradesSheet:
             for cell in row
         )
 
+    def test_partial_current_signal_suppresses_pick_and_uses_bad_style(self, tmp_path):
+        wb = self._render(
+            tmp_path,
+            _make_trades_report(
+                partial=True,
+                awaiting=["VEU", "PRWCX"],
+            ),
+        )
+        cell = wb["Trades"]["A10"]
+
+        assert cell.value == ("Next: offensive - PARTIAL DATA (awaiting: VEU, PRWCX)")
+        assert "SPY" not in cell.value
+        assert cell.fill.fgColor.rgb == "FFFFC7CE"
+        assert cell.font.color.rgb == "FF9C0006"
+        assert cell.font.bold
+        wb.close()
+
     def test_open_trade_only_for_partial_final_episode(self, tmp_path):
         partial_ws = self._render(
             tmp_path / "partial", _make_trades_report(partial=True)
@@ -3038,6 +3058,60 @@ class TestWriteRoleSignalsSheets:
         assert len(workbook["Offensive Signals"].conditional_formatting) == 0
         assert len(workbook["Defensive Signals"].conditional_formatting) == 1
         workbook.close()
+
+    @pytest.mark.parametrize("weighting", ["PERF", "RANK"])
+    def test_partial_terminal_cells_preserve_tables_and_cf(self, tmp_path, weighting):
+        model = _make_model(weighting=weighting)
+        complete = TestBuildRoleSignalsTable._result_with_role_frames()
+        partial = TestBuildRoleSignalsTable._result_with_role_frames()
+        partial.price_data.coverage_gaps = [
+            CoverageGap(
+                ticker=ticker,
+                gap_type="partial",
+                data_start=date(1998, 1, 1),
+                data_end=date(1998, 2, 27),
+                window_start=date(1998, 1, 1),
+                window_end=date(1998, 2, 28),
+            )
+            for ticker in ("VFINX", "VBMFX")
+        ]
+        complete_book = self._render(tmp_path / "complete", complete, model)
+        partial_book = self._render(tmp_path / "partial", partial, model)
+
+        for sheet_name, table_name, awaited in (
+            ("Possession Signals", "tbl_possession_signals", {"VFINX"}),
+            ("Offensive Signals", "tbl_offensive_signals", {"VFINX"}),
+            ("Defensive Signals", "tbl_defensive_signals", {"VBMFX"}),
+        ):
+            clean_sheet = complete_book[sheet_name]
+            marked_sheet = partial_book[sheet_name]
+            assert (
+                marked_sheet.tables[table_name].ref
+                == clean_sheet.tables[table_name].ref
+            )
+            assert {
+                str(item.sqref) for item in marked_sheet.conditional_formatting
+            } == {str(item.sqref) for item in clean_sheet.conditional_formatting}
+            headers = [cell.value for cell in marked_sheet[2]]
+            for ticker in awaited:
+                column = headers.index(ticker) + 1
+                marked = marked_sheet.cell(marked_sheet.max_row, column)
+                clean = clean_sheet.cell(clean_sheet.max_row, column)
+                assert marked.fill.fgColor.rgb == "FFFFEB9C"
+                assert clean.fill.fgColor.rgb != "FFFFEB9C"
+            for row in range(3, marked_sheet.max_row):
+                for column in range(2, len(headers) + 1):
+                    marked = marked_sheet.cell(row, column)
+                    clean = clean_sheet.cell(row, column)
+                    assert marked.value == clean.value
+                    assert marked.number_format == clean.number_format
+                    assert str(marked.font) == str(clean.font)
+                    assert str(marked.fill) == str(clean.fill)
+                    assert str(marked.border) == str(clean.border)
+                    assert str(marked.alignment) == str(clean.alignment)
+
+        complete_book.close()
+        partial_book.close()
 
 
 # ===========================================================================

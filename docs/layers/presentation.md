@@ -210,6 +210,14 @@ Date, every configured role ticker's score in model order, and the unshifted
 missing from an indicator frame remains as a blank score column. PERF scores
 use `0.00%`; RANK scores use `0.00` and resolve independently per universe.
 
+When Market Data reports partial terminal coverage, the Trades tab replaces
+the ordinary `Next:` pick with a Bad-red partial-data message naming awaited
+tickers. The score context remains visible. On Possession, Offensive, and
+Defensive Signals, an awaited ticker's blank score cell on the last row alone
+uses the Neutral-yellow `warn_bg` fill. Table ranges and conditional-format
+ranges are unchanged. Models without a Trades report retain only the CLI
+warning; their placeholder signal sheets have no score cells to mark.
+
 **Conditional formatting conventions:**
 - The Model monthly Possession column and Possession Signal column use orange
   for offensive and blue for defensive.
@@ -220,6 +228,8 @@ use `0.00%`; RANK scores use `0.00` and resolve independently per universe.
   (Was gold + orange border before the 2026-07-19 colour consolidation.)
 - Signal tabs have no per-cell winner highlight. A faithful stored-data
   design with explicit ABSOLUTE/BREADTH semantics is deferred to #184.
+- Awaited terminal score cells use the direct Neutral-yellow `warn_bg` format;
+  this explanatory marker is not winner formatting and does not alter sign CF.
 - Green/red sign CF on return columns and PERF score columns (Excel
   'Good'/'Bad' fonts). RANK scores have no sign CF.
 

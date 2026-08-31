@@ -679,6 +679,7 @@ class Orchestrator:
         )
         cached = self._constituent_result_cache.get(key)
         if cached is not None:
+            self._log_coverage_gaps(cached[1].price_data, f"{label} / {reference}")
             return cached
 
         constituent = self.model_store.load_section(
@@ -705,7 +706,7 @@ class Orchestrator:
         return cached
 
     def _log_coverage_gaps(self, prices: PriceData, label: str) -> None:
-        """Log trailing price-coverage warnings for a fetched price set."""
+        """Log price-coverage warnings for a fetched price set."""
         for gap in prices.coverage_gaps:
             if gap.gap_type == "trailing":
                 days_behind = (gap.window_end - gap.data_end).days
@@ -718,6 +719,16 @@ class Orchestrator:
                     gap.window_end,
                     days_behind,
                 )
+        partial = [gap for gap in prices.coverage_gaps if gap.gap_type == "partial"]
+        if partial:
+            awaited = ", ".join(dict.fromkeys(gap.ticker for gap in partial))
+            logger.warning(
+                "[%s] PARTIAL DATA (last row %s): awaiting %s - "
+                "current signal computed from a partial field",
+                label,
+                partial[0].window_end,
+                awaited,
+            )
 
     def _log_leading_asset_shortfalls(self, result: BacktestResult, label: str) -> None:
         """Log Simulation's per-asset leading selectability shortfalls."""

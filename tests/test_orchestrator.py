@@ -2996,6 +2996,80 @@ class TestRunIdFromHydratedModelName:
             in caplog.text
         )
 
+    def test_partial_gaps_log_one_ordered_warning(self, caplog):
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [
+            CoverageGap(
+                ticker=ticker,
+                gap_type="partial",
+                data_start=date(2026, 1, 1),
+                data_end=date(2026, 8, 28),
+                window_start=date(2026, 1, 1),
+                window_end=date(2026, 8, 31),
+            )
+            for ticker in ("VFINX", "PRWCX")
+        ]
+        orch = object.__new__(Orchestrator)
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            orch._log_coverage_gaps(prices, "MIXED")
+
+        messages = [
+            record.getMessage()
+            for record in caplog.records
+            if "PARTIAL DATA" in record.getMessage()
+        ]
+        assert messages == [
+            "[MIXED] PARTIAL DATA (last row 2026-08-31): awaiting VFINX, "
+            "PRWCX - current signal computed from a partial field"
+        ]
+
+        caplog.clear()
+        prices.coverage_gaps = []
+        orch._log_coverage_gaps(prices, "COMPLETE")
+        assert not any(
+            "PARTIAL DATA" in record.getMessage() for record in caplog.records
+        )
+
+    def test_constituent_cache_hit_replays_coverage_for_second_parent(self, tmp_path):
+        from types import SimpleNamespace
+
+        constituent_path = tmp_path / "models.ini"
+        constituent_path.touch()
+        constituent = make_model()
+        composite = replace(
+            make_model(),
+            start_date=date(2022, 1, 1),
+            end_date=date(2023, 12, 31),
+        )
+        prices = _make_fake_prices()
+        result = SimpleNamespace(price_data=prices)
+        orch = object.__new__(Orchestrator)
+        orch._config_dir = tmp_path
+        orch._constituent_result_cache = {}
+        orch.model_store = MagicMock()
+        orch.model_store.resolve_reference.return_value = (
+            constituent_path,
+            "CONSTITUENT",
+        )
+        orch.model_store.load_section.return_value = constituent
+        orch._log_coverage_gaps = MagicMock()
+
+        def run_loaded(imposed, label, config_dir):
+            orch._log_coverage_gaps(prices, label)
+            return prices, result
+
+        orch._run_loaded_model = MagicMock(side_effect=run_loaded)
+        with patch("tassall.orchestrator._apply_overrides", return_value=constituent):
+            orch._constituent_result("REF", composite, "PARENT-A", tmp_path)
+            orch._constituent_result("REF", composite, "PARENT-B", tmp_path)
+
+        orch._run_loaded_model.assert_called_once()
+        assert orch._log_coverage_gaps.call_args_list == [
+            call(prices, "PARENT-A / REF"),
+            call(prices, "PARENT-B / REF"),
+        ]
+
     def test_leading_warnings_are_logged_from_result_with_role_aware_messages(
         self, tmp_path, caplog
     ):
