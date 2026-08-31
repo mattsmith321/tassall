@@ -3,7 +3,7 @@
 **Type:** fix - flag a partial terminal data row instead of declaring a signal from it
 **Files:** `src/tassall/contracts.py`, `src/tassall/market_data/market_data.py`, `src/tassall/orchestrator.py`, `src/tassall/analytics/analytics.py`, `src/tassall/presentation/excel.py`, tests per layer, `docs/layers/market-data.md`, `docs/layers/analytics.md`, `docs/layers/presentation.md`
 **Branch:** fix/partial-freshness-signal  (this PR closes #291)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation; review #3 GO, docstring nit folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -163,8 +163,12 @@ iterates tickers sorted); consumers must not assume a global ordering.
 - `CoverageGap` docstring gains the fourth `gap_type` value:
   `"partial"` - ticker missing on the last canonical trading row while ranked
   peers have it (intra-period freshness gap; #291). Field reuse: `data_end` =
-  the ticker's last available date, `window_end` = the anchor date. The
-  `gap_type` string stays a plain `str` as today - no enum.
+  the ticker's last available date within `[window_start, window_end]`,
+  `window_end` = the anchor date; the docstring must also state the
+  zero-`True` fallback exception (`data_start = data_end = window_start` when
+  the ticker has no available row in that slice) so the documented field
+  semantics stay exact. The `gap_type` string stays a plain `str` as today -
+  no enum.
 - `CurrentModelSignal` gains one field:
   `awaiting: list[str] = field(default_factory=list)` - ranked tickers with a
   `partial` gap at the terminal row; empty list = complete field. Docstring

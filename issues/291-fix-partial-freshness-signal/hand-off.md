@@ -281,3 +281,77 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-08-31)
+
+Findings:
+
+- Review #2's bounds blocker is resolved. Steps 4 through 7 now use one
+  simulation-and-anchor-bounded availability slice for classification and
+  ordinary emitted bounds, and the zero-`True` case has the explicit
+  in-bounds `model.start_date` fallback. Warmup and post-anchor rows cannot
+  affect a partial gap's bounds. Tests 8 and 11 now assert the same semantics
+  and are mutually implementable for monthly and weekly cases.
+
+- No stale reference to borrowing full-frame bounds remains. The only
+  full-frame mentions explicitly prohibit that behavior for partial gaps and
+  distinguish the existing trailing-gap convention. When extending the
+  `CoverageGap` docstring, the implementation should include the zero-`True`
+  fallback exception alongside the general "last available date" wording so
+  the documented field semantics remain exact.
+
+- Review #2's type blocker is resolved. `collections.abc.AbstractSet[str]`
+  accepts both the immutable empty default and the mutable synthetic-name set
+  passed by composite assembly, and is valid under the repository's Python
+  3.12 floor and strict mypy gate.
+
+- The previously reviewed cache-hit replay still logs exactly once on either
+  branch, config-intended absence uses the availability mask's identical
+  last-entry-wins mapping, trailing dedupe prevents dual gap types, and partial
+  ordering is specified only within its own gap type. The Analytics and
+  Presentation changes remain read-only consumers of layer outputs and do not
+  cross the computation or ownership guardrails.
+
+- The acceptance suite now covers the identified plain/composite detection
+  seams, no-availability and bounds regressions, cache reuse, backward-compatible
+  contract default, all three signal tables in PERF and RANK modes, unchanged
+  table/conditional-format structure, and semantic complete-row regression.
+  No remaining test gap or scope ambiguity blocks implementation.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-08-31)
+
+Repo access assumed. The spec at issues/291-fix-partial-freshness-signal/spec.md
+is the source of truth.
+Spec is GO v4 (review #3 GO; the only post-GO change folds review #3's
+docstring nit into the Contracts section - the CoverageGap docstring must
+state the zero-True fallback exception). Follow the six-step order in
+## Implementation; each step keeps the suite green. Emphasis: the detection
+helper's bounded-slice rule (steps 4-7) is the part two review rounds fought
+over - implement it exactly as specced, and keep _detect_partial_last_row
+decomposed enough to clear the xenon gate. For the real-CLI verification, a
+run of any mixed ETF/mutual-fund monthly model from configs/ is sufficient
+if the NAV gap window cannot be reproduced live; the partial path must then
+be exercised via the test fixtures.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/partial-freshness-signal (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
