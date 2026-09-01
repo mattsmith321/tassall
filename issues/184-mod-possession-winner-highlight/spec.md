@@ -3,7 +3,7 @@
 **Type:** mod - add per-cell winner highlighting to the Possession Signals tab
 **Files:** `src/tassall/contracts.py`, `src/tassall/signals/signals.py`, `src/tassall/presentation/excel.py`, `tests/signals/test_signals.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`, `docs/layers/signals.md`
 **Branch:** mod/possession-winner-highlight  (this PR closes #184)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -87,18 +87,35 @@ is reduced to a scalar via `any(axis=1)`. Instead of discarding it, return it
 alongside the stance.
 
 Build the winners DataFrame from `beats_rf`:
-- Columns: rf_ticker + asset_tickers (same order as `_possession_ticker_order`).
-- Asset ticker columns: copy directly from `beats_rf`.
+- Columns: the deduplicated `_possession_ticker_order` list (rf_ticker + asset
+  tickers, with rf appearing once even if it is also a possession/offensive
+  ticker).
+- Asset ticker columns: copy from `beats_rf`, except when the ticker is also
+  the rf ticker (see rf-role precedence below).
 - Risk-free column: True when no asset beat rf (i.e., the row is defensive) AND
-  the row is not all-NaN. False otherwise.
-- All-NaN rows (stance = NaN): all winner columns are False (no winner on a
-  NaN row).
+  the row is not all-NaN AND the rf score itself is not NaN. False otherwise.
+- All-NaN rows (stance = NaN): all winner columns are False.
+- Partial-rf rows (rf score is NaN but some asset scores are present): all
+  winner columns are False. No comparison was possible, so no winner can be
+  faithfully identified. Detect via an `rf_nan_mask` (True when
+  `rf_scores.isna().all(axis=1)`), applied after `all_nan_mask`.
+
+**rf-role precedence:** `_possession_ticker_order` deduplicates rf when it
+appears in the asset list (e.g., derived possession where offensive tickers
+include rf). The winners DataFrame uses the deduplicated column set. When rf
+appears as both the risk-free ticker and a possession asset, it always gets
+rf-role semantics (True when defensive, False when offensive/NaN/partial-rf).
+The `beats_rf` column for that ticker (which would be rf-vs-rf, always False)
+is ignored. This avoids duplicate columns and keeps the semantics faithful:
+rf's role in the possession gate is "defensive fallback," not "asset that beat
+itself."
 
 So for each row:
 - Offensive: the beating asset(s) are True, rf is False, non-beating assets
   are False.
-- Defensive: rf is True, all assets are False.
-- NaN: all False.
+- Defensive (rf present): rf is True, all assets are False.
+- Defensive (rf NaN, partial data): all False (no faithful winner).
+- NaN (all scores missing): all False.
 
 **BREADTH mode** (`_possession_breadth_comparison`):
 
@@ -115,7 +132,8 @@ confusing (they contributed but the total count was insufficient).
 
 **NaN propagation:** `_possession_comparison` currently detects all-NaN rows
 via `all_nan_mask` and overwrites the stance with NaN. The same mask should
-set all winner columns to False for those rows.
+set all winner columns to False for those rows. The new `rf_nan_mask` (partial
+rf data) also sets all winner columns to False, as described above.
 
 ### Presentation layer: cell-level winner styling
 
@@ -177,10 +195,14 @@ No adjustment to the sign CF range is needed.
 ordered by `_possession_ticker_order` (rf first for ABSOLUTE, assets only for
 BREADTH). The `ticker_cols` variable in `write_possession_signals_sheet` is
 also derived from `_possession_ticker_order` and filtered to columns present
-in the data table. The lookup `winners.loc[dt, ticker]` uses the ticker name
-directly, so column order does not need to match - only column presence. If
-a ticker is in `ticker_cols` but not in `winners.columns` (should not happen
-in practice), treat it as not-a-winner (False).
+in the data table. In BREADTH mode, `ticker_cols` includes rf (it is always
+in `_possession_ticker_order`) but `possession_winners` does not have an rf
+column. To handle this safely, reindex the winners DataFrame to `ticker_cols`
+with `fill_value=False` before passing it to `_write_possession_data_rows`.
+This ensures missing columns (rf in BREADTH) map to False rather than
+introducing NaN that could be truth-tested as a winner. After reindexing,
+the lookup `winners.loc[dt, ticker]` is guaranteed safe for every ticker in
+`ticker_cols`.
 
 ### Docs
 
@@ -223,11 +245,19 @@ Single tier - all changes land together.
 - Asset equals rf (exact tie) -> asset is False (strict inequality), rf True
   (defensive).
 - All-NaN row -> all winner columns False.
+- Partial-rf row (rf NaN, some assets present) -> all winner columns False.
+- Partial-rf row (rf NaN, some assets present) RANK variant -> all False.
 
 **ABSOLUTE RANK:**
 - One asset with rank < rf -> that asset True, rf False.
 - No asset beats rf (all ranks >= rf) -> rf True, all assets False.
 - Asset equals rf rank -> asset is False, rf True (strict inequality).
+
+**ABSOLUTE rf-asset overlap (derived possession where rf is in offensive
+tickers):**
+- Winners DataFrame has no duplicate columns.
+- rf column uses rf-role semantics (True when defensive), not asset-beat-rf
+  semantics.
 
 **BREADTH:**
 - Count >= threshold (offensive) -> positive-momentum assets True, others False.
