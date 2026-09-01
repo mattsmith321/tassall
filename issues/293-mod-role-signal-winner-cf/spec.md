@@ -3,7 +3,7 @@
 **Type:** mod - add winner-highlight conditional formatting to role signal tabs
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** mod/role-signal-winner-cf  (this PR closes #293)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -41,7 +41,10 @@ immediately scannable.
 Each ticker score column gets a formula-based CF rule that highlights the cell
 when the Asset Signal column(s) for that row contain the ticker's name. The
 ticker name is embedded as a literal string in the formula, not referenced via
-the header row cell.
+the header row cell. Before interpolation, double any embedded `"` in the ticker
+name (`ticker.replace('"', '""')`) so the Excel string literal is well-formed.
+This is normal serialization for the chosen literal-formula representation, not
+boundary validation.
 
 **`num_assets=1`** (signal columns: `["Asset Signal"]`):
 
@@ -124,9 +127,11 @@ Single tier, no sequencing needed. The change is:
    that iterates `ticker_cols` and registers one formula-based CF rule per
    ticker column using `ws.conditional_format()` with `type: "formula"`.
 
-2. Build the formula string by checking the number of signal columns:
-   - 1 signal column: `=$<col><row>="<ticker>"`
-   - Multiple signal columns: `=OR($<col1><row>="<ticker>", $<col2><row>="<ticker>", ...)`
+2. Build the formula string by checking the number of signal columns. Before
+   interpolating, escape the ticker name for Excel string literals
+   (`ticker.replace('"', '""')`):
+   - 1 signal column: `=$<col><row>="<escaped_ticker>"`
+   - Multiple signal columns: `=OR($<col1><row>="<escaped_ticker>", $<col2><row>="<escaped_ticker>", ...)`
 
 3. Apply each rule to the range covering that ticker's score column from the
    first data row to the last row.
@@ -176,6 +181,11 @@ styles, not CF rules), so this test should pass without changes - but verify.
 - **`test_role_signal_winner_cf_composition`**: Render a PERF-weighted tab and
   verify that both sign CF and winner CF rules are present on the same ticker
   column range, confirming they compose (non-overlapping format properties).
+
+- **`test_role_signal_winner_cf_escapes_ticker_quotes`**: Unit test for the
+  formula builder: given a ticker containing `"` (e.g. `'AB"C'`), verify the
+  generated formula doubles the quote (`'AB""C'`) so the Excel string literal
+  is well-formed.
 
 ### Acceptance criteria
 

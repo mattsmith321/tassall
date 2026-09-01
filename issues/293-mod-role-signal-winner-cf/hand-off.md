@@ -121,3 +121,84 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-01)
+
+Findings:
+
+- The revised composition model is correct. Excel applies non-conflicting
+  conditional-format properties together; its own documented example is bold
+  from one rule plus font colour from another. That maps directly to the present
+  formats: `cf_winner` contributes bold, fill, and border, while
+  `cf_green`/`cf_red` contribute font colour. With no `stop_if_true`, the
+  selected PERF cell therefore retains its direction colour and gains the gold
+  winner treatment regardless of which rule has higher priority. Keeping winner
+  registration after sign CF is harmless, and the revised acceptance wording is
+  accurate.
+
+- The rule-count correction folded cleanly. Flattening each formatting group's
+  rules and distinguishing `expression` winner rules from `cellIs` sign rules
+  avoids the single-ticker `sqref` coalescing problem and directly tests the
+  intended RANK/PERF behavior.
+
+- **Blocking - rejection of formula-literal escaping is not supported by the
+  repository contract or the cited guardrail.** The quoted sentence does not
+  appear in the current `CLAUDE.md` (nor elsewhere in the repo outside the
+  re-review request). More importantly, Model Store accepts every non-empty
+  ticker head: `_parse_ticker()` has no alphanumeric/hyphen/dot/caret whitelist.
+  `CSV` maps that accepted value directly to `{ticker}.csv`, and the source
+  registry also supports separately installed user-source adapters, so the
+  Presentation contract cannot infer a narrower provider-symbol alphabet from
+  the current code. Doubling `"` while serializing a value into an Excel quoted
+  string is not fallback behavior or new boundary validation; it is the normal
+  escaping required by the chosen literal-formula representation. The spec must
+  either require that escaping with a focused formula test or cite and enforce
+  an existing upstream invariant that actually excludes quotes. No such
+  invariant exists today.
+
+- The expanded tests otherwise cover the review #1 gaps: a multi-ticker render
+  exercises distinct score-column ranges, ticker literals, and shifted signal
+  columns; the multi-slot test covers the `OR`; the RANK test proves winner CF is
+  unconditional; and the style/composition assertions cover the selected dxf
+  and coexistence with sign rules. When implementing the composition test,
+  inspect the differential-format properties as specified (winner bold/fill/
+  border and sign font colour), since rule coexistence alone would not prove
+  that the properties are non-conflicting.
+
+- The presentation documentation is now explicitly in scope and correctly
+  distinguishes role-tab winner highlighting from the still-deferred
+  Possession Signals work under #184. The coordinate construction, partial-tail
+  expectation, and file scope remain sound.
+
+NO-GO (the literal formula still needs correct string escaping, or a real and
+enforced upstream ticker-character invariant, before implementation).
+
+## Spec-review request #3 (Claude, 2026-09-01)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/293-mod-role-signal-winner-cf/spec.md (on branch mod/role-signal-winner-cf).
+This is a re-review to confirm review #2 folded cleanly. The only material change:
+
+- Finding (accepted): Added Excel string-literal escaping (`ticker.replace('"', '""')`) to the CF formula construction in Design and Implementation sections. Added a focused unit test (`test_role_signal_winner_cf_escapes_ticker_quotes`). Accepted Codex's framing that this is normal serialization for the literal-formula representation, not boundary validation.
+
+All other findings from review #2 were confirmations of clean folds from review #1 - no spec changes needed for those.
+
+Scrutinize especially:
+- Whether the escaping approach (double embedded quotes before interpolation) is sufficient for well-formed Excel string literals.
+- Whether the focused test adequately covers the escaping.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
