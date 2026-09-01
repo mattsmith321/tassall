@@ -214,9 +214,14 @@ When Market Data reports partial terminal coverage, the Trades tab replaces
 the ordinary `Next:` pick with a Bad-red partial-data message naming awaited
 tickers. The score context remains visible. On Possession, Offensive, and
 Defensive Signals, an awaited ticker's blank score cell on the last row alone
-uses the Neutral-yellow `warn_bg` fill. Table ranges and conditional-format
-ranges are unchanged. Models without a Trades report retain only the CLI
-warning; their placeholder signal sheets have no score cells to mark.
+uses the Neutral-yellow warning fill, which keeps the column's score number
+format. The marker is suppressed when the displayed tail ends before the
+partial anchor row (a Simulation-clipped tail must not mark a complete row).
+Table ranges and conditional-format ranges are unchanged. The Trades-tab
+message only exists where a Trades report does (single-asset monthly TAA):
+ASSET/PORTFOLIO placeholder signal sheets have no score cells to mark, while
+TAA models outside that gate (weekly, or num_assets > 1) still render the
+terminal markers and rely on the CLI warning to name the awaited tickers.
 
 **Conditional formatting conventions:**
 - The Model monthly Possession column and Possession Signal column use orange

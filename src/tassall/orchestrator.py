@@ -679,7 +679,9 @@ class Orchestrator:
         )
         cached = self._constituent_result_cache.get(key)
         if cached is not None:
-            self._log_coverage_gaps(cached[1].price_data, f"{label} / {reference}")
+            replay_label = f"{label} / {reference}"
+            self._log_coverage_gaps(cached[1].price_data, replay_label)
+            self._log_leading_asset_shortfalls(cached[1], replay_label)
             return cached
 
         constituent = self.model_store.load_section(

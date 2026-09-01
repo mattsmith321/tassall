@@ -1035,6 +1035,21 @@ def _partial_gap_bounds(
     return available[0].date(), available[-1].date()
 
 
+def _last_canonical_row(
+    trading_calendar: pd.DatetimeIndex, index: pd.Index
+) -> pd.Timestamp | None:
+    """Return the latest trading-calendar row present in index, if any.
+
+    Walks the calendar from its end so the common case (the last canonical
+    row is in the frame) resolves in one membership check instead of a full
+    index intersection.
+    """
+    for ts in reversed(trading_calendar):
+        if ts in index:
+            return pd.Timestamp(ts)
+    return None
+
+
 def _detect_partial_last_row(
     availability: pd.DataFrame,
     trading_calendar: pd.DatetimeIndex,
@@ -1044,16 +1059,20 @@ def _detect_partial_last_row(
     trailing_tickers: AbstractSet[str] = frozenset(),
 ) -> list[CoverageGap]:
     """Return gaps for checked tickers missing from a split canonical last row."""
-    anchors = trading_calendar.intersection(availability.index)
-    if anchors.empty:
+    anchor = _last_canonical_row(trading_calendar, availability.index)
+    if anchor is None:
         return []
-    anchor = pd.Timestamp(anchors.max())
     candidates = _partial_candidates(availability, configs, model, anchor, exclude)
-    bounded = availability.loc[pd.Timestamp(model.start_date) : anchor]
-    fresh = [ticker for ticker in candidates if bool(availability.at[anchor, ticker])]
-    stale = [ticker for ticker in candidates if ticker not in fresh]
+    anchor_row = availability.loc[anchor]
+    fresh: list[str] = []
+    stale: list[str] = []
+    for ticker in candidates:
+        (fresh if bool(anchor_row[ticker]) else stale).append(ticker)
     if not fresh or not stale:
         return []
+    # Slice only after the split confirms a partial field — the common clean
+    # fetch must not pay for a discarded frame.
+    bounded = availability.loc[pd.Timestamp(model.start_date) : anchor]
 
     gaps: list[CoverageGap] = []
     for ticker in stale:

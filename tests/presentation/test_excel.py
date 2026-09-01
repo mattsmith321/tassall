@@ -3099,6 +3099,9 @@ class TestWriteRoleSignalsSheets:
                 clean = clean_sheet.cell(clean_sheet.max_row, column)
                 assert marked.fill.fgColor.rgb == "FFFFEB9C"
                 assert clean.fill.fgColor.rgb != "FFFFEB9C"
+                # The warning fill must keep the column's score number format
+                assert marked.number_format == clean.number_format
+                assert marked.alignment.horizontal == clean.alignment.horizontal
             for row in range(3, marked_sheet.max_row):
                 for column in range(2, len(headers) + 1):
                     marked = marked_sheet.cell(row, column)
@@ -3112,6 +3115,27 @@ class TestWriteRoleSignalsSheets:
 
         complete_book.close()
         partial_book.close()
+
+    def test_clipped_tail_suppresses_terminal_markers(self, tmp_path):
+        """A partial anchor after the displayed tail must not mark any cell."""
+        model = _make_model()
+        clipped = TestBuildRoleSignalsTable._result_with_role_frames()
+        clipped.price_data.coverage_gaps = [
+            CoverageGap(
+                ticker="VFINX",
+                gap_type="partial",
+                data_start=date(1998, 1, 1),
+                data_end=date(1998, 2, 27),
+                window_start=date(1998, 1, 1),
+                window_end=date(2099, 1, 1),
+            )
+        ]
+        book = self._render(tmp_path / "clipped", clipped, model)
+        for sheet_name in ("Possession Signals", "Offensive Signals"):
+            for row in book[sheet_name].iter_rows():
+                for cell in row:
+                    assert cell.fill.fgColor.rgb != "FFFFEB9C"
+        book.close()
 
 
 # ===========================================================================

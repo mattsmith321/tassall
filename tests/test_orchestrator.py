@@ -3043,7 +3043,7 @@ class TestRunIdFromHydratedModelName:
             end_date=date(2023, 12, 31),
         )
         prices = _make_fake_prices()
-        result = SimpleNamespace(price_data=prices)
+        result = SimpleNamespace(price_data=prices, leading_asset_shortfalls=[])
         orch = object.__new__(Orchestrator)
         orch._config_dir = tmp_path
         orch._constituent_result_cache = {}
@@ -3054,9 +3054,11 @@ class TestRunIdFromHydratedModelName:
         )
         orch.model_store.load_section.return_value = constituent
         orch._log_coverage_gaps = MagicMock()
+        orch._log_leading_asset_shortfalls = MagicMock()
 
         def run_loaded(imposed, label, config_dir):
             orch._log_coverage_gaps(prices, label)
+            orch._log_leading_asset_shortfalls(result, label)
             return prices, result
 
         orch._run_loaded_model = MagicMock(side_effect=run_loaded)
@@ -3068,6 +3070,10 @@ class TestRunIdFromHydratedModelName:
         assert orch._log_coverage_gaps.call_args_list == [
             call(prices, "PARENT-A / REF"),
             call(prices, "PARENT-B / REF"),
+        ]
+        assert orch._log_leading_asset_shortfalls.call_args_list == [
+            call(result, "PARENT-A / REF"),
+            call(result, "PARENT-B / REF"),
         ]
 
     def test_leading_warnings_are_logged_from_result_with_role_aware_messages(

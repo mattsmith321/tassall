@@ -247,7 +247,8 @@ contracts and their owners:
 Supporting types (same file): `TickerConfig`, `LbpConfig`, `TaaConfig`,
 `PortfolioConfig` (components of `Model`); `Universe`, `DecisionReason`,
 `PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data trailing
-warnings); `AssetLeadingShortfall` (Simulation leading warnings/highlight);
+and partial-last-row warnings); `AssetLeadingShortfall` (Simulation leading
+warnings/highlight);
 `AllocationStats` (nested in `MetricsResult`);
 `RunSpec`, `RunContext`, `RunSummaryRecord`, `VerifyBaseline`, `VerifyResult`
 (orchestration/run and verification metadata;
@@ -331,7 +332,7 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     config = _apply_overrides(config, spec.overrides)   # sweep/--set runs only
     strategy_class = STRATEGY_REGISTRY.get(config.strategy)  # unknown key → fail fast
     prices = market_data.fetch(config)  # composites use fetch_composite after constituent runs
-    # log trailing coverage-gap warnings (PriceData.coverage_gaps)
+    # log trailing and partial coverage-gap warnings (PriceData.coverage_gaps)
     Orchestrator.validate_frequency_compatibility(prices, config)  # fail fast
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
     # log leading selectability warnings (result.leading_asset_shortfalls)
