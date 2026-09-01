@@ -95,6 +95,7 @@ from tassall.presentation.excel import (
     _apply_batch_3color_scale,
     _benchmark_display,
     _compute_winner_formula,
+    _format_role_signal_sheet,
     _hub_chart_series_specs,
     _model_display,
     _ModelTabLayout,
@@ -3014,6 +3015,60 @@ class TestWriteRoleSignalsSheets:
         )
         return openpyxl.load_workbook(path)
 
+    @staticmethod
+    def _cf_rules(ws):
+        return [
+            (str(formatting.sqref), rule)
+            for formatting in ws.conditional_formatting
+            for rule in formatting.rules
+        ]
+
+    @staticmethod
+    def _multi_ticker_case(weighting="PERF", num_assets=1):
+        result = TestBuildRoleSignalsTable._result_with_role_frames()
+        assert result.indicator_data is not None
+        index = result.indicator_data.by_universe["offensive"].index
+        result.indicator_data.by_universe["offensive"] = _make_indicator_frame(
+            index, {"VFINX": 0.2, "VGTSX": -0.1}
+        )
+        result.indicator_data.by_universe["defensive"] = _make_indicator_frame(
+            index, {"VBMFX": -0.2, "CASH": 0.01}
+        )
+        model = replace(
+            _make_model(weighting=weighting),
+            num_assets=num_assets,
+            offensive_tickers=[
+                TickerConfig(ticker="VFINX", source="YF"),
+                TickerConfig(ticker="VGTSX", source="YF"),
+            ],
+            defensive_tickers=[
+                TickerConfig(ticker="VBMFX", source="YF"),
+                TickerConfig(ticker="CASH", source="PV"),
+            ],
+        )
+        return result, model
+
+    @staticmethod
+    def _assert_winner_style(rule):
+        assert rule.dxf is not None
+        assert rule.dxf.font is not None
+        assert rule.dxf.font.b is True
+        assert rule.dxf.fill is not None
+        fill_colors = (rule.dxf.fill.fgColor, rule.dxf.fill.bgColor)
+        assert any(
+            color.rgb and str(color.rgb).endswith("FDF0CF") for color in fill_colors
+        )
+        assert rule.dxf.border is not None
+        for side in (
+            rule.dxf.border.left,
+            rule.dxf.border.right,
+            rule.dxf.border.top,
+            rule.dxf.border.bottom,
+        ):
+            assert side.style == "thin"
+            assert side.color is not None
+            assert side.color.rgb and str(side.color.rgb).endswith("E0BC6A")
+
     def test_role_tabs_have_tables_and_single_asset_signal_header(self, tmp_path):
         result = TestBuildRoleSignalsTable._result_with_role_frames()
         workbook = self._render(tmp_path, result, _make_model())
@@ -3055,9 +3110,134 @@ class TestWriteRoleSignalsSheets:
         )
         workbook = self._render(tmp_path, result, model)
 
-        assert len(workbook["Offensive Signals"].conditional_formatting) == 0
-        assert len(workbook["Defensive Signals"].conditional_formatting) == 1
+        for sheet_name, expected_sign_rules, ticker in (
+            ("Offensive Signals", 0, "VFINX"),
+            ("Defensive Signals", 2, "VBMFX"),
+        ):
+            rules = self._cf_rules(workbook[sheet_name])
+            winner_rules = [rule for _, rule in rules if rule.type == "expression"]
+            sign_rules = [rule for _, rule in rules if rule.type == "cellIs"]
+            assert len(winner_rules) == 1
+            assert winner_rules[0].formula == [f'$C3="{ticker}"']
+            assert len(sign_rules) == expected_sign_rules
         workbook.close()
+
+    def test_role_signal_winner_cf_applied(self, tmp_path):
+        result, model = self._multi_ticker_case()
+        workbook = self._render(tmp_path, result, model)
+
+        for sheet_name, tickers in (
+            ("Offensive Signals", ("VFINX", "VGTSX")),
+            ("Defensive Signals", ("VBMFX", "CASH")),
+        ):
+            sheet = workbook[sheet_name]
+            winner_rules = {
+                cell_range: rule
+                for cell_range, rule in self._cf_rules(sheet)
+                if rule.type == "expression"
+            }
+            assert set(winner_rules) == {
+                f"B3:B{sheet.max_row}",
+                f"C3:C{sheet.max_row}",
+            }
+            for column, ticker in zip(("B", "C"), tickers, strict=True):
+                rule = winner_rules[f"{column}3:{column}{sheet.max_row}"]
+                assert rule.formula == [f'$D3="{ticker}"']
+                self._assert_winner_style(rule)
+
+        workbook.close()
+
+    def test_role_signal_winner_cf_multi_asset(self, tmp_path):
+        result, model = self._multi_ticker_case(num_assets=2)
+        workbook = self._render(tmp_path, result, model)
+
+        for sheet_name, tickers in (
+            ("Offensive Signals", ("VFINX", "VGTSX")),
+            ("Defensive Signals", ("VBMFX", "CASH")),
+        ):
+            winner_rules = [
+                rule
+                for _, rule in self._cf_rules(workbook[sheet_name])
+                if rule.type == "expression"
+            ]
+            assert len(winner_rules) == 2
+            assert {rule.formula[0] for rule in winner_rules} == {
+                f'OR($D3="{ticker}",$E3="{ticker}")' for ticker in tickers
+            }
+
+        workbook.close()
+
+    def test_role_signal_winner_cf_rank_mode(self, tmp_path):
+        result, model = self._multi_ticker_case(weighting="RANK")
+        workbook = self._render(tmp_path, result, model)
+
+        for sheet_name in ("Offensive Signals", "Defensive Signals"):
+            rules = self._cf_rules(workbook[sheet_name])
+            assert len([rule for _, rule in rules if rule.type == "expression"]) == 2
+            assert not [rule for _, rule in rules if rule.type == "cellIs"]
+
+        workbook.close()
+
+    def test_role_signal_winner_cf_composition(self, tmp_path):
+        result = TestBuildRoleSignalsTable._result_with_role_frames()
+        workbook = self._render(tmp_path, result, _make_model(weighting="PERF"))
+        rules = self._cf_rules(workbook["Offensive Signals"])
+
+        winner_rules = [
+            rule
+            for cell_range, rule in rules
+            if cell_range == "B3:B6" and rule.type == "expression"
+        ]
+        sign_rules = [
+            rule
+            for cell_range, rule in rules
+            if cell_range == "B3:B6" and rule.type == "cellIs"
+        ]
+        assert len(winner_rules) == 1
+        self._assert_winner_style(winner_rules[0])
+        assert len(sign_rules) == 2
+        assert {
+            str(rule.dxf.font.color.rgb)[-6:]
+            for rule in sign_rules
+            if rule.dxf is not None
+            and rule.dxf.font is not None
+            and rule.dxf.font.color is not None
+        } == {"006100", "9C0006"}
+
+        workbook.close()
+
+    def test_role_signal_winner_cf_escapes_ticker_quotes(self):
+        class RecordingWorksheet:
+            def __init__(self):
+                self.calls = []
+
+            def set_column(self, *_args):
+                pass
+
+            def conditional_format(self, cell_range, options):
+                self.calls.append((cell_range, options))
+
+        worksheet = RecordingWorksheet()
+        winner_style = object()
+        _format_role_signal_sheet(
+            worksheet,
+            ['AB"C'],
+            ["Asset Signal"],
+            last_row=5,
+            has_sign_cf=False,
+            styles={"cf_winner": winner_style},
+        )
+
+        assert worksheet.calls == [
+            (
+                "B3:B6",
+                {
+                    "type": "formula",
+                    "criteria": '=$C3="AB""C"',
+                    "format": winner_style,
+                },
+            )
+        ]
 
     @pytest.mark.parametrize("weighting", ["PERF", "RANK"])
     def test_partial_terminal_cells_preserve_tables_and_cf(self, tmp_path, weighting):

@@ -209,6 +209,8 @@ Date, every configured role ticker's score in model order, and the unshifted
 `Asset Signal` pick columns for every configured slot. A configured ticker
 missing from an indicator frame remains as a blank score column. PERF scores
 use `0.00%`; RANK scores use `0.00` and resolve independently per universe.
+On each role tab, the score cell for every ticker named in that row's Asset
+Signal slot(s) receives the selected gold highlight.
 
 When Market Data reports partial terminal coverage, the Trades tab replaces
 the ordinary `Next:` pick with a Bad-red partial-data message naming awaited
@@ -226,13 +228,17 @@ terminal markers and rely on the CLI warning to name the awaited tickers.
 **Conditional formatting conventions:**
 - The Model monthly Possession column and Possession Signal column use orange
   for offensive and blue for defensive.
-- Winner highlight (Excel 'Good' style — `#C6EFCE` fill, `#006100` font,
-  bold): on hub tabs, the Return cell of periods where that tab was the held
+- Winner highlight (selected gold `#FDF0CF` fill, `#E0BC6A` border, bold): on
+  hub tabs, the Return cell of periods where that tab was the held
   possession/asset - implemented as cross-sheet `INDIRECT("Model!...")`
   formulas using the captured Model column letters and header-row offset.
-  (Was gold + orange border before the 2026-07-19 colour consolidation.)
-- Signal tabs have no per-cell winner highlight. A faithful stored-data
-  design with explicit ABSOLUTE/BREADTH semantics is deferred to #184.
+- Offensive and Defensive Signals apply the same winner highlight to each
+  selected ticker's score cell by comparing the row's Asset Signal slot(s) to
+  ticker literals. PERF tabs compose the gold fill/border/bold with green/red
+  sign-CF font colour; RANK tabs retain the winner highlight without sign CF.
+- Possession Signals still has no per-cell winner highlight. Its faithful
+  stored-data design with explicit ABSOLUTE/BREADTH semantics is deferred to
+  #184.
 - Awaited terminal score cells use the direct Neutral-yellow `warn_bg` format;
   this explanatory marker is not winner formatting and does not alter sign CF.
 - Green/red sign CF on return columns and PERF score columns (Excel

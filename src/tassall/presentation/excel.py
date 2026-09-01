@@ -3208,7 +3208,7 @@ def _format_role_signal_sheet(
     has_sign_cf: bool,
     styles: dict[str, Any],
 ) -> None:
-    """Set role signal widths and optional PERF score formatting."""
+    """Set role signal widths and score conditional formatting."""
     ws.set_column(0, 0, 12)
     if ticker_cols:
         ws.set_column(1, len(ticker_cols), 10)
@@ -3219,6 +3219,31 @@ def _format_role_signal_sheet(
             ws,
             f"B{_SIGNALS_DATA_ROW + 1}:{_xl_col(len(ticker_cols))}{last_row + 1}",
             styles,
+        )
+
+    signal_col_letters = [
+        _xl_col(1 + len(ticker_cols) + offset) for offset in range(len(signal_cols))
+    ]
+    first_data_row = _SIGNALS_DATA_ROW + 1
+    for ticker_col, ticker in enumerate(ticker_cols, start=1):
+        escaped_ticker = ticker.replace('"', '""')
+        comparisons = [
+            f'${signal_col}{first_data_row}="{escaped_ticker}"'
+            for signal_col in signal_col_letters
+        ]
+        formula = (
+            f"={comparisons[0]}"
+            if len(comparisons) == 1
+            else f"=OR({','.join(comparisons)})"
+        )
+        ticker_col_letter = _xl_col(ticker_col)
+        ws.conditional_format(
+            f"{ticker_col_letter}{first_data_row}:{ticker_col_letter}{last_row + 1}",
+            {
+                "type": "formula",
+                "criteria": formula,
+                "format": styles["cf_winner"],
+            },
         )
 
 
