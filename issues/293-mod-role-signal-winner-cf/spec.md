@@ -3,7 +3,7 @@
 **Type:** mod - add winner-highlight conditional formatting to role signal tabs
 **Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** mod/role-signal-winner-cf  (this PR closes #293)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

@@ -202,3 +202,56 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-09-01)
+
+Findings:
+
+- The escaping fold is correct and sufficient. Inside an Excel formula string
+  literal, an embedded double quote is represented by two double quotes;
+  xlsxwriter separately handles XML serialization when it writes the formula.
+  Applying `ticker.replace('"', '""')` before interpolation therefore produces
+  a well-formed equality operand such as `"AB""C"` and does not alter ordinary
+  financial symbols.
+
+- The focused test closes the remaining gap if it exercises the emitted CF
+  formula and asserts the exact openpyxl expression (xlsxwriter strips the
+  leading `=`), for example `$D3="AB""C"` or the corresponding multi-slot
+  `OR(...)`. The phrase "formula builder" does not require a new production
+  helper: the test may call `_format_role_signal_sheet` with a recording
+  worksheet or round-trip a workbook containing the synthetic ticker. That is
+  consistent with the specified code surface and file scope.
+
+- All prior review findings are now resolved. The simple and multi-slot column
+  references, row-relative formulas, RANK/PERF behavior, non-conflicting CF
+  composition, flattened rule assertions, multi-ticker coverage, partial-tail
+  invariance, style checks, and presentation documentation are sufficiently
+  specified for a clean implementation. No layer-boundary or repo-guardrail
+  conflict remains.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-01)
+
+Repo access assumed. The spec at issues/293-mod-role-signal-winner-cf/spec.md is the source of truth.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/role-signal-winner-cf (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
