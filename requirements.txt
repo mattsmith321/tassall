@@ -10,7 +10,7 @@ cffi==2.1.1
     # via curl-cffi
 charset-normalizer==3.5.1
     # via requests
-curl-cffi==0.16.1
+curl-cffi==0.16.2
     # via yfinance
 et-xmlfile==2.0.0
     # via openpyxl
@@ -36,9 +36,9 @@ pandas==3.0.5
     #   tassall (pyproject.toml)
     #   fredapi
     #   yfinance
-peewee==4.3.0
+peewee==4.4.0
     # via yfinance
-platformdirs==4.11.3
+platformdirs==4.11.5
     # via yfinance
 protobuf==7.36.0
     # via yfinance
@@ -70,9 +70,9 @@ urllib3==2.7.0
     # via requests
 websocket-client==1.9.0
     # via tiingo
-websockets==17.0.1
+websockets==17.1
     # via yfinance
 xlsxwriter==3.2.9
     # via tassall (pyproject.toml)
-yfinance==1.6.0
+yfinance==1.7.0
     # via tassall (pyproject.toml)
