@@ -58,6 +58,15 @@ src/tassall/signals/
 next-period/selections-only semantics live in the class docstring in
 `src/tassall/contracts.py`.
 
+`possession_winners` is the Signal-owned boolean audit frame for Gate 1, on
+the same index as the possession stance. In ABSOLUTE mode its deduplicated
+columns contain risk-free first and then the possession assets: beating assets
+are True on offensive rows, while risk-free is True on defensive rows only
+when its score was available. Missing-rf and all-NaN rows have no winner. In
+BREADTH mode the columns contain possession assets only; positive-momentum
+contributors are True on offensive rows, and every defensive or NaN row is
+all False. Buy-and-hold stubs leave the field as `None`.
+
 ---
 
 ## Compute Pipeline — `SignalLayer.compute(indicators, model)`
@@ -140,9 +149,9 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
   Model Store, consumed here.
 - **Full index preserved; per-row NaN exclusion** — warmup and gap rows
   produce NaN outputs with logging, never shortened frames.
-- **`SignalData` carries selections only** — scores stay in
-  `IndicatorData`; no decision log here (audit trail is the Decision
-  layer's output).
+- **`SignalData` carries selections and possession winner identity** — scores
+  stay in `IndicatorData`; no decision log here (the period decision audit
+  trail is the Decision layer's output).
 - **No shifting in this layer** — look-ahead prevention is applied once, in
   Allocation.
 - **Object-dtype Series construction (NumPy 2.x)** — `np.where` mixing

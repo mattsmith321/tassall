@@ -2761,6 +2761,18 @@ class TestWritePossessionSignalsSheet:
         last_score_letter = ws.cell(2, poss_signal_col - 1).column_letter
         return f"B3:{last_score_letter}{ws.max_row}"
 
+    @staticmethod
+    def _set_possession_winner(result, model, ticker="VFINX", row_offset=0):
+        table = build_possession_table(result, model)
+        assert table is not None
+        ticker_cols = _possession_ticker_order(model)
+        winners = pd.DataFrame(
+            False, index=table.index, columns=ticker_cols, dtype=bool
+        )
+        winners.loc[table.index[row_offset], ticker] = True
+        result.signal_data.possession_winners = winners
+        return table
+
     def test_possession_sheet_exists_in_output(self):
         """render() always produces a Possession Signals sheet."""
         try:
@@ -2833,6 +2845,110 @@ class TestWritePossessionSignalsSheet:
         poss_signal_col = headers.index("Possession Signal") + 1
         for col in range(2, poss_signal_col):
             assert ws.cell(3, col).number_format == expected_format
+        wb.close()
+
+    @pytest.mark.parametrize(
+        ("weighting", "expected_format"),
+        [("PERF", "0.00%"), ("RANK", "0.00")],
+    )
+    def test_winner_cell_uses_gold_numeric_style(
+        self, tmp_path, weighting, expected_format
+    ):
+        result = _make_backtest_result(n=4)
+        model = _make_model(weighting=weighting)
+        self._set_possession_winner(result, model)
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession Signals"]
+        headers = [cell.value for cell in ws[2]]
+        winner = ws.cell(3, headers.index("VFINX") + 1)
+        non_winner = ws.cell(3, headers.index(model.risk_free_ticker.ticker) + 1)
+
+        assert winner.fill.fgColor.rgb == "FFFDF0CF"
+        assert winner.font.bold is True
+        assert winner.number_format == expected_format
+        for side in (
+            winner.border.left,
+            winner.border.right,
+            winner.border.top,
+            winner.border.bottom,
+        ):
+            assert side.style == "thin"
+            assert side.color is not None
+            assert str(side.color.rgb).endswith("E0BC6A")
+        assert non_winner.fill.fgColor.rgb != "FFFDF0CF"
+        wb.close()
+
+    def test_none_and_false_winners_use_normal_style(self, tmp_path):
+        model = _make_model()
+        none_result = _make_backtest_result(n=4)
+        false_result = _make_backtest_result(n=4)
+        table = build_possession_table(false_result, model)
+        assert table is not None
+        false_result.signal_data.possession_winners = pd.DataFrame(
+            False,
+            index=table.index,
+            columns=_possession_ticker_order(model),
+            dtype=bool,
+        )
+        assert false_result.indicator_data is not None
+        false_result.indicator_data.by_universe["possession"].loc[
+            table.index[0], ("VFINX", "lbp_score")
+        ] = np.nan
+
+        for subdir, result in (("none", none_result), ("false", false_result)):
+            wb = self._render_and_load(tmp_path / subdir, result, model)
+            ws = wb["Possession Signals"]
+            headers = [cell.value for cell in ws[2]]
+            cell = ws.cell(3, headers.index("VFINX") + 1)
+            assert cell.fill.fgColor.rgb != "FFFDF0CF"
+            wb.close()
+
+    def test_winner_takes_precedence_over_terminal_warning(self, tmp_path):
+        result = _make_backtest_result(n=4)
+        model = _make_model()
+        table = self._set_possession_winner(result, model, row_offset=-1)
+        terminal = table.index[-1].date()
+        result.price_data.coverage_gaps = [
+            CoverageGap(
+                ticker="VFINX",
+                gap_type="partial",
+                data_start=date(1998, 1, 1),
+                data_end=terminal,
+                window_start=date(1998, 1, 1),
+                window_end=terminal,
+            )
+        ]
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession Signals"]
+        headers = [cell.value for cell in ws[2]]
+        cell = ws.cell(ws.max_row, headers.index("VFINX") + 1)
+        assert cell.fill.fgColor.rgb == "FFFDF0CF"
+        assert cell.fill.fgColor.rgb != "FFFFEB9C"
+        wb.close()
+
+    def test_breadth_missing_rf_winner_column_is_false(self, tmp_path):
+        result = _make_backtest_result(n=4)
+        base = _make_model()
+        assert base.taa_config is not None
+        model = replace(
+            base,
+            taa_config=replace(base.taa_config, possession_mode="BREADTH"),
+        )
+        table = build_possession_table(result, model)
+        assert table is not None
+        result.signal_data.possession_winners = pd.DataFrame(
+            {"VFINX": True}, index=table.index
+        )
+
+        wb = self._render_and_load(tmp_path, result, model)
+        ws = wb["Possession Signals"]
+        headers = [cell.value for cell in ws[2]]
+        rf_cell = ws.cell(3, headers.index(model.risk_free_ticker.ticker) + 1)
+        asset_cell = ws.cell(3, headers.index("VFINX") + 1)
+        assert rf_cell.fill.fgColor.rgb != "FFFDF0CF"
+        assert asset_cell.fill.fgColor.rgb == "FFFDF0CF"
         wb.close()
 
     def test_perf_cf_rules_have_exact_ranges_formulas_and_formats(self, tmp_path):

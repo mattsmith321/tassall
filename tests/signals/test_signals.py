@@ -229,11 +229,13 @@ class TestPossessionSignalPerf:
         # Row 2: SPY(0.03) > CASHX(0.01) → offensive
         asset = scores[["SPY"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
 
         assert result.iloc[0] == "offensive"
         assert result.iloc[1] == "defensive"
         assert result.iloc[2] == "offensive"
+        assert winners.loc[dates[0]].to_dict() == {"CASHX": False, "SPY": True}
+        assert winners.loc[dates[1]].to_dict() == {"CASHX": True, "SPY": False}
 
     def test_all_assets_below_rf_goes_defensive(self):
         dates = _ME_DATES[:2]
@@ -243,8 +245,10 @@ class TestPossessionSignalPerf:
         )
         asset = scores[["SPY", "EFA"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
         assert (result == "defensive").all()
+        assert winners["CASHX"].all()
+        assert not winners[["SPY", "EFA"]].to_numpy().any()
 
     def test_multiple_possession_assets_any_wins(self):
         """If one of two possession assets beats rf, go offensive."""
@@ -254,8 +258,13 @@ class TestPossessionSignalPerf:
         )
         asset = scores[["A", "B"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
         assert result.iloc[0] == "offensive"
+        assert winners.loc[dates[0]].to_dict() == {
+            "CASHX": False,
+            "A": False,
+            "B": True,
+        }
 
     def test_nan_asset_does_not_count_as_beating_rf(self):
         """NaN asset score should not trigger offensive."""
@@ -263,8 +272,9 @@ class TestPossessionSignalPerf:
         scores = _make_scores_df({"SPY": [np.nan], "CASHX": [0.02]}, dates=dates)
         asset = scores[["SPY"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
         assert result.iloc[0] == "defensive"
+        assert winners.loc[dates[0]].to_dict() == {"CASHX": True, "SPY": False}
 
     def test_asset_exactly_equal_to_rf_goes_defensive(self):
         """Strict greater-than: equal score does not beat rf."""
@@ -272,8 +282,9 @@ class TestPossessionSignalPerf:
         scores = _make_scores_df({"SPY": [0.05], "CASHX": [0.05]}, dates=dates)
         asset = scores[["SPY"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
         assert result.iloc[0] == "defensive"
+        assert winners.loc[dates[0]].to_dict() == {"CASHX": True, "SPY": False}
 
 
 # ===========================================================================
@@ -290,9 +301,11 @@ class TestPossessionSignalRank:
         # Row 1: SPY(3.0) > CASHX(2.0) → defensive
         asset = scores[["SPY"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "RANK", dates)
+        result, winners = _possession_comparison(asset, rf, "RANK", dates)
         assert result.iloc[0] == "offensive"
         assert result.iloc[1] == "defensive"
+        assert winners.loc[dates[0]].to_dict() == {"CASHX": False, "SPY": True}
+        assert winners.loc[dates[1]].to_dict() == {"CASHX": True, "SPY": False}
 
     def test_all_assets_worse_rank_goes_defensive(self):
         dates = _ME_DATES[:1]
@@ -301,8 +314,13 @@ class TestPossessionSignalRank:
         )
         asset = scores[["SPY", "EFA"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "RANK", dates)
+        result, winners = _possession_comparison(asset, rf, "RANK", dates)
         assert result.iloc[0] == "defensive"
+        assert winners.loc[dates[0]].to_dict() == {
+            "CASHX": True,
+            "SPY": False,
+            "EFA": False,
+        }
 
     def test_rank_equal_goes_defensive(self):
         """Strict less-than: equal rank score does not beat rf."""
@@ -310,8 +328,9 @@ class TestPossessionSignalRank:
         scores = _make_scores_df({"SPY": [2.0], "CASHX": [2.0]}, dates=dates)
         asset = scores[["SPY"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "RANK", dates)
+        result, winners = _possession_comparison(asset, rf, "RANK", dates)
         assert result.iloc[0] == "defensive"
+        assert winners.loc[dates[0]].to_dict() == {"CASHX": True, "SPY": False}
 
 
 # ===========================================================================
@@ -327,9 +346,10 @@ class TestPossessionSignalNaN:
         )
         asset = scores[["SPY"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
         assert result.iloc[0] == "offensive"
         assert pd.isna(result.iloc[1])
+        assert not winners.loc[dates[1]].any()
 
     def test_all_nan_row_emits_warning(self, caplog):
         import logging
@@ -350,8 +370,25 @@ class TestPossessionSignalNaN:
         )
         asset = scores[["SPY", "EFA"]]
         rf = scores[["CASHX"]]
-        result = _possession_comparison(asset, rf, "PERF", dates)
+        result, winners = _possession_comparison(asset, rf, "PERF", dates)
         assert result.iloc[0] == "offensive"
+        assert winners.loc[dates[0]].to_dict() == {
+            "CASHX": False,
+            "SPY": False,
+            "EFA": True,
+        }
+
+    @pytest.mark.parametrize("weighting", ["PERF", "RANK"])
+    def test_partial_rf_row_has_no_faithful_winner(self, weighting):
+        dates = _ME_DATES[:1]
+        scores = _make_scores_df({"SPY": [0.10], "CASHX": [np.nan]}, dates=dates)
+
+        result, winners = _possession_comparison(
+            scores[["SPY"]], scores[["CASHX"]], weighting, dates
+        )
+
+        assert result.iloc[0] == "defensive"
+        assert not winners.loc[dates[0]].any()
 
 
 # ===========================================================================
@@ -360,6 +397,27 @@ class TestPossessionSignalNaN:
 
 
 class TestPossessionDerived:
+    def test_rf_asset_overlap_uses_deduplicated_rf_role(self):
+        dates = _ME_DATES[:2]
+        indicators = _make_indicator_data(
+            possession_scores={"CASHX": [0.05, 0.05], "SPY": [0.01, 0.10]},
+            offensive_scores={"CASHX": [0.05, 0.05], "SPY": [0.01, 0.10]},
+            dates=dates,
+        )
+        model = _make_model(
+            possession_tickers=[],
+            offensive_tickers=["CASHX", "SPY"],
+            rf_ticker="CASHX",
+        )
+
+        result = SignalLayer().compute(indicators, model)
+        winners = result.possession_winners
+
+        assert winners is not None
+        assert list(winners.columns) == ["CASHX", "SPY"]
+        assert winners.loc[dates[0]].to_dict() == {"CASHX": True, "SPY": False}
+        assert winners.loc[dates[1]].to_dict() == {"CASHX": False, "SPY": True}
+
     def test_derived_possession_uses_offensive_tickers(self):
         """When possession_tickers is empty, offensive_tickers drive Gate 1."""
         dates = _ME_DATES[:2]
@@ -379,7 +437,7 @@ class TestPossessionDerived:
             rf_ticker="CASHX",
             lbp_weighting="PERF",
         )
-        result = _compute_possession_signal(indicators, model)
+        result, _ = _compute_possession_signal(indicators, model)
         assert result.loc[dates[0], "next_possession"] == "offensive"
         assert result.loc[dates[1], "next_possession"] == "defensive"
 
@@ -403,7 +461,7 @@ class TestPossessionDerived:
             rf_ticker="CASHX",
             lbp_weighting="PERF",
         )
-        result = _compute_possession_signal(indicators, model)
+        result, _ = _compute_possession_signal(indicators, model)
         assert result.loc[dates[0], "next_possession"] == "offensive"
         assert result.loc[dates[1], "next_possession"] == "defensive"
 
@@ -966,6 +1024,15 @@ class TestPossessionBreadthMode:
             result.by_universe["possession"].loc[dates[0], "next_possession"]
             == "offensive"
         )
+        assert result.possession_winners is not None
+        assert list(result.possession_winners.columns) == ["VWO", "BND"]
+        assert result.possession_winners.index.equals(
+            result.by_universe["possession"].index
+        )
+        assert result.possession_winners.loc[dates[0]].to_dict() == {
+            "VWO": True,
+            "BND": False,
+        }
 
     def test_both_canaries_negative_goes_defensive(self):
         dates = _ME_DATES[:1]
@@ -981,6 +1048,8 @@ class TestPossessionBreadthMode:
             result.by_universe["possession"].loc[dates[0], "next_possession"]
             == "defensive"
         )
+        assert result.possession_winners is not None
+        assert not result.possession_winners.loc[dates[0]].any()
 
     def test_threshold_2_requires_both_canaries_positive(self):
         dates = _ME_DATES[:1]
@@ -996,6 +1065,8 @@ class TestPossessionBreadthMode:
             result.by_universe["possession"].loc[dates[0], "next_possession"]
             == "defensive"
         )
+        assert result.possession_winners is not None
+        assert not result.possession_winners.loc[dates[0]].any()
 
     def test_threshold_2_both_positive_goes_offensive(self):
         dates = _ME_DATES[:1]
@@ -1011,6 +1082,8 @@ class TestPossessionBreadthMode:
             result.by_universe["possession"].loc[dates[0], "next_possession"]
             == "offensive"
         )
+        assert result.possession_winners is not None
+        assert result.possession_winners.loc[dates[0]].all()
 
     def test_zero_score_does_not_count_as_positive(self):
         dates = _ME_DATES[:1]
@@ -1026,6 +1099,8 @@ class TestPossessionBreadthMode:
             result.by_universe["possession"].loc[dates[0], "next_possession"]
             == "defensive"
         )
+        assert result.possession_winners is not None
+        assert not result.possession_winners.loc[dates[0]].any()
 
     def test_nan_canary_not_counted_as_positive(self):
         dates = _ME_DATES[:1]
@@ -1105,10 +1180,11 @@ class TestPossessionBreadthMode:
         dates = _ME_DATES[:1]
         scores = _make_scores_df({"VWO": [np.nan], "BND": [np.nan]}, dates=dates)
         with caplog.at_level(logging.WARNING, logger="tassall.signals"):
-            result = _possession_breadth_comparison(
+            result, winners = _possession_breadth_comparison(
                 scores, threshold=1, index=dates, start_date=date(1900, 1, 1)
             )
         assert pd.isna(result.iloc[0])
+        assert not winners.loc[dates[0]].any()
         assert "no signal produced" in caplog.text
 
     def test_breadth_missing_canary_raises(self):
@@ -1140,7 +1216,7 @@ class TestPossessionBreadthMode:
             possession_mode="BREADTH",
             possession_breadth_threshold=1,
         )
-        result = _compute_possession_signal(indicators, model)
+        result, _ = _compute_possession_signal(indicators, model)
         assert result["next_possession"].iloc[0] == "offensive"  # SPY > 0
 
         model2 = _make_model(
@@ -1151,7 +1227,7 @@ class TestPossessionBreadthMode:
             possession_mode="BREADTH",
             possession_breadth_threshold=2,
         )
-        result2 = _compute_possession_signal(indicators, model2)
+        result2, _ = _compute_possession_signal(indicators, model2)
         assert result2["next_possession"].iloc[0] == "defensive"  # only 1 of 2 positive
 
 
@@ -1174,7 +1250,7 @@ class TestWarmupLogging:
             {"SPY": [np.nan, np.nan], "CASHX": [np.nan, np.nan]}, dates=dates
         )
         with caplog.at_level(logging.WARNING, logger="tassall.signals"):
-            result = _possession_comparison(
+            result, _ = _possession_comparison(
                 scores[["SPY"]],
                 scores[["CASHX"]],
                 "PERF",
@@ -1192,7 +1268,7 @@ class TestWarmupLogging:
         dates = _ME_DATES[:1]
         scores = _make_scores_df({"VWO": [np.nan], "BND": [np.nan]}, dates=dates)
         with caplog.at_level(logging.WARNING, logger="tassall.signals"):
-            result = _possession_breadth_comparison(
+            result, _ = _possession_breadth_comparison(
                 scores, threshold=1, index=dates, start_date=self._FUTURE_START
             )
         assert pd.isna(result.iloc[0])

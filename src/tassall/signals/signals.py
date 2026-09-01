@@ -68,7 +68,9 @@ class SignalLayer:
         """
         logger.debug("SignalLayer.compute() starting")
 
-        possession_df = _compute_possession_signal(indicators, model)
+        possession_df, possession_winners = _compute_possession_signal(
+            indicators, model
+        )
         logger.debug("Possession signal:\n%s", possession_df.head())
         logger.debug("Possession signal tail:\n%s", possession_df.tail())
 
@@ -89,6 +91,7 @@ class SignalLayer:
         result = SignalData(
             by_universe=by_universe,
             trading_frequency=indicators.trading_frequency,
+            possession_winners=possession_winners,
         )
 
         logger.debug("SignalLayer.compute() complete")
@@ -115,7 +118,34 @@ def _missing_tickers(scores: pd.DataFrame, tickers: list[str]) -> list[str]:
     return [t for t in tickers if t not in scores.columns]
 
 
-def _compute_possession_signal(indicators: IndicatorData, model: Model) -> pd.DataFrame:
+def _absolute_possession_winners(
+    beats_rf: pd.DataFrame,
+    rf_scores: pd.DataFrame,
+    all_nan_mask: pd.Series,
+    index: pd.Index,
+) -> pd.DataFrame:
+    """Build the deduplicated ABSOLUTE winner frame with rf-role precedence."""
+    rf_ticker = str(rf_scores.columns[0])
+    winner_columns = list(
+        dict.fromkeys([rf_ticker, *(str(column) for column in beats_rf.columns)])
+    )
+    winners = pd.DataFrame(False, index=index, columns=winner_columns, dtype=bool)
+    for ticker in winner_columns:
+        if ticker == rf_ticker:
+            continue
+        ticker_columns = beats_rf.columns.astype(str) == ticker
+        winners[ticker] = beats_rf.loc[:, ticker_columns].any(axis=1)
+
+    any_beats = beats_rf.any(axis=1)
+    rf_nan_mask = rf_scores.isna().all(axis=1)
+    winners[rf_ticker] = ~any_beats & ~all_nan_mask & ~rf_nan_mask
+    winners.loc[all_nan_mask | rf_nan_mask, :] = False
+    return winners
+
+
+def _compute_possession_signal(
+    indicators: IndicatorData, model: Model
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Gate 1: determine offensive vs. defensive stance for each rebalance period.
 
@@ -159,7 +189,7 @@ def _compute_possession_signal(indicators: IndicatorData, model: Model) -> pd.Da
                 f"IndicatorData: {missing}"
             )
         asset_scores = scores[asset_tickers]
-        result_series = _possession_breadth_comparison(
+        result_series, winners = _possession_breadth_comparison(
             asset_scores,
             threshold=model.taa_config.possession_breadth_threshold,
             index=scores.index,
@@ -174,7 +204,7 @@ def _compute_possession_signal(indicators: IndicatorData, model: Model) -> pd.Da
             )
         asset_scores = scores[asset_tickers]
         rf_scores = scores[[rf_ticker]]
-        result_series = _possession_comparison(
+        result_series, winners = _possession_comparison(
             asset_scores,
             rf_scores,
             model.taa_config.lbp(Universe.POSSESSION).weighting,
@@ -182,7 +212,7 @@ def _compute_possession_signal(indicators: IndicatorData, model: Model) -> pd.Da
             model.start_date,
         )
 
-    return pd.DataFrame({"next_possession": result_series}, index=scores.index)
+    return pd.DataFrame({"next_possession": result_series}, index=scores.index), winners
 
 
 def _possession_comparison(
@@ -191,10 +221,10 @@ def _possession_comparison(
     weighting: str,
     index: pd.Index,
     start_date: date = date.min,
-) -> pd.Series:
+) -> tuple[pd.Series, pd.DataFrame]:
     """
-    Core vectorised possession comparison.  Returns a Series of
-    "offensive" / "defensive" / NaN indexed like `index`.
+    Core vectorised possession comparison. Returns the stance Series and a
+    boolean per-ticker winners frame, both indexed like `index`.
 
     Separated from _compute_possession_signal for testability.
 
@@ -252,7 +282,12 @@ def _possession_comparison(
                 live_nan[-1].date(),
             )
 
-    return result
+    # The rf role takes precedence if it is also listed as a possession asset.
+    # Missing-rf rows keep the conservative defensive stance but have no
+    # faithful comparison winner to highlight.
+    winners = _absolute_possession_winners(beats_rf, rf_scores, all_nan_mask, index)
+
+    return result, winners
 
 
 def _possession_breadth_comparison(
@@ -260,7 +295,7 @@ def _possession_breadth_comparison(
     threshold: int,
     index: pd.Index,
     start_date: date = date.min,
-) -> pd.Series:
+) -> tuple[pd.Series, pd.DataFrame]:
     """
     BREADTH mode possession comparison.
 
@@ -289,11 +324,21 @@ def _possession_breadth_comparison(
             _POSSESSION_OFFENSIVE if n_positive >= threshold else _POSSESSION_DEFENSIVE
         )
 
-    return pd.Series(
+    result = pd.Series(
         [_row_to_possession(row, dt) for dt, row in asset_scores.iterrows()],
         index=index,
         dtype=object,
     )
+
+    winner_columns = list(dict.fromkeys(str(column) for column in asset_scores.columns))
+    positive = asset_scores.gt(0)
+    winners = pd.DataFrame(False, index=index, columns=winner_columns, dtype=bool)
+    offensive_mask = result.eq(_POSSESSION_OFFENSIVE)
+    for ticker in winner_columns:
+        ticker_columns = positive.columns.astype(str) == ticker
+        winners[ticker] = positive.loc[:, ticker_columns].any(axis=1) & offensive_mask
+
+    return result, winners
 
 
 def _compute_asset_signal(

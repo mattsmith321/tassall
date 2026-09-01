@@ -620,6 +620,22 @@ def _make_styles(wb: Any) -> dict[str, Any]:
             "bold": True,
         }
     )
+    s["winner_percent"] = _fmt(
+        num_format="0.00%",
+        align="right",
+        bg_color=_CLR_SELECTED_BG,
+        border=1,
+        border_color=_CLR_SELECTED_BD,
+        bold=True,
+    )
+    s["winner_ratio"] = _fmt(
+        num_format="0.00",
+        align="right",
+        bg_color=_CLR_SELECTED_BG,
+        border=1,
+        border_color=_CLR_SELECTED_BD,
+        bold=True,
+    )
     s["good_percent"] = _fmt(
         num_format="0.00%",
         align="right",
@@ -2707,6 +2723,21 @@ def _score_cell_style(
     return score_style
 
 
+def _possession_score_cell_style(
+    is_winner: bool,
+    is_terminal_row: bool,
+    ticker: str,
+    awaiting: set[str],
+    score_style: Any,
+    warn_style: Any,
+    winner_style: Any,
+) -> Any:
+    """Possession score style; winner identity takes warning precedence."""
+    if is_winner:
+        return winner_style
+    return _score_cell_style(is_terminal_row, ticker, awaiting, score_style, warn_style)
+
+
 def _write_possession_data_rows(
     ws: Any,
     df: pd.DataFrame,
@@ -2717,11 +2748,13 @@ def _write_possession_data_rows(
     asset_sig_idx: int,
     is_rank: bool,
     awaiting: set[str],
+    winners: pd.DataFrame | None,
     styles: dict[str, Any],
 ) -> None:
     """Write all Possession-table data rows."""
     score_style = styles["ratio"] if is_rank else styles["percent"]
     warn_style = styles["warn_ratio"] if is_rank else styles["warn_percent"]
+    winner_style = styles["winner_ratio"] if is_rank else styles["winner_percent"]
     last_offset = len(df) - 1
     for row_offset, (dt, row) in enumerate(df.iterrows()):
         excel_row = data_row + row_offset
@@ -2738,8 +2771,14 @@ def _write_possession_data_rows(
         for col_offset, ticker in enumerate(ticker_cols):
             col_idx = ticker_start + col_offset
             val = row.get(ticker)
-            cell_style = _score_cell_style(
-                row_offset == last_offset, ticker, awaiting, score_style, warn_style
+            cell_style = _possession_score_cell_style(
+                winners is not None and bool(winners.at[dt, ticker]),
+                row_offset == last_offset,
+                ticker,
+                awaiting,
+                score_style,
+                warn_style,
+                winner_style,
             )
             _write_possession_score_cell(ws, excel_row, col_idx, val, cell_style)
 
@@ -3053,7 +3092,7 @@ def write_possession_signals_sheet(
     Conditional formatting:
       - Possession Signal column: orange bg = offensive, blue bg = defensive.
       - PERF indicator score columns: green/red sign CF; RANK has no sign CF.
-      - No per-cell possession winner highlight (deferred to #184).
+      - Winning possession determinants receive the selected-gold highlight.
 
     Returns
     -------
@@ -3086,6 +3125,18 @@ def write_possession_signals_sheet(
 
     has_lbp, is_rank = _resolve_possession_lbp_mode(result, model)
     awaiting = _terminal_awaiting(result, df)
+    raw_winners = result.signal_data.possession_winners
+    winners = (
+        raw_winners.reindex(
+            index=df.index,
+            columns=ticker_cols,
+            fill_value=False,
+        )
+        .fillna(False)
+        .astype(bool)
+        if raw_winners is not None
+        else None
+    )
 
     # --- Heading ---
     ws.write(_SIGNALS_TITLE_ROW, 0, "Possession Signals", styles["heading1"])
@@ -3105,6 +3156,7 @@ def write_possession_signals_sheet(
         asset_sig_idx,
         is_rank,
         awaiting,
+        winners,
         styles,
     )
 

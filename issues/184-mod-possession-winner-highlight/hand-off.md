@@ -99,3 +99,24 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-01)
+
+Implemented the approved possession-winner highlight spec on `mod/possession-winner-highlight`.
+
+Changes:
+- Added the optional boolean `SignalData.possession_winners` contract and documented its ABSOLUTE/BREADTH shapes and semantics.
+- Signal now returns and stores deduplicated per-ticker winner frames. ABSOLUTE marks every asset that strictly beats rf or the available defensive rf fallback, suppresses winners on missing-rf/all-NaN rows, and gives rf-role semantics precedence on rf/asset overlap. BREADTH marks positive-momentum contributors on offensive rows only.
+- Possession Signals aligns winner rows/columns defensively, writes selected-gold PERF/RANK numeric formats on winning cells, preserves PERF sign-CF composition, and gives winner styling precedence over terminal coverage warnings.
+- Added Signal coverage for PERF, RANK, BREADTH, partial data, strict ties, all-NaN rows, shape/index, and rf-role overlap; added workbook coverage for gold style fidelity, PERF/RANK number formats, non-winners/None, NaN rows, warning precedence, and BREADTH's absent rf winner column.
+- Updated `docs/layers/signals.md` and `docs/layers/presentation.md` to describe the new stored winner surface and display behavior.
+
+Verification:
+- Focused tests: `python -m pytest tests/signals/test_signals.py tests/presentation/test_excel.py -q` — 332 passed.
+- Full suite: `python -m pytest tests/` — 2,392 passed, 1 skipped.
+- Ruff format: `python -m ruff format .` — clean (86 files unchanged on final repository-wide pass; touched files formatted).
+- Ruff lint: `python -m ruff check .` — all checks passed.
+- Strict typing: `python -m mypy src/` — success, 46 source files.
+- Complexity: `python -m xenon --max-absolute B --max-modules B --max-average A src/` — passed; `_possession_comparison` is B/10.
+- Dependency audit: `python -m pip_audit -r requirements.txt --desc` — no known vulnerabilities.
+- Real runtime: `.venv\\Scripts\\tassall.exe TDM --excel-results` — exit 0; generated ignored workbook `output/TDM_Results_20260901T083630_1.xlsx`.
