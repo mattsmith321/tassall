@@ -1,9 +1,9 @@
 # Highlight selected asset in Offensive/Defensive Signals tabs (#293)
 
 **Type:** mod - add winner-highlight conditional formatting to role signal tabs
-**Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`
+**Files:** `src/tassall/presentation/excel.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** mod/role-signal-winner-cf  (this PR closes #293)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -26,6 +26,7 @@ immediately scannable.
 - `num_assets=1` (single Asset Signal column) and `num_assets>1` (multiple
   Asset Signal columns) paths.
 - Test updates for the new CF rules.
+- `docs/layers/presentation.md` update to document the new highlight.
 
 **Out of scope:**
 - Possession Signals tab winner highlight (tracked under #184).
@@ -65,12 +66,22 @@ This highlights any ticker that was picked in any slot. The `$` prefix on the
 signal column letters locks them so the formula adjusts only by row as Excel
 evaluates each cell in the range.
 
-### Layering order
+### CF composition behavior
 
-The winner CF must be registered **after** the existing sign CF (green/red on
-PERF scores) so the gold highlight takes visual precedence on selected cells.
-This is the same layering pattern used by the hub-sheet monthly table
-(`_write_monthly_cf`), where winner CF is registered last and wins on overlap.
+The winner CF and sign CF (green/red font on PERF scores) set non-overlapping
+format properties and compose rather than override:
+
+- `cf_green`/`cf_red` set font color only.
+- `cf_winner` sets fill (gold), border, and bold only.
+
+When both rules match a cell (a selected ticker with a non-zero score), Excel
+applies both: the cell shows gold background with green or red font. This is the
+intended behavior - the winner highlight is visible and the score direction is
+preserved.
+
+Registration order does not matter for composition since the properties do not
+conflict. The winner CF is registered after sign CF for consistency with the
+hub-sheet pattern, but neither order would change the visual result.
 
 ### Code surface
 
@@ -125,11 +136,15 @@ Single tier, no sequencing needed. The change is:
 ### Existing tests that need updating
 
 `test_per_universe_rank_mode_suppresses_only_its_sign_cf` (line ~3049):
-Currently asserts CF counts of 0 (Offensive, RANK mode) and 1 (Defensive, PERF
-mode). With winner CF added unconditionally, these counts increase by the number
-of ticker columns in the test fixture. The test should be updated to assert the
-new expected counts and verify that the winner CF rules are present regardless of
-RANK/PERF mode.
+Currently asserts CF group counts of 0 (Offensive, RANK mode) and 1 (Defensive,
+PERF mode). With winner CF added, this test must be updated. Important:
+openpyxl's `len(worksheet.conditional_formatting)` counts distinct sqref groups,
+not individual rules. When a sign CF range and winner CF range share the same
+sqref (single ticker), they merge into one group. Instead of asserting group
+counts, flatten the rules via `worksheet.conditional_formatting` iteration and
+assert on rule types (expression vs cellIs) and formula contents. Verify that:
+- RANK-mode tabs have winner rules but no sign (cellIs) rules.
+- PERF-mode tabs have both winner and sign rules.
 
 `test_partial_terminal_cells_preserve_tables_and_cf` (line ~3062):
 Asserts that CF sqref sets match between complete and partial-data renders. The
@@ -138,27 +153,39 @@ styles, not CF rules), so this test should pass without changes - but verify.
 
 ### New tests
 
-- **`test_role_signal_winner_cf_applied`**: Render a workbook with the standard
-  test fixture (`num_assets=1`). For each role signal tab, verify:
-  - CF rules exist on each ticker score column.
+- **`test_role_signal_winner_cf_applied`**: Render a workbook with at least two
+  tickers in one role universe to cover distinct per-column ranges. For each
+  role signal tab, verify:
+  - Each ticker score column has one formula-based CF rule (expression type).
   - The CF formula references the correct Asset Signal column letter and the
     ticker name as a literal string.
+  - The CF range covers only that ticker's column from the first data row to
+    the last row.
+  - The rule's differential format is the `cf_winner` style (gold fill, border,
+    bold).
 
 - **`test_role_signal_winner_cf_multi_asset`**: Render a workbook with
-  `num_assets=2`. Verify:
+  `num_assets=2` and at least two tickers. Verify:
   - The CF formula uses OR across both Asset Signal columns.
-  - Each ticker column has one CF rule.
+  - Each ticker column has one CF rule with the correct multi-column formula.
 
 - **`test_role_signal_winner_cf_rank_mode`**: Verify that winner CF is applied
   even when the universe uses RANK weighting (sign CF suppressed). This
   confirms the winner CF is not gated on `has_sign_cf`.
+
+- **`test_role_signal_winner_cf_composition`**: Render a PERF-weighted tab and
+  verify that both sign CF and winner CF rules are present on the same ticker
+  column range, confirming they compose (non-overlapping format properties).
 
 ### Acceptance criteria
 
 - Running `tassall MJS-Sixth-Sense-Best --excel-results` produces a workbook
   where the Offensive Signals and Defensive Signals tabs highlight the score
   cell of the selected asset with gold background on each row.
-- The highlight visually overrides the green/red sign CF on PERF-weighted tabs.
+- On PERF-weighted tabs, selected cells compose gold fill with green/red font
+  (score direction preserved).
+- Winner highlight is present on RANK-weighted tabs even though sign CF is
+  suppressed.
 - Full test suite green.
 
 ## Constraints
@@ -170,13 +197,16 @@ styles, not CF rules), so this test should pass without changes - but verify.
 
 ## Docs
 
-- `docs/layers/presentation.md`: if it documents the signal tab CF behavior,
-  update to mention the winner highlight. Check and update if applicable.
+- `docs/layers/presentation.md`: update the signal-tab CF documentation to
+  describe the new role-tab winner highlight (gold fill + composing green/red
+  font on PERF tabs). Distinguish this from the still-deferred Possession
+  Signals winner highlight (#184).
 
 ## Files
 
 - `src/tassall/presentation/excel.py` - `_format_role_signal_sheet` modified
 - `tests/presentation/test_excel.py` - existing test updated, new tests added
+- `docs/layers/presentation.md` - signal-tab CF section updated
 
 ## Deferred
 
