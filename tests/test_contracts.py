@@ -120,4 +120,5 @@ def test_model_trades_contracts_instantiate_with_documented_defaults():
     assert trade.as_of is None
     assert context.breadth_count is None
     assert context.breadth_threshold is None
+    assert signal.awaiting == []
     assert report.current_signal is signal

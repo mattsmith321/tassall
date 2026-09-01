@@ -73,6 +73,7 @@ from tassall.contracts import (
     AllocationSeries,
     AllocationStats,
     BacktestResult,
+    CoverageGap,
     DecisionData,
     IndicatorData,
     LbpConfig,
@@ -675,6 +676,38 @@ class TestModelTradesReport:
         assert [row.ticker for row in tables["possession"].rows] == ["TBIL", "SPY"]
         assert not any(row.is_selected for row in tables["possession"].rows)
         assert tables["defensive"].rows[0].is_selected
+
+    def test_current_signal_carries_partial_tickers_without_changing_pick(self):
+        live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
+        result = _make_trades_result(
+            live_index,
+            ["offensive"],
+            ["SPY"],
+            [0.01],
+            [0.005],
+            last_close="2021-05-28",
+            decision_stance="offensive",
+            decision_asset="SPY",
+        )
+        result.price_data.coverage_gaps = [
+            CoverageGap(
+                ticker=ticker,
+                gap_type="partial",
+                data_start=date(2021, 1, 1),
+                data_end=date(2021, 5, 27),
+                window_start=date(2021, 1, 1),
+                window_end=date(2021, 5, 28),
+            )
+            for ticker in ("VEU", "BND")
+        ]
+
+        signal = _compute_trades_report(
+            result, _make_trades_model(date(2021, 5, 31))
+        ).current_signal
+
+        assert signal is not None
+        assert signal.awaiting == ["VEU", "BND"]
+        assert signal.selected_asset == "SPY"
 
     def test_rank_context_sort_does_not_choose_the_display_winner(self):
         live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])

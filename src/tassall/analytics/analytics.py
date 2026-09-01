@@ -510,6 +510,11 @@ def _build_current_model_signal(
     asset_value = final_asset.iloc[-1]
     selected_asset = None if pd.isna(asset_value) else str(asset_value)
     stance = str(stance_value)
+    awaiting = [
+        gap.ticker
+        for gap in result.price_data.coverage_gaps
+        if gap.gap_type == "partial"
+    ]
     return CurrentModelSignal(
         signal_date=result.price_data.prices.index[-1].date(),
         stance=stance,
@@ -517,6 +522,7 @@ def _build_current_model_signal(
         context_tables=_build_signal_context_tables(
             result, model, stance, selected_asset
         ),
+        awaiting=awaiting,
     )
 
 

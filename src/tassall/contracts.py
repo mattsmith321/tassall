@@ -141,6 +141,10 @@ class CoverageGap:
     simulation window [window_start, window_end].
 
     gap_type values:
+      "partial"  - ticker is unavailable on the last canonical trading row
+                   while ranked peers are available there. Its data bounds
+                   stay inside [window_start, window_end]; with no available
+                   row in that slice, both bounds fall back to window_start.
       "leading"  - retained for compatibility; Market Data no longer produces
                    leading gaps. Leading-edge selectability is reported through
                    BacktestResult.leading_asset_shortfalls.
@@ -161,7 +165,7 @@ class CoverageGap:
     """
 
     ticker: str
-    gap_type: str  # "leading" | "trailing" | "internal"
+    gap_type: str  # "leading" | "trailing" | "partial" | "internal"
     data_start: date  # first non-NaN date within simulation window
     data_end: date  # last non-NaN date within simulation window
     window_start: date  # model.start_date
@@ -952,12 +956,16 @@ class CurrentModelSignal:
     selected_asset is None when the terminal stance exists but its
     active-universe selection slot is empty; the signal remains available so
     Presentation can render the stance and "no eligible asset".
+    A non-empty awaiting list means the terminal selection was computed from a
+    partial ranked field. Presentation retains selected_asset as score context
+    but must not present it as the current pick.
     """
 
     signal_date: date
     stance: str
     selected_asset: str | None
     context_tables: list[SignalContextTable]
+    awaiting: list[str] = field(default_factory=list)
 
 
 @dataclass

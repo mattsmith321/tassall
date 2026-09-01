@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from collections.abc import MutableMapping
 from datetime import date, timedelta
+from typing import AbstractSet
 
 import pandas as pd
 from dateutil.relativedelta import relativedelta
@@ -293,6 +294,14 @@ class MarketData:
             model,
             emit_trailing=_emit_coverage,
         )
+        coverage_gaps = _append_partial_last_row_gaps(
+            coverage_gaps,
+            availability,
+            trading_calendar,
+            all_configs,
+            model,
+            enabled=_emit_coverage,
+        )
 
         # Now ffill for calendar-mismatch gaps (safe after mask + coverage)
         prices = prices.ffill()
@@ -367,10 +376,11 @@ class MarketData:
         for name, live_index in clamped_live.items():
             availability[name] = merged_index.isin(live_index)
 
+        all_configs = self._collect_configs(model)
         ordered_columns = list(
             dict.fromkeys(
                 config.ticker
-                for config in self._collect_configs(model)
+                for config in all_configs
                 if config.ticker in prices.columns
             )
         )
@@ -404,6 +414,14 @@ class MarketData:
             coverage_rows,
             model,
             model.trading_frequency,
+        )
+        coverage_gaps = _append_partial_last_row_gaps(
+            coverage_gaps,
+            availability,
+            real.trading_calendar,
+            all_configs,
+            model,
+            exclude=set(clamped_live),
         )
         actual_start = prices.index.min().date()
         actual_end = prices.index.max().date()
@@ -981,6 +999,122 @@ def _checked_role_tickers(model: "Model") -> list[str]:
                 + model.defensive_tickers
             )
         )
+    )
+
+
+def _partial_candidates(
+    availability: pd.DataFrame,
+    configs: list[TickerConfig],
+    model: Model,
+    anchor: pd.Timestamp,
+    exclude: AbstractSet[str],
+) -> list[str]:
+    """Return config-active checked tickers in first-occurrence order."""
+    config_by_ticker = {config.ticker: config for config in configs}
+    candidates: list[str] = []
+    for ticker in _checked_role_tickers(model):
+        if ticker not in availability.columns or ticker in exclude:
+            continue
+        config = config_by_ticker.get(ticker)
+        if config is not None and (
+            (config.valid_to is not None and config.valid_to < anchor.date())
+            or (config.valid_from is not None and config.valid_from > anchor.date())
+        ):
+            continue
+        candidates.append(ticker)
+    return candidates
+
+
+def _partial_gap_bounds(
+    bounded: pd.DataFrame, ticker: str, window_start: date
+) -> tuple[date, date]:
+    """Return in-bounds availability dates or the explicit empty fallback."""
+    available = bounded.index[bounded[ticker]]
+    if available.empty:
+        return window_start, window_start
+    return available[0].date(), available[-1].date()
+
+
+def _last_canonical_row(
+    trading_calendar: pd.DatetimeIndex, index: pd.Index
+) -> pd.Timestamp | None:
+    """Return the latest trading-calendar row present in index, if any.
+
+    Walks the calendar from its end so the common case (the last canonical
+    row is in the frame) resolves in one membership check instead of a full
+    index intersection.
+    """
+    for ts in reversed(trading_calendar):
+        if ts in index:
+            return pd.Timestamp(ts)
+    return None
+
+
+def _detect_partial_last_row(
+    availability: pd.DataFrame,
+    trading_calendar: pd.DatetimeIndex,
+    configs: list[TickerConfig],
+    model: Model,
+    exclude: AbstractSet[str] = frozenset(),
+    trailing_tickers: AbstractSet[str] = frozenset(),
+) -> list[CoverageGap]:
+    """Return gaps for checked tickers missing from a split canonical last row."""
+    anchor = _last_canonical_row(trading_calendar, availability.index)
+    if anchor is None:
+        return []
+    candidates = _partial_candidates(availability, configs, model, anchor, exclude)
+    anchor_row = availability.loc[anchor]
+    fresh: list[str] = []
+    stale: list[str] = []
+    for ticker in candidates:
+        (fresh if bool(anchor_row[ticker]) else stale).append(ticker)
+    if not fresh or not stale:
+        return []
+    # Slice only after the split confirms a partial field — the common clean
+    # fetch must not pay for a discarded frame.
+    bounded = availability.loc[pd.Timestamp(model.start_date) : anchor]
+
+    gaps: list[CoverageGap] = []
+    for ticker in stale:
+        if ticker in trailing_tickers:
+            continue
+        data_start, data_end = _partial_gap_bounds(bounded, ticker, model.start_date)
+        gaps.append(
+            CoverageGap(
+                ticker=ticker,
+                gap_type="partial",
+                data_start=data_start,
+                data_end=data_end,
+                window_start=model.start_date,
+                window_end=anchor.date(),
+            )
+        )
+    return gaps
+
+
+def _append_partial_last_row_gaps(
+    coverage_gaps: list[CoverageGap],
+    availability: pd.DataFrame,
+    trading_calendar: pd.DatetimeIndex,
+    configs: list[TickerConfig],
+    model: Model,
+    *,
+    enabled: bool = True,
+    exclude: AbstractSet[str] = frozenset(),
+) -> list[CoverageGap]:
+    """Append partial gaps after trailing detection when emission is enabled."""
+    if not enabled:
+        return coverage_gaps
+    trailing_tickers = {
+        gap.ticker for gap in coverage_gaps if gap.gap_type == "trailing"
+    }
+    return coverage_gaps + _detect_partial_last_row(
+        availability,
+        trading_calendar,
+        configs,
+        model,
+        exclude=exclude,
+        trailing_tickers=trailing_tickers,
     )
 
 
