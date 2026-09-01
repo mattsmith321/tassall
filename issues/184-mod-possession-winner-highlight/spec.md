@@ -3,7 +3,7 @@
 **Type:** mod - add per-cell winner highlighting to the Possession Signals tab
 **Files:** `src/tassall/contracts.py`, `src/tassall/signals/signals.py`, `src/tassall/presentation/excel.py`, `tests/signals/test_signals.py`, `tests/presentation/test_excel.py`, `docs/layers/presentation.md`, `docs/layers/signals.md`
 **Branch:** mod/possession-winner-highlight  (this PR closes #184)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -153,7 +153,7 @@ otherwise. Add winner logic: if `winners` is not None and
 `winners.loc[dt, ticker]` is True, use a winner-specific style instead of the
 normal score or warn style.
 
-**Winner styles:** create two new combined format entries in `_build_styles`:
+**Winner styles:** create two new combined format entries in `_make_styles`:
 
 - `"winner_percent"`: merges `cf_winner` properties (bg_color, border,
   border_color, bold) with `percent` properties (num_format `"0.00%"`,
@@ -230,7 +230,7 @@ Single tier - all changes land together.
    return the per-ticker boolean frame alongside the stance; update
    `SignalLayer.compute` to unpack and pass to `SignalData`.
 3. **excel.py:** add `winner_percent` and `winner_ratio` styles to
-   `_build_styles`; modify `_write_possession_data_rows` signature and cell
+   `_make_styles`; modify `_write_possession_data_rows` signature and cell
    style logic; plumb winners through `write_possession_signals_sheet`.
 4. **Tests and docs.**
 

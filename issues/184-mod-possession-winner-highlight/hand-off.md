@@ -61,3 +61,41 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-01)
+
+- Review #1's missing-rf blocker is folded cleanly. The revised rf winner predicate now requires an available rf score, while preserving the existing conservative defensive stance on partial-rf rows; all-False winners correctly express that no faithful comparison winner exists. The added PERF and RANK cases cover the behavior.
+- Review #1's rf/asset-overlap blocker is folded cleanly. The order-preserving deduplicated column set plus explicit rf-role precedence is unambiguous and compatible with the existing `_possession_ticker_order` contract and its overlap test. A clean implementation can derive the same order locally in Signal without introducing a Presentation-layer dependency.
+- BREADTH alignment is now explicit and safe: reindexing to the displayed index and deduplicated `ticker_cols` with `fill_value=False` gives the absent rf column a boolean False value before row writing. The Signal-produced winner frame is otherwise boolean and shares the possession frame's index, so the lookup has neither a missing-label nor NaN-truthiness path under the stated contract.
+- The tuple-return migration remains contained to one production caller plus direct private-helper tests, and the defaulted contract field remains backward-compatible with current stubs and fixtures.
+- The style properties, precedence, sign-CF composition, tests, and helper-extraction escape hatch are sufficient for visual fidelity and the CC <= 10 gate. Non-blocking code-name correction: the current factory is `_make_styles`, not `_build_styles`. Also, the re-review request's aside that `good_percent` / `good_ratio` are green is inaccurate: those existing formats already use the selected-gold fill and border. Keeping distinct `winner_*` names is still a harmless semantic choice and the spec itself lists the correct properties.
+- Scope and docs remain aligned with the layer boundaries: Signal computes winner identity, Presentation only aligns and formats it, and no DecisionData change is needed while Decision remains pass-through.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-09-01)
+
+Repo access assumed. The spec at issues/184-mod-possession-winner-highlight/spec.md is the source of truth.
+
+Note: the style factory in excel.py is `_make_styles`, not `_build_styles`. The `_compute_possession_signal` return type changes from a single DataFrame to a tuple; existing tests that call the private helpers directly will need to unpack the new return shape. The `possession_winners` field on `SignalData` is `None`-defaulted, so existing buy-and-hold stubs and keyword-based fixtures do not need changes.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/possession-winner-highlight (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
