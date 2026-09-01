@@ -583,7 +583,7 @@ class SignalData:
 
     Produced by: SignalLayer.compute() (TAA strategies); buy-and-hold
                  strategies construct minimal stub frames.
-    Consumed by: Decision layer.
+    Consumed by: Decision and Presentation layers.
 
     by_universe frames (all on the trading_frequency index, full window):
       "possession" → column "next_possession":
@@ -592,6 +592,14 @@ class SignalData:
                      ticker string | NaN (slot unfilled)
       "defensive"  → same shape as "offensive"
 
+    possession_winners is a boolean frame on the possession frame's index.
+    True identifies a ticker that won or contributed to Gate 1 on that row.
+    ABSOLUTE mode includes risk-free first plus the deduplicated possession
+    assets; risk-free is True for a defensive fallback with an available rf
+    score. BREADTH includes possession assets only and marks positive-momentum
+    contributors on offensive rows. Rows without a faithful winner are all
+    False. Buy-and-hold stubs leave this field as None.
+
     All values are END-of-period recommendations for the NEXT period —
     no shift applied here (Allocation's job). Selections only: scores stay
     in IndicatorData; DecisionReason is entirely a Decision layer concern.
@@ -599,6 +607,7 @@ class SignalData:
 
     by_universe: dict[str, pd.DataFrame]
     trading_frequency: str  # carried forward
+    possession_winners: pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------

@@ -236,9 +236,13 @@ terminal markers and rely on the CLI warning to name the awaited tickers.
   selected ticker's score cell by comparing the row's Asset Signal slot(s) to
   ticker literals. PERF tabs compose the gold fill/border/bold with green/red
   sign-CF font colour; RANK tabs retain the winner highlight without sign CF.
-- Possession Signals still has no per-cell winner highlight. Its faithful
-  stored-data design with explicit ABSOLUTE/BREADTH semantics is deferred to
-  #184.
+- Possession Signals applies the winner highlight directly while writing each
+  score cell, driven by `SignalData.possession_winners` rather than inferred in
+  Presentation. ABSOLUTE highlights every asset that beats risk-free, or the
+  available risk-free fallback on defensive rows; BREADTH highlights positive-
+  momentum contributors on offensive rows only. PERF sign CF composes its
+  green/red font with the direct gold fill/border/bold; RANK keeps the gold
+  highlight without sign CF.
 - Awaited terminal score cells use the direct Neutral-yellow `warn_bg` format;
   this explanatory marker is not winner formatting and does not alter sign CF.
 - Green/red sign CF on return columns and PERF score columns (Excel
