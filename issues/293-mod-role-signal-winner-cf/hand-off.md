@@ -255,3 +255,41 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-01)
+
+Implemented the approved v3 spec on `mod/role-signal-winner-cf`.
+
+Changes:
+
+- `src/tassall/presentation/excel.py`: `_format_role_signal_sheet` now adds one
+  formula-based winner rule per Offensive/Defensive score column. Formulas lock
+  the Asset Signal column(s), adjust by row, use `OR` for multiple asset slots,
+  escape embedded ticker quotes for Excel string literals, reuse `cf_winner`,
+  and remain active for both PERF and RANK weighting.
+- `tests/presentation/test_excel.py`: replaced CF-group-count assertions with
+  flattened rule assertions and added coverage for exact single-slot ranges and
+  formulas across two tickers in both universes, multi-slot `OR` formulas,
+  unconditional RANK winner rules, PERF winner/sign composition, selected dxf
+  fill/border/bold, and embedded-quote escaping.
+- `docs/layers/presentation.md`: documented the role-tab selected-score
+  highlight and PERF/RANK composition, narrowed #184's deferral to Possession
+  Signals, and synchronized the existing hub winner description with the current
+  selected-gold palette.
+
+Verification:
+
+- Focused role-signal tests: 8 passed.
+- Full presentation workbook tests: 246 passed.
+- Full suite: 2,384 passed, 1 skipped.
+- `ruff format .`: clean (86 files unchanged on final run).
+- `ruff check .`: clean.
+- `mypy src/`: clean (46 source files).
+- `xenon --max-absolute B --max-modules B --max-average A src/`: clean.
+- `pip-audit -r requirements.txt --desc`: no known vulnerabilities.
+- Live acceptance run from `tassall-lab`:
+  `tassall MJS-Sixth-Sense-Best --excel-results` succeeded. The generated
+  workbook contains six Offensive Signals and two Defensive Signals expression
+  rules with the expected per-column ranges and Asset Signal references.
+
+No push, PR, merge, or `main` operation performed.
