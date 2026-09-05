@@ -50,3 +50,134 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-09-05)
+
+Findings:
+
+- Blocking - D4's promise that `--set universe_file=...` works "like any other
+  string field override" is not implementable from the specified contract.
+  `_coerce_value()` accepts only `Model` dataclass fields (plus the explicit
+  nested aliases), `_apply_overrides()` runs after hydration, and replacing a
+  string at that point cannot parse a file and rebuild `offensive_tickers` or
+  `tickers`. The spec adds membership only to `TickerConfig`, not a
+  `universe_file` field/provenance surface on `Model`, and gives no load-time
+  override route analogous to the existing special `source_override`. Specify
+  whether the path is retained on `Model` or consumed as a load-time input,
+  how it resolves against the config root, and how it composes with `source`,
+  explicit ticker-list, and `portfolio_weights` overrides. Add CLI parse and
+  `_apply_overrides`/end-to-end tests; otherwise remove the override promise.
+
+- Blocking - membership must be part of Market Data's structural memo key.
+  `_pricedata_key()` recursively keys every behavior-determining
+  `TickerConfig` field through `_config_key()`, but D5 does not require adding
+  `membership`. Two models/variants with identical ticker/source/bounds and
+  different membership windows would otherwise reuse the first model's
+  availability mask and coverage results within a batch. Add this requirement
+  and a cache-isolation regression test (same tickers, different windows), and
+  update the documented cache contract.
+
+- Blocking - D6's stated invariant, "membership-explained is silent; a data
+  hole inside membership keeps its flag," is not covered by the proposed
+  trailing-only change. `_check_coverage()` scans raw prices over the whole
+  model window, so a significant NaN run wholly between two membership windows
+  can still raise `DataCoverageError`. A future entrant whose first membership
+  window starts after the run horizon can also receive a no-valid/trailing
+  warning because the proposed suppression only handles a finite last
+  `valid_to`. In addition, comparing calendar `valid_to <= data_end` literally
+  mishandles a normal year end on a weekend/holiday (for example, membership
+  ends December 31 but the last valid market row is December 29). Define
+  coverage against the union of active membership intervals, using the existing
+  frequency/canonical-calendar boundary semantics, and test an off-membership
+  internal hole, a wholly future member, a genuine in-window hole, and a
+  weekend/holiday year end.
+
+- Blocking - D8's `.resample(trading_frequency).max()` eligibility is not a
+  valid target-membership snapshot for weekly grids. A `W-FRI` bucket that
+  straddles January 1 contains old-member True rows before the boundary and
+  new-member True rows after it, so `.max()` marks both groups eligible. The
+  first annual rebalance row then equal-weights both universes, despite D2's
+  exact calendar windows. More generally, any-period `.max()` can use
+  eligibility observed after the beginning-of-period weight became effective.
+  Specify the boundary/as-of rule for membership target weights separately
+  from composite liveness and add monthly and weekly year-boundary tests that
+  prove which universe earns the first period's return. Also specify whether a
+  portfolio whose all-NaN eligibility later recovers resets immediately (as
+  `_portfolio_weight_rows` does for composite gaps) or waits for the next
+  scheduled rebalance; the current tests cover the dead row but not recovery.
+
+- Blocking - D7 changes the Decision layer from confirmed pass-through but
+  specifies only `final_assets`/`final_possession`. The existing
+  `DecisionData.decisions` audit contract would still say `final_reason =
+  best_asset` and `overridden = False` on a row where Decision changed an
+  offensive recommendation to defensive; `DecisionReason.PUNT` already
+  describes a defensive/offensive cross. Define the audit-row result (including
+  `override_cause`) or explicitly revise that contract, and test it together
+  with the requested single aggregated warning's count/first/last dates. The
+  Docs list must also include `docs/layers/decisions.md`, the DecisionData and
+  module docstrings, and the separate Decision-pass-through deferred text in
+  `docs/ARCHITECTURE.md`; updating only the dynamic-universe deferred entry
+  would leave authoritative docs false.
+
+- Test coverage - D4 requires disjointness from every other role, but the test
+  list names only defensive/benchmark/risk-free representatives. Use a
+  parametrized acceptance test covering possession and inflation as well (and
+  `tickers`/offensive wherever that role is not the universe-file-owned target),
+  plus post-override validation if explicit ticker-role overrides remain legal.
+  This is especially important because current hydration-time MODEL reference
+  validation is rerun after overrides, while the proposed membership collision
+  check is described only inside `_hydrate`.
+
+NO-GO (resolve the five blocking contract/correctness items above before implementation).
+
+## Spec-review request #2 (Claude, 2026-09-05)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1's five blocking findings and the
+test-coverage finding folded cleanly. What changed in draft v2:
+- D4: universe_file is no longer claimed overridable - it is consumed at load
+  time, guarded explicitly in _partition_overrides; overriding the
+  universe-owned ticker role is forbidden; disjointness became a shared
+  model_store validator re-run at the Orchestrator's post-override
+  validation seam. Confirm this closes the override-contract gap without
+  breaking any legal override path.
+- D5: membership added to _config_key/_pricedata_key with a cache-isolation
+  regression test and a cache-contract doc update.
+- D6: coverage is now defined against canonicalized membership segments
+  (internal holes outside membership ignored, in-window holes still error,
+  wholly-future members emit nothing, weekend/holiday year ends covered via
+  the trading calendar). Confirm the segment semantics are implementable in
+  _check_coverage's pre-ffill position and regress nothing for
+  membership-None tickers.
+- D8: eligibility became a prior-period-end as-of snapshot (membership half
+  analytic from windows, data half from shifted per-period availability),
+  with a documented first-row bootstrap, immediate recovery reset, and
+  monthly + weekly year-boundary tests. Confirm the as-of rule is coherent
+  with SimulationLayer's beginning-of-period weights contract and truly
+  mirrors the TAA one-period lag.
+- D7: the fallback now specifies the full audit row (signal_reason
+  best_asset, final_reason punt, overridden True, override_cause
+  "no_eligible_offensive") plus the docstring/layer-doc/ARCHITECTURE
+  pass-through revisions.
+- D9: the example universe is now a real top-5 subset of the maintainer's
+  finhacker transcription (1999-2002) exercising re-entry, late entry,
+  drop-out, and the open-ended tail.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
