@@ -478,6 +478,21 @@ so far live only in code/spec docs:
 
 ## Deferred / Future
 
+### Point-in-time membership coverage (#199)
+
+`TickerConfig.membership` is composed into the pre-fill availability mask.
+Dates outside every inclusive membership window are unavailable. Coverage is
+checked independently inside each canonicalized membership segment: absence
+between segments is silent, while internal or trailing absence inside a
+segment retains the normal error/warning behavior. A ticker can consequently
+emit multiple trailing records. Partial-terminal detection considers only
+members active at the canonical anchor, and only a trailing record whose
+segment reaches that anchor suppresses a partial record. A historical segment
+gap may therefore still yellow-highlight the model End Date in Excel.
+
+Membership is part of the structural `PriceData` memo key so models with
+different windows never share an availability result.
+
 - **BYOD / BYOT** — user-supplied data/tickers; exclusively this layer's
   concern; credentials never in INI files; future user-supplied data rides
   the user-sources `data/<KEY>` convention (workspace-tracked, or untracked

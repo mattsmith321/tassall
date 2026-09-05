@@ -61,6 +61,7 @@ from tassall.model_store.model_store import (
     validate_model_status,
     validate_portfolio_trade_execution,
     validate_trade_execution,
+    validate_universe_role_disjointness,
 )
 from tassall.presentation.excel import (
     ExcelPresenter,
@@ -1342,6 +1343,7 @@ def _validate_model_overrides(
         model_store,
     )
     model_store.validate_model_references(validated, config_dir=config_dir)
+    validate_universe_role_disjointness(validated)
     if validated.portfolio_config is not None:
         model_store.validate_portfolio_config(
             validated.name,
@@ -1566,6 +1568,11 @@ def _apply_portfolio_overrides(
         raise ValueError(
             f"Model '{model.name}' is not PORTFOLIO; portfolio_weights cannot be overridden"
         )
+    if any(ticker.membership is not None for ticker in model.tickers):
+        raise ValueError(
+            "portfolio_weights cannot be overridden on a universe_file model - "
+            "weights are implicitly equal over the eligible members"
+        )
     weights = portfolio_overrides["portfolio_weights"]
     if not isinstance(weights, list):
         raise ValueError("portfolio_weights must be a list of integers")
@@ -1607,6 +1614,18 @@ def _apply_taa_scalar_overrides(
     )
 
 
+def _validate_universe_owned_override(
+    model: Model, flat_overrides: dict[str, Any]
+) -> None:
+    """Reject replacement of a role populated by a universe file."""
+    owned_role = "tickers" if model.strategy == "PORTFOLIO" else "offensive_tickers"
+    owned_configs = getattr(model, owned_role)
+    if owned_role in flat_overrides and any(
+        config.membership is not None for config in owned_configs
+    ):
+        raise ValueError(f"{owned_role} cannot be overridden on a universe_file model")
+
+
 def _apply_overrides(
     model: "Model",
     overrides: dict[str, "Any"],
@@ -1642,6 +1661,7 @@ def _apply_overrides(
     flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides = (
         _partition_overrides(model, overrides)
     )
+    _validate_universe_owned_override(model, flat_overrides)
     resolved_flat_overrides = {
         key: _resolve_override_value(key, value, model, model_store)
         for key, value in flat_overrides.items()

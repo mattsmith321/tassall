@@ -667,6 +667,10 @@ class TestCoerceValue:
         with pytest.raises(ValueError, match="Unknown Model field"):
             _coerce_value("nonexistent_field", "anything")
 
+    def test_universe_file_is_not_a_cli_override_field(self):
+        with pytest.raises(ValueError, match="Unknown Model field"):
+            _coerce_value("universe_file", "universe.csv")
+
     def test_invalid_date_format_raises(self):
         with pytest.raises(ValueError, match="date"):
             _coerce_value("start_date", "not-a-date")

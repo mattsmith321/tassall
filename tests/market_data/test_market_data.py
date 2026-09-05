@@ -1634,7 +1634,10 @@ class TestPriceDataBatchMemo:
         elif determinant == "trading_frequency":
             changes["trading_frequency"] = "W-FRI"
         elif determinant == "universe_membership":
-            changes["tickers"] = [TickerConfig(ticker="IEF", source="YF")]
+            changed_offensive = replace(
+                first_offensive,
+                membership=((date(2020, 1, 1), None),),
+            )
         elif determinant == "source":
             changed_offensive = replace(first_offensive, source="TIINGO")
         elif determinant == "valid_from":
@@ -1675,6 +1678,9 @@ class TestPriceDataBatchMemo:
 
         assert second is not first
         assert assemble.call_count == 2
+        if determinant == "universe_membership":
+            assert bool(first.availability.loc["2019-12-31", "SPY"])
+            assert not bool(second.availability.loc["2019-12-31", "SPY"])
 
     def test_role_collision_does_not_reuse_coverage_result(self):
         refs = {

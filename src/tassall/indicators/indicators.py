@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 
+import numpy as np
 import pandas as pd
 
 from tassall.contracts import IndicatorData, Model, PriceData, Universe
@@ -110,6 +111,16 @@ class IndicatorLayer:
         )
         _debug_df(f"[{model.name}] prices.prices (input)", prices.prices)
 
+        membership_model = any(
+            config.membership is not None
+            for configs in (
+                model.offensive_tickers,
+                model.possession_tickers,
+                model.defensive_tickers,
+            )
+            for config in configs
+        )
+
         for universe in Universe:
             frames: list[pd.DataFrame] = []
 
@@ -131,7 +142,12 @@ class IndicatorLayer:
                 )
 
                 # Apply availability mask: NaN out unavailable (date, ticker) cells
-                lbp_scores = self._apply_availability(lbp_scores, prices.availability)
+                lbp_scores = self._apply_availability(
+                    lbp_scores,
+                    prices.availability,
+                    trading_calendar=prices.trading_calendar,
+                    canonical_projection=membership_model,
+                )
                 _debug_df(
                     f"[{model.name}] lbp_scores [{universe.value}] (post-mask)",
                     lbp_scores,
@@ -170,6 +186,9 @@ class IndicatorLayer:
     def _apply_availability(
         scores: pd.DataFrame,
         availability: pd.DataFrame,
+        *,
+        trading_calendar: pd.DatetimeIndex | None = None,
+        canonical_projection: bool = False,
     ) -> pd.DataFrame:
         """
         Set lbp_score to NaN for (date, ticker) cells where the ticker
@@ -180,6 +199,14 @@ class IndicatorLayer:
         be in all universe computations) are left untouched.
         """
         scores = scores.copy()
+        canonical_rows: pd.DatetimeIndex | None = None
+        has_row: np.ndarray | None = None
+        if canonical_projection:
+            assert trading_calendar is not None
+            # One label -> last-canonical-row mapping, shared by every ticker.
+            positions = trading_calendar.searchsorted(scores.index, side="right") - 1
+            has_row = positions >= 0
+            canonical_rows = trading_calendar[positions.clip(min=0)]
         for ticker in scores.columns:
             if ticker in availability.columns:
                 # Reindex availability to match scores index (trading_frequency
@@ -187,12 +214,22 @@ class IndicatorLayer:
                 # bool series to object dtype when it introduces NaN, and `~`
                 # on object-dtype Python bools yields -1/-2 integers (crashes
                 # .loc, and is removed outright in Python 3.16).
-                avail = (
-                    availability[ticker]
-                    .reindex(scores.index, method="ffill")
-                    .fillna(False)
-                    .astype(bool)
-                )
+                if canonical_projection:
+                    assert canonical_rows is not None and has_row is not None
+                    values = (
+                        availability[ticker]
+                        .reindex(canonical_rows)
+                        .fillna(False)
+                        .to_numpy(dtype=bool)
+                    )
+                    avail = pd.Series(values & has_row, index=scores.index)
+                else:
+                    avail = (
+                        availability[ticker]
+                        .reindex(scores.index, method="ffill")
+                        .fillna(False)
+                        .astype(bool)
+                    )
                 scores.loc[~avail, ticker] = float("nan")
         return scores
 

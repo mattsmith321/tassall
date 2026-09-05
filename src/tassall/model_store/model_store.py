@@ -71,6 +71,41 @@ class LbpSymbolError(ModelError):
         super().__init__(f"LBP weight symbol '{symbol}' could not be resolved")
 
 
+def validate_universe_role_disjointness(model: Model) -> None:
+    """Reject reuse of a universe-file symbol in another model ticker role."""
+    members = {
+        config.ticker
+        for configs in (model.tickers, model.offensive_tickers)
+        for config in configs
+        if config.membership is not None
+    }
+    if not members:
+        return
+    roles = (
+        ("tickers", model.tickers),
+        ("offensive_tickers", model.offensive_tickers),
+        ("defensive_tickers", model.defensive_tickers),
+        ("possession_tickers", model.possession_tickers),
+        ("risk_free_ticker", [model.risk_free_ticker]),
+        ("benchmark_ticker", [model.benchmark_ticker]),
+        ("inflation_ticker", [model.inflation_ticker]),
+    )
+    for role, configs in roles:
+        collision = next(
+            (
+                config.ticker
+                for config in configs
+                if config.membership is None and config.ticker in members
+            ),
+            None,
+        )
+        if collision is not None:
+            raise ModelError(
+                f"Model '{model.name}': universe_file ticker '{collision}' "
+                f"also appears in role '{role}'"
+            )
+
+
 def validate_model_status(model_name: str, status: str) -> str:
     """Normalize and validate a Model status from INI or CLI overrides."""
     normalized = status.strip().lower()
@@ -626,6 +661,10 @@ class ModelStore:
                     )
                 core["tickers"] = [self._parse_ticker(singular_ticker, source)]
 
+            self._apply_universe_file(
+                model_name, raw, strategy, source, core, config_dir
+            )
+
             taa_config, portfolio_config, warmup_days = self._parse_strategy_specific(
                 model_name,
                 raw,
@@ -732,6 +771,51 @@ class ModelStore:
             ),
         )
 
+    def _apply_universe_file(
+        self,
+        model_name: str,
+        raw: configparser.SectionProxy,
+        strategy: str,
+        source: str,
+        core: dict[str, Any],
+        config_dir: Path | None = None,
+    ) -> None:
+        """Expand an optional universe file into the strategy-owned ticker role.
+
+        Relative paths resolve against the per-call config_dir override when
+        one scoped this load, falling back to the store's config root.
+        """
+        value = raw.get("universe_file", "").strip()
+        if not value:
+            return
+        if strategy == "ASSET":
+            raise ModelError(
+                f"Model '{model_name}': 'universe_file' is not valid for ASSET"
+            )
+        owned_role = "tickers" if strategy == "PORTFOLIO" else "offensive_tickers"
+        if core[owned_role]:
+            raise ModelError(
+                f"Model '{model_name}': specify '{owned_role}' or 'universe_file', not both"
+            )
+        if strategy == "PORTFOLIO" and raw.get("portfolio_weights", "").strip():
+            raise ModelError(
+                f"Model '{model_name}': 'portfolio_weights' cannot be used with "
+                "'universe_file'"
+            )
+        from tassall.model_store.universe_file import load_universe_file
+
+        path = Path(value)
+        if not path.is_absolute():
+            path = (config_dir or self._config_dir) / path
+        windows_by_ticker = load_universe_file(path)
+        core[owned_role] = [
+            dataclasses.replace(
+                self._parse_ticker(ticker, source),
+                membership=windows,
+            )
+            for ticker, windows in windows_by_ticker.items()
+        ]
+
     def _finish_hydration(
         self,
         model: Model,
@@ -739,6 +823,7 @@ class ModelStore:
         validate_references: bool,
     ) -> Model:
         """Apply shared reference validation after ordinary hydration."""
+        validate_universe_role_disjointness(model)
         if validate_references:
             self.validate_model_references(model, config_dir=config_dir)
         return model
@@ -1117,7 +1202,12 @@ class ModelStore:
         raw: configparser.SectionProxy,
         tickers: list[TickerConfig],
     ) -> PortfolioConfig:
-        weights = self._parse_int_list(raw, "portfolio_weights", model_name)
+        membership_mode = any(ticker.membership is not None for ticker in tickers)
+        weights = (
+            []
+            if membership_mode
+            else self._parse_int_list(raw, "portfolio_weights", model_name)
+        )
         rebalance_frequency = raw.get("rebalance_frequency", "YE").strip()
 
         portfolio_config = PortfolioConfig(
@@ -1135,6 +1225,8 @@ class ModelStore:
     ) -> None:
         """Validate one hydrated or override-rebuilt PORTFOLIO config."""
         weights = portfolio_config.weights
+        if any(ticker.membership is not None for ticker in tickers) and not weights:
+            return
         if not weights:
             raise ModelError(
                 f"Model '{model_name}': 'portfolio_weights' is required for PORTFOLIO strategy"

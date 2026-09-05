@@ -7,10 +7,10 @@ on real-world field conditions (drawdown thresholds, Gate 2 checks, etc.).
 
 ## Current implementation — confirmed pass-through
 
-All override logic is deferred. The layer confirms every Signal recommendation
-as BEST_ASSET with no modifications. This establishes the DecisionData contract
-for downstream layers (Allocation, Simulation) without blocking the primary
-verification target of getting TDM/ADM working end-to-end.
+Signal recommendations normally pass through unchanged. The one implemented
+override falls back to available defensive selections when a membership
+model's possession is offensive but its offensive selection is empty;
+membership-free models are always pure pass-through.
 
 ## What is deferred
 
@@ -19,7 +19,7 @@ The following are explicitly deferred pending a decision-flags design session:
   - Asset-level drawdown threshold (SUBSTITUTION)
   - Model-level drawdown threshold (TIMEOUT)
   - AUDIBLE and TURNOVER transition-period overrides
-  - PUNT fallback (Gate 2 fail / all assets DD-disqualified)
+  - Other PUNT fallbacks (Gate 2 fail / all assets DD-disqualified)
   - "Decision flags" parameter design in Model
 
 See docs/decisions/2026-03.md entry [2026-03] Decision Layer — Pass-Through.
@@ -63,6 +63,7 @@ _COL_OVERRIDE_CAUSE = "override_cause"
 # Possession string values — mirror Signal layer constants
 _POSSESSION_OFFENSIVE = "offensive"
 _POSSESSION_DEFENSIVE = "defensive"
+_NO_ELIGIBLE_OFFENSIVE = "no_eligible_offensive"
 
 
 # ===========================================================================
@@ -77,8 +78,8 @@ class DecisionLayer:
     Consumes: SignalData, Model
     Produces: DecisionData
 
-    Currently a confirmed pass-through: all Signal recommendations are
-    accepted as BEST_ASSET with no overrides applied.
+    Normally a confirmed pass-through, with one empty-offensive fallback
+    that applies to membership models only.
     """
 
     def compute(self, signals: SignalData, model: Model) -> DecisionData:
@@ -106,7 +107,10 @@ class DecisionLayer:
         possession_series = _extract_possession(signals)
         logger.debug("Possession series head:\n%s", possession_series.head())
 
-        decisions_df = _build_decisions_df(possession_series)
+        possession_series, fallback = _apply_empty_offensive_fallback(
+            signals, possession_series, model
+        )
+        decisions_df = _build_decisions_df(possession_series, fallback)
         logger.debug("Decisions DataFrame head:\n%s", decisions_df.head())
 
         final_assets_df = _build_final_assets(signals, possession_series, model)
@@ -145,7 +149,10 @@ def _extract_possession(signals: SignalData) -> pd.Series:
     return poss_df["next_possession"].copy()
 
 
-def _build_decisions_df(possession_series: pd.Series) -> pd.DataFrame:
+def _build_decisions_df(
+    possession_series: pd.Series,
+    fallback: pd.Series | None = None,
+) -> pd.DataFrame:
     """
     Build the decisions audit DataFrame.
 
@@ -174,20 +181,88 @@ def _build_decisions_df(possession_series: pd.Series) -> pd.DataFrame:
     # Object-dtype Series constructed from Python lists hold all types cleanly.
     best_asset = DecisionReason.BEST_ASSET.value
 
-    reason_col = [float("nan") if nan else best_asset for nan in is_nan]
-    overridden_col = [float("nan") if nan else False for nan in is_nan]
-    cause_col = [float("nan") if nan else None for nan in is_nan]
+    fallback_values = (
+        [False] * len(index)
+        if fallback is None
+        else fallback.reindex(index).fillna(False).tolist()
+    )
+    rows = [
+        _decision_audit_values(nan, bool(used), best_asset)
+        for nan, used in zip(is_nan, fallback_values, strict=True)
+    ]
+    columns = zip(*rows, strict=True) if rows else ((), (), (), ())
+    reason_col, final_col, overridden_col, cause_col = map(list, columns)
 
     decisions = pd.DataFrame(
         {
             _COL_SIGNAL_REASON: pd.Series(reason_col, index=index, dtype=object),
-            _COL_FINAL_REASON: pd.Series(reason_col, index=index, dtype=object),
+            _COL_FINAL_REASON: pd.Series(final_col, index=index, dtype=object),
             _COL_OVERRIDDEN: pd.Series(overridden_col, index=index, dtype=object),
             _COL_OVERRIDE_CAUSE: pd.Series(cause_col, index=index, dtype=object),
         },
     )
 
     return decisions
+
+
+def _decision_audit_values(
+    is_nan: bool, fallback: bool, best_asset: str
+) -> tuple[object, object, object, object]:
+    """Return one DecisionData audit row."""
+    if is_nan:
+        missing = float("nan")
+        return missing, missing, missing, missing
+    if fallback:
+        return best_asset, DecisionReason.PUNT.value, True, _NO_ELIGIBLE_OFFENSIVE
+    return best_asset, best_asset, False, None
+
+
+def _model_has_membership(model: Model) -> bool:
+    """Return whether any TAA universe ticker carries membership windows."""
+    return any(
+        config.membership is not None
+        for configs in (
+            model.offensive_tickers,
+            model.possession_tickers,
+            model.defensive_tickers,
+        )
+        for config in configs
+    )
+
+
+def _apply_empty_offensive_fallback(
+    signals: SignalData,
+    possession: pd.Series,
+    model: Model,
+) -> tuple[pd.Series, pd.Series]:
+    """Flip offensive rows with no offensive pick to an available defense.
+
+    Scoped to membership models only: a membership-free model keeps its
+    historical behavior (an empty offensive selection stays an empty
+    holding), preserving validated shelf-model results.
+    """
+    if not _model_has_membership(model):
+        return possession, pd.Series(False, index=possession.index)
+    slots = [f"next_asset_{index + 1}" for index in range(model.num_assets)]
+    offensive = signals.by_universe[_POSSESSION_OFFENSIVE].reindex(possession.index)
+    defensive = signals.by_universe[_POSSESSION_DEFENSIVE].reindex(possession.index)
+    fallback = (
+        possession.eq(_POSSESSION_OFFENSIVE)
+        & offensive.reindex(columns=slots).isna().all(axis=1)
+        & defensive.reindex(columns=slots).notna().any(axis=1)
+    )
+    result = possession.copy()
+    result.loc[fallback] = _POSSESSION_DEFENSIVE
+    dates = fallback.index[fallback]
+    if len(dates):
+        logger.warning(
+            "Decision fallback: %d period(s) had no eligible offensive asset, "
+            "%s to %s.",
+            len(dates),
+            dates[0].date(),
+            dates[-1].date(),
+        )
+    return result, fallback
 
 
 def _build_final_assets(

@@ -206,6 +206,17 @@ behavior remains the legacy any-asset-live policy.
 
 ## Deferred / Future
 
+### PORTFOLIO membership mode (#199)
+
+A PORTFOLIO hydrated from `universe_file` ignores static target weights and
+equal-weights the eligible set at canonical as-of snapshots. Each holding
+period uses the prior period label's last canonical row; the initial row uses
+its own last canonical row. Scheduled rebalance dates still reset drift, and
+every eligibility-set transition also forces a reset, so annual, quarterly,
+and mixed membership cadences rotate at the same time as TAA. Empty sets emit
+all-NaN rows and the first recovery resets immediately. Between resets,
+available weights drift with per-ticker NaN-tolerant returns.
+
 - **Plugin system** — a future plugin would register itself into
   `STRATEGY_REGISTRY` at import time; the registry is deliberately the
   only extension point.

@@ -1,7 +1,7 @@
 # Decision Layer
 
 **Pipeline position:** Consumes `SignalData` + `Model`, produces `DecisionData`
-**Status:** Built ✓ — as a deliberate confirmed pass-through; all override logic deferred
+**Status:** Built - pass-through plus the empty-offensive defensive fallback
 **Entry point:** `src/tassall/decisions/decisions.py` — `DecisionLayer` class
 **Output contract:** `DecisionData` (defined in `src/tassall/contracts.py`)
 **Last synced with code:** 2026-08-14
@@ -14,11 +14,11 @@ The "sideline coach": check field conditions against the Signal layer's
 recommended play, then confirm it or call an audible. Owns `DecisionReason`
 and the per-period audit trail.
 
-**Current state — confirmed pass-through.** Every non-warmup Signal
+**Current state - normally confirmed pass-through.** Every non-warmup Signal
 recommendation is confirmed as `BEST_ASSET` with `overridden=False`. This is
-a deliberate first build: it establishes the `DecisionData` contract for
-Allocation/Simulation without blocking end-to-end verification. The override
-logic below is deferred, not missing by accident.
+the normal path. The single implemented override is the membership-driven
+empty-offensive fallback documented below; discretionary logic remains
+deferred.
 
 **Invocation:** TAA strategies (`XDM`, `BAA`) via `TAABaseStrategy`.
 Buy-and-hold strategies bypass this layer and construct a minimal stub
@@ -64,8 +64,8 @@ docstrings in `src/tassall/contracts.py`:
   of both unshifted offensive and defensive `next_asset_1..N` frames so
   Allocation can lag the always-invested reference sleeves without reaching
   back to `SignalData`.
-- **`DecisionReason`** — the six-value reason enum. Only `BEST_ASSET` is
-  produced today; the other five await the deferred override logic below.
+- **`DecisionReason`** — the six-value reason enum. `BEST_ASSET` is normal;
+  the empty-offensive fallback emits `PUNT`.
 - **`PeriodDecision`** — schema documentation for the `decisions` frame's
   rows; nothing constructs instances.
 
@@ -74,11 +74,13 @@ docstrings in `src/tassall/contracts.py`:
 ## Pass-Through Pipeline — `DecisionLayer.compute(signals, model)`
 
 1. Extract the `next_possession` series from `SignalData`.
-2. **Build the decisions audit frame** — per period: NaN possession (warmup
-   / data gap) → NaN across all columns; otherwise
-   `signal_reason = final_reason = "best_asset"`, `overridden = False`,
-   `override_cause = None`.
-3. **Build `final_assets`** by mirroring Signal selections with vectorized,
+2. Detect offensive rows with no offensive selection and an available
+   defensive selection. Flip confirmed possession to defensive and emit one
+   count/first/last warning.
+3. **Build the decisions audit frame** - warmup remains NaN; normal rows are
+   pass-through; fallback rows record `final_reason=punt`, `overridden=True`,
+   and `override_cause=no_eligible_offensive`.
+4. **Build `final_assets`** by mirroring Signal selections with vectorized,
    pd.NA-safe possession masks: offensive stance copies the offensive universe's
    `next_asset_1..N`, defensive copies defensive. Only dates present in the
    matching source frame are assigned, preserving source `None` / NaN cells
@@ -86,10 +88,10 @@ docstrings in `src/tassall/contracts.py`:
    unrecognized possession value is treated as NaN with an aggregated WARNING
    that retains each offending date and value (defensive-in-depth; Signal
    shouldn't produce one).
-4. Copy both offensive and defensive `next_asset_1..N` frames into
+5. Copy both offensive and defensive `next_asset_1..N` frames into
    `universe_assets` unchanged. Both frames are retained regardless of the
    confirmed possession because the reference sleeves are always invested.
-5. Carry `next_possession` through unchanged as `final_possession`.
+6. Carry the confirmed possession through as `final_possession`.
 
 No shifting here — outputs remain end-of-period recommendations for the
 next period; `shift(1)` is applied once, in Allocation.
@@ -117,6 +119,17 @@ Explicitly deferred pending a dedicated decision-flags design session
 ---
 
 ## Layer Decisions
+
+### Empty-offensive fallback (#199)
+
+Scoped to membership models (any universe ticker carrying membership
+windows); membership-free models are always pure pass-through, preserving
+validated shelf-model behavior. When a membership model's possession is
+offensive but every offensive slot is empty and at least one defensive slot
+is filled, Decision mirrors the defensive slots and changes final possession
+to defensive. The audit row retains `signal_reason=best_asset`
+and records `final_reason=punt`, `overridden=True`, and
+`override_cause=no_eligible_offensive`. All other rows remain pass-through.
 
 Condensed from `docs/DECISIONS.md` (full rationale there):
 

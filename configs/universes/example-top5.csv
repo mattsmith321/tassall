@@ -1,0 +1,6 @@
+# illustrative subset: top-5 of the finhacker.cz year-end top-20 by market cap
+# row date is the ranking as-of date; membership begins the following day
+1999-12-31,MSFT,CSCO,WMT,GE,XOM
+2000-12-31,XOM,GE,CSCO,PFE,WMT
+2001-12-31,MSFT,XOM,C,WMT,GE
+2002-12-31,MSFT,XOM,WMT,C,PFE

@@ -41,7 +41,10 @@ from tassall.market_data.sources.base_source import BaseSource
 
 logger = logging.getLogger(__name__)
 
-ConfigKey = tuple[str, str, "date | None", "date | None", "ConfigKey | None"]
+MembershipKey = tuple[tuple[date, date | None], ...] | None
+ConfigKey = tuple[
+    str, str, "date | None", "date | None", MembershipKey, "ConfigKey | None"
+]
 RoleKey = tuple[ConfigKey, ...]
 _CoverageRow = tuple[str, date, date, bool]
 PriceDataKey = tuple[
@@ -69,6 +72,7 @@ def _config_key(c: TickerConfig) -> ConfigKey:
         c.source,
         c.valid_from,
         c.valid_to,
+        c.membership,
         _config_key(c.backfill) if c.backfill is not None else None,
     )
 
@@ -83,6 +87,15 @@ def _has_calendar_dependent_lbp(model: Model) -> bool:
     taa_config = model.taa_config
     return taa_config is not None and any(
         {"D", "W"} & set(taa_config.lbp(universe).units) for universe in Universe
+    )
+
+
+def _model_has_membership(model: Model) -> bool:
+    """Return whether a strategy-owned ticker carries membership windows."""
+    return any(
+        config.membership is not None
+        for configs in (model.tickers, model.offensive_tickers)
+        for config in configs
     )
 
 
@@ -293,6 +306,7 @@ class MarketData:
             prices,
             model,
             emit_trailing=_emit_coverage,
+            trading_calendar=trading_calendar,
         )
         coverage_gaps = _append_partial_last_row_gaps(
             coverage_gaps,
@@ -405,15 +419,12 @@ class MarketData:
             ordered_columns,
             clamped_live,
         )
-        coverage_rows = _composite_coverage_rows(
-            model,
+        coverage_gaps = _composite_coverage_gaps(
+            prices,
             availability,
             observation_bounds,
-        )
-        coverage_gaps = _emit_trailing_gaps(
-            coverage_rows,
+            real.trading_calendar,
             model,
-            model.trading_frequency,
         )
         coverage_gaps = _append_partial_last_row_gaps(
             coverage_gaps,
@@ -690,6 +701,11 @@ class MarketData:
                     too_late.sum(),
                 )
 
+            if config.membership is not None:
+                availability.loc[
+                    ~_membership_mask(prices.index, config.membership), ticker
+                ] = False
+
         return availability
 
 
@@ -711,6 +727,20 @@ def _genuine_series(
     if config is not None and config.valid_to is not None:
         series = series[series.index <= pd.Timestamp(config.valid_to)]
     return series
+
+
+def _membership_mask(
+    index: pd.Index,
+    windows: tuple[tuple[date, date | None], ...],
+) -> pd.Series:
+    """Return an index-aligned mask for inclusive membership windows."""
+    mask = pd.Series(False, index=index, dtype=bool)
+    for start, end in windows:
+        active = index >= pd.Timestamp(start)
+        if end is not None:
+            active &= index <= pd.Timestamp(end)
+        mask |= active
+    return mask
 
 
 def _chain_is_off_calendar(
@@ -939,12 +969,16 @@ def _scan_internal_gaps(
 
 
 def _emit_trailing_gaps(
-    coverage_rows: list[_CoverageRow], model: Model, freq: str
+    coverage_rows: list[_CoverageRow],
+    model: Model,
+    freq: str,
+    *,
+    horizon_override: date | None = None,
 ) -> list[CoverageGap]:
     """Build trailing-gap records against the run's coverage horizon."""
     valid_ends = [data_end for _, _, data_end, has_data in coverage_rows if has_data]
     if model.open_run:
-        horizon = max(valid_ends) if valid_ends else None
+        horizon = horizon_override or (max(valid_ends) if valid_ends else None)
     else:
         horizon = model.end_date
 
@@ -977,6 +1011,120 @@ def _emit_trailing_gaps(
                 ticker,
                 data_end,
                 horizon,
+            )
+    return gaps
+
+
+def _canonical_membership_segments(
+    windows: tuple[tuple[date, date | None], ...],
+    model: Model,
+    trading_calendar: pd.DatetimeIndex,
+) -> list[tuple[date, date, bool]]:
+    """Intersect membership windows with the run and canonicalize boundaries."""
+    segments: list[tuple[date, date, bool]] = []
+    for start, end in windows:
+        literal_start = max(start, model.start_date)
+        literal_end = min(end or model.end_date, model.end_date)
+        rows = trading_calendar[
+            (trading_calendar >= pd.Timestamp(literal_start))
+            & (trading_calendar <= pd.Timestamp(literal_end))
+        ]
+        if len(rows):
+            segments.append((rows[0].date(), rows[-1].date(), end is None))
+    return segments
+
+
+def _coverage_frontier(
+    prices: pd.DataFrame,
+    model: Model,
+    configs: dict[str, TickerConfig],
+    trading_calendar: pd.DatetimeIndex,
+) -> date | None:
+    """Return the open-run frontier across effective checked segments."""
+    if not model.open_run:
+        return model.end_date
+    ends: list[date] = []
+    for ticker in _checked_role_tickers(model):
+        if ticker not in prices.columns:
+            continue
+        ends.extend(
+            _effective_valid_ends(
+                prices[ticker], configs.get(ticker), model, trading_calendar
+            )
+        )
+    return max(ends) if ends else None
+
+
+def _effective_valid_ends(
+    series: pd.Series,
+    config: TickerConfig | None,
+    model: Model,
+    trading_calendar: pd.DatetimeIndex,
+) -> list[date]:
+    """Return last valid dates from a ticker's effective coverage segments."""
+    if config is not None and config.membership is not None:
+        segments = _canonical_membership_segments(
+            config.membership, model, trading_calendar
+        )
+        valid = [
+            series.loc[pd.Timestamp(start) : pd.Timestamp(end)].dropna()
+            for start, end, _ in segments
+        ]
+        return [frame.index[-1].date() for frame in valid if not frame.empty]
+    valid = series.loc[
+        pd.Timestamp(model.start_date) : pd.Timestamp(model.end_date)
+    ].dropna()
+    return [] if valid.empty else [valid.index[-1].date()]
+
+
+def _check_membership_coverage(
+    series: pd.Series,
+    ticker: str,
+    windows: tuple[tuple[date, date | None], ...],
+    model: Model,
+    trading_calendar: pd.DatetimeIndex,
+    internal_threshold_days: int,
+    period_days: int,
+    open_horizon: date | None,
+    emit_trailing: bool,
+) -> list[CoverageGap]:
+    """Validate and report coverage independently for each membership segment."""
+    gaps: list[CoverageGap] = []
+    for start, end, is_open in _canonical_membership_segments(
+        windows, model, trading_calendar
+    ):
+        windowed = series.loc[pd.Timestamp(start) : pd.Timestamp(end)]
+        valid = windowed.dropna()
+        if valid.empty:
+            if emit_trailing:
+                gaps.append(CoverageGap(ticker, "trailing", start, start, start, end))
+            continue
+        first_valid = valid.index[0].date()
+        last_valid = valid.index[-1].date()
+        _scan_internal_gaps(
+            windowed,
+            first_valid,
+            last_valid,
+            ticker,
+            internal_threshold_days,
+            period_days,
+            model.trading_frequency,
+        )
+        horizon = open_horizon if model.open_run and is_open else end
+        if (
+            emit_trailing
+            and horizon is not None
+            and _after_window_end(last_valid, model.trading_frequency, horizon)
+        ):
+            gaps.append(
+                CoverageGap(
+                    ticker,
+                    "trailing",
+                    first_valid,
+                    last_valid,
+                    start,
+                    horizon,
+                )
             )
     return gaps
 
@@ -1015,14 +1163,26 @@ def _partial_candidates(
     for ticker in _checked_role_tickers(model):
         if ticker not in availability.columns or ticker in exclude:
             continue
-        config = config_by_ticker.get(ticker)
-        if config is not None and (
-            (config.valid_to is not None and config.valid_to < anchor.date())
-            or (config.valid_from is not None and config.valid_from > anchor.date())
-        ):
+        if not _config_active_at(config_by_ticker.get(ticker), anchor.date()):
             continue
         candidates.append(ticker)
     return candidates
+
+
+def _config_active_at(config: TickerConfig | None, anchor: date) -> bool:
+    """Return whether validity and membership allow a ticker at one date."""
+    if config is None:
+        return True
+    if config.valid_to is not None and config.valid_to < anchor:
+        return False
+    if config.valid_from is not None and config.valid_from > anchor:
+        return False
+    if config.membership is None:
+        return True
+    return any(
+        start <= anchor and (end is None or anchor <= end)
+        for start, end in config.membership
+    )
 
 
 def _partial_gap_bounds(
@@ -1105,8 +1265,13 @@ def _append_partial_last_row_gaps(
     """Append partial gaps after trailing detection when emission is enabled."""
     if not enabled:
         return coverage_gaps
+    anchor = _last_canonical_row(trading_calendar, availability.index)
     trailing_tickers = {
-        gap.ticker for gap in coverage_gaps if gap.gap_type == "trailing"
+        gap.ticker
+        for gap in coverage_gaps
+        if gap.gap_type == "trailing"
+        and anchor is not None
+        and gap.window_end >= anchor.date()
     }
     return coverage_gaps + _detect_partial_last_row(
         availability,
@@ -1118,11 +1283,41 @@ def _append_partial_last_row_gaps(
     )
 
 
+def _coverage_inputs(
+    prices: pd.DataFrame,
+    model: "Model",
+    trading_calendar: pd.DatetimeIndex | None,
+    emit_trailing: bool,
+) -> tuple[dict[str, TickerConfig], pd.DatetimeIndex, date | None]:
+    """Assemble the config map, canonical calendar, and open-run frontier.
+
+    The frontier feeds only trailing-gap emission; its per-ticker window
+    scans are skipped entirely on the emit_trailing=False pre-pass.
+    """
+    configs = {
+        config.ticker: config
+        for config in (
+            model.tickers
+            + model.possession_tickers
+            + model.offensive_tickers
+            + model.defensive_tickers
+        )
+    }
+    calendar = (
+        pd.DatetimeIndex(prices.index) if trading_calendar is None else trading_calendar
+    )
+    open_horizon = (
+        _coverage_frontier(prices, model, configs, calendar) if emit_trailing else None
+    )
+    return configs, calendar, open_horizon
+
+
 def _check_coverage(
     prices: pd.DataFrame,
     model: "Model",
     *,
     emit_trailing: bool = True,
+    trading_calendar: pd.DatetimeIndex | None = None,
 ) -> "list[CoverageGap]":
     """
     Check data coverage for model-universe tickers within [model.start_date, model.end_date].
@@ -1167,6 +1362,10 @@ def _check_coverage(
     internal_threshold_days = math.ceil(period_days * 1.5)
 
     coverage_rows: list[_CoverageRow] = []
+    membership_gaps: list[CoverageGap] = []
+    configs, calendar, open_horizon = _coverage_inputs(
+        prices, model, trading_calendar, emit_trailing
+    )
 
     for ticker in sorted(universe_tickers):
         if ticker not in prices.columns:
@@ -1174,6 +1373,22 @@ def _check_coverage(
 
         # Clip to simulation window
         series = prices[ticker]
+        config = configs.get(ticker)
+        if config is not None and config.membership is not None:
+            membership_gaps.extend(
+                _check_membership_coverage(
+                    series,
+                    ticker,
+                    config.membership,
+                    model,
+                    calendar,
+                    internal_threshold_days,
+                    period_days,
+                    open_horizon,
+                    emit_trailing,
+                )
+            )
+            continue
         windowed = series[(series.index >= window_start) & (series.index <= window_end)]
 
         valid = windowed.dropna()
@@ -1216,7 +1431,15 @@ def _check_coverage(
 
     if not emit_trailing:
         return []
-    return _emit_trailing_gaps(coverage_rows, model, freq)
+    return (
+        _emit_trailing_gaps(
+            coverage_rows,
+            model,
+            freq,
+            horizon_override=open_horizon,
+        )
+        + membership_gaps
+    )
 
 
 def _clamp_terminal_synthetic(
@@ -1277,6 +1500,22 @@ def _merge_source_tickers(
         column[index.isin(live_index)] = name
         merged[name] = column
     return merged
+
+
+def _composite_coverage_gaps(
+    prices: pd.DataFrame,
+    availability: pd.DataFrame,
+    observation_bounds: dict[str, tuple[pd.Timestamp, pd.Timestamp]],
+    trading_calendar: pd.DatetimeIndex,
+    model: Model,
+) -> list[CoverageGap]:
+    """Return outer-seam coverage while honoring membership segments."""
+    if _model_has_membership(model):
+        return _check_coverage(
+            prices.where(availability), model, trading_calendar=trading_calendar
+        )
+    rows = _composite_coverage_rows(model, availability, observation_bounds)
+    return _emit_trailing_gaps(rows, model, model.trading_frequency)
 
 
 def _composite_coverage_rows(
