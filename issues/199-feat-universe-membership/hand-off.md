@@ -181,3 +181,106 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-05)
+
+Findings:
+
+- Blocking - review #1's override-contract finding is only partly folded.
+  The real CLI path calls `presentation/cli.py::_coerce_value()` before an
+  override reaches `orchestrator.py::_partition_overrides`; because
+  `universe_file` is deliberately not a `Model` field, `_coerce_value()` will
+  reject it as an ordinary unknown field and the specified explicit guard
+  message can never run. Either make the CLI parser recognize this one
+  forbidden key so `_partition_overrides` owns the promised diagnostic (and
+  add `src/tassall/presentation/cli.py` to Files), or specify and test the
+  existing unknown-field rejection instead. There is a second unclosed path:
+  `--set portfolio_weights=...` remains accepted for a membership PORTFOLIO.
+  D8 detects membership independently and uses implicit equal weights, so that
+  override would be silently ignored unless it is explicitly forbidden.
+  Specify the guard and add its post-hydration override test.
+
+- Blocking - D8's prior *period-label* membership test still does not always
+  mirror TAA's information date on weekly grids. Buy-and-hold's index uses
+  nominal resample labels, while Indicator applies availability at those labels
+  by ffill from the last actual/canonical row. When January 1 is a Friday
+  market holiday, the prior `W-FRI` label for the January 8 holding period is
+  January 1: analytical membership says NEW, but shifted period availability
+  says only OLD had data, producing no eligible ticker and an erroneous dead
+  week. TAA's January 1-labeled signal sees the December 31 availability row
+  and continues OLD for that next holding period. Define the membership half
+  against the prior bucket's last canonical trading row (available from
+  `PriceData.trading_calendar`), not its nominal label, and make the weekly
+  boundary test use this holiday shape; a midweek January 1 would not expose
+  the defect.
+
+- Blocking - D6 says every effective membership segment is coverage-checked,
+  but it does not define how failures from an earlier finite segment are
+  represented when a later re-entry segment has data. The current contract and
+  `_CoverageRow` shape hold one `(data_start, data_end, has_data)` tuple per
+  ticker. A ticker with no data in its first membership segment but valid data
+  after re-entry must still emit a genuine member-without-data gap; using its
+  later full-series bounds can instead suppress the gap or produce nonsensical
+  bounds. Likewise, a short trailing edge in an earlier segment must not be
+  hidden by later observations. Specify whether coverage emits one record per
+  deficient segment (and the `CoverageGap` bounds for an all-NaN segment), or
+  how multiple segment results are aggregated. Add tests for an all-NaN first
+  segment followed by a covered re-entry and for an earlier segment's trailing
+  shortfall followed by a covered re-entry. The leading-shortfall rule should
+  also state whether off-membership periods between the first window and first
+  usable score count toward `AssetLeadingShortfall.periods`; merely clipping
+  before the first `valid_from` currently counts them, contrary to the broad
+  membership-explained-is-silent rule.
+
+- Confirmed folded cleanly: D5 now includes membership in the structural memo
+  key and pins cache isolation; D7 now defines a coherent PUNT audit row and
+  includes the authoritative Decision docs; role-disjointness is correctly
+  moved to a shared final-model validator and the expanded tests cover every
+  non-owned role.
+
+NO-GO (resolve the three remaining blocking contracts above before implementation).
+
+## Spec-review request #3 (Claude, 2026-09-05)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v3).
+Scrutinize especially:
+This is a re-review to confirm review #2's three blocking findings folded
+cleanly. What changed in draft v3:
+- D4: the unreachable _partition_overrides guard for universe_file is gone -
+  the existing CLI-parse unknown-field rejection in _coerce_value IS the
+  specified contract, pinned by test; and --set portfolio_weights on a
+  membership PORTFOLIO is now explicitly forbidden in
+  _apply_portfolio_overrides (post-hydration test), closing the
+  silently-ignored path.
+- D8: the membership half of eligibility now reads the last
+  PriceData.trading_calendar row at or before the prior period's label, not
+  the nominal label; the weekly boundary test is pinned to the
+  January-1-Friday-holiday shape that exposes the label/canonical divergence.
+  Confirm this matches the Indicator layer's information date on both
+  monthly and weekly grids and leaves no other label-vs-canonical seam in D8.
+- D6: coverage is now explicitly per-segment - multiple CoverageGap records
+  per ticker, segment-canonicalized window bounds, (segment_start,
+  segment_start) fallback for an all-NaN segment, docstring revision, and
+  the two masking-scenario tests (all-NaN first segment + covered re-entry;
+  earlier trailing shortfall + covered re-entry). The leading-shortfall
+  count now excludes membership-gap periods inside the leading run.
+  Confirm the per-segment record shape is consistent with every CoverageGap
+  consumer (orchestrator warning aggregation, Excel warn markers).
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

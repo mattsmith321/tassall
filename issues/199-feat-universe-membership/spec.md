@@ -10,7 +10,7 @@ PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -172,14 +172,23 @@ New model-level INI key, parsed in `ModelStore._hydrate`:
   `backfill_registry.py`), exposing a function that returns
   `{ticker: windows}` given a path. `model_store.py` maps that onto
   TickerConfigs.
-- **`universe_file` is NOT a Model field and is NOT overridable** (review #1).
-  The path is consumed entirely at load time inside `_hydrate`; the hydrated
-  Model carries only the expanded TickerConfigs with membership. `--set
-  universe_file=...` fails with an explicit guard in
-  `orchestrator.py::_partition_overrides` (alongside the existing
-  `name`/`open_run`/`warmup_days` guards, #280 pattern): "universe_file is
-  consumed at load time and cannot be overridden; edit the INI or define a
-  variant section". Sweep support is NOT added (see Deferred).
+- **`universe_file` is NOT a Model field and is NOT overridable** (reviews
+  #1/#2). The path is consumed entirely at load time inside `_hydrate`; the
+  hydrated Model carries only the expanded TickerConfigs with membership.
+  Because it is not a Model field, `--set universe_file=...` is rejected at
+  CLI parse time by the EXISTING unknown-field path
+  (`presentation/cli.py::_coerce_value`, "Unknown Model field:
+  'universe_file'. Valid fields: [...]") - that existing rejection IS the
+  contract; no orchestrator-side guard is added (review #2: it would be
+  unreachable, `_coerce_value` runs first). A test pins the rejection.
+  Sweep support is NOT added (see Deferred).
+- **`--set portfolio_weights=...` is forbidden on a membership PORTFOLIO**
+  (review #2): D8 uses implicit equal weights, so the override would
+  otherwise be silently ignored. `orchestrator.py::_apply_portfolio_overrides`
+  (which receives the model) raises `ValueError` when any `model.tickers`
+  config carries membership: "portfolio_weights cannot be overridden on a
+  universe_file model - weights are implicitly equal over the eligible
+  members". Post-hydration override test required.
 - **Overriding the universe-owned ticker role is forbidden** (review #1):
   when the model's owned role (`offensive_tickers` for TAA, `tickers` for
   PORTFOLIO) carries membership (any config has `membership is not None`),
@@ -257,6 +266,16 @@ member whose Yahoo history is missing).
     canonical end still emits a trailing gap. These are the genuine
     member-without-data flags - the survivorship-honesty signal - and must
     survive.
+  - **Coverage is evaluated and reported per segment** (review #2): a
+    membership ticker may emit MULTIPLE `CoverageGap` records, one per
+    deficient segment; a later covered re-entry segment never masks an
+    earlier segment's deficiency, and full-series data bounds are never used
+    across segments. Per record: `window_start`/`window_end` are the
+    segment's canonicalized bounds, `data_start`/`data_end` are the first/
+    last observed rows within that segment; an all-NaN segment falls back to
+    `(segment_start, segment_start)` (the #292 zero-True convention). The
+    `CoverageGap` docstring's "one per ticker" framing is revised
+    accordingly; the dataclass shape is unchanged.
   - A ticker whose windows do not intersect the run window at all (a wholly
     future member on a short run) is excluded from coverage entirely: no
     trailing/no-data warning, and its leading-shortfall clip (below) counts
@@ -266,8 +285,12 @@ member whose Yahoo history is missing).
   membership, count the leading unavailable run starting at the later of the
   window start and the ticker's first membership `valid_from` (clip the
   window index before counting; a first `valid_from` beyond the window end
-  clips to nothing and counts zero). A member-from-1995 in a 1990 window is
-  not a shortfall; a member-since-1990 whose data starts 1995 still is.
+  clips to nothing and counts zero). Within that leading run, **only
+  membership-active periods count** toward `AssetLeadingShortfall.periods`
+  (review #2): periods falling in a gap between membership windows are
+  membership-explained and silent, consistent with the D6 rule. A
+  member-from-1995 in a 1990 window is not a shortfall; a member-since-1990
+  whose data starts 1995 still is.
   `_effective_universe_members` must carry TickerConfigs (not bare names) so
   the role loop can see membership; adjust its return type and the two
   consumers in the same file.
@@ -312,11 +335,19 @@ Mechanics (`buy_and_hold.py`, new row builder alongside
 - **Eligibility is an as-of snapshot, not a period aggregate** (review #1
   rewrite - `.resample().max()` over a bucket straddling January 1 would
   mark BOTH the old and new universes eligible and equal-weight their
-  union). Eligibility for period t is evaluated at the **prior period's end
-  label** (the same information date as a signal_close decision):
-  - membership half: the ticker's windows contain the prior period's label
-    date - computed analytically from `TickerConfig.membership`, no
-    resampling ambiguity;
+  union). Eligibility for period t is evaluated at the prior period's
+  **last canonical trading row** (the same information date as a
+  signal_close decision):
+  - membership half: the ticker's windows contain the last
+    `PriceData.trading_calendar` row at or before the prior period's label -
+    NOT the nominal resample label itself (review #2: when January 1 falls
+    on a Friday market holiday, the prior `W-FRI` label is January 1 and
+    would report NEW membership while only OLD members have data,
+    manufacturing an all-ineligible dead week; the last canonical row,
+    December 31, keeps the membership and data halves on the same
+    information date, exactly as the Indicator layer sees availability) -
+    computed analytically from `TickerConfig.membership`, no resampling
+    ambiguity;
   - data half: the ticker had any available row in the prior period
     (`availability.resample(trading_frequency).max()`, shifted one period).
   A ticker is eligible for period t iff both halves hold. For the very first
@@ -427,8 +458,12 @@ New file `tests/test_universe_file.py`:
 Override-seam tests (review #1, `tests/test_orchestrator.py` or the existing
 override test home):
 
-- `--set universe_file=...` fails with the explicit `_partition_overrides`
-  guard message (CLI parse path included).
+- `--set universe_file=...` is rejected at CLI parse by the existing
+  unknown-field path (pin `_coerce_value`'s "Unknown Model field" error for
+  this key) (review #2).
+- `--set portfolio_weights=...` on a membership PORTFOLIO fails with the
+  `_apply_portfolio_overrides` guard, post-hydration (review #2); it still
+  works on a static-list PORTFOLIO.
 - Overriding the universe-owned role (`offensive_tickers` on a
   universe-file TAA model; `tickers` on a universe-file PORTFOLIO) fails.
 - A legal role override that collides with a universe member
@@ -454,12 +489,19 @@ override test home):
   - a wholly future member (first window beyond the run window) emits
     nothing;
   - a membership window ending Dec 31 whose last canonical market row is
-    earlier that week (weekend/holiday year end) is fully covered - no gap.
+    earlier that week (weekend/holiday year end) is fully covered - no gap;
+  - per-segment records (review #2): an all-NaN first segment followed by a
+    covered re-entry segment emits one gap with the
+    `(segment_start, segment_start)` fallback bounds; an earlier segment's
+    trailing shortfall followed by a covered re-entry segment emits that
+    segment's gap - neither is masked by the later data.
 
 `tests/test_simulation.py` additions:
 
 - Leading shortfall suppressed for a late-entering member; still flagged for
-  a member whose data starts after its membership opens.
+  a member whose data starts after its membership opens; periods inside a
+  gap between membership windows do not count toward
+  `AssetLeadingShortfall.periods` (review #2).
 
 `tests/test_decisions.py` additions:
 
@@ -478,11 +520,13 @@ additions:
   ineligible = 0; drift between rebalances; per-ticker NaN freeze (a dead
   column does not freeze the row); mid-cycle drop-out holds weight until the
   next rebalance; empty-eligible period is all-NaN.
-- Year-boundary as-of tests, monthly AND weekly (review #1): the period
+- Year-boundary as-of tests, monthly AND weekly (reviews #1/#2): the period
   containing January 1 is earned by the OLD universe's equal weights; the
   NEW universe first applies the following period. The weekly case uses a
-  `W-FRI` bucket straddling the boundary - the exact scenario where a
-  `.max()` aggregate would blend both universes.
+  **January-1-on-a-Friday-holiday** calendar shape (prior `W-FRI` label =
+  Jan 1, last canonical row = Dec 31), proving the membership half reads the
+  canonical row: no dead week, OLD universe holds - a midweek January 1
+  would not expose the defect.
 - Recovery (review #1): the first eligible period after an all-NaN stretch
   re-enters at target weights immediately.
 - Static-list and composite (`_all_live_periods`) paths byte-identical to
@@ -545,13 +589,15 @@ Acceptance criteria:
 
 ## Files
 
-- `src/tassall/contracts.py` - `TickerConfig.membership` field + docstrings.
+- `src/tassall/contracts.py` - `TickerConfig.membership` field + docstrings
+  (incl. the `CoverageGap` per-segment framing and `DecisionData`
+  pass-through revision).
 - `src/tassall/model_store/universe_file.py` - new: parse + expand.
 - `src/tassall/model_store/model_store.py` - `universe_file` hydration,
   validation, shared disjointness validator.
-- `src/tassall/orchestrator.py` - `_partition_overrides` universe_file /
-  owned-role guards; post-override disjointness re-run in
-  `_validate_model_overrides`.
+- `src/tassall/orchestrator.py` - owned-role override guard;
+  `_apply_portfolio_overrides` membership guard; post-override disjointness
+  re-run in `_validate_model_overrides`.
 - `src/tassall/market_data/market_data.py` - mask, `_config_key` membership,
   partial candidates, membership-interval coverage.
 - `src/tassall/simulation/simulation.py` - shortfall suppression.
