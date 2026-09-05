@@ -105,9 +105,11 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `UPPER_CASE` constants/registry keys. No `camelCase` anywhere. Content docs
   use lowercase kebab-case (see `docs/AGENTS.md` → "Type Vocabulary & Naming").
 - **Deferred features stay deferred** — the list lives in
-  `docs/ARCHITECTURE.md` → "Deferred / Future" (DD indicator, Decision
-  override logic, Web UI, dynamic universes, plugins, ...). Do not
-  implement any of them without explicit instruction.
+  `docs/ARCHITECTURE.md` → "Deferred / Future" (DD indicator, discretionary
+  Decision override logic, Web UI, rule-driven dynamic universes, plugins,
+  ...). Point-in-time membership-file universes and the membership
+  empty-offensive fallback landed via #199; everything beyond them stays
+  deferred. Do not implement any of them without explicit instruction.
 
 ---
 

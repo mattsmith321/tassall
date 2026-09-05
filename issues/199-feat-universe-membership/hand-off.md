@@ -916,3 +916,20 @@ Verification:
   the MODEL benchmark and no warnings
 
 No push, PR, merge, or `main` operation performed.
+
+## Close-out verification record (Claude, 2026-09-05)
+
+/review-implementation ran twice: round 1 verified the source independently
+(suite 2410 green, all CI gates, real Universe-Demo --excel-results /
+Universe-Demo-EW / TDM runs, TDM field-identical main-vs-branch) and sent
+the unmet Tests section back as fix request #1; round 2 verified the
+tests-only fix (suite 2448 green, load-bearing test bodies read and
+confirmed genuine). Matt-run /code-review: 9 findings = 6 applied
+(fallback scoped to membership models, per-call config_dir resolution,
+empty-index guard, NaN-reindex hardening, searchsorted projection,
+frontier guard; commit 3ce9eea, suite 2451 green, Universe-Demo and TDM
+numerically identical pre/post) + 1 follow-up filed (#296, composite
+membership internal-gap abort at the weekly/daily x MODEL-ref seam) + 2
+declined (spec-approved first-period bootstrap; cross-layer mask/drift
+dedup). Close-out: CLAUDE.md deferred-features guardrail refreshed;
+decision-log shard entry and index line landed with the implementation.
