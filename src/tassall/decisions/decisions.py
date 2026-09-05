@@ -8,8 +8,9 @@ on real-world field conditions (drawdown thresholds, Gate 2 checks, etc.).
 ## Current implementation — confirmed pass-through
 
 Signal recommendations normally pass through unchanged. The one implemented
-override falls back to available defensive selections when possession is
-offensive but the offensive selection is empty.
+override falls back to available defensive selections when a membership
+model's possession is offensive but its offensive selection is empty;
+membership-free models are always pure pass-through.
 
 ## What is deferred
 
@@ -77,7 +78,8 @@ class DecisionLayer:
     Consumes: SignalData, Model
     Produces: DecisionData
 
-    Normally a confirmed pass-through, with one empty-offensive fallback.
+    Normally a confirmed pass-through, with one empty-offensive fallback
+    that applies to membership models only.
     """
 
     def compute(self, signals: SignalData, model: Model) -> DecisionData:
@@ -180,15 +182,16 @@ def _build_decisions_df(
     best_asset = DecisionReason.BEST_ASSET.value
 
     fallback_values = (
-        [False] * len(index) if fallback is None else fallback.reindex(index).tolist()
+        [False] * len(index)
+        if fallback is None
+        else fallback.reindex(index).fillna(False).tolist()
     )
     rows = [
         _decision_audit_values(nan, bool(used), best_asset)
         for nan, used in zip(is_nan, fallback_values, strict=True)
     ]
-    reason_col, final_col, overridden_col, cause_col = map(
-        list, zip(*rows, strict=True)
-    )
+    columns = zip(*rows, strict=True) if rows else ((), (), (), ())
+    reason_col, final_col, overridden_col, cause_col = map(list, columns)
 
     decisions = pd.DataFrame(
         {
@@ -214,12 +217,32 @@ def _decision_audit_values(
     return best_asset, best_asset, False, None
 
 
+def _model_has_membership(model: Model) -> bool:
+    """Return whether any TAA universe ticker carries membership windows."""
+    return any(
+        config.membership is not None
+        for configs in (
+            model.offensive_tickers,
+            model.possession_tickers,
+            model.defensive_tickers,
+        )
+        for config in configs
+    )
+
+
 def _apply_empty_offensive_fallback(
     signals: SignalData,
     possession: pd.Series,
     model: Model,
 ) -> tuple[pd.Series, pd.Series]:
-    """Flip offensive rows with no offensive pick to an available defense."""
+    """Flip offensive rows with no offensive pick to an available defense.
+
+    Scoped to membership models only: a membership-free model keeps its
+    historical behavior (an empty offensive selection stays an empty
+    holding), preserving validated shelf-model results.
+    """
+    if not _model_has_membership(model):
+        return possession, pd.Series(False, index=possession.index)
     slots = [f"next_asset_{index + 1}" for index in range(model.num_assets)]
     offensive = signals.by_universe[_POSSESSION_OFFENSIVE].reindex(possession.index)
     defensive = signals.by_universe[_POSSESSION_DEFENSIVE].reindex(possession.index)

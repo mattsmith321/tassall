@@ -1283,6 +1283,35 @@ def _append_partial_last_row_gaps(
     )
 
 
+def _coverage_inputs(
+    prices: pd.DataFrame,
+    model: "Model",
+    trading_calendar: pd.DatetimeIndex | None,
+    emit_trailing: bool,
+) -> tuple[dict[str, TickerConfig], pd.DatetimeIndex, date | None]:
+    """Assemble the config map, canonical calendar, and open-run frontier.
+
+    The frontier feeds only trailing-gap emission; its per-ticker window
+    scans are skipped entirely on the emit_trailing=False pre-pass.
+    """
+    configs = {
+        config.ticker: config
+        for config in (
+            model.tickers
+            + model.possession_tickers
+            + model.offensive_tickers
+            + model.defensive_tickers
+        )
+    }
+    calendar = (
+        pd.DatetimeIndex(prices.index) if trading_calendar is None else trading_calendar
+    )
+    open_horizon = (
+        _coverage_frontier(prices, model, configs, calendar) if emit_trailing else None
+    )
+    return configs, calendar, open_horizon
+
+
 def _check_coverage(
     prices: pd.DataFrame,
     model: "Model",
@@ -1334,19 +1363,9 @@ def _check_coverage(
 
     coverage_rows: list[_CoverageRow] = []
     membership_gaps: list[CoverageGap] = []
-    configs = {
-        config.ticker: config
-        for config in (
-            model.tickers
-            + model.possession_tickers
-            + model.offensive_tickers
-            + model.defensive_tickers
-        )
-    }
-    calendar = (
-        pd.DatetimeIndex(prices.index) if trading_calendar is None else trading_calendar
+    configs, calendar, open_horizon = _coverage_inputs(
+        prices, model, trading_calendar, emit_trailing
     )
-    open_horizon = _coverage_frontier(prices, model, configs, calendar)
 
     for ticker in sorted(universe_tickers):
         if ticker not in prices.columns:

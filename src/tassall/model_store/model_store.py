@@ -661,7 +661,9 @@ class ModelStore:
                     )
                 core["tickers"] = [self._parse_ticker(singular_ticker, source)]
 
-            self._apply_universe_file(model_name, raw, strategy, source, core)
+            self._apply_universe_file(
+                model_name, raw, strategy, source, core, config_dir
+            )
 
             taa_config, portfolio_config, warmup_days = self._parse_strategy_specific(
                 model_name,
@@ -776,8 +778,13 @@ class ModelStore:
         strategy: str,
         source: str,
         core: dict[str, Any],
+        config_dir: Path | None = None,
     ) -> None:
-        """Expand an optional universe file into the strategy-owned ticker role."""
+        """Expand an optional universe file into the strategy-owned ticker role.
+
+        Relative paths resolve against the per-call config_dir override when
+        one scoped this load, falling back to the store's config root.
+        """
         value = raw.get("universe_file", "").strip()
         if not value:
             return
@@ -799,7 +806,7 @@ class ModelStore:
 
         path = Path(value)
         if not path.is_absolute():
-            path = self._config_dir / path
+            path = (config_dir or self._config_dir) / path
         windows_by_ticker = load_universe_file(path)
         core[owned_role] = [
             dataclasses.replace(

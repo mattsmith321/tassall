@@ -122,9 +122,12 @@ Explicitly deferred pending a dedicated decision-flags design session
 
 ### Empty-offensive fallback (#199)
 
-When possession is offensive but every offensive slot is empty and at least
-one defensive slot is filled, Decision mirrors the defensive slots and changes
-final possession to defensive. The audit row retains `signal_reason=best_asset`
+Scoped to membership models (any universe ticker carrying membership
+windows); membership-free models are always pure pass-through, preserving
+validated shelf-model behavior. When a membership model's possession is
+offensive but every offensive slot is empty and at least one defensive slot
+is filled, Decision mirrors the defensive slots and changes final possession
+to defensive. The audit row retains `signal_reason=best_asset`
 and records `final_reason=punt`, `overridden=True`, and
 `override_cause=no_eligible_offensive`. All other rows remain pass-through.
 

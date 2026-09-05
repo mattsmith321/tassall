@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import logging
 
+import numpy as np
 import pandas as pd
 
 from tassall.contracts import IndicatorData, Model, PriceData, Universe
@@ -110,6 +111,16 @@ class IndicatorLayer:
         )
         _debug_df(f"[{model.name}] prices.prices (input)", prices.prices)
 
+        membership_model = any(
+            config.membership is not None
+            for configs in (
+                model.offensive_tickers,
+                model.possession_tickers,
+                model.defensive_tickers,
+            )
+            for config in configs
+        )
+
         for universe in Universe:
             frames: list[pd.DataFrame] = []
 
@@ -131,15 +142,6 @@ class IndicatorLayer:
                 )
 
                 # Apply availability mask: NaN out unavailable (date, ticker) cells
-                membership_model = any(
-                    config.membership is not None
-                    for configs in (
-                        model.offensive_tickers,
-                        model.possession_tickers,
-                        model.defensive_tickers,
-                    )
-                    for config in configs
-                )
                 lbp_scores = self._apply_availability(
                     lbp_scores,
                     prices.availability,
@@ -197,6 +199,14 @@ class IndicatorLayer:
         be in all universe computations) are left untouched.
         """
         scores = scores.copy()
+        canonical_rows: pd.DatetimeIndex | None = None
+        has_row: np.ndarray | None = None
+        if canonical_projection:
+            assert trading_calendar is not None
+            # One label -> last-canonical-row mapping, shared by every ticker.
+            positions = trading_calendar.searchsorted(scores.index, side="right") - 1
+            has_row = positions >= 0
+            canonical_rows = trading_calendar[positions.clip(min=0)]
         for ticker in scores.columns:
             if ticker in availability.columns:
                 # Reindex availability to match scores index (trading_frequency
@@ -205,16 +215,14 @@ class IndicatorLayer:
                 # on object-dtype Python bools yields -1/-2 integers (crashes
                 # .loc, and is removed outright in Python 3.16).
                 if canonical_projection:
-                    assert trading_calendar is not None
-                    values = []
-                    for label in scores.index:
-                        rows = trading_calendar[trading_calendar <= label]
-                        values.append(
-                            False
-                            if rows.empty
-                            else bool(availability.loc[rows[-1], ticker])
-                        )
-                    avail = pd.Series(values, index=scores.index, dtype=bool)
+                    assert canonical_rows is not None and has_row is not None
+                    values = (
+                        availability[ticker]
+                        .reindex(canonical_rows)
+                        .fillna(False)
+                        .to_numpy(dtype=bool)
+                    )
+                    avail = pd.Series(values & has_row, index=scores.index)
                 else:
                     avail = (
                         availability[ticker]

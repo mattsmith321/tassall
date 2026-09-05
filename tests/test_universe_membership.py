@@ -138,6 +138,19 @@ def test_universe_file_relative_path_resolves_from_config_root(tmp_path):
     assert model.offensive_tickers == [_member("MEMBER", (date(2021, 1, 1), None))]
 
 
+def test_universe_file_resolves_against_per_call_config_dir(tmp_path):
+    _write_universe_model(
+        tmp_path,
+        "strategy: XDM\nuniverse_file: universe.csv\ndefensive_tickers: DEF\n"
+        "indicators: LBP\nlbp_lengths: 1\nlbp_units: M\nlbp_weights: 100\n",
+    )
+    store = ModelStore()  # constructed on the engine config root
+
+    model = store.load("MODEL", config_dir=tmp_path)
+
+    assert model.offensive_tickers == [_member("MEMBER", (date(2021, 1, 1), None))]
+
+
 def test_model_store_missing_universe_file_fails_fast(tmp_path):
     store = _write_universe_model(
         tmp_path,
@@ -482,7 +495,13 @@ def test_decision_falls_back_and_records_audit():
         },
         trading_frequency="ME",
     )
-    model = Model("M", "test", "XDM", num_assets=1)
+    model = Model(
+        "M",
+        "test",
+        "XDM",
+        num_assets=1,
+        offensive_tickers=[_member("A", (date(2020, 1, 1), None))],
+    )
     result = DecisionLayer().compute(signals, model)
     assert result.final_possession.iloc[0] == "defensive"
     assert result.final_assets.iloc[0, 0] == "BOND"
@@ -492,6 +511,42 @@ def test_decision_falls_back_and_records_audit():
         "overridden": True,
         "override_cause": "no_eligible_offensive",
     }
+
+
+def test_decision_fallback_is_scoped_to_membership_models():
+    index = pd.DatetimeIndex(["2020-01-31"])
+    signals = SignalData(
+        by_universe={
+            "possession": pd.DataFrame({"next_possession": ["offensive"]}, index=index),
+            "offensive": pd.DataFrame({"next_asset_1": [None]}, index=index),
+            "defensive": pd.DataFrame({"next_asset_1": ["BOND"]}, index=index),
+        },
+        trading_frequency="ME",
+    )
+    result = DecisionLayer().compute(signals, Model("M", "test", "XDM", num_assets=1))
+    assert result.final_possession.iloc[0] == "offensive"
+    assert pd.isna(result.final_assets.iloc[0, 0])
+    assert result.decisions.iloc[0].to_dict() == {
+        "signal_reason": DecisionReason.BEST_ASSET.value,
+        "final_reason": DecisionReason.BEST_ASSET.value,
+        "overridden": False,
+        "override_cause": None,
+    }
+
+
+def test_decision_layer_handles_zero_period_signals():
+    index = pd.DatetimeIndex([])
+    signals = SignalData(
+        by_universe={
+            "possession": pd.DataFrame({"next_possession": []}, index=index),
+            "offensive": pd.DataFrame({"next_asset_1": []}, index=index),
+            "defensive": pd.DataFrame({"next_asset_1": []}, index=index),
+        },
+        trading_frequency="ME",
+    )
+    result = DecisionLayer().compute(signals, Model("M", "test", "XDM", num_assets=1))
+    assert result.decisions.empty
+    assert result.final_assets.empty
 
 
 def test_decision_fallback_warning_is_aggregated_and_warmup_is_untouched(caplog):
@@ -511,8 +566,14 @@ def test_decision_fallback_warning_is_aggregated_and_warmup_is_untouched(caplog)
         },
         trading_frequency="ME",
     )
+    membership_model = Model(
+        "M",
+        "test",
+        "XDM",
+        offensive_tickers=[_member("A", (date(2020, 1, 1), None))],
+    )
     with caplog.at_level(logging.WARNING, logger="tassall.decisions.decisions"):
-        result = DecisionLayer().compute(signals, Model("M", "test", "XDM"))
+        result = DecisionLayer().compute(signals, membership_model)
 
     assert result.decisions.iloc[0].isna().all()
     assert result.final_possession.iloc[2] == "offensive"

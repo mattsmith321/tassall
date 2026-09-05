@@ -640,9 +640,9 @@ class DecisionData:
     Confirmed decisions + audit trail — the Decision layer's output.
 
     Produced by: DecisionLayer.compute() (normally a confirmed pass-through;
-                 an offensive row with no eligible offensive asset falls back
-                 to available defensive selections); buy-and-hold strategies
-                 construct stubs.
+                 on membership models only, an offensive row with no eligible
+                 offensive asset falls back to available defensive
+                 selections); buy-and-hold strategies construct stubs.
     Consumed by: Allocation; Presentation (Possession, Offensive, and
                  Defensive Signals worksheet columns).
 
