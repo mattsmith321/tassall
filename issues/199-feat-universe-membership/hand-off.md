@@ -880,3 +880,39 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Fix report #1 (Codex, 2026-09-05)
+
+Completed the requested test-completeness pass. No production defect was
+exposed, so production code and behavior are unchanged.
+
+Added or strengthened regression coverage for:
+
+- single-row universe-file expansion; Model Store exclusivity, relative-path,
+  missing-file, and every TAA/PORTFOLIO non-owned-role collision;
+- CLI rejection of `universe_file` overrides and continued support for static
+  PORTFOLIO weight overrides;
+- membership-aware PriceData key and same-batch memo isolation, canonical-anchor
+  partial candidates, in-window/future/all-NaN/holiday coverage cases, and
+  segment-local trailing-versus-partial precedence;
+- membership-filtered Simulation leading shortfalls;
+- the full Indicator canonical snapshot across membership, risk-free possession,
+  and defensive columns, including terminal-canonical-False, plus the
+  membership-free intervening-row legacy control;
+- PORTFOLIO per-ticker NaN drift, empty-period recovery, monthly as-of behavior,
+  and quarterly TAA/EW rotation alignment with both quarterly and deliberately
+  unaligned annual rebalancing;
+- aggregated defensive-fallback warning bounds and untouched warmup/normal rows.
+
+Verification:
+
+- `.venv\Scripts\python.exe -m ruff format .` - clean (89 files unchanged)
+- `.venv\Scripts\python.exe -m ruff check .` - passed
+- `.venv\Scripts\python.exe -m mypy src\` - passed (47 source files)
+- `.venv\Scripts\python.exe -m pytest tests\ -q` - 2448 passed, 1 skipped
+- `.venv\Scripts\python.exe -m xenon --max-absolute B --max-modules B --max-average A src\` - passed
+- `.venv\Scripts\python.exe -m pip_audit -r requirements.txt --desc` - no known vulnerabilities
+- `.venv\Scripts\tassall.exe Universe-Demo --excel-results` - completed with
+  the MODEL benchmark and no warnings
+
+No push, PR, merge, or `main` operation performed.

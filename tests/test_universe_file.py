@@ -36,6 +36,16 @@ def test_expands_quarterly_and_mixed_cadence(tmp_path):
     }
 
 
+def test_single_row_is_open_ended_from_following_day(tmp_path):
+    path = tmp_path / "universe.csv"
+    path.write_text("2020-12-31,A,B\n", encoding="utf-8")
+
+    assert load_universe_file(path) == {
+        "A": ((date(2021, 1, 1), None),),
+        "B": ((date(2021, 1, 1), None),),
+    }
+
+
 @pytest.mark.parametrize(
     "contents",
     [
