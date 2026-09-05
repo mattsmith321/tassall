@@ -451,3 +451,54 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec-review request #6 (Claude, 2026-09-05) - supersedes request #5 (not acted on)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v6). Request #5 was never acted on;
+this request replaces it and covers BOTH deltas since review #4's verdict.
+Scrutinize especially:
+1. The review-#4 fold (was request #5's subject): the Indicator layer joins
+   the canonical-as-of contract - _apply_availability projects availability
+   onto each score label from the last PriceData.trading_calendar row at or
+   before that label (False when none), replacing the exact-label/ffill
+   reindex; raw PriceData.availability contract unchanged; full-index
+   calendar fallback documented as behavior-identical; indicators.py +
+   docs/layers/indicators.md added to scope; end-to-end synthetic-January-1
+   regression (strategy holding = OLD universe = EW benchmark rotation) and
+   terminal-canonical-False pinned through the projection. Confirm the
+   projection is implementable from what the caller holds, the
+   fallback-identity claim is true against _build_trading_calendar, and no
+   other availability consumer still reads exact nominal labels in a way
+   that re-opens the seam.
+2. The owner-directed format change (new in v6): the universe file's first
+   column is now an ISO as-of DATE, not a year (D1), and expansion is
+   interval semantics (D2): row D_i's members are valid [D_i + 1 day,
+   D_(i+1)], last row open-ended, consecutive-row presence merges, free
+   cadence (annual/quarterly/mixed), strictly-increasing dates replaces the
+   old gap-year guard, bare-year rows are rejected as unparseable. The
+   annual case must reduce exactly to the previously reviewed
+   calendar-year windows; D9's example and the parse/expansion test list
+   were updated, incl. a quarterly-cadence fixture. Confirm the interval
+   semantics are unambiguous at every boundary (as-of-date close, window
+   start, open tail), that nothing downstream still assumes annual cadence
+   or year arithmetic, and that the boundary-lag guarantee (one period
+   after each as-of date) survives quarterly cadence on both the TAA and
+   PORTFOLIO paths.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -1,8 +1,8 @@
 # Point-in-time universe membership (#199)
 
-**Type:** feat - year-list universe files drive a date-varying candidate set
-(membership windows on the availability mask) plus an equal-weight rotating
-PORTFOLIO mode for the universe-relative benchmark
+**Type:** feat - as-of dated membership-list universe files drive a
+date-varying candidate set (membership windows on the availability mask) plus
+an equal-weight rotating PORTFOLIO mode for the universe-relative benchmark
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`,
 `src/tassall/model_store/universe_file.py` (new),
 `src/tassall/market_data/market_data.py`, `src/tassall/simulation/simulation.py`,
@@ -10,7 +10,8 @@ PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v5 (review #4 folded; awaiting re-review)
+**Status:** draft v6 (review #4 + owner as-of-date format change folded;
+awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -19,12 +20,13 @@ Read `docs/AGENTS.md` before touching any code.
 ## Goal
 
 Make survivorship-clean stock backtests expressible: a model's candidate set is
-defined by a point-in-time membership list (who was in the universe each year),
-not by a hand-picked basket of today's winners. The existing per-ticker
-`TICKER:start:end` grammar cannot express a name that leaves and re-enters
-(24 of 52 distinct names in the top-20 history re-enter), so membership becomes
-a first-class concept: a **set of validity windows per ticker**, loaded from a
-**year-list CSV** and enforced through the existing availability mask.
+defined by a point-in-time membership list (who was in the universe as of each
+ranking date), not by a hand-picked basket of today's winners. The existing
+per-ticker `TICKER:start:end` grammar cannot express a name that leaves and
+re-enters (24 of 52 distinct names in the top-20 history re-enter), so
+membership becomes a first-class concept: a **set of validity windows per
+ticker**, loaded from an **as-of dated membership CSV** and enforced through
+the existing availability mask.
 
 Verified foundation this design builds on (all confirmed against current code):
 
@@ -53,7 +55,7 @@ changing live set, so it gains a membership mode.
 
 In scope:
 
-- Year-list universe file format + loader (`universe_file` model key).
+- As-of dated membership CSV format + loader (`universe_file` model key).
 - `TickerConfig.membership` windows and their enforcement in the availability
   mask.
 - Membership-aware suppression of the three warning paths that would otherwise
@@ -72,51 +74,71 @@ Out of scope: everything in Deferred.
 
 All decisions below are owner-approved (issue #199 discussion, 2026-09-03/05).
 
-### D1. Universe file: year-list CSV, finhacker-aligned years
+### D1. Universe file: as-of dated membership CSV
 
-A plain-text CSV, UTF-8:
+A plain-text CSV, UTF-8. Each row is one ranking snapshot: the date the
+ranking is knowable (its as-of date), then the members it names
+(owner-directed format change, 2026-09-05, chosen so the future Norgate
+quarterly constituent lists are the SAME format with more rows - no second
+loader):
 
 ```
 # source: finhacker.cz top-20, retrieved 2026-09-03   <- comments allowed
-1999,MSFT,GE,XOM,WMT,INTC
-2000,MSFT,GE,XOM,WMT,PFE
-2001,MSFT,GE,XOM,WMT,INTC
+1999-12-31,MSFT,GE,XOM,WMT,INTC
+2000-12-31,MSFT,GE,XOM,WMT,PFE
+2001-12-31,MSFT,GE,XOM,WMT,INTC
 ```
 
 Rules:
 
 - Blank lines and lines starting with `#` are skipped.
-- Each data row: `YEAR,TICKER[,TICKER...]` - a 4-digit year, then one or more
-  ticker tokens; fields are comma-split and whitespace-stripped; ragged row
-  lengths are fine.
-- **Year convention (the loader owns the shift):** row year Y is the ranking
-  as of the last trading day of Y and applies to **calendar year Y+1**. The
-  file stays a verbatim transcription of the source.
+- Each data row: `AS_OF_DATE,TICKER[,TICKER...]` - an ISO `YYYY-MM-DD` date,
+  then one or more ticker tokens; fields are comma-split and
+  whitespace-stripped; ragged row lengths are fine.
+- **As-of convention:** the row date is the date the ranking is knowable
+  (for finhacker, the year-end ranking date; writing the calendar year end
+  when the exact last trading day differs is fine - it only delays
+  activation, never creates look-ahead). The file stays a verbatim
+  transcription of the source; the loader owns the interval semantics (D2).
+- Row cadence is free: annual today, quarterly (Norgate) later, mixed if a
+  source changes cadence. There is no gap detection - with free cadence a
+  long interval is legitimate, so the old contiguity guard is impossible;
+  what remains is the strictly-increasing-dates rule.
 - Tokens are **bare tickers only**. A token containing `|`, `:`, or `>` is a
   hard error (`ModelError`) - source routing, validity bounds, and inline
   chains belong to the INI grammar, not universe files. Tokens are used
   verbatim (no case folding), consistent with INI ticker parsing.
 - Hard errors (all `ModelError`, fail fast at load): file missing; no data
-  rows; duplicate year; **non-contiguous years** (a gap year would silently
-  produce an empty universe for a year - always a transcription bug);
-  duplicate ticker within a row; empty ticker token; unparseable year.
+  rows; rows not in strictly increasing date order (equal or out-of-order
+  dates); duplicate ticker within a row; empty ticker token; unparseable
+  date (including bare years - the pre-change format is rejected, not
+  silently reinterpreted).
 
-### D2. Expansion to membership windows
+### D2. Expansion to membership windows (interval semantics)
 
-- Row year Y contributes window `[date(Y+1, 1, 1), date(Y+1, 12, 31)]` for
-  each of its tickers.
-- Windows for consecutive years merge into one continuous window.
-- A ticker absent for a year and back later gets a second window (re-entry).
-- The **maximum-year row's windows are open-ended** (`valid_to = None`): the
-  newest ranking stays in force until the user appends the next year's row,
-  so open-ended runs keep working mid-year.
-- **The January boundary lag is accepted by design:** with monthly signals
-  and Allocation's shift(1), the January holding is decided at the December
-  close, which falls inside the *prior* year's window, so a newly entered
-  name first becomes pickable in February. This is conservative (never uses
-  a ranking before its as-of date) and affects only the ~2 changed names per
-  year. Do NOT engineer valid_from back into late December; that risks a
-  genuine look-ahead for weekly models signaling before the as-of date.
+The rows form a step function; each row's membership is in force from just
+after its as-of date until the next row's as-of date:
+
+- Row i with as-of date `D_i` contributes, for each of its tickers, the
+  window `[D_i + 1 day, D_(i+1)]` (inclusive), where `D_(i+1)` is the next
+  row's as-of date.
+- A ticker present in consecutive rows gets one continuous merged window;
+  absent-then-back gets a second window (re-entry).
+- The **last row's windows are open-ended** (`valid_to = None`): the newest
+  ranking stays in force until the user appends the next row, so open-ended
+  runs keep working between updates.
+- The annual finhacker case reduces exactly to the previously specced
+  behavior: `1999-12-31` rows yield calendar-year-2000 windows.
+- **The boundary lag is accepted by design** (generalizing the January lag):
+  with signal_close signals and Allocation's shift(1), the holding period
+  immediately after an as-of date is decided at that as-of date's close,
+  which falls inside the *prior* window, so a newly entered name first
+  becomes pickable one period later. This is conservative (never uses a
+  ranking before its as-of date), affects only the names that changed
+  between rows, and applies uniformly at every rotation date - annual or
+  quarterly. Do NOT shift valid_from back onto the as-of date itself; that
+  risks a genuine look-ahead for models signaling before the ranking is
+  published.
 
 ### D3. Contract: `TickerConfig.membership`
 
@@ -427,12 +449,11 @@ no new plumbing. `validate_frequency_compatibility` stays exactly where it is
 
   ```
   # illustrative subset: top-5 of the finhacker.cz year-end top-20 by market
-  # cap; row year Y = ranking as of the last trading day of Y, applied to
-  # calendar year Y+1
-  1999,MSFT,CSCO,WMT,GE,XOM
-  2000,XOM,GE,CSCO,PFE,WMT
-  2001,MSFT,XOM,C,WMT,GE
-  2002,MSFT,XOM,WMT,C,PFE
+  # cap; row date = ranking as-of date, in force until the next row's date
+  1999-12-31,MSFT,CSCO,WMT,GE,XOM
+  2000-12-31,XOM,GE,CSCO,PFE,WMT
+  2001-12-31,MSFT,XOM,C,WMT,GE
+  2002-12-31,MSFT,XOM,WMT,C,PFE
   ```
 
   This is real point-in-time data exercising every mechanism: MSFT drops out
@@ -470,11 +491,14 @@ Suggested sequencing (each tier leaves the suite green):
 New file `tests/test_universe_file.py`:
 
 - Parse: comments/blank lines skipped; ragged rows; verbatim tokens.
-- Errors: missing file, empty file, duplicate year, gap year, duplicate
-  ticker in a row, empty token, token with `|`/`:`/`>`, bad year.
-- Expansion: row year Y yields calendar-year Y+1 windows; consecutive years
-  merge to one window; re-entry yields two windows; max-year row is
-  open-ended; single-row file works.
+- Errors: missing file, empty file, equal/out-of-order dates, duplicate
+  ticker in a row, empty token, token with `|`/`:`/`>`, unparseable date
+  incl. a bare-year row (pre-change format rejected, not reinterpreted).
+- Expansion (interval semantics): row `D_i` yields `[D_i + 1, D_(i+1)]`
+  windows; a ticker in consecutive rows merges to one window; re-entry
+  yields two windows; last row is open-ended; single-row file works; annual
+  `-12-31` rows reproduce exact calendar-year windows; a quarterly-cadence
+  fixture (Norgate shape) expands correctly; mixed cadence works.
 
 `tests/test_model_store.py` additions:
 
@@ -613,8 +637,8 @@ Acceptance criteria:
 
 ## Docs
 
-- `docs/layers/model-store.md`: `universe_file` key, file format, year
-  convention, expansion + validation rules.
+- `docs/layers/model-store.md`: `universe_file` key, file format, as-of
+  interval convention, expansion + validation rules.
 - `docs/layers/market-data.md`: membership in the availability mask;
   membership-interval coverage (per-segment records, segment-aware trailing
   precedence); suppression semantics ("membership-explained is silent,
@@ -665,9 +689,9 @@ Acceptance criteria:
 
 ## Deferred
 
-- Dated on-disk membership format (`ticker,valid_from,valid_to`) and its
-  loader - revived when a sub-year source arrives (Norgate quarterly
-  constituents).
+- ~~Dated on-disk membership format~~ - DISSOLVED by the owner-directed
+  as-of-date format (2026-09-05): quarterly Norgate constituent lists are
+  the same CSV shape with more rows; no second loader is ever needed.
 - Norgate importer / source adapter (lab-side, at subscribe time).
 - Membership-driven defensive or possession universes.
 - Sweeping `universe_file` or membership-derived parameters.
