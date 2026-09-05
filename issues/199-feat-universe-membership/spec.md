@@ -1,0 +1,437 @@
+# Point-in-time universe membership (#199)
+
+**Type:** feat - year-list universe files drive a date-varying candidate set
+(membership windows on the availability mask) plus an equal-weight rotating
+PORTFOLIO mode for the universe-relative benchmark
+**Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`,
+`src/tassall/model_store/universe_file.py` (new),
+`src/tassall/market_data/market_data.py`, `src/tassall/simulation/simulation.py`,
+`src/tassall/decisions/decisions.py`, `src/tassall/strategies/buy_and_hold.py`,
+`configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
+tests, docs (see Docs)
+**Branch:** feat/universe-membership  (this PR closes #199)
+**Status:** draft v1 (pre-Codex-review)
+
+Read `docs/AGENTS.md` before touching any code.
+
+---
+
+## Goal
+
+Make survivorship-clean stock backtests expressible: a model's candidate set is
+defined by a point-in-time membership list (who was in the universe each year),
+not by a hand-picked basket of today's winners. The existing per-ticker
+`TICKER:start:end` grammar cannot express a name that leaves and re-enters
+(24 of 52 distinct names in the top-20 history re-enter), so membership becomes
+a first-class concept: a **set of validity windows per ticker**, loaded from a
+**year-list CSV** and enforced through the existing availability mask.
+
+Verified foundation this design builds on (all confirmed against current code):
+
+- `TickerConfig.valid_from/valid_to` do not trim prices; they feed
+  `MarketData._build_availability_mask` (`market_data.py`). The prices frame
+  keeps full history.
+- Indicators compute LBP on the full price history, then NaN out
+  (date, ticker) cells where availability is False
+  (`indicators.py::_apply_availability`). So a ticker's pre-membership history
+  feeds its lookback at the moment it becomes available, while an unavailable
+  ticker cannot be ranked. This is exactly "membership gates tradeability,
+  data availability gates rankability" - already implemented for single
+  windows.
+- `signals.py::_select_top_n` already excludes NaN scores before ranking,
+  fills fewer than N slots when fewer valid tickers exist, and warns on
+  all-NaN live rows. `allocation.py` already equal-weights over filled slots
+  only. The confirmed drop-out semantics (forced exit at next rebalance) are
+  therefore *emergent* from the mask - no signal/allocation changes needed.
+
+The one genuinely new engine behavior is the equal-weight rotating-universe
+benchmark: PORTFOLIO buy-and-hold currently requires an all-live constituent
+period (`buy_and_hold.py::_all_live_periods`) and never re-normalizes over a
+changing live set, so it gains a membership mode.
+
+## Scope
+
+In scope:
+
+- Year-list universe file format + loader (`universe_file` model key).
+- `TickerConfig.membership` windows and their enforcement in the availability
+  mask.
+- Membership-aware suppression of the three warning paths that would otherwise
+  spam on a rotating universe (leading shortfalls, trailing coverage gaps,
+  partial-last-row candidates).
+- Decision-layer defensive fallback when possession is offensive but no
+  offensive asset is eligible.
+- PORTFOLIO membership mode (equal-weight over eligible, renormalizing at
+  rebalance) so `benchmark_ticker: MODEL|<EW model>` expresses the
+  universe-relative benchmark via the existing #258 machinery.
+- Shipped example universe + demo models; docs + decision-log entry.
+
+Out of scope: everything in Deferred.
+
+## Design
+
+All decisions below are owner-approved (issue #199 discussion, 2026-09-03/05).
+
+### D1. Universe file: year-list CSV, finhacker-aligned years
+
+A plain-text CSV, UTF-8:
+
+```
+# source: finhacker.cz top-20, retrieved 2026-09-03   <- comments allowed
+1999,MSFT,GE,XOM,WMT,INTC
+2000,MSFT,GE,XOM,WMT,PFE
+2001,MSFT,GE,XOM,WMT,INTC
+```
+
+Rules:
+
+- Blank lines and lines starting with `#` are skipped.
+- Each data row: `YEAR,TICKER[,TICKER...]` - a 4-digit year, then one or more
+  ticker tokens; fields are comma-split and whitespace-stripped; ragged row
+  lengths are fine.
+- **Year convention (the loader owns the shift):** row year Y is the ranking
+  as of the last trading day of Y and applies to **calendar year Y+1**. The
+  file stays a verbatim transcription of the source.
+- Tokens are **bare tickers only**. A token containing `|`, `:`, or `>` is a
+  hard error (`ModelError`) - source routing, validity bounds, and inline
+  chains belong to the INI grammar, not universe files. Tokens are used
+  verbatim (no case folding), consistent with INI ticker parsing.
+- Hard errors (all `ModelError`, fail fast at load): file missing; no data
+  rows; duplicate year; **non-contiguous years** (a gap year would silently
+  produce an empty universe for a year - always a transcription bug);
+  duplicate ticker within a row; empty ticker token; unparseable year.
+
+### D2. Expansion to membership windows
+
+- Row year Y contributes window `[date(Y+1, 1, 1), date(Y+1, 12, 31)]` for
+  each of its tickers.
+- Windows for consecutive years merge into one continuous window.
+- A ticker absent for a year and back later gets a second window (re-entry).
+- The **maximum-year row's windows are open-ended** (`valid_to = None`): the
+  newest ranking stays in force until the user appends the next year's row,
+  so open-ended runs keep working mid-year.
+- **The January boundary lag is accepted by design:** with monthly signals
+  and Allocation's shift(1), the January holding is decided at the December
+  close, which falls inside the *prior* year's window, so a newly entered
+  name first becomes pickable in February. This is conservative (never uses
+  a ranking before its as-of date) and affects only the ~2 changed names per
+  year. Do NOT engineer valid_from back into late December; that risks a
+  genuine look-ahead for weekly models signaling before the as-of date.
+
+### D3. Contract: `TickerConfig.membership`
+
+`contracts.py::TickerConfig` gains one field:
+
+```python
+membership: tuple[tuple[date, date | None], ...] | None = None
+```
+
+- `None` (the default) = no membership constraint; every existing model is
+  untouched.
+- Non-None = sorted, non-overlapping windows `(valid_from, valid_to)` with
+  `valid_to = None` meaning open-ended (only ever the last window).
+- Produced ONLY by ModelStore universe-file expansion - never by the ticker
+  token grammar. Docstring must say so.
+- This is a field addition to an existing dataclass in `contracts.py` (the
+  hard rule: all dataclasses live there; no new home needed).
+
+### D4. Model key: `universe_file`
+
+New model-level INI key, parsed in `ModelStore._hydrate`:
+
+- Value: a path. Absolute is used as-is; relative resolves against the
+  ModelStore config root (`self._config_dir`), the same convention as
+  `backfills.ini` / `riskfree.ini`. Lab INIs therefore reference lab-side
+  universe files naturally when run from the lab root.
+- **TAA strategies (XDM, BAA):** `universe_file` supplies the offensive
+  universe. Each file ticker becomes a `TickerConfig` via the normal
+  `_parse_ticker` path on the bare token (model default source; registry
+  backfill chains apply as usual) with `membership` populated.
+  `offensive_tickers` and `universe_file` together is a `ModelError`.
+  `defensive_tickers` and `possession_tickers` stay explicit static lists.
+  An empty `possession_tickers` still derives possession from the offensive
+  universe (existing behavior); with membership, the derived possession gate
+  reads "any current member beats risk-free", which is coherent and allowed.
+- **PORTFOLIO strategy:** `universe_file` supplies the constituents
+  (`Model.tickers`). `tickers` and `universe_file` together is a
+  `ModelError`; `portfolio_weights` present with `universe_file` is a
+  `ModelError` (weights are implicitly equal over the currently-eligible
+  set - see D8). `rebalance_frequency` keeps its normal meaning (default
+  `YE`). `PortfolioConfig.weights` is hydrated to an empty list in this mode
+  and the `len(weights) == len(tickers)` validation is skipped for it.
+- **ASSET strategy:** `universe_file` is a `ModelError`.
+- **Role disjointness (hard validation):** a universe-file ticker symbol may
+  not also appear in any other ticker role of the same model
+  (offensive/defensive/possession/tickers, risk-free, benchmark, inflation).
+  Rationale: several consumers key configs by bare ticker
+  (`{c.ticker: c for c in configs}` in `_build_availability_mask` and
+  `_partial_candidates`); a symbol collision would make membership
+  enforcement order-dependent. Fail fast with the role named in the message.
+- Parsing/expansion lives in a new module
+  `src/tassall/model_store/universe_file.py` (house pattern:
+  `backfill_registry.py`), exposing a function that returns
+  `{ticker: windows}` given a path. `model_store.py` maps that onto
+  TickerConfigs.
+- `--set universe_file=...` works like any other string field override.
+  Sweep support is NOT added (see Deferred).
+
+### D5. Availability mask: membership windows
+
+`market_data.py::_build_availability_mask` additionally sets availability
+False for any date outside the union of a config's membership windows (when
+`membership` is not None). Existing NaN and valid_from/valid_to logic is
+unchanged and composes (universe-file configs have both bounds None). Use a
+small helper (e.g. `_membership_mask`) to keep the method under the
+complexity gate.
+
+Everything downstream is untouched and produces the confirmed semantics:
+
+- **Drop-out = forced exit at the next rebalance.** A dropped name's score
+  goes NaN at the next signal date; `_select_top_n` cannot pick it; the
+  ranking winner among eligible names takes the slot.
+- **Ranking always runs over the currently-eligible subset** (NaN-excluded
+  ranking, partial slot filling, allocation renormalization over filled
+  slots - all existing behavior).
+- Pre-membership price history still feeds the lookback (prices are not
+  trimmed), and a just-listed name with no history correctly cannot be
+  ranked.
+
+### D6. Membership-aware warning suppression
+
+Three existing diagnostics treat "unavailable" as "problem". With a rotating
+universe they would fire on every ex-member or late-entering member and drown
+real signals. The rule in all three: **unavailability explained by membership
+is expected and silent; a data hole *inside* a membership window keeps its
+flag** (that flag is exactly the survivorship-honesty signal we want, e.g. a
+member whose Yahoo history is missing).
+
+- **Partial last row** (`market_data.py::_partial_candidates`): skip a ticker
+  whose membership is present and whose windows do not contain the anchor
+  date. This generalizes the existing valid_from/valid_to skip at the same
+  spot and preserves the #292 machinery for genuine members.
+- **Trailing coverage gaps** (`market_data.py::_check_coverage` call site /
+  gap assembly): suppress a trailing gap for a ticker whose membership ends
+  (last window has a non-None `valid_to`) on or before its data end. Keep
+  the gap when membership extends past the data end (open-ended last window
+  or `valid_to` beyond data end): that is a member without data.
+- **Leading asset shortfalls** (`simulation.py::_taa_leading_asset_shortfalls`
+  and `_buy_and_hold_leading_asset_shortfalls`): for a ticker with
+  membership, count the leading unavailable run starting at the later of the
+  window start and the ticker's first membership `valid_from` (clip the
+  window index before counting). A member-from-1995 in a 1990 window is not
+  a shortfall; a member-since-1990 whose data starts 1995 still is.
+  `_effective_universe_members` must carry TickerConfigs (not bare names) so
+  the role loop can see membership; adjust its return type and the two
+  consumers in the same file.
+
+### D7. Decision layer: defensive fallback on an empty offensive set
+
+`decisions.py::_build_final_assets`: on rows where confirmed possession is
+`"offensive"` but every offensive slot is None/NaN AND at least one defensive
+slot is filled, mirror the defensive slots instead and set that row's
+`final_possession` to `"defensive"`. Log one compact WARNING per run (count +
+first/last date, house style per #269). Warmup rows (possession NaN) are
+untouched. This cannot trigger for the top-20 milestone (20 members always)
+but defines the degenerate-universe semantics instead of leaving a dead NaN
+period.
+
+### D8. PORTFOLIO membership mode (the equal-weight benchmark)
+
+Activated when the PORTFOLIO model's constituents came from a universe file
+(detect: any `tc.membership is not None` in `model.tickers`; helper
+`_is_membership_portfolio`). The existing static-list path, including the
+composite `_all_live_periods` behavior (#245 regression-pinned), is untouched.
+
+Mechanics (`buy_and_hold.py`, new row builder alongside
+`_portfolio_weight_rows`):
+
+- Per-period eligibility frame: `prices.availability` for the constituent
+  columns, resampled to `model.trading_frequency` with `.max()` (same recipe
+  as `_all_live_periods`), reindexed to the allocation index.
+- At each rebalance date (same `rebal_dates` computation as today): target =
+  equal weight over the tickers eligible in that period; ineligible tickers
+  get 0. If no ticker is eligible, the row is all-NaN (dead period), matching
+  the composite gap convention.
+- Between rebalances, weights drift per ticker. The drift must be
+  **per-ticker NaN-tolerant**: a ticker with a NaN return that period keeps
+  its weight (frozen), others grow by their return, then the row
+  renormalizes. Do NOT reuse `_drift_portfolio_weights` - it freezes the
+  entire row when ANY column is NaN, and a rotating-universe frame always
+  has NaN columns (non-members without data), which would silently disable
+  drift everywhere.
+- A held ticker that leaves membership mid-cycle keeps its weight until the
+  next rebalance, then drops to 0 - the same forced-exit-at-next-rebalance
+  semantic as the TAA side.
+- `chosen_assets` keeps the existing stub shape (one `final_asset_i` column
+  per constituent). With 20+ constituents this is wide but harmless;
+  accepted cosmetic.
+
+The universe-relative benchmark is then pure configuration:
+`[Top20-EW]` = PORTFOLIO + the same `universe_file`, and the strategy model
+sets `benchmark_ticker: MODEL|Top20-EW`, riding the #258 composite seam with
+no new plumbing. `validate_frequency_compatibility` stays exactly where it is
+(guardrail); the composite assembly seam is untouched.
+
+### D9. Shipped example (frozen, engine-side)
+
+- `configs/universes/example-top5.csv`: the four-row example from D1 plus a
+  2002 row, using large always-liquid YF tickers (MSFT, GE, XOM, WMT, INTC,
+  PFE, JNJ), with a header comment stating the year convention and that it is
+  a fictional demonstration, not real rankings. INTC leaving and re-entering
+  demonstrates re-entry; the final row demonstrates the open-ended tail.
+- `configs/universe-demo.ini`:
+  - `[Universe-Demo]`: XDM, `universe_file: universes/example-top5.csv`,
+    explicit `defensive_tickers: RISKFREE`, monthly, pinned
+    `start_date`/`end_date` (2000-01-01 / 2003-12-31) for reproducibility,
+    `benchmark_ticker: MODEL|Universe-Demo-EW`.
+  - `[Universe-Demo-EW]`: PORTFOLIO, same `universe_file`,
+    `rebalance_frequency: YE`, `status: benchmark`.
+  Real research universes (the finhacker top-20) live lab-side per the #70
+  split; this repo ships only the frozen demonstration.
+
+## Implementation
+
+Suggested sequencing (each tier leaves the suite green):
+
+1. `contracts.py` field + `universe_file.py` (parse + expand, fully
+   unit-tested in isolation).
+2. `model_store.py` hydration: key parsing, path resolution, strategy
+   dispatch, exclusivity + disjointness validation.
+3. `market_data.py`: mask generalization, partial-candidates skip,
+   trailing-gap suppression.
+4. `simulation.py`: leading-shortfall suppression (incl.
+   `_effective_universe_members` returning configs).
+5. `decisions.py`: defensive fallback.
+6. `buy_and_hold.py`: membership mode.
+7. Example configs, docs, decision-log entry.
+
+## Tests
+
+New file `tests/test_universe_file.py`:
+
+- Parse: comments/blank lines skipped; ragged rows; verbatim tokens.
+- Errors: missing file, empty file, duplicate year, gap year, duplicate
+  ticker in a row, empty token, token with `|`/`:`/`>`, bad year.
+- Expansion: row year Y yields calendar-year Y+1 windows; consecutive years
+  merge to one window; re-entry yields two windows; max-year row is
+  open-ended; single-row file works.
+
+`tests/test_model_store.py` additions:
+
+- TAA hydration populates `offensive_tickers` with membership; default
+  source + registry chain applied to bare tokens.
+- PORTFOLIO hydration populates `tickers`; empty weights accepted in this
+  mode only.
+- Errors: `universe_file` + `offensive_tickers`; + `tickers`; +
+  `portfolio_weights`; on ASSET; role-collision (universe ticker equals a
+  defensive/benchmark/risk-free symbol - one test per representative role).
+- Relative path resolves against config root; missing file fails fast.
+
+`tests/test_market_data.py` additions:
+
+- Multi-window availability: False before first window, True inside, False
+  in the gap, True in the re-entry window, True open-ended after the last
+  window's start; composes with NaN data (no data + in-membership = False).
+- `_partial_candidates` skips an anchor-outside-membership ticker and keeps
+  a member (pin against #292 regressions).
+- Trailing gap suppressed for an ex-member whose data outlives membership;
+  kept for an open-ended member whose data ends early.
+
+`tests/test_simulation.py` additions:
+
+- Leading shortfall suppressed for a late-entering member; still flagged for
+  a member whose data starts after its membership opens.
+
+`tests/test_decisions.py` additions:
+
+- Offensive-possession row with all-None offensive slots and filled
+  defensive slots mirrors defensive and flips `final_possession`; warmup
+  rows untouched; normal rows untouched.
+
+`tests/test_buy_and_hold.py` (or the strategy's existing test home)
+additions:
+
+- Membership mode: equal weight over the eligible subset at each rebalance;
+  ineligible = 0; drift between rebalances; per-ticker NaN freeze (a dead
+  column does not freeze the row); mid-cycle drop-out holds weight until the
+  next rebalance; empty-eligible period is all-NaN.
+- Static-list and composite (`_all_live_periods`) paths byte-identical to
+  main (regression pin).
+
+Acceptance criteria:
+
+- Full suite green; CI gate set clean (ruff, xenon max-absolute B, the rest
+  per `docs/AGENTS.md`).
+- Real CLI run: `tassall Universe-Demo --excel-results` completes with the
+  MODEL benchmark, with zero membership-explained warnings (no leading
+  shortfall for PFE-style late entries, no trailing/partial noise for
+  INTC-style exits), and the year-boundary rotation visible in the Excel
+  Trades/Model tabs.
+- `tassall Universe-Demo-EW` runs standalone.
+- A no-universe control model (any shelf model, e.g. TDM) is byte-identical
+  to main.
+
+## Constraints
+
+- xenon complexity gate: max-absolute B, cyclomatic complexity <= 10 - the
+  mask, hydration dispatch, and weight-row builders must use helpers rather
+  than inlined branching.
+- ALL dataclasses stay in `contracts.py`; `universe_file.py` holds functions
+  only (windows are plain tuples).
+- Layer boundaries: membership enforcement lives in Market Data's
+  availability mask; no downstream layer reads the universe file; shift(1)
+  stays Allocation-only; warmup truncation stays Simulation-only; resampling
+  ownership unchanged; `validate_frequency_compatibility` stays immediately
+  after fetch/fetch_composite in the Orchestrator.
+- Registry keys and the ticker-token grammar are unchanged.
+- No new dependencies. Plain hyphens in all prose/comments/log strings (no
+  em-dashes).
+
+## Docs
+
+- `docs/layers/model-store.md`: `universe_file` key, file format, year
+  convention, expansion + validation rules.
+- `docs/layers/market-data.md`: membership in the availability mask;
+  suppression semantics ("membership-explained is silent, member-without-
+  data still flags").
+- `docs/layers/strategies.md`: PORTFOLIO membership mode; XDM drop-out /
+  defensive-fallback semantics.
+- `docs/layers/simulation.md`: leading-shortfall membership baseline.
+- `docs/MODEL-CONFIG.md`: `universe_file` field row + example.
+- `docs/ARCHITECTURE.md`: update the "Deferred / Future" dynamic-universes
+  entry - membership-driven rotation is now implemented (#199); anything
+  beyond membership (rule-driven or screened universes) stays deferred.
+- Decision-log entry in `docs/decisions/2026-09.md` + `docs/DECISIONS.md`
+  index line: the dynamic-universe membership decision (windows on the
+  availability mask, forced exit at next rebalance, membership-aware
+  diagnostics, EW benchmark via PORTFOLIO membership mode, universe-relative
+  evaluation rationale).
+
+## Files
+
+- `src/tassall/contracts.py` - `TickerConfig.membership` field + docstrings.
+- `src/tassall/model_store/universe_file.py` - new: parse + expand.
+- `src/tassall/model_store/model_store.py` - `universe_file` hydration,
+  validation, disjointness.
+- `src/tassall/market_data/market_data.py` - mask, partial candidates,
+  trailing-gap suppression.
+- `src/tassall/simulation/simulation.py` - shortfall suppression.
+- `src/tassall/decisions/decisions.py` - defensive fallback.
+- `src/tassall/strategies/buy_and_hold.py` - membership mode.
+- `configs/universes/example-top5.csv`, `configs/universe-demo.ini` - new.
+- `tests/test_universe_file.py` (new) + additions listed in Tests.
+- Docs listed above.
+
+## Deferred
+
+- Dated on-disk membership format (`ticker,valid_from,valid_to`) and its
+  loader - revived when a sub-year source arrives (Norgate quarterly
+  constituents).
+- Norgate importer / source adapter (lab-side, at subscribe time).
+- Membership-driven defensive or possession universes.
+- Sweeping `universe_file` or membership-derived parameters.
+- All universe data sourcing/mining (top-50/100, S&P 500 reconstruction,
+  sector tags, Yahoo Gold fundamentals top-N).
+- #244 (num_assets sweep parse) - independent, unchanged by this work.
+- Trade-count / turnover metric; cost-vs-turnover stress knob (separate
+  threads).
