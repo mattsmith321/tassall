@@ -1,5 +1,19 @@
 # Model Configuration Reference
 
+## Point-in-time universe file
+
+`universe_file` may replace `offensive_tickers` on XDM/BAA or `tickers` plus
+`portfolio_weights` on PORTFOLIO. It points to an as-of CSV relative to the
+configuration root:
+
+```ini
+universe_file: universes/example-top5.csv
+```
+
+Rows use `YYYY-MM-DD,TICKER[,TICKER...]`; the snapshot becomes active the day
+after its date and stays active through the next snapshot date. The final row
+is open-ended. `universe_file` is not a CLI override or sweep field.
+
 Author's-eye reference for the `configs/*.ini` fields that define a **model**
 (a parameterized instance of a strategy). It answers "what do I set, what are
 the valid values, and what will surprise me" from the *config author's* side.

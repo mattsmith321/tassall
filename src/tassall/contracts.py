@@ -124,6 +124,9 @@ class TickerConfig:
     valid_from/valid_to bound the availability mask (asset inception /
     replacement windows). backfill is a recursive chain the Fetcher
     traverses and splices into one continuous, ratio-adjusted series.
+    membership is produced only by Model Store universe-file expansion; it is
+    a sorted tuple of non-overlapping inclusive validity windows and is never
+    parsed from the ticker-token grammar.
     """
 
     ticker: str
@@ -132,13 +135,14 @@ class TickerConfig:
     valid_from: date | None = None  # None = use full available history
     valid_to: date | None = None  # None = use full available history
     backfill: TickerConfig | None = None  # recursive backfill chain
+    membership: tuple[tuple[date, date | None], ...] | None = None
 
 
 @dataclass
 class CoverageGap:
     """
-    Describes a data coverage gap for a single model-universe ticker within the
-    simulation window [window_start, window_end].
+    Describes one data coverage gap for a model-universe ticker within an
+    effective simulation segment. Membership tickers may have multiple records.
 
     gap_type values:
       "partial"  - ticker is unavailable on the last canonical trading row
@@ -157,9 +161,10 @@ class CoverageGap:
 
     data_start / data_end: actual first / last non-NaN dates within the
     simulation window (not the full history).
-    window_start: model.start_date.
+    window_start: model.start_date, or the canonical membership-segment start.
     window_end: the trailing horizon used for comparison - model.end_date for
-    closed runs and the cross-ticker data frontier for open-run lag records.
+    closed runs (or a closed membership segment) and the cross-ticker data
+    frontier for open-run lag records.
     A no-valid-rows record retains model.end_date because it has no frontier
     comparison.
     """
@@ -634,9 +639,10 @@ class DecisionData:
     """
     Confirmed decisions + audit trail — the Decision layer's output.
 
-    Produced by: DecisionLayer.compute() (currently a confirmed
-                 pass-through: every non-warmup period is "best_asset",
-                 overridden=False); buy-and-hold strategies construct stubs.
+    Produced by: DecisionLayer.compute() (normally a confirmed pass-through;
+                 an offensive row with no eligible offensive asset falls back
+                 to available defensive selections); buy-and-hold strategies
+                 construct stubs.
     Consumed by: Allocation; Presentation (Possession, Offensive, and
                  Defensive Signals worksheet columns).
 
@@ -654,7 +660,7 @@ class DecisionData:
     # "offensive" / "defensive" -> date × next_asset_1..N, unshifted
     final_possession: pd.Series  # date → "offensive"|"defensive"|NaN
     # confirmed possession stance after any overrides
-    # currently mirrors SignalData (pass-through)
+    # normally mirrors SignalData; may carry the empty-offensive fallback
     trading_frequency: str
 
 

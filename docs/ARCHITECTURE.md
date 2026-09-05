@@ -420,9 +420,10 @@ each layer doc's Deferred section.
 
 - **DD as indicator** — asset-level drawdown as a ranking/threshold
   indicator; `indicators/drawdown.py` is reserved for it.
-- **Decision layer override logic** — Gate 2, drawdown thresholds,
-  AUDIBLE/TURNOVER/PUNT/TIMEOUT. The Decision layer is currently a
-  confirmed pass-through (`docs/layers/decisions.md`).
+- **Decision layer discretionary override logic** - Gate 2, drawdown
+  thresholds, AUDIBLE/TURNOVER/TIMEOUT. The membership empty-offensive PUNT
+  fallback is implemented; other overrides remain deferred
+  (`docs/layers/decisions.md`).
 - **DecisionProfile** — decision switches/levers defined separately from
   model definitions, so one model can run multiple ways without multiple
   INI sections.
@@ -440,9 +441,9 @@ each layer doc's Deferred section.
   click (users there repeatedly petitioned for stock baselines). The Backtest
   vs Optimize mode toggle is worth borrowing — it maps onto our single-run vs
   batch-sweep split.
-- **Dynamic Universe Selection** — a future layer above Market Data for
-  rolling-universe strategies (survivorship bias). Individual layers are
-  unchanged — they get called per rebalance period with narrower inputs.
+- **Rule-driven dynamic universe selection** - point-in-time membership-file
+  rotation is implemented by #199. Computed screens and rule-driven universe
+  construction remain deferred.
 - **BYOD / BYOT** — bring-your-own data/tickers; exclusively a Market Data
   concern (rides the user-sources `data/<KEY>` convention), downstream layers
   fully insulated. Credentials must never live in INI config files.

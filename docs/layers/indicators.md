@@ -233,6 +233,15 @@ so far live only in code comments:
 
 ## Deferred / Future
 
+### Membership-model availability projection (#199)
+
+For a TAA model carrying any membership windows, all Indicator decision
+columns use one information date: availability at the last canonical
+`PriceData.trading_calendar` row at or before each nominal score label. This
+includes offensive members, explicit or derived possession assets, risk-free,
+and defensive assets. Membership-free models retain the legacy ffill
+projection verbatim on every column.
+
 - **DD as indicator** — asset-level drawdown as a ranking/threshold
   indicator; `drawdown.py` reserved; the `"DD"` registry slot in
   `_indicator_names_for()` is commented out. Do not implement without

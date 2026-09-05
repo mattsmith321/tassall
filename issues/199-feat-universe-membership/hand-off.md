@@ -756,3 +756,39 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-05)
+
+Implemented the draft-v8 spec on `feat/universe-membership`:
+
+- Added strict as-of-date universe CSV parsing and expansion into inclusive,
+  merged `TickerConfig.membership` windows, plus TAA/PORTFOLIO hydration,
+  exclusivity, role-disjointness, cache-key, and override guards.
+- Composed membership into Market Data availability and made coverage,
+  internal-gap validation, trailing/partial precedence, composite coverage,
+  and Simulation leading diagnostics membership-segment aware.
+- Added the model-scoped canonical Indicator projection across the complete TAA
+  decision set while retaining the legacy projection verbatim for
+  membership-free models.
+- Added the audited empty-offensive defensive fallback and the PORTFOLIO
+  equal-weight membership mode with prior-canonical snapshots, transition-
+  forced rebalances, recovery, and per-ticker NaN-tolerant drift.
+- Added the shipped top-five universe/demo models, focused loader and
+  cross-layer regressions, authoritative layer/config/architecture docs, and
+  the September architectural decision entry/index.
+
+Verification:
+
+- `ruff format .` - clean (89 files unchanged on final check)
+- `ruff check .` - passed
+- `mypy src` - passed (47 source files)
+- `pytest tests/ -q` - 2410 passed, 1 skipped
+- `xenon --max-absolute B --max-modules B --max-average A src\\` - passed
+- `pip-audit -r requirements.txt --desc` - no known vulnerabilities
+- `.venv\\Scripts\\tassall.exe Universe-Demo-EW` - completed
+- `.venv\\Scripts\\tassall.exe Universe-Demo --excel-results` - completed with
+  the MODEL benchmark and zero membership-explained warnings
+- `.venv\\Scripts\\tassall.exe TDM --excel-results` - membership-free control
+  completed
+
+No push, PR, merge, or `main` operation performed.

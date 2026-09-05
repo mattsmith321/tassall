@@ -131,7 +131,21 @@ class IndicatorLayer:
                 )
 
                 # Apply availability mask: NaN out unavailable (date, ticker) cells
-                lbp_scores = self._apply_availability(lbp_scores, prices.availability)
+                membership_model = any(
+                    config.membership is not None
+                    for configs in (
+                        model.offensive_tickers,
+                        model.possession_tickers,
+                        model.defensive_tickers,
+                    )
+                    for config in configs
+                )
+                lbp_scores = self._apply_availability(
+                    lbp_scores,
+                    prices.availability,
+                    trading_calendar=prices.trading_calendar,
+                    canonical_projection=membership_model,
+                )
                 _debug_df(
                     f"[{model.name}] lbp_scores [{universe.value}] (post-mask)",
                     lbp_scores,
@@ -170,6 +184,9 @@ class IndicatorLayer:
     def _apply_availability(
         scores: pd.DataFrame,
         availability: pd.DataFrame,
+        *,
+        trading_calendar: pd.DatetimeIndex | None = None,
+        canonical_projection: bool = False,
     ) -> pd.DataFrame:
         """
         Set lbp_score to NaN for (date, ticker) cells where the ticker
@@ -187,12 +204,24 @@ class IndicatorLayer:
                 # bool series to object dtype when it introduces NaN, and `~`
                 # on object-dtype Python bools yields -1/-2 integers (crashes
                 # .loc, and is removed outright in Python 3.16).
-                avail = (
-                    availability[ticker]
-                    .reindex(scores.index, method="ffill")
-                    .fillna(False)
-                    .astype(bool)
-                )
+                if canonical_projection:
+                    assert trading_calendar is not None
+                    values = []
+                    for label in scores.index:
+                        rows = trading_calendar[trading_calendar <= label]
+                        values.append(
+                            False
+                            if rows.empty
+                            else bool(availability.loc[rows[-1], ticker])
+                        )
+                    avail = pd.Series(values, index=scores.index, dtype=bool)
+                else:
+                    avail = (
+                        availability[ticker]
+                        .reindex(scores.index, method="ffill")
+                        .fillna(False)
+                        .astype(bool)
+                    )
                 scores.loc[~avail, ticker] = float("nan")
         return scores
 

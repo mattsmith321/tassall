@@ -210,6 +210,7 @@ def _build_portfolio_allocation(
     assert model.portfolio_config is not None  # PORTFOLIO strategy invariant
     period_prices = prices.prices[tickers].resample(model.trading_frequency).last()
     asset_returns = period_prices.pct_change(1).reindex(index, method="ffill")
+    membership_mode = any(config.membership is not None for config in model.tickers)
     is_composite = any(config.source == "MODEL" for config in model.tickers)
     all_live = (
         _all_live_periods(tickers, index, model, prices) if is_composite else None
@@ -227,13 +228,19 @@ def _build_portfolio_allocation(
         )
         rebal_dates.add(index[0])  # always start at target weights
 
-    weights_rows = _portfolio_weight_rows(
-        asset_returns,
-        tickers,
-        weights_frac,
-        rebal_dates,
-        all_live,
-    )
+    if membership_mode:
+        eligibility = _membership_eligibility(tickers, index, prices)
+        weights_rows = _membership_weight_rows(
+            asset_returns, tickers, rebal_dates, eligibility
+        )
+    else:
+        weights_rows = _portfolio_weight_rows(
+            asset_returns,
+            tickers,
+            weights_frac,
+            rebal_dates,
+            all_live,
+        )
 
     weights = pd.DataFrame(weights_rows, index=index, columns=tickers)
     possession = pd.Series("offensive", index=index, dtype=object)
@@ -288,6 +295,74 @@ def _drift_portfolio_weights(
     grown = [weight * (1 + returns[ticker]) for weight, ticker in zip(current, tickers)]
     total = sum(grown)
     return [value / total for value in grown] if total > 0 else current
+
+
+def _membership_eligibility(
+    tickers: list[str],
+    index: pd.DatetimeIndex,
+    prices: PriceData,
+) -> pd.DataFrame:
+    """Build prior-period canonical availability snapshots for each period."""
+    rows: list[list[bool]] = []
+    available = prices.availability.reindex(columns=tickers, fill_value=False)
+    for position, _period in enumerate(index):
+        label = index[position - 1] if position else index[0]
+        canonical = prices.trading_calendar[prices.trading_calendar <= label]
+        rows.append(
+            [False] * len(tickers)
+            if canonical.empty
+            else available.loc[canonical[-1]].fillna(False).astype(bool).tolist()
+        )
+    return pd.DataFrame(rows, index=index, columns=tickers, dtype=bool)
+
+
+def _membership_weight_rows(
+    asset_returns: pd.DataFrame,
+    tickers: list[str],
+    rebal_dates: set[object],
+    eligibility: pd.DataFrame,
+) -> list[list[float]]:
+    """Evolve equal weights, forcing a reset whenever eligibility changes."""
+    rows: list[list[float]] = []
+    current = [0.0] * len(tickers)
+    previous: frozenset[str] | None = None
+    for period, returns in asset_returns.iterrows():
+        eligible = _eligible_tickers(eligibility.loc[period], tickers)
+        if not eligible:
+            rows.append([float("nan")] * len(tickers))
+            previous = eligible
+            continue
+        if period in rebal_dates or eligible != previous:
+            current = _equal_membership_weights(tickers, eligible)
+        rows.append(current.copy())
+        current = _drift_membership_weights(current, returns, tickers)
+        previous = eligible
+    return rows
+
+
+def _eligible_tickers(row: pd.Series, tickers: list[str]) -> frozenset[str]:
+    """Return the ticker set enabled by one Boolean eligibility row."""
+    return frozenset(ticker for ticker in tickers if bool(row[ticker]))
+
+
+def _equal_membership_weights(
+    tickers: list[str], eligible: frozenset[str]
+) -> list[float]:
+    """Return equal target weights over an eligibility set."""
+    target = 1.0 / len(eligible)
+    return [target if ticker in eligible else 0.0 for ticker in tickers]
+
+
+def _drift_membership_weights(
+    current: list[float], returns: pd.Series, tickers: list[str]
+) -> list[float]:
+    """Drift each membership weight independently through missing returns."""
+    grown = [
+        weight if pd.isna(returns[ticker]) else weight * (1.0 + float(returns[ticker]))
+        for weight, ticker in zip(current, tickers, strict=True)
+    ]
+    total = sum(grown)
+    return [weight / total for weight in grown] if total > 0 else current
 
 
 def _all_live_periods(

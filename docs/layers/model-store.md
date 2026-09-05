@@ -537,6 +537,22 @@ so far live only in code/spec docs:
 
 ## Deferred / Future
 
+### Point-in-time universe files (#199)
+
+`universe_file` accepts a UTF-8 CSV whose data rows are
+`YYYY-MM-DD,TICKER[,TICKER...]`. Blank lines and `#` comments are ignored;
+dates must be strictly increasing and tickers must be unique bare symbols.
+Each snapshot is knowable on its as-of date, so its members are active from
+the following day through the next snapshot date. Consecutive presence merges
+and the final snapshot is open-ended. The path is absolute or relative to the
+Model Store configuration root.
+
+For XDM/BAA the file owns `offensive_tickers`; for PORTFOLIO it owns `tickers`
+and weights are implicitly equal. ASSET use, an explicit owned ticker list,
+explicit portfolio weights, or reuse of a universe symbol in another role is
+an error. The hydrated contract carries only expanded membership windows;
+`universe_file` is not a Model field and cannot be overridden or swept.
+
 - **DecisionProfile** — define decision switches/levers separately from model
   definitions so one model can run multiple ways without duplicate INI
   sections. Not started.

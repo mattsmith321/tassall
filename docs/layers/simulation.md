@@ -215,6 +215,12 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 
 ## Deferred / Future
 
+### Membership-aware leading diagnostics (#199)
+
+Leading asset shortfalls begin at a ticker's first membership window inside
+the simulation and count only membership-active periods. Pre-membership dates,
+gaps between membership windows, and wholly future memberships are silent.
+
 - **Transaction costs and slippage** — would deduct at rebalance events
   (detectable as `weights[t] != weights[t-1]`).
 - ~~Legacy helpers pending removal decision~~ — removed 2026-07-18: the

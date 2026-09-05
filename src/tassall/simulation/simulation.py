@@ -338,7 +338,9 @@ def _universe_lbp_scores(
     return scores.loc[:, ~scores.columns.duplicated()]
 
 
-def _effective_universe_members(model: Model) -> list[tuple[Universe, list[str]]]:
+def _effective_universe_members(
+    model: Model,
+) -> list[tuple[Universe, list[TickerConfig]]]:
     """Return de-duplicated effective ticker membership for each TAA role.
 
     When the possession universe is derived from the offensive tickers
@@ -366,9 +368,24 @@ def _effective_universe_members(model: Model) -> list[tuple[Universe, list[str]]
         (Universe.DEFENSIVE, model.defensive_tickers),
     )
     return [
-        (universe, list(dict.fromkeys(tc.ticker for tc in ticker_configs)))
+        (universe, list({tc.ticker: tc for tc in ticker_configs}.values()))
         for universe, ticker_configs in configured
     ]
+
+
+def _membership_periods(
+    index: pd.DatetimeIndex, config: TickerConfig
+) -> pd.DatetimeIndex:
+    """Return periods inside any membership window, or the original index."""
+    if config.membership is None:
+        return index
+    active = pd.Series(False, index=index, dtype=bool)
+    for start, end in config.membership:
+        in_window = index >= pd.Timestamp(start)
+        if end is not None:
+            in_window &= index <= pd.Timestamp(end)
+        active |= in_window
+    return index[active]
 
 
 def _taa_leading_asset_shortfalls(
@@ -378,14 +395,16 @@ def _taa_leading_asset_shortfalls(
 ) -> list[AssetLeadingShortfall]:
     """Compute per-role leading score unavailability for a TAA strategy."""
     shortfalls: list[AssetLeadingShortfall] = []
-    for universe, tickers in _effective_universe_members(model):
+    for universe, configs in _effective_universe_members(model):
         scores = _universe_lbp_scores(indicators, universe)
-        for ticker in tickers:
+        for config in configs:
+            ticker = config.ticker
+            active_index = _membership_periods(window_index, config)
             if ticker in scores.columns:
-                usable = scores[ticker].reindex(window_index).notna()
+                usable = scores[ticker].reindex(active_index).notna()
                 periods = _leading_unavailable_periods(usable)
             else:
-                periods = len(window_index)
+                periods = len(active_index)
             if periods > 0:
                 shortfalls.append(
                     AssetLeadingShortfall(ticker, universe.value, periods)
@@ -400,20 +419,21 @@ def _buy_and_hold_leading_asset_shortfalls(
 ) -> list[AssetLeadingShortfall]:
     """Compute leading price unavailability for a buy-and-hold strategy."""
     shortfalls: list[AssetLeadingShortfall] = []
-    tickers = dict.fromkeys(tc.ticker for tc in model.tickers)
-    for ticker in tickers:
+    configs = {tc.ticker: tc for tc in model.tickers}
+    for ticker, config in configs.items():
+        active_index = _membership_periods(window_index, config)
         if ticker in availability.columns:
             usable = (
                 availability[ticker]
                 .resample(model.trading_frequency)
                 .max()
-                .reindex(window_index)
+                .reindex(active_index)
                 .fillna(False)
                 .astype(bool)
             )
             periods = _leading_unavailable_periods(usable)
         else:
-            periods = len(window_index)
+            periods = len(active_index)
         if periods > 0:
             shortfalls.append(AssetLeadingShortfall(ticker, None, periods))
     return shortfalls
