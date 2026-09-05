@@ -685,3 +685,74 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #8 (Codex, 2026-09-05)
+
+Findings:
+
+- No blocking findings. D5's model-scoped switch is dependency-complete
+  against the current Indicator and Signal contracts. POSSESSION output is
+  risk-free plus either explicit possession tickers or the derived offensive
+  set, OFFENSIVE output is the offensive set, and DEFENSIVE output is the
+  defensive set; projecting all three frames under one membership-model switch
+  therefore gives ABSOLUTE, BREADTH, explicit-possession, and
+  derived-possession decisions one canonical information date. The review #7
+  risk-free/defensive seam is closed, and the expanded end-to-end assertions
+  pin it rather than testing only offensive masks.
+
+- Membership-free behavior is cleanly fenced: the switch is false for those
+  models and every score column executes the existing ffill projection
+  verbatim. Passing the additional calendar/model-derived switch into
+  `_apply_availability` does not itself alter values. The exact and intervening
+  synthetic-row controls cover the known composite divergence shapes, while
+  the byte-identical shelf run supplies an integration check. The Indicator
+  documentation should state the model-scoped/static split explicitly, as D5
+  does, rather than describing canonical projection as unconditional.
+
+- No additional column set needs projection for decision coherence.
+  `_ticker_sets()` excludes benchmark and inflation from Indicator output;
+  neither is consumed by Signal or Decision. Simulation's raw-availability
+  reads serve leading diagnostics and dead-edge clipping rather than ranked
+  selection, and the membership PORTFOLIO owns its separate canonical snapshot
+  contract in D8. D8's transition-forced rebalance and its first-row,
+  empty-period, recovery, and unaligned-cadence tests remain coherent as
+  confirmed in review #7.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-09-05)
+
+Repo access assumed. The spec at issues/199-feat-universe-membership/spec.md
+is the source of truth.
+Follow the Implementation section's seven-tier sequencing (contracts +
+loader first, then hydration, market data, simulation, decisions,
+buy-and-hold, examples/docs); each tier should leave the suite green.
+Emphasis: the two model-scoped switches are the correctness spine - the
+Indicator canonical projection (D5, membership models only, every decision
+column) and the PORTFOLIO transition-forced rebalance (D8) - implement their
+regression tests exactly as specced, including the January-1-Friday-holiday
+weekly shape, the synthetic-boundary end-to-end assertion, and the
+membership-free controls. Membership-free models must remain byte-identical
+throughout.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/universe-membership (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

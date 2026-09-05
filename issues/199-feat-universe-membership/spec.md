@@ -10,7 +10,8 @@ an equal-weight rotating PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v8 (review #7 folded; awaiting re-review)
+**Status:** GO v9 (approved for implementation; review #8 GO with one
+non-blocking docs wording fix folded)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -698,8 +699,11 @@ Acceptance criteria:
   recovery); XDM drop-out / defensive-fallback semantics.
 - `docs/layers/decisions.md` (review #1): the universe-emptiness fallback
   and its audit-row contract; pass-through no longer unconditional.
-- `docs/layers/indicators.md` (review #4): the availability projection reads
-  the canonical as-of row per score label, not exact nominal-label rows.
+- `docs/layers/indicators.md` (reviews #4/#8): the availability projection
+  split stated explicitly - membership-enabled TAA models read the canonical
+  as-of row per score label on every decision column; membership-free models
+  keep the ffill projection. Never describe the canonical projection as
+  unconditional.
 - `docs/layers/simulation.md`: leading-shortfall membership baseline.
 - `docs/MODEL-CONFIG.md`: `universe_file` field row + example.
 - `docs/ARCHITECTURE.md`: update the "Deferred / Future" dynamic-universes
