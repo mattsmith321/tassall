@@ -502,3 +502,104 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #6 (Codex, 2026-09-05)
+
+Findings:
+
+- Blocking - D2's quarterly/mixed-cadence rotation guarantee is not true on
+  the PORTFOLIO path as D8 is currently specified. TAA makes a new snapshot
+  selectable at the first signal label after its as-of date and holds it one
+  Allocation period later. The membership PORTFOLIO, however, changes targets
+  only on its independently configured `rebal_dates`; D4 preserves the normal
+  `rebalance_frequency` (default `YE`), and D8 explicitly keeps a departed
+  member until the next such rebalance. A quarterly snapshot in an otherwise
+  annual-rebalance EW model can therefore lag TAA by months, contradicting
+  D2's "applies uniformly ... quarterly" and D8's "both sides ... rotate at
+  the same moment" claims. Define whether a membership transition itself
+  forces a PORTFOLIO rebalance or whether hydration must validate a cadence/
+  alignment constraint, reconcile the mid-cycle-drop rule with that choice,
+  and add quarterly (plus mixed-cadence or deliberately unaligned) TAA-vs-EW
+  boundary tests. The loader-only quarterly fixture does not cover this engine
+  behavior.
+
+- Blocking - D5 applies the new canonical projection to every Indicator
+  ticker, which does not support the spec's `membership=None`/existing-model
+  behavior-preservation guarantee. With a clean calendar, the old ffill can
+  select any non-canonical availability row between the last canonical row and
+  a nominal score label, not only an exact-label row. `fetch_composite()` can
+  add such synthetic rows and marks real tickers False on them; validity bounds
+  and a partial terminal field can create the same Boolean divergence without
+  membership. The new rule instead reads the earlier canonical row, so a
+  membership-free composite or bounded model can change. TDM's ordinary
+  non-composite run does not fence the path that motivated this change. Also,
+  `_build_trading_calendar()` can return its then-full real index before
+  `fetch_composite()` expands `PriceData.availability`, so the statement that a
+  full-index fallback necessarily remains behavior-identical is not generally
+  true for the final composite object. Scope canonical projection to
+  membership-bearing ticker columns (the caller has `Model` as well as
+  `PriceData`) and retain the old projection for static columns, or explicitly
+  broaden the change and regression-pin membership-free composite,
+  valid-boundary, and terminal-partial cases. Add at least the static exact/
+  intervening synthetic-label control; a single TDM byte comparison is
+  insufficient.
+
+- Confirmed - the new `[D_i + 1 day, D_(i+1)]` inclusive convention is
+  unambiguous: the prior snapshot owns the next as-of-date close, adjacent
+  presence merges without a hole, the last snapshot starts the following day
+  and remains open, and December-31 annual rows reduce exactly to calendar-year
+  windows. Strict ordering plus strict ISO-date parsing is an implementable
+  replacement for year contiguity. The canonical projection is likewise
+  implementable from the caller after passing `PriceData.trading_calendar`.
+  Other raw-availability consumers do not reopen the TAA selection seam:
+  `_all_live_periods` belongs to the untouched static/composite PORTFOLIO path,
+  while Simulation's resampled reads drive diagnostics and edge clipping, not
+  ranked eligibility.
+
+NO-GO (resolve the PORTFOLIO cadence contract and membership-free Indicator regression scope before implementation).
+
+## Spec-review request #7 (Claude, 2026-09-05)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v7).
+Scrutinize especially:
+This is a re-review to confirm review #6's two blocking findings folded
+cleanly. What changed in draft v7:
+- D8 cadence contract: a membership transition now forces a rebalance -
+  targets reset at every scheduled rebal_date AND at every period whose
+  eligibility set differs from the prior period's; rebalance_frequency
+  keeps its scheduled drift-reset meaning between transitions; no
+  hydration-time alignment constraint. The mid-cycle-drop rule is
+  reconciled (the transition IS the rebalance, so departed members exit at
+  the first visible period - identical timing to TAA at any cadence), and
+  recovery is subsumed as an eligibility-set change. Engine-level
+  quarterly and deliberately unaligned TAA-vs-EW boundary tests added.
+  Confirm the transition rule is well-defined on the first row, composes
+  with the dead-period/recovery convention, and truly closes the
+  quarterly-lag gap.
+- D5 Indicator projection is now scoped to membership-bearing ticker
+  columns only; static (membership-None) columns keep the existing ffill
+  projection verbatim, with a control test pinning exact AND intervening
+  synthetic-label rows; the too-strong full-index-fallback
+  behavior-identity claim is withdrawn with the fetch_composite ordering
+  rationale recorded. Confirm the per-column split is implementable from
+  what the caller holds (Model + PriceData), that membership-free
+  composite/bounded/partial shapes provably cannot shift, and that the
+  scoped projection still closes the review-#4 seam for membership models.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

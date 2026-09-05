@@ -10,8 +10,7 @@ an equal-weight rotating PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v6 (review #4 + owner as-of-date format change folded;
-awaiting re-review)
+**Status:** draft v7 (review #6 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -236,27 +235,36 @@ small helper (e.g. `_membership_mask`) to keep the method under the
 complexity gate.
 
 **Indicator availability projection reads the canonical as-of row**
-(review #4). `indicators.py::_apply_availability` currently reindexes
-availability onto score labels with `method="ffill"`, which is canonical-ish
-EXCEPT when an exact nominal-label row exists in the availability frame - and
-the shipped universe-relative configuration makes that reachable:
+(reviews #4/#6). `indicators.py::_apply_availability` currently reindexes
+availability onto score labels with `method="ffill"`, which can consume
+non-canonical rows: an exact nominal-label row, or any intervening
+off-calendar/synthetic row between the last canonical row and the label.
+The shipped universe-relative configuration makes this reachable:
 `fetch_composite` unions the MODEL benchmark's nominal labels into the real
 frame and reindexes real tickers' availability onto those synthetic-only
 rows with `fill_value=False`. On a Friday January 1 holiday the benchmark
 injects an exact January 1 row where every real ticker is False, so TAA
 would mask the whole offensive universe at the boundary decision row while
 the D8 benchmark deliberately reads December 31 - breaking the "same
-information date / both sides rotate at the same moment" guarantee. Fix in
-the Indicator layer, without changing the raw `PriceData.availability`
-contract: for each score label L, the availability value is taken from the
-last `PriceData.trading_calendar` row at or before L (False when none
-exists), replacing the exact-label/ffill reindex. `_apply_availability`
-gains access to the trading calendar from its caller (which holds the
-PriceData). When the calendar is the full-index fallback, every row is
-canonical and behavior is identical to today; divergence occurs only where
-an exact non-canonical (synthetic/off-calendar) label row exists - the
-pathological cases. The no-universe control acceptance run (TDM
-byte-identical to main) guards against any unintended shelf-model shift.
+information date / both sides rotate at the same moment" guarantee.
+
+Fix in the Indicator layer, without changing the raw `PriceData.availability`
+contract, **scoped to membership-bearing ticker columns only** (review #6):
+for each score label L on a column whose TickerConfig carries membership,
+the availability value is taken from the last `PriceData.trading_calendar`
+row at or before L (False when none exists). **Static (membership-None)
+columns keep the existing ffill projection verbatim** - the old behavior is
+load-bearing for membership-free composite, validity-bounded, and
+partial-terminal shapes, and must not shift (review #6 withdrew the
+too-strong claim that a full-index calendar fallback makes the broad change
+behavior-identical: `_build_trading_calendar` runs before `fetch_composite`
+expands availability, so synthetic rows can postdate the calendar).
+`_apply_availability` gains the trading calendar and the set of
+membership-bearing tickers from its caller (which holds both the PriceData
+and the Model). A static-column control test pins the old projection
+against exact AND intervening synthetic-label rows; the no-universe control
+acceptance run (TDM byte-identical to main) additionally guards shelf
+models.
 
 **Structural memo key (review #1):** `membership` is behavior-determining, so
 `market_data.py::_config_key` (line 65) must include it in the per-config
@@ -414,13 +422,23 @@ Mechanics (`buy_and_hold.py`, new row builder alongside
   January-straddling bucket is still earned by the OLD universe, and the
   new universe first applies the following period - both sides of the
   universe-relative comparison rotate at the same moment.
-- At each rebalance date (same `rebal_dates` computation as today): target =
-  equal weight over the tickers eligible for that period; ineligible tickers
-  get 0. If no ticker is eligible, the row is all-NaN (dead period), matching
-  the composite gap convention. **Recovery resets immediately** (review #1):
-  the first eligible period after an all-NaN stretch re-enters at target
-  weights without waiting for the next scheduled rebalance, mirroring
-  `_portfolio_weight_rows`' `was_eligible` convention for composite gaps.
+- **A membership transition forces a rebalance** (review #6): targets reset
+  to equal weight over the eligible set at every scheduled rebalance date
+  (same `rebal_dates` computation as today) AND at every period whose
+  eligibility set differs from the prior period's. Without this, a
+  quarterly-cadence universe under the default annual
+  `rebalance_frequency` would hold departed members for months while TAA
+  rotates - breaking the same-moment guarantee at any cadence other than
+  the accidentally aligned annual one. `rebalance_frequency` keeps its
+  meaning as the scheduled drift-reset cadence *between* transitions; no
+  hydration-time cadence/alignment constraint is imposed.
+- Ineligible tickers get 0 weight. If no ticker is eligible, the row is
+  all-NaN (dead period), matching the composite gap convention. **Recovery
+  resets immediately** (review #1): the first eligible period after an
+  all-NaN stretch re-enters at target weights without waiting for the next
+  scheduled rebalance, mirroring `_portfolio_weight_rows`' `was_eligible`
+  convention for composite gaps (recovery is itself an eligibility-set
+  change, so the transition rule subsumes it).
 - Between rebalances, weights drift per ticker. The drift must be
   **per-ticker NaN-tolerant**: a ticker with a NaN return that period keeps
   its weight (frozen), others grow by their return, then the row
@@ -428,9 +446,11 @@ Mechanics (`buy_and_hold.py`, new row builder alongside
   entire row when ANY column is NaN, and a rotating-universe frame always
   has NaN columns (non-members without data), which would silently disable
   drift everywhere.
-- A held ticker that leaves membership mid-cycle keeps its weight until the
-  next rebalance, then drops to 0 - the same forced-exit-at-next-rebalance
-  semantic as the TAA side.
+- A departed member therefore exits at the first period after its departure
+  becomes visible in the as-of snapshot - the transition-forced rebalance -
+  which is the identical timing to TAA's forced exit at any cadence
+  (review #6 reconciliation: there is no longer a "held until the next
+  scheduled rebalance" window; the transition IS the rebalance).
 - `chosen_assets` keeps the existing stub shape (one `final_asset_i` column
   per constituent). With 20+ constituents this is wide but harmless;
   accepted cosmetic.
@@ -579,10 +599,19 @@ override test home):
 `tests/test_buy_and_hold.py` (or the strategy's existing test home)
 additions:
 
-- Membership mode: equal weight over the eligible subset at each rebalance;
-  ineligible = 0; drift between rebalances; per-ticker NaN freeze (a dead
-  column does not freeze the row); mid-cycle drop-out holds weight until the
-  next rebalance; empty-eligible period is all-NaN.
+- Membership mode: equal weight over the eligible subset at each scheduled
+  rebalance; ineligible = 0; drift between rebalances; per-ticker NaN freeze
+  (a dead column does not freeze the row); empty-eligible period is all-NaN.
+- Transition-forced rebalance (review #6): an eligibility-set change between
+  periods resets targets immediately - a departed member exits at the first
+  period after its departure is visible, even mid-`rebalance_frequency`
+  cycle; an unchanged eligibility set between scheduled rebalances only
+  drifts.
+- Cadence alignment, engine-level (review #6): quarterly-cadence and
+  deliberately unaligned (e.g. quarterly snapshots + annual
+  `rebalance_frequency`) TAA-vs-EW boundary tests assert both sides rotate
+  at the same period at every snapshot date - the loader-only quarterly
+  fixture does not cover this.
 - Year-boundary as-of tests, monthly AND weekly (reviews #1/#2): the period
   containing January 1 is earned by the OLD universe's equal weights; the
   NEW universe first applies the following period. The weekly case uses a
@@ -597,10 +626,15 @@ additions:
 - End-to-end boundary alignment (review #4, `tests/test_indicators.py` +
   an Allocation-level assertion): with an exact synthetic/off-calendar
   January 1 label present (real tickers False on it, as `fetch_composite`
-  produces), the Indicator projection reads the December 31 canonical row -
-  the strategy's boundary-period holding comes from the OLD universe and
-  matches the EW benchmark's rotation; the terminal-canonical-False (#292
-  partial) case is also pinned through the projection.
+  produces), the Indicator projection for membership columns reads the
+  December 31 canonical row - the strategy's boundary-period holding comes
+  from the OLD universe and matches the EW benchmark's rotation; the
+  terminal-canonical-False (#292 partial) case is also pinned through the
+  projection.
+- Static-column control (review #6): membership-None columns keep the
+  existing ffill projection verbatim against BOTH an exact synthetic-label
+  row and an intervening non-canonical row - the membership-free composite /
+  validity-bounded / partial-terminal shapes must not shift.
 - Recovery (review #1): the first eligible period after an all-NaN stretch
   re-enters at target weights immediately.
 - Static-list and composite (`_all_live_periods`) paths byte-identical to
