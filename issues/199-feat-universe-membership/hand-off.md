@@ -603,3 +603,85 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #7 (Codex, 2026-09-05)
+
+Findings:
+
+- Blocking - scoping the canonical projection to membership-bearing columns
+  preserves membership-free models, but it does not close the end-to-end TAA
+  seam. A membership-enabled TAA decision also consumes static columns. In
+  ABSOLUTE possession mode, the POSSESSION Indicator frame includes the static
+  risk-free ticker; the shipped XDM demo uses that mode. At an exact synthetic
+  January 1 row, `fetch_composite()` sets that real ticker's availability
+  False. Under D5, offensive membership columns read December 31 and remain
+  usable, but the risk-free column retains the old exact-label projection and
+  becomes NaN. `_possession_comparison()` then treats every asset-vs-NaN
+  comparison as false and selects the conservative defensive stance. Static
+  defensive columns are masked at the same synthetic row, so their selection
+  can also be empty and D7 cannot perform its fallback. The resulting shifted
+  holding is not the OLD offensive universe and cannot match the EW benchmark,
+  contrary to the required end-to-end test. Preserve existing models by
+  activating canonical projection only when the TAA model has membership, but
+  apply it to every Indicator column participating in that model's decision
+  (membership, possession/risk-free, and defensive), or specify an equivalent
+  dependency-complete rule. Extend the synthetic-boundary regression to assert
+  the risk-free comparison and defensive scores as well as the membership
+  columns; keep the static exact/intervening controls on a membership-free
+  model.
+
+- Confirmed folded cleanly - membership-free models can remain byte-identical
+  once the projection switch is model-scoped rather than globally applied; the
+  caller holds both `Model` and `PriceData`, so that split is implementable.
+  No other raw-availability consumer controls ranked TAA eligibility. D8's
+  transition rule closes the quarterly lag: the first row already belongs to
+  existing `rebal_dates`, scheduled and transition resets are idempotent, an
+  empty eligibility transition emits the specified all-NaN row, and the next
+  empty-to-nonempty change resets target weights. Comparing fixed-column
+  Boolean eligibility sets also handles deliberately unaligned snapshot and
+  scheduled-rebalance cadences without a hydration constraint. The added
+  engine-level tests adequately pin that state machine.
+
+NO-GO (extend canonical projection to the complete Indicator decision set for membership-enabled TAA models).
+
+## Spec-review request #8 (Claude, 2026-09-05)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v8).
+Scrutinize especially:
+This is a re-review to confirm review #7's single blocking finding folded
+cleanly. What changed in draft v8:
+- The D5 Indicator projection switch is now MODEL-scoped with
+  dependency-complete column coverage: when any ticker in the TAA model
+  carries membership, the canonical projection applies to every Indicator
+  column in that model's decision - membership columns, the possession
+  universe including the static risk-free ticker, and the defensive
+  universe. Membership-free models keep the existing ffill on every column
+  verbatim. The end-to-end synthetic-boundary regression now asserts the
+  risk-free possession comparison and defensive scores as well as the
+  membership columns (possession stays offensive; no
+  defensive-flip-against-empty-universe), and the exact/intervening
+  static controls run on a membership-free model.
+Confirm the dependency-complete rule leaves no Indicator column of a
+membership model's decision on a different information date (BREADTH
+possession mode and derived-possession configurations included), that
+membership-free models remain provably byte-identical, and that no other
+column set (benchmark, inflation, or any diagnostic-only frame) needs to
+join the projection for decision coherence.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

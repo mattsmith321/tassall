@@ -10,7 +10,7 @@ an equal-weight rotating PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v7 (review #6 folded; awaiting re-review)
+**Status:** draft v8 (review #7 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -249,22 +249,33 @@ the D8 benchmark deliberately reads December 31 - breaking the "same
 information date / both sides rotate at the same moment" guarantee.
 
 Fix in the Indicator layer, without changing the raw `PriceData.availability`
-contract, **scoped to membership-bearing ticker columns only** (review #6):
-for each score label L on a column whose TickerConfig carries membership,
-the availability value is taken from the last `PriceData.trading_calendar`
-row at or before L (False when none exists). **Static (membership-None)
-columns keep the existing ffill projection verbatim** - the old behavior is
-load-bearing for membership-free composite, validity-bounded, and
-partial-terminal shapes, and must not shift (review #6 withdrew the
-too-strong claim that a full-index calendar fallback makes the broad change
-behavior-identical: `_build_trading_calendar` runs before `fetch_composite`
-expands availability, so synthetic rows can postdate the calendar).
-`_apply_availability` gains the trading calendar and the set of
-membership-bearing tickers from its caller (which holds both the PriceData
-and the Model). A static-column control test pins the old projection
-against exact AND intervening synthetic-label rows; the no-universe control
-acceptance run (TDM byte-identical to main) additionally guards shelf
-models.
+contract, with a **model-scoped projection switch** (reviews #6/#7): when
+ANY ticker in the TAA model carries membership, the canonical projection
+applies to **every Indicator column participating in that model's decision**
+- membership columns, the possession universe including the static
+risk-free ticker, and the defensive universe. For each score label L, the
+availability value is taken from the last `PriceData.trading_calendar` row
+at or before L (False when none exists). Review #7's rationale: a
+column-scoped split would put one decision on two information dates - at a
+synthetic January 1 row the offensive membership columns would read
+December 31 while the static risk-free column went NaN on the exact row,
+flipping ABSOLUTE possession to defensive against an equally-masked (empty)
+defensive universe, so the holding matches neither universe and D7 cannot
+fall back. One decision, one information date.
+
+**Membership-free models keep the existing ffill projection verbatim on
+every column** - the old behavior is load-bearing for membership-free
+composite, validity-bounded, and partial-terminal shapes, and must not
+shift (review #6 withdrew the too-strong claim that a full-index calendar
+fallback makes a broad change behavior-identical: `_build_trading_calendar`
+runs before `fetch_composite` expands availability, so synthetic rows can
+postdate the calendar; review #7 confirmed the model-scoped split is the
+one that keeps them byte-identical and is implementable, since the caller
+holds both the Model and the PriceData). `_apply_availability` gains the
+trading calendar and the model-scoped switch from its caller. Controls: the
+static exact/intervening synthetic-label test runs on a MEMBERSHIP-FREE
+model; the no-universe acceptance run (TDM byte-identical to main)
+additionally guards shelf models.
 
 **Structural memo key (review #1):** `membership` is behavior-determining, so
 `market_data.py::_config_key` (line 65) must include it in the per-config
@@ -623,18 +634,22 @@ additions:
   earlier in the prior period but False on its terminal canonical row (the
   #292 partial shape) is INELIGIBLE for the next period - the benchmark
   never holds a name the TAA signal masked.
-- End-to-end boundary alignment (review #4, `tests/test_indicators.py` +
-  an Allocation-level assertion): with an exact synthetic/off-calendar
+- End-to-end boundary alignment (reviews #4/#7, `tests/test_indicators.py`
+  + an Allocation-level assertion): with an exact synthetic/off-calendar
   January 1 label present (real tickers False on it, as `fetch_composite`
-  produces), the Indicator projection for membership columns reads the
-  December 31 canonical row - the strategy's boundary-period holding comes
-  from the OLD universe and matches the EW benchmark's rotation; the
-  terminal-canonical-False (#292 partial) case is also pinned through the
-  projection.
-- Static-column control (review #6): membership-None columns keep the
-  existing ffill projection verbatim against BOTH an exact synthetic-label
-  row and an intervening non-canonical row - the membership-free composite /
-  validity-bounded / partial-terminal shapes must not shift.
+  produces), a membership model's projection reads the December 31
+  canonical row on EVERY decision column - the assertion covers the
+  membership columns AND the risk-free possession comparison AND the
+  defensive scores (review #7: possession must stay offensive, not flip
+  defensive-against-an-empty-universe) - so the strategy's boundary-period
+  holding comes from the OLD universe and matches the EW benchmark's
+  rotation; the terminal-canonical-False (#292 partial) case is also
+  pinned through the projection.
+- Membership-free control (reviews #6/#7): on a model with NO membership
+  tickers, every column keeps the existing ffill projection verbatim
+  against BOTH an exact synthetic-label row and an intervening
+  non-canonical row - the membership-free composite / validity-bounded /
+  partial-terminal shapes must not shift.
 - Recovery (review #1): the first eligible period after an all-NaN stretch
   re-enters at target weights immediately.
 - Static-list and composite (`_all_live_periods`) paths byte-identical to
