@@ -10,7 +10,7 @@ PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** draft v5 (review #4 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -212,6 +212,29 @@ False for any date outside the union of a config's membership windows (when
 unchanged and composes (universe-file configs have both bounds None). Use a
 small helper (e.g. `_membership_mask`) to keep the method under the
 complexity gate.
+
+**Indicator availability projection reads the canonical as-of row**
+(review #4). `indicators.py::_apply_availability` currently reindexes
+availability onto score labels with `method="ffill"`, which is canonical-ish
+EXCEPT when an exact nominal-label row exists in the availability frame - and
+the shipped universe-relative configuration makes that reachable:
+`fetch_composite` unions the MODEL benchmark's nominal labels into the real
+frame and reindexes real tickers' availability onto those synthetic-only
+rows with `fill_value=False`. On a Friday January 1 holiday the benchmark
+injects an exact January 1 row where every real ticker is False, so TAA
+would mask the whole offensive universe at the boundary decision row while
+the D8 benchmark deliberately reads December 31 - breaking the "same
+information date / both sides rotate at the same moment" guarantee. Fix in
+the Indicator layer, without changing the raw `PriceData.availability`
+contract: for each score label L, the availability value is taken from the
+last `PriceData.trading_calendar` row at or before L (False when none
+exists), replacing the exact-label/ffill reindex. `_apply_availability`
+gains access to the trading calendar from its caller (which holds the
+PriceData). When the calendar is the full-index fallback, every row is
+canonical and behavior is identical to today; divergence occurs only where
+an exact non-canonical (synthetic/off-calendar) label row exists - the
+pathological cases. The no-universe control acceptance run (TDM
+byte-identical to main) guards against any unintended shelf-model shift.
 
 **Structural memo key (review #1):** `membership` is behavior-determining, so
 `market_data.py::_config_key` (line 65) must include it in the per-config
@@ -547,6 +570,13 @@ additions:
   earlier in the prior period but False on its terminal canonical row (the
   #292 partial shape) is INELIGIBLE for the next period - the benchmark
   never holds a name the TAA signal masked.
+- End-to-end boundary alignment (review #4, `tests/test_indicators.py` +
+  an Allocation-level assertion): with an exact synthetic/off-calendar
+  January 1 label present (real tickers False on it, as `fetch_composite`
+  produces), the Indicator projection reads the December 31 canonical row -
+  the strategy's boundary-period holding comes from the OLD universe and
+  matches the EW benchmark's rotation; the terminal-canonical-False (#292
+  partial) case is also pinned through the projection.
 - Recovery (review #1): the first eligible period after an all-NaN stretch
   re-enters at target weights immediately.
 - Static-list and composite (`_all_live_periods`) paths byte-identical to
@@ -595,6 +625,8 @@ Acceptance criteria:
   recovery); XDM drop-out / defensive-fallback semantics.
 - `docs/layers/decisions.md` (review #1): the universe-emptiness fallback
   and its audit-row contract; pass-through no longer unconditional.
+- `docs/layers/indicators.md` (review #4): the availability projection reads
+  the canonical as-of row per score label, not exact nominal-label rows.
 - `docs/layers/simulation.md`: leading-shortfall membership baseline.
 - `docs/MODEL-CONFIG.md`: `universe_file` field row + example.
 - `docs/ARCHITECTURE.md`: update the "Deferred / Future" dynamic-universes
@@ -622,6 +654,8 @@ Acceptance criteria:
   re-run in `_validate_model_overrides`.
 - `src/tassall/market_data/market_data.py` - mask, `_config_key` membership,
   partial candidates, membership-interval coverage.
+- `src/tassall/indicators/indicators.py` - canonical as-of availability
+  projection in `_apply_availability` (review #4).
 - `src/tassall/simulation/simulation.py` - shortfall suppression.
 - `src/tassall/decisions/decisions.py` - defensive fallback.
 - `src/tassall/strategies/buy_and_hold.py` - membership mode.

@@ -368,3 +368,86 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-09-05)
+
+Findings:
+
+- Blocking - D8's unified lookup fixes the PORTFOLIO side, but it still does
+  not match the TAA side on the exact weekly boundary the spec claims to
+  align. `IndicatorLayer._apply_availability()` reindexes availability to the
+  nominal score label and therefore uses an exact nominal-label row when one
+  exists; it does not consult `PriceData.trading_calendar`. More importantly,
+  the shipped universe-relative configuration makes that case reachable:
+  `MarketData.fetch_composite()` unions the MODEL benchmark's nominal result
+  labels into the real frame and reindexes every real ticker's availability
+  onto those synthetic-only labels with `fill_value=False`. On a Friday
+  January 1 holiday, the benchmark can therefore inject an exact January 1
+  row. TAA masks the real offensive tickers at the January 1 decision row,
+  while D8 deliberately reads December 31 and keeps the old universe for the
+  following holding period. An exact off-calendar row from another source can
+  likewise make TAA apply calendar-date membership rather than the last
+  canonical-row snapshot. This contradicts D8's "same information date" and
+  "both sides ... rotate at the same moment" guarantees; the buy-and-hold-only
+  year-boundary tests cannot expose it. Specify the TAA availability projection
+  onto period labels from the same canonical as-of row (without changing the
+  raw `PriceData.availability` contract), include the resulting Indicator file
+  and docs in scope, and add an end-to-end Indicator/Allocation regression with
+  an exact synthetic/off-calendar January 1 label that compares the strategy
+  holding to the EW benchmark. Pin the terminal-canonical-False case through
+  that projection as well.
+
+- Confirmed folded cleanly - D8 contains no remaining resample/analytic split;
+  the new PORTFOLIO lookup itself is implementable from `PriceData` because
+  every canonical row is also an availability row. D6's `window_end`/anchor
+  filter prevents historical-segment suppression while retaining current
+  trailing precedence. For membership-None tickers, a partial split's ordinary
+  trailing horizon reaches the anchor (closed-run end date or open-run frontier),
+  so existing suppression behavior is preserved. The new tests and the
+  End-Date marker documentation requirement cover the revised per-segment
+  record semantics.
+
+NO-GO (resolve the remaining TAA canonical-availability seam above before implementation).
+
+## Spec-review request #5 (Claude, 2026-09-05)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v5).
+Scrutinize especially:
+This is a re-review to confirm review #4's single blocking finding folded
+cleanly. What changed in draft v5:
+- The Indicator layer joins the canonical-as-of contract: D5 now specifies
+  that _apply_availability projects availability onto each score label from
+  the last PriceData.trading_calendar row at or before that label (False
+  when none), replacing the exact-label/ffill reindex, with the raw
+  PriceData.availability contract unchanged. The full-index calendar
+  fallback is documented as behavior-identical to today; divergence is
+  confined to exact non-canonical (synthetic/off-calendar) label rows.
+  indicators.py and docs/layers/indicators.md are now in Files/Docs, and an
+  end-to-end regression pins the synthetic-January-1 boundary (strategy
+  holding = OLD universe = EW benchmark rotation) plus the
+  terminal-canonical-False case through the projection.
+Confirm the projection rule is implementable as specced from what
+_apply_availability's caller holds, that the "behavior-identical when
+calendar is the full-index fallback" claim is true against
+_build_trading_calendar, that no OTHER availability consumer still reads
+exact nominal labels in a way that re-opens the same seam, and that the
+no-universe control (TDM byte-identical) plus the new tests adequately fence
+shelf-model regression risk.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
