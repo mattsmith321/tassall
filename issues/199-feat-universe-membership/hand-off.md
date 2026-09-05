@@ -792,3 +792,91 @@ Verification:
   completed
 
 No push, PR, merge, or `main` operation performed.
+
+## Fix request #1 (Claude, 2026-09-05)
+
+Repo access assumed. The spec at issues/199-feat-universe-membership/spec.md
+is the source of truth.
+The source implementation verified clean (independent suite run, all CI
+gates, real Universe-Demo/Universe-Demo-EW/TDM runs, TDM field-identical to
+main). The gap is the spec's Tests section: a large share of its specced
+cases are missing. Add the following tests, changing production code only if
+a test exposes a real defect:
+
+Loader (tests/test_universe_file.py):
+- single-row file works (open-ended from the only row).
+
+Model store (test_universe_membership.py or tests/test_model_store.py):
+- exclusivity errors: universe_file + offensive_tickers; + tickers; +
+  portfolio_weights; universe_file on ASSET.
+- parametrized role-disjointness covering EVERY non-owned role (defensive,
+  possession, risk-free, benchmark, inflation).
+- relative path resolves against the config root; missing file fails fast.
+
+Override seams:
+- --set universe_file=... rejected at CLI parse (pin _coerce_value's
+  unknown-field error for this key).
+- portfolio_weights override still WORKS on a static-list PORTFOLIO
+  (guard must not overreach).
+
+Market data:
+- cache/memo isolation (spec D5, review #1 blocker): identical
+  ticker/source/bounds with different membership windows produce distinct
+  _pricedata_key values.
+- partial-last-row: _config_active_at skips an anchor-outside-membership
+  ticker and keeps a member (#292 pin).
+- segment-aware trailing precedence (the existing test name
+  test_coverage_is_per_membership_segment_and_partial_precedence_is_local
+  claims this but its body never exercises partial detection - add the
+  actual case: earlier deficient segment + covered re-entry whose final
+  canonical row is partial still emits the partial gap; a trailing record
+  reaching the anchor still suppresses).
+- membership-interval coverage: in-window significant NaN run still raises
+  DataCoverageError; wholly-future member emits nothing; all-NaN segment
+  emits the (segment_start, segment_start) fallback bounds; weekend/holiday
+  year-end (membership valid_to beyond the last canonical row) emits no gap.
+
+Simulation:
+- leading shortfall suppressed for a late-entering member; still flagged
+  when data starts after membership opens; membership-gap periods inside
+  the leading run do not count toward AssetLeadingShortfall.periods.
+
+Indicators (end-to-end, spec reviews #4/#7):
+- synthetic-boundary regression: exact synthetic January 1 label with real
+  tickers False on it; assert the OLD universe holds on the membership
+  columns AND the risk-free possession comparison stays offensive AND the
+  defensive scores read the canonical row; terminal-canonical-False (#292
+  shape) pinned through the projection.
+- membership-free control: intervening non-canonical row (not just the
+  exact-label case already covered) keeps the legacy ffill result.
+
+PORTFOLIO membership mode:
+- per-ticker NaN freeze (a dead column does not freeze the row's drift);
+- empty-eligible all-NaN period followed by immediate recovery reset;
+- monthly year-boundary as-of test (weekly holiday shape exists already);
+- quarterly and deliberately unaligned (quarterly snapshots + annual
+  rebalance_frequency) TAA-vs-EW engine-level rotation-alignment tests;
+- decisions: assert the aggregated fallback WARNING (count + first/last
+  dates) and that warmup rows are untouched.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/universe-membership (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
