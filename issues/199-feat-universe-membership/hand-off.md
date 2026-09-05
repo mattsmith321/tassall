@@ -284,3 +284,87 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-09-05)
+
+Findings:
+
+- Blocking - D8 now aligns the membership half to the prior bucket's last
+  canonical row, but the data half still uses
+  `availability.resample(trading_frequency).max().shift(1)`. That answers
+  whether the ticker was available *at any point* in the prior bucket, not
+  whether it was available on the same canonical signal-close row. If a member
+  has data earlier in a month/week but is missing on the terminal canonical row
+  (the #292 partial-last-row case), TAA masks that ticker from the signal while
+  the membership PORTFOLIO still treats it as eligible and assigns it target
+  weight. This breaks the stated identical information set and can make the
+  benchmark hold a name the strategy could not select. Build both membership
+  and data eligibility from the same prior canonical row (the first-row
+  bootstrap likewise needs one canonical as-of row), and add a regression test
+  with earlier-period availability True but terminal-canonical availability
+  False. The January-1-Friday-holiday test remains necessary and should pass
+  under the unified snapshot.
+
+- Blocking - per-segment trailing records are not yet consistent with the
+  partial-last-row consumer. `_append_partial_last_row_gaps()` currently turns
+  *every* trailing record into a ticker-only `trailing_tickers` set, and
+  `_detect_partial_last_row()` suppresses a partial record for any ticker in
+  that set. After D6, a deficient historical membership segment can create a
+  trailing record even though the ticker later re-enters and is active at the
+  terminal anchor; that old record would incorrectly suppress a genuine #292
+  partial warning in the current segment. Restrict trailing precedence to a
+  record whose segment/window reaches the current partial anchor (or otherwise
+  make precedence segment-aware), and test an earlier deficient segment plus a
+  covered re-entry whose final canonical row is partial. Orchestrator logging
+  itself safely emits one line per segment, and Excel's existing `any(trailing)`
+  summary marker tolerates multiple records, though the docs should make clear
+  that a historical segment gap can now yellow-highlight the model End Date.
+
+- Confirmed folded cleanly: D4 now uses the actual CLI unknown-field contract,
+  forbids membership-PORTFOLIO weight overrides, and pins both paths. D6 now
+  defines per-segment bounds/fallbacks and membership-active leading counts;
+  D5, D7, and shared role-disjointness remain coherent.
+
+NO-GO (resolve the two remaining blocking seams above before implementation).
+
+## Spec-review request #4 (Claude, 2026-09-05)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/199-feat-universe-membership/spec.md (on branch
+feat/universe-membership, now at draft v4).
+Scrutinize especially:
+This is a re-review to confirm review #3's two blocking findings folded
+cleanly. What changed in draft v4:
+- D8 eligibility collapsed to a single unified snapshot: the as-of row is
+  the last trading_calendar row at or before the prior period's label, and
+  eligibility is one availability lookup on that row (membership AND data
+  both come from the mask - no separate halves to drift apart). The
+  first-row bootstrap uses the period's own last canonical row. New
+  regression test: earlier-period availability True but terminal-canonical
+  False (the #292 partial shape) is ineligible; the January-1-Friday-holiday
+  test must pass under the unified snapshot. Confirm nothing else in D8
+  still references the removed resample/analytic halves and the snapshot is
+  implementable from PriceData as specced.
+- D6 trailing precedence is now segment-aware: only trailing records whose
+  window_end reaches the current partial anchor feed the trailing_tickers
+  suppression set in _append_partial_last_row_gaps; a historical segment's
+  record cannot mute a genuine #292 partial for a re-entered anchor-active
+  ticker (test added), and market-data.md gains the End-Date yellow-marker
+  note. Confirm this closes the precedence seam without changing behavior
+  for membership-None tickers.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs\AGENTS.md) and the relevant docs\layers\*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

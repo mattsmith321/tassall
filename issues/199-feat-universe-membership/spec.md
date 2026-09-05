@@ -10,7 +10,7 @@ PORTFOLIO mode for the universe-relative benchmark
 `configs/universes/example-top5.csv` (new), `configs/universe-demo.ini` (new),
 tests, docs (see Docs)
 **Branch:** feat/universe-membership  (this PR closes #199)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -276,6 +276,17 @@ member whose Yahoo history is missing).
     `(segment_start, segment_start)` (the #292 zero-True convention). The
     `CoverageGap` docstring's "one per ticker" framing is revised
     accordingly; the dataclass shape is unchanged.
+  - **Trailing precedence over partial detection becomes segment-aware**
+    (review #3): `_append_partial_last_row_gaps` currently collapses every
+    trailing record into a ticker-only `trailing_tickers` suppression set,
+    and `_detect_partial_last_row` skips any ticker in it. With per-segment
+    records, only trailing records whose `window_end` reaches the current
+    partial anchor may suppress a partial flag; a deficient *historical*
+    segment must not mute a genuine #292 partial warning for a re-entered
+    ticker that is active at the anchor. Orchestrator per-record logging and
+    Excel's `any(trailing)` summary marker tolerate multiple records
+    unchanged, but the docs must note that a historical segment gap can now
+    yellow-highlight the model End Date marker.
   - A ticker whose windows do not intersect the run window at all (a wholly
     future member on a short run) is excluded from coverage entirely: no
     trailing/no-data warning, and its leading-shortfall clip (below) counts
@@ -335,28 +346,29 @@ Mechanics (`buy_and_hold.py`, new row builder alongside
 - **Eligibility is an as-of snapshot, not a period aggregate** (review #1
   rewrite - `.resample().max()` over a bucket straddling January 1 would
   mark BOTH the old and new universes eligible and equal-weight their
-  union). Eligibility for period t is evaluated at the prior period's
-  **last canonical trading row** (the same information date as a
-  signal_close decision):
-  - membership half: the ticker's windows contain the last
-    `PriceData.trading_calendar` row at or before the prior period's label -
-    NOT the nominal resample label itself (review #2: when January 1 falls
-    on a Friday market holiday, the prior `W-FRI` label is January 1 and
-    would report NEW membership while only OLD members have data,
-    manufacturing an all-ineligible dead week; the last canonical row,
-    December 31, keeps the membership and data halves on the same
-    information date, exactly as the Indicator layer sees availability) -
-    computed analytically from `TickerConfig.membership`, no resampling
-    ambiguity;
-  - data half: the ticker had any available row in the prior period
-    (`availability.resample(trading_frequency).max()`, shifted one period).
-  A ticker is eligible for period t iff both halves hold. For the very first
-  row of the allocation index (no prior period), period t's own values are
-  used (documented bootstrap). This gives the EW benchmark the identical
-  one-period rotation lag as the TAA side (D2): a January-straddling weekly
-  bucket is still earned by the OLD universe, and the new universe first
-  applies the following period - both sides of the universe-relative
-  comparison rotate at the same moment.
+  union). Eligibility for period t is a **single unified snapshot**
+  (review #3 simplification): the as-of row for period t is the last
+  `PriceData.trading_calendar` row at or before the *prior* period's label
+  (the same information date as a signal_close decision), and a ticker is
+  eligible iff `prices.availability` is True for it on that row. Because the
+  availability mask already encodes membership AND data (D5), one lookup
+  covers both - there are no separate membership/data halves to drift apart:
+  - Nominal labels are never consulted for eligibility (review #2: when
+    January 1 falls on a Friday market holiday, the prior `W-FRI` label is
+    January 1, but the as-of row is December 31 - the OLD universe holds,
+    no manufactured dead week).
+  - A member missing on the terminal canonical row of the prior period (the
+    #292 partial-last-row shape) is ineligible for period t even if it had
+    data earlier in that period - exactly as the TAA signal masks it, so
+    the benchmark can never hold a name the strategy could not select
+    (review #3).
+  For the very first row of the allocation index (no prior period), the
+  as-of row is that period's own last canonical row at or before its label
+  (documented bootstrap; still a single canonical row). This gives the EW
+  benchmark the identical one-period rotation lag as the TAA side (D2): a
+  January-straddling bucket is still earned by the OLD universe, and the
+  new universe first applies the following period - both sides of the
+  universe-relative comparison rotate at the same moment.
 - At each rebalance date (same `rebal_dates` computation as today): target =
   equal weight over the tickers eligible for that period; ineligible tickers
   get 0. If no ticker is eligible, the row is all-NaN (dead period), matching
@@ -494,7 +506,11 @@ override test home):
     covered re-entry segment emits one gap with the
     `(segment_start, segment_start)` fallback bounds; an earlier segment's
     trailing shortfall followed by a covered re-entry segment emits that
-    segment's gap - neither is masked by the later data.
+    segment's gap - neither is masked by the later data;
+  - segment-aware trailing precedence (review #3): an earlier deficient
+    segment plus a covered re-entry whose final canonical row is partial
+    still emits the #292 partial gap - the historical trailing record does
+    not suppress it; a trailing record reaching the anchor still does.
 
 `tests/test_simulation.py` additions:
 
@@ -524,9 +540,13 @@ additions:
   containing January 1 is earned by the OLD universe's equal weights; the
   NEW universe first applies the following period. The weekly case uses a
   **January-1-on-a-Friday-holiday** calendar shape (prior `W-FRI` label =
-  Jan 1, last canonical row = Dec 31), proving the membership half reads the
+  Jan 1, last canonical row = Dec 31), proving eligibility reads the
   canonical row: no dead week, OLD universe holds - a midweek January 1
-  would not expose the defect.
+  would not expose the defect. Must pass under the unified snapshot.
+- Unified-snapshot regression (review #3): a member with availability True
+  earlier in the prior period but False on its terminal canonical row (the
+  #292 partial shape) is INELIGIBLE for the next period - the benchmark
+  never holds a name the TAA signal masked.
 - Recovery (review #1): the first eligible period after an all-NaN stretch
   re-enters at target weights immediately.
 - Static-list and composite (`_all_live_periods`) paths byte-identical to
@@ -566,9 +586,11 @@ Acceptance criteria:
 - `docs/layers/model-store.md`: `universe_file` key, file format, year
   convention, expansion + validation rules.
 - `docs/layers/market-data.md`: membership in the availability mask;
-  membership-interval coverage; suppression semantics ("membership-explained
-  is silent, member-without-data still flags"); the `_pricedata_key` cache
-  contract now including membership.
+  membership-interval coverage (per-segment records, segment-aware trailing
+  precedence); suppression semantics ("membership-explained is silent,
+  member-without-data still flags"); the `_pricedata_key` cache contract now
+  including membership; note that a historical segment gap can
+  yellow-highlight the Excel End Date marker (review #3).
 - `docs/layers/strategies.md`: PORTFOLIO membership mode (as-of eligibility,
   recovery); XDM drop-out / defensive-fallback semantics.
 - `docs/layers/decisions.md` (review #1): the universe-emptiness fallback
