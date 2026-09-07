@@ -55,6 +55,7 @@ def _make_signal_data(
     offensive_assets: list,  # list of ticker strings or None per period
     defensive_assets: list,  # list of ticker strings or None per period
     num_assets: int = 1,
+    num_defensive_assets: int | None = None,
 ) -> SignalData:
     """
     Build a synthetic SignalData from plain lists.
@@ -89,8 +90,11 @@ def _make_signal_data(
                 rows.append([entry] + [None] * (num_assets - 1))
         return pd.DataFrame(rows, columns=cols, index=index, dtype=object)
 
+    defensive_width = (
+        num_assets if num_defensive_assets is None else num_defensive_assets
+    )
     off_df = _build_asset_df(offensive_assets, num_assets)
-    def_df = _build_asset_df(defensive_assets, num_assets)
+    def_df = _build_asset_df(defensive_assets, defensive_width)
 
     return SignalData(
         by_universe={
@@ -102,7 +106,10 @@ def _make_signal_data(
     )
 
 
-def _make_model(num_assets: int = 1) -> Model:
+def _make_model(
+    num_assets: int = 1,
+    num_defensive_assets: int | None = None,
+) -> Model:
     """Minimal Model for decision layer tests."""
     return Model(
         name="TEST",
@@ -120,6 +127,9 @@ def _make_model(num_assets: int = 1) -> Model:
             default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100])
         ),
         num_assets=num_assets,
+        num_defensive_assets=(
+            num_assets if num_defensive_assets is None else num_defensive_assets
+        ),
     )
 
 
@@ -452,6 +462,54 @@ class TestFinalAssets:
             result.final_assets.index,
             result.final_possession.index,
         )
+
+    def test_offensive_wider_than_defensive_uses_leading_slots(self):
+        signals = _make_signal_data(
+            possession=["offensive", "defensive"],
+            offensive_assets=[["SPY", "EFA"], ["SPY", "EFA"]],
+            defensive_assets=[["AGG"], ["AGG"]],
+            num_assets=2,
+            num_defensive_assets=1,
+        )
+        model = _make_model(num_assets=2, num_defensive_assets=1)
+
+        result = DecisionLayer().compute(signals, model)
+
+        assert list(result.final_assets.columns) == [
+            "final_asset_1",
+            "final_asset_2",
+        ]
+        assert result.final_assets.iloc[0].tolist() == ["SPY", "EFA"]
+        assert result.final_assets.iloc[1].tolist() == ["AGG", None]
+
+    def test_defensive_wider_than_offensive_uses_leading_slots(self):
+        signals = _make_signal_data(
+            possession=["offensive", "defensive"],
+            offensive_assets=[["SPY"], ["SPY"]],
+            defensive_assets=[
+                ["AGG", "TLT", "BIL"],
+                ["AGG", "TLT", "BIL"],
+            ],
+            num_assets=1,
+            num_defensive_assets=3,
+        )
+        model = _make_model(num_assets=1, num_defensive_assets=3)
+
+        result = DecisionLayer().compute(signals, model)
+
+        assert list(result.final_assets.columns) == [
+            "final_asset_1",
+            "final_asset_2",
+            "final_asset_3",
+        ]
+        assert result.final_assets.iloc[0].tolist() == ["SPY", None, None]
+        assert result.final_assets.iloc[1].tolist() == ["AGG", "TLT", "BIL"]
+        assert list(result.universe_assets["offensive"].columns) == ["next_asset_1"]
+        assert list(result.universe_assets["defensive"].columns) == [
+            "next_asset_1",
+            "next_asset_2",
+            "next_asset_3",
+        ]
 
 
 # ===========================================================================

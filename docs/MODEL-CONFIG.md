@@ -93,7 +93,8 @@ parameter: `--set name=...` is rejected, so rename the INI section instead.
 | `trading_frequency` | pandas period alias; `ME` (month-end) | `ME` | The rebalance/decision cadence. Bare `W` is normalized to `W-FRI`; weekly `W` lookbacks require an explicit weekday alias from `W-MON` through `W-FRI`. Resampling to this frequency is owned by the Indicator layer (`docs/layers/indicators.md`). |
 | `trade_execution` | `signal_close` or `next_close` | `signal_close` | `signal_close` preserves exact legacy period-end-close behavior. `next_close` realizes returns at the next genuine per-ticker session while retaining period-calendar labels. Supported by ASSET and TAA models; PORTFOLIO requires `signal_close`. |
 | `off_calendar_sources` | space-separated `SOURCE\|SYMBOL` tokens | `FRED\|DTB3 YF\|GC=F` | Source-qualified chain segments that cannot define the canonical calendar used by daily- and weekly-unit LBP. Each token must contain exactly one `\|` with non-empty sides; bare symbols and globs are rejected. The setting has no effect when the model has neither unit. |
-| `num_assets` | int ≥ 1 | 1 | Top-N held **per universe** each period. With fewer than N eligible tickers, remaining slots stay empty (not an error). Most Dual-Momentum models are `1`. |
+| `num_assets` | int ≥ 1 | 1 | Top-T offensive assets held each period. With fewer than T eligible tickers, remaining slots stay empty (not an error). Most Dual-Momentum models are `1`. |
+| `num_defensive_assets` | int ≥ 1 | 1 | Top-TD defensive assets held each defensive period, independent of `num_assets`. TD=1 matches GEM/VAA and is the PV-validated default; Keller-style BAA may use TD=3 even when T=1. This flat integer is sweepable. |
 | `start_date` | `YYYY-MM-DD` | `1998-01-01` | Simulation start. Rows before it are warmup (indicators still compute; see Simulation warmup truncation). Requesting earlier than the data supports flags an effective-window shortfall (asterisk in summary), it does not error. |
 | `end_date` | `YYYY-MM-DD` or blank | blank | Simulation end. Blank (the shipped default) runs open-ended to the latest available data (see `docs/USAGE.md`); pin a date for reproducible windows. |
 | `start_balance` | number | `1000` | Starting portfolio value. Cosmetic for ratio metrics (CAGR/UPI); only affects Final Balance scale. |
@@ -119,7 +120,7 @@ These three lists are distinct roles, not interchangeable universes:
 | Field | Role | Impact / gotcha |
 |---|---|---|
 | `offensive_tickers` | Risk-on universe | Top-`num_assets` are held when the possession gate says "offensive." Ranked among themselves by LBP score. |
-| `defensive_tickers` | Risk-off universe | Held when the gate says "defensive." Also top-`num_assets` ranked. A single ticker here (e.g. `TLT`) is the common "flight to safety" leg. |
+| `defensive_tickers` | Risk-off universe | Top-`num_defensive_assets` are held when the gate says "defensive." Ranked among themselves by LBP score. A single ticker here (e.g. `TLT`) is the common "flight to safety" leg. |
 | `possession_tickers` | The canary set for the gate | **Substituted into the gate comparison — not ranked among themselves and not held.** If left empty, the gate derives from `offensive_tickers` (stay offensive as long as at least one offensive asset clears the bar). This "derived possession" default is why many models leave it blank. |
 
 ---

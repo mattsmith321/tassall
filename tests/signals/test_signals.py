@@ -136,6 +136,7 @@ def _make_model(
     rf_ticker="CASHX",
     lbp_weighting="PERF",
     num_assets=1,
+    num_defensive_assets=1,
     possession_mode="ABSOLUTE",
     possession_breadth_threshold=1,
 ):
@@ -176,6 +177,7 @@ def _make_model(
         risk_free_ticker=_tc(rf_ticker),
         taa_config=taa,
         num_assets=num_assets,
+        num_defensive_assets=num_defensive_assets,
         start_date=date(1900, 1, 1),
         indicators=["LBP"],
     )
@@ -605,11 +607,63 @@ class TestDefensiveSignal:
             defensive_scores=defensive_scores, dates=dates
         )
         model = _make_model(
-            defensive_tickers=["AGG", "SHY", "BIL"], lbp_weighting="PERF", num_assets=2
+            defensive_tickers=["AGG", "SHY", "BIL"],
+            lbp_weighting="PERF",
+            num_assets=2,
+            num_defensive_assets=2,
         )
         result = _compute_asset_signal(indicators, model, "defensive")
         assert result.loc[dates[0], "next_asset_1"] == "AGG"
         assert result.loc[dates[0], "next_asset_2"] == "SHY"
+
+    @pytest.mark.parametrize(
+        ("num_assets", "num_defensive_assets", "offensive_width", "defensive_width"),
+        [(2, 1, 2, 1), (1, 3, 1, 3)],
+    )
+    def test_role_widths_are_independent(
+        self,
+        num_assets,
+        num_defensive_assets,
+        offensive_width,
+        defensive_width,
+    ):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            offensive_scores={"SPY": [0.3], "EFA": [0.2], "EEM": [0.1]},
+            defensive_scores={"AGG": [0.3], "SHY": [0.2], "BIL": [0.1]},
+            dates=dates,
+        )
+        model = _make_model(
+            offensive_tickers=["SPY", "EFA", "EEM"],
+            defensive_tickers=["AGG", "SHY", "BIL"],
+            num_assets=num_assets,
+            num_defensive_assets=num_defensive_assets,
+        )
+
+        offensive = _compute_asset_signal(indicators, model, "offensive")
+        defensive = _compute_asset_signal(indicators, model, "defensive")
+
+        assert len(offensive.columns) == offensive_width
+        assert len(defensive.columns) == defensive_width
+
+    def test_defensive_top_one_matches_first_slot_of_top_two(self):
+        dates = _ME_DATES[:1]
+        indicators = _make_indicator_data(
+            defensive_scores={"AGG": [0.2], "SHY": [0.4], "BIL": [0.1]},
+            dates=dates,
+        )
+        top_one = _compute_asset_signal(
+            indicators,
+            _make_model(num_assets=2, num_defensive_assets=1),
+            "defensive",
+        )
+        top_two = _compute_asset_signal(
+            indicators,
+            _make_model(num_assets=2, num_defensive_assets=2),
+            "defensive",
+        )
+
+        assert top_one.iloc[0, 0] == top_two.iloc[0, 0]
 
 
 # ===========================================================================

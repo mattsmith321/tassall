@@ -1105,6 +1105,7 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
 
     _sec("Decision Parameters")
     _row("Num Assets", model.num_assets)
+    _row("Num Defensive Assets", model.num_defensive_assets)
 
     _sec("Reference Tickers")
     bm = model.benchmark_ticker
@@ -1228,6 +1229,13 @@ def _role_signal_col_names(num_assets: int) -> list[str]:
     return [f"Asset Signal {slot}" for slot in range(1, num_assets + 1)]
 
 
+def _role_slot_count(model: Model, universe: Universe) -> int:
+    """Return the configured asset-pick width for one role universe."""
+    if universe == Universe.OFFENSIVE:
+        return model.num_assets
+    return model.num_defensive_assets
+
+
 def build_role_signals_table(
     result: BacktestResult,
     model: Model,
@@ -1255,7 +1263,7 @@ def build_role_signals_table(
         for ticker in ticker_cols
     }
     for slot, output_column in enumerate(
-        _role_signal_col_names(model.num_assets), start=1
+        _role_signal_col_names(_role_slot_count(model, universe)), start=1
     ):
         source_column = f"next_asset_{slot}"
         data[output_column] = (
@@ -3212,7 +3220,7 @@ def _role_signal_columns(
     ticker_cols = [
         ticker for ticker in _role_ticker_order(model, universe) if ticker in df.columns
     ]
-    return ticker_cols, _role_signal_col_names(model.num_assets)
+    return ticker_cols, _role_signal_col_names(_role_slot_count(model, universe))
 
 
 def _write_role_signal_rows(

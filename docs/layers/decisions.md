@@ -48,9 +48,10 @@ src/tassall/decisions/
 - **`SignalData`** — defined in `contracts.py`; producing behavior in
   `signals.md`. Properties relied on: the `"possession"` frame's
   `next_possession` column, and the `"offensive"`/`"defensive"` frames'
-  `next_asset_1..N` columns, all on the same trading-frequency index.
+  per-sleeve `next_asset` columns, all on the same trading-frequency index.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
-  `model-store.md`. Fields read today: `num_assets` only. (The signature
+  `model-store.md`. Fields read today: `num_assets`, `num_defensive_assets`,
+  and the derived `max_asset_slots` property. (The signature
   deliberately takes the whole `Model` so deferred override logic can add
   threshold fields without a signature change.)
 
@@ -61,7 +62,8 @@ This layer owns three types — canonical definitions and semantics
 docstrings in `src/tassall/contracts.py`:
 
 - **`DecisionData`** - the output contract. `universe_assets` carries copies
-  of both unshifted offensive and defensive `next_asset_1..N` frames so
+  of both unshifted offensive and defensive frames at their distinct
+  `num_assets` and `num_defensive_assets` widths so
   Allocation can lag the always-invested reference sleeves without reaching
   back to `SignalData`.
 - **`DecisionReason`** — the six-value reason enum. `BEST_ASSET` is normal;
@@ -82,13 +84,15 @@ docstrings in `src/tassall/contracts.py`:
    and `override_cause=no_eligible_offensive`.
 4. **Build `final_assets`** by mirroring Signal selections with vectorized,
    pd.NA-safe possession masks: offensive stance copies the offensive universe's
-   `next_asset_1..N`, defensive copies defensive. Only dates present in the
-   matching source frame are assigned, preserving source `None` / NaN cells
-   verbatim; NaN stance or an absent source date leaves actual `None` slots. An
-   unrecognized possession value is treated as NaN with an aggregated WARNING
-   that retains each offending date and value (defensive-in-depth; Signal
-   shouldn't produce one).
-5. Copy both offensive and defensive `next_asset_1..N` frames into
+   leading `num_assets` slots, while defensive stance copies the defensive
+   universe into the leading `num_defensive_assets` slots. The output is
+   `max_asset_slots` wide and unused trailing slots remain `None`. Only dates
+   present in the matching source frame are assigned, preserving source `None`
+   / NaN cells verbatim; NaN stance or an absent source date leaves actual
+   `None` slots. An unrecognized possession value is treated as NaN with an
+   aggregated WARNING that retains each offending date and value
+   (defensive-in-depth; Signal shouldn't produce one).
+5. Copy both per-sleeve `next_asset` frames into
    `universe_assets` unchanged. Both frames are retained regardless of the
    confirmed possession because the reference sleeves are always invested.
 6. Carry the confirmed possession through as `final_possession`.

@@ -1555,6 +1555,17 @@ class TestTradeExecutionSweeps:
 
 
 class TestFlatModelFieldSweeps:
+    def test_num_defensive_assets_brace_sweep_stores_scalar_ints(self):
+        specs = _expand_sweeps("TDM", ["num_defensive_assets={1,2}"])
+
+        values = [spec.overrides["num_defensive_assets"] for spec in specs]
+        assert values == [1, 2]
+        assert all(type(value) is int for value in values)
+        assert [spec.variant for spec in specs] == [
+            "num_defensive_assets=1",
+            "num_defensive_assets=2",
+        ]
+
     def test_num_assets_brace_sweep_stores_scalar_ints(self):
         specs = _expand_sweeps("TDM", ["num_assets={1,2,3}"])
 

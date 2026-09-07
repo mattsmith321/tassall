@@ -33,6 +33,8 @@ def test_model_defaults():
         strategy="XDM",
     )
     assert model.num_assets == 1
+    assert model.num_defensive_assets == 1
+    assert model.max_asset_slots == 1
     assert model.trading_frequency == "ME"
     assert model.source == "YF"
     assert model.taa_config is None
@@ -46,6 +48,26 @@ def test_model_defaults():
         source="FRED",
         backfill=TickerConfig(ticker="CPIAUCNS", source="FRED"),
     )
+
+
+@pytest.mark.parametrize(
+    ("num_assets", "num_defensive_assets", "expected"),
+    [(2, 1, 2), (1, 3, 3), (1, 1, 1)],
+)
+def test_model_max_asset_slots(
+    num_assets: int,
+    num_defensive_assets: int,
+    expected: int,
+) -> None:
+    model = Model(
+        name="TEST",
+        description="Test model",
+        strategy="XDM",
+        num_assets=num_assets,
+        num_defensive_assets=num_defensive_assets,
+    )
+
+    assert model.max_asset_slots == expected
 
 
 def test_model_config_with_fixture(basic_model):

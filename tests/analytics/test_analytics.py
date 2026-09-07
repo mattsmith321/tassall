@@ -841,6 +841,9 @@ class TestModelTradesReport:
         model.num_assets = 2
         assert AnalyticsLayer().compute(result, model).trades_report is None
         model.num_assets = 1
+        model.num_defensive_assets = 3
+        assert AnalyticsLayer().compute(result, model).trades_report is None
+        model.num_defensive_assets = 1
         model.trading_frequency = "D"
         assert AnalyticsLayer().compute(result, model).trades_report is None
         model.trading_frequency = "ME"
@@ -945,6 +948,7 @@ class TestActivityMetrics:
         *,
         strategy: str = "XDM",
         num_assets: int = 1,
+        num_defensive_assets: int = 1,
         taa: bool = True,
         possessions: list[str] | None = None,
         assets: list[str] | None = None,
@@ -965,6 +969,7 @@ class TestActivityMetrics:
         model = _make_model(end_date=index[-1].date())
         model.strategy = strategy
         model.num_assets = num_assets
+        model.num_defensive_assets = num_defensive_assets
         if not taa:
             model.taa_config = None
         return AnalyticsLayer().compute(result, model)
@@ -1029,6 +1034,15 @@ class TestActivityMetrics:
             assert excluded.trade_count is None
             assert excluded.annualized_turnover is None
             assert excluded.average_turnover_per_period is None
+
+        defensive_multi = self._compute_with_weights(
+            drifting,
+            num_assets=1,
+            num_defensive_assets=3,
+        )
+        assert defensive_multi.trade_count is None
+        assert defensive_multi.annualized_turnover is None
+        assert defensive_multi.average_turnover_per_period is None
 
 
 _TDM_START_DATE = "1998-01-31"

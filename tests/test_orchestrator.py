@@ -697,6 +697,20 @@ class TestApplyOverrides:
         assert result.num_assets == 2
         assert model.start_balance != 50_000.0  # original untouched
 
+    def test_defensive_cardinality_override_lands_on_final_model(self):
+        result = _apply_overrides(
+            make_model(),
+            {"num_defensive_assets": 2},
+            self._store(),
+        )
+
+        assert result.num_defensive_assets == 2
+
+    @pytest.mark.parametrize("field_name", ["num_assets", "num_defensive_assets"])
+    def test_non_positive_cardinality_override_is_rejected(self, field_name):
+        with pytest.raises(ModelError, match=field_name):
+            _apply_overrides(make_model(), {field_name: 0}, self._store())
+
     def test_trade_execution_override_accepts_enum(self):
         result = _apply_overrides(
             make_model(), {"trade_execution": "next_close"}, self._store()

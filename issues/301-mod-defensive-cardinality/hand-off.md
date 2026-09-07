@@ -191,3 +191,39 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-06)
+
+- Added `Model.num_defensive_assets` with default 1 and the derived
+  `max_asset_slots` property. Model Store now parses the optional field with a
+  clear field-specific integer error and validates both offensive and defensive
+  cardinalities as at least 1. The same shared validator runs after every
+  Orchestrator override path.
+- Signal now selects offensive and defensive sleeves at their independent
+  widths. Decision carries the distinct sleeve frames unchanged, checks each
+  sleeve's own slots for membership fallback, and merges the active sleeve into
+  the leading columns of a `max_asset_slots`-wide object frame while preserving
+  trailing `None` slots.
+- Analytics single-held-asset gates now use `max_asset_slots == 1`. Excel emits
+  the new Parameters row and derives both role-signal table and sheet widths
+  from the corresponding universe cardinality. Allocation and Simulation
+  production code remain unchanged.
+- Added regression coverage for hydration defaults/parsing/errors, invalid and
+  valid overrides, scalar sweeps, both T>TD and TD>T signal/decision shapes,
+  membership fallback, three-way defensive allocation, Analytics gates,
+  Parameters output, and role-tab headers/conditional-format width plumbing.
+- Updated the model configuration guide and the Model Store, Signal, Decision,
+  Allocation, Analytics, and Presentation layer docs. Appended the #301
+  architectural decision and index entry.
+- Verification: `python -m pytest tests/ -q` passed with 2482 passed and 1
+  skipped. `python -m ruff format --check .`, `python -m ruff check .`, strict
+  `python -m mypy src/`, xenon (`--max-absolute B --max-modules B
+  --max-average A src/`), and `python -m pip_audit -r requirements.txt --desc`
+  all passed.
+- Runtime: default `tassall TDM --excel-results` and
+  `tassall TDM --set num_defensive_assets=2 --excel-results` both completed.
+  The TD=2 Defensive Signals sheet contains `Asset Signal 1` and
+  `Asset Signal 2`. A fresh detached-main run against the same config, cache,
+  and date matched the default branch workbook on sheet order and every cell
+  value after removing only the new `Num Defensive Assets = 1` Parameters row.
+  The temporary comparison worktree was removed.

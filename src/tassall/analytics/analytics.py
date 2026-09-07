@@ -342,7 +342,7 @@ def _resolve_run_context(run_context: RunContext | None, model: Model) -> RunCon
 def _supports_activity_metrics(model: Model) -> bool:
     """Return whether the model semantically holds one asset at a time."""
     return model.strategy == "ASSET" or (
-        model.taa_config is not None and model.num_assets == 1
+        model.taa_config is not None and model.max_asset_slots == 1
     )
 
 
@@ -374,7 +374,7 @@ def _compute_gated_trades_report(
         model.taa_config is None
         or result.indicator_data is None
         or not result.indicator_data.by_universe
-        or model.num_assets != 1
+        or model.max_asset_slots != 1
         or model.trading_frequency != "ME"
     ):
         return None

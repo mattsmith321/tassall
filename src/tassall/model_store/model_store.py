@@ -71,6 +71,22 @@ class LbpSymbolError(ModelError):
         super().__init__(f"LBP weight symbol '{symbol}' could not be resolved")
 
 
+def validate_asset_cardinalities(
+    model_name: str,
+    num_assets: int,
+    num_defensive_assets: int,
+) -> None:
+    """Require positive offensive and defensive selection widths."""
+    for field_name, value in (
+        ("num_assets", num_assets),
+        ("num_defensive_assets", num_defensive_assets),
+    ):
+        if value < 1:
+            raise ModelError(
+                f"Model '{model_name}': {field_name} must be >= 1 (got {value})"
+            )
+
+
 def validate_universe_role_disjointness(model: Model) -> None:
     """Reject reuse of a universe-file symbol in another model ticker role."""
     members = {
@@ -739,6 +755,21 @@ class ModelStore:
     ) -> dict[str, Any]:
         """Parse fields common to all strategies."""
         status = raw.get("status", "").strip().lower()
+        num_assets = self._parse_int_value(
+            model_name,
+            "num_assets",
+            self._require_default(raw, "num_assets", model_name),
+        )
+        num_defensive_assets = self._parse_int_value(
+            model_name,
+            "num_defensive_assets",
+            raw.get("num_defensive_assets", "").strip() or "1",
+        )
+        validate_asset_cardinalities(
+            model_name,
+            num_assets,
+            num_defensive_assets,
+        )
         return dict(
             source=source,
             off_calendar_sources=self._parse_off_calendar_sources(raw, model_name),
@@ -754,7 +785,8 @@ class ModelStore:
             trading_frequency=_normalize_trading_frequency(
                 self._require_default(raw, "trading_frequency", model_name)
             ),
-            num_assets=int(self._require_default(raw, "num_assets", model_name)),
+            num_assets=num_assets,
+            num_defensive_assets=num_defensive_assets,
             start_date=self._parse_date(raw, "start_date", model_name),
             end_date=self._parse_date(raw, "end_date", model_name, default=self._today),
             start_balance=float(
@@ -1323,6 +1355,16 @@ class ModelStore:
                 f"'{self._defaults_path}'."
             )
         return value
+
+    @staticmethod
+    def _parse_int_value(model_name: str, field_name: str, value: str) -> int:
+        """Parse one integer field with model and field context on failure."""
+        try:
+            return int(value)
+        except ValueError as exc:
+            raise ModelError(
+                f"Model '{model_name}': {field_name} must be an integer (got {value!r})"
+            ) from exc
 
     def _parse_date(
         self,

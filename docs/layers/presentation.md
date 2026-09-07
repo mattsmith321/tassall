@@ -110,6 +110,8 @@ PORTFOLIO models.
 
 The Parameters sheet's Simulation section records `Trade Execution`, ensuring
 the workbook preserves the execution-timing assumption used for the run.
+Its Decision Parameters section records both `Num Assets` and
+`Num Defensive Assets`.
 
 **Trades tab:** rendered only when Analytics supplies a non-None
 `MetricsResult.trades_report`, which is the TAA, single-asset, ME-only v1 gate.
@@ -206,7 +208,8 @@ the strict possession determinant scores (risk-free first, then explicit
 possession tickers or derived offensive tickers), `Possession Signal`, and
 slot-1 `Asset Signal`. `Offensive Signals` and `Defensive Signals` contain
 Date, every configured role ticker's score in model order, and the unshifted
-`Asset Signal` pick columns for every configured slot. A configured ticker
+`Asset Signal` pick columns at each role's configured width: `num_assets` for
+Offensive and `num_defensive_assets` for Defensive. A configured ticker
 missing from an indicator frame remains as a blank score column. PERF scores
 use `0.00%`; RANK scores use `0.00` and resolve independently per universe.
 On each role tab, the score cell for every ticker named in that row's Asset
@@ -222,7 +225,7 @@ partial anchor row (a Simulation-clipped tail must not mark a complete row).
 Table ranges and conditional-format ranges are unchanged. The Trades-tab
 message only exists where a Trades report does (single-asset monthly TAA):
 ASSET/PORTFOLIO placeholder signal sheets have no score cells to mark, while
-TAA models outside that gate (weekly, or num_assets > 1) still render the
+TAA models outside that gate (weekly, or `max_asset_slots > 1`) still render the
 terminal markers and rely on the CLI warning to name the awaited tickers.
 
 **Conditional formatting conventions:**
@@ -506,7 +509,8 @@ projects both aliases onto `TaaConfig` and reuses Model Store validation.
 `trade_execution={signal_close,next_close}` stores scalar strings in two
 `RunSpec` variants. Enum and PORTFOLIO compatibility validation remain shared
 with INI hydration and `--set`. Flat int-typed Model fields such as `num_assets`
-use the numeric glob grammar and store scalar integers. Non-int flat Model
+and `num_defensive_assets` use the numeric glob grammar and store scalar
+integers. Non-int flat Model
 fields are rejected at parse time as not sweepable, with guidance to use
 `--set` for a single value.
 
