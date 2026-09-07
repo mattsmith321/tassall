@@ -477,10 +477,10 @@ EV([glob] ...) strictly-increasing model-level LBP length combinations
 EV(x)         model-level LBP weight distributions with all slots non-zero
 ```
 
-The existing integer grammar supports flat int-typed Model fields such as
-`num_assets`, `lbp_lengths`, and integer `lbp_weights`. Flat Model fields that
-are not int-typed are rejected as not sweepable; use `--set` for a single
-value. All four weight aliases also accept symbol sets such as
+The existing integer grammar supports flat int-typed Model fields
+(`num_assets`) as well as the `lbp_lengths` and integer `lbp_weights`
+aliases. Flat Model fields that are not int-typed are rejected as not
+sweepable; use `--set` for a single value. All four weight aliases also accept symbol sets such as
 `{EX,-EX,KW,-KW}`. String-valued `lbp_units` sweeps remain unsupported.
 Single-length LBP sweeps retain the existing one unit and `[100]` weight, so
 they remain consistent.
