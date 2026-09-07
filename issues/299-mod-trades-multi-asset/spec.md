@@ -6,7 +6,7 @@ combined-allocation episode keying and PV-style itemized trade cells
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Prerequisite:** #301 (landed, PR #302) and #298 (landed, PR #304)
 **Branch:** mod/trades-multi-asset  (this PR closes #299)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -243,8 +243,11 @@ signal) -> D2 gate -> D4 excel -> tests -> docs.
     single-asset row byte-shape as today.
   - Next block: single (one line, byte-unchanged, context tables still at
     `row + 3`), multi (heading row + one row per holding, context tables
-    shifted down accordingly), awaiting (unchanged), empty selection
-    ("no eligible asset").
+    shifted down accordingly), awaiting (unchanged - INCLUDING an
+    awaiting signal that carries multiple selected assets: the dynamic
+    multi-row path is confined to the non-awaiting branch, and the
+    "unchanged" assertions pin the context-table coordinates, review #2
+    caution), empty selection ("no eligible asset").
   - Workbook round-trip at N=2: Trades sheet exists, itemized cell
     content correct.
 - Acceptance criteria:
@@ -269,8 +272,10 @@ signal) -> D2 gate -> D4 excel -> tests -> docs.
   allocation episode definition, widened gate (`trading_frequency == "ME"`
   + TAA only), assets/weights contract shape.
 - `docs/layers/presentation.md`: Trades tab gate wording ("single-asset"
-  drops; "outside the gate" narrows to weekly-only), itemized asset-cell
-  and Next-line rendering, row-height note.
+  drops; among TAA models the remaining out-of-gate case is weekly-only,
+  while the non-TAA exclusion stays stated - ASSET and PORTFOLIO still
+  receive no Trades report, review #2 caution), itemized asset-cell and
+  Next-block rendering, row-height note for the trade-log cell.
 - Decision-log entry per D6 (2026-09 shard + index line).
 
 ## Files

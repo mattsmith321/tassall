@@ -169,3 +169,94 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-07)
+
+- Review #1's duplicate-slot blocker is resolved. The exact
+  `(ticker, Fraction(slot_count, total_filled))` comparison key mirrors
+  Allocation's existing `k / n_filled` contract: rank-only reordering and
+  `("SPY", "SPY")` to `("SPY",)` remain one episode, while a genuine
+  per-ticker weight change breaks it. Keeping the exact Fraction only in local
+  segmentation state and storing float weights on the public contract is both
+  deterministic and implementable. First-appearance ordering independently
+  preserves a stable display order, and the specified duplicate-slot tests pin
+  the important equivalences and aggregation.
+
+- Review #1's `_HoldingEpisode` ambiguity is resolved. The locked three-tuple
+  `(possession, holdings, dates)` leaves the date index at element 2, so the
+  existing terminal coverage check remains valid while
+  `_build_model_trades` only needs to unpack `holdings` into the parallel
+  public tuples. Sparse leading/trailing slots, including
+  `[None, "BOND", None]`, canonicalize correctly; zero filled slots remain a
+  gap.
+
+- Review #1's Next-cell clipping blocker is resolved by using worksheet rows
+  instead of wrapped text. For a non-awaiting multi-selection with `n`
+  holdings, the heading occupies `row + 1`, holdings occupy `row + 2` through
+  `row + 1 + n`, and context begins at `row + 2 + n`, so the arithmetic is
+  correct. During implementation, keep that dynamic path confined to the
+  non-awaiting multi-asset branch: single-asset, empty-selection, and awaiting
+  branches must retain the existing one-cell line and fixed `row + 3` context
+  start. The tests' "unchanged" assertions should include those context
+  coordinates, especially when an awaiting signal still carries multiple
+  selected assets. This is an implementation caution, not a spec blocker.
+
+- The width-14 trade-log Asset column remains sufficient for the checked-in
+  TAA catalog, and only that cell needs the wrapped format and explicit height.
+  The multi-asset formatter consumes contract-provided weights, so
+  Presentation performs string formatting but no allocation computation.
+
+- Review #1's test-scope blocker is resolved: `tests/test_contracts.py` is now
+  named in both Tests and Files, with assertions for both parallel tuple
+  contracts. The remaining production and test consumers found in the first
+  review are covered by the analytics and presentation files already listed.
+  The stale `MetricsResult.trades_report` comment is also explicitly in scope.
+
+- No stale set-key or wrapped in-cell Next design remains. The references to
+  in-cell newlines, wrap, and row height now apply to the trade-log Asset cell,
+  while the Next selection is consistently described as separate worksheet
+  rows. D6 also explicitly supersedes the August v1-gate and holding-key
+  paragraphs without editing history. When updating the partial-data wording
+  in `presentation.md`, retain the non-TAA exclusion: among TAA models the
+  remaining out-of-gate case is weekly, while ASSET and PORTFOLIO still do not
+  receive this report.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-07)
+
+Repo access assumed. The spec at issues/299-mod-trades-multi-asset/spec.md
+is the source of truth.
+Sequencing: D1 contracts -> D3 analytics (segmentation via the exact
+Fraction canonical key, kept local; _HoldingEpisode three-tuple with dates
+at index 2) -> D2 gate -> D4 excel -> tests -> docs. Emphasis from review
+#2's cautions: the dynamic multi-row Next block is confined to the
+NON-AWAITING multi-asset branch - single-asset, empty-selection, and
+awaiting branches (including awaiting with multiple selected assets) keep
+the existing one-cell line and fixed row+3 context start, pinned by
+coordinate assertions; only the trade-log asset cell gets the wrapped
+format + explicit row height; presentation.md keeps the non-TAA exclusion
+stated when narrowing the out-of-gate wording to weekly. N=1 acceptance is
+cell-value parity vs main on a shared cache, Trades tab included.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/trades-multi-asset (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
