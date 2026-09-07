@@ -6,7 +6,7 @@ columns
 **Files:** `src/tassall/presentation/excel.py`,
 `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** fix/multi-slot-labels  (this PR closes #298)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -59,6 +59,9 @@ Out of scope (owner decisions on #298):
 - The Trades sheet at `max_asset_slots > 1` - the deliberate v1 gate,
   tracked in #299 (which also carries the PV multi-line-cell format idea).
 - The debug dump (already correct) and any engine semantics (#301 landed).
+- The Orchestrator's INFO run summary, which counts unique selections from
+  `next_asset_1` only (orchestrator.py:779-795) - a log line, not a
+  workbook label; acknowledged from the slot-1 audit, not expanded here.
 
 ## Design
 
@@ -83,11 +86,32 @@ def _join_slot_labels(slots: pd.DataFrame) -> pd.Series:
 - With exactly one filled slot the label is that slot's value verbatim, so
   every N=1 workbook renders identically to today.
 
-### D2. Model tab Ticker series (excel.py:1436-1440)
+### D2. Model tab Ticker series (excel.py:1436-1440) - TAA-gated
 
-`_resolve_ticker_series`'s `COL_KEY_MODEL` branch returns
-`_join_slot_labels(chosen)` instead of `chosen["final_asset_1"]`. The
-existing `"final_asset_1" not in chosen.columns` guard stays as the
+`_resolve_ticker_series`'s `COL_KEY_MODEL` branch joins ONLY for TAA
+models: when `model.taa_config is not None`, return
+`_join_slot_labels(chosen)`; otherwise return `chosen["final_asset_1"]`
+verbatim as today. Threading (verified): `_resolve_ticker_series` gains a
+`model: Model` parameter; its single production caller
+`_build_monthly_hub_layout` (excel.py:2491) gains one too and is called
+from the hub sheet writer (excel.py:2582), which already has `model` in
+scope (used at :2561).
+
+Why the gate (review #1 blocker): `_resolve_ticker_series` is universal,
+and `BuyAndHoldPortfolio` fills `chosen_assets` with every configured
+constituent on every row (buy_and_hold.py:247-250) - it is a constituent
+roster, not a per-period holding record. Joining it would label every
+constituent as held, and on a membership PORTFOLIO (whose actual holdings
+rotate in the eligibility/weights path, buy_and_hold.py:231-234, 319-340,
+while `chosen_assets` stays static) it would show inactive zero-weight
+tickers as holdings - contradicting "the label lists what is held".
+Slot-1 PORTFOLIO labels are also the deliberately-preserved house
+semantics (declined /code-review finding on #279, owner-adjudicated).
+Non-TAA workbooks (PORTFOLIO, ASSET) therefore keep today's Ticker labels
+and asset-tab highlighting exactly; for their single-ticker labels the D4
+containment formula behaves identically to equality.
+
+The existing `"final_asset_1" not in chosen.columns` guard stays as the
 empty-frame guard (a frame with no slot columns yields None as today).
 The Offensive/Defensive branch (:1448-1452) is untouched (out of scope).
 
@@ -97,7 +121,10 @@ The `asset_signal` expression joins the full `dec_assets` frame
 (`_join_slot_labels(dec_assets).reindex(full_index)`) instead of reading
 `final_asset_1`, keeping the same `final_asset_1 in columns` presence
 guard and the empty-Series fallback. Update the builder docstring
-(excel.py:1296-1297) which currently names `final_asset_1`.
+(excel.py:1296-1297) which currently names `final_asset_1`. No TAA gate
+is needed here: the builder already returns None for buy-and-hold
+strategies (its possession-indicator data gate; those workbooks get the
+#279 fallback line), so this surface only ever renders TAA frames.
 
 ### D4. Asset-tab winner CF (excel.py:2391-2416)
 
@@ -155,13 +182,20 @@ All in `tests/presentation/test_excel.py` unless noted:
 - Sheet-level: a written workbook at N=2 shows the joined Ticker cell on
   the Model tab and the joined Asset Signal on Possession Signals
   (openpyxl round-trip).
+- PORTFOLIO gate pins (review #1): a static PORTFOLIO model's Model tab
+  Ticker labels are unchanged (slot-1 constituent, no join) and its
+  asset-tab winner formulas highlight exactly as today under the new
+  containment form; a membership PORTFOLIO model likewise keeps slot-1
+  labels (never labels inactive constituents as held). An ASSET-strategy
+  control pins the non-TAA gate for the remaining strategy family.
 
 Acceptance criteria:
 
 - Full suite green; all local CI gates.
-- A real `tassall TDM --excel-results` run (N=1 shelf model): every cell
-  value identical to a main run on the same cache; the asset-tab winner CF
-  formulas differ by design (new containment form, identical highlighting
+- A real `tassall TDM --excel-results` run (N=1 shelf model): every label
+  and data CELL VALUE identical to a main run on the same cache. The
+  workbook is NOT byte-identical: the asset-tab winner conditional-format
+  XML changes by design (new containment form, identical highlighting
   behavior - maintainer verifies in real Excel).
 - A real N=2 run (e.g. `tassall TDM --set num_assets=2 --excel-results`):
   Model tab Ticker and Possession Signals Asset Signal cells show
@@ -178,9 +212,10 @@ Acceptance criteria:
 
 - `docs/layers/presentation.md`: the Model tab Ticker and Possession
   Signals Asset Signal descriptions (joined space-separated labels at
-  `max_asset_slots > 1`), the asset-tab winner CF formula form, and the
-  recorded out-of-scope note that hub Ticker columns stay slot-1 to match
-  the slot-1 sleeve hypothetical curves.
+  `max_asset_slots > 1`, TAA models only - PORTFOLIO/ASSET keep slot-1
+  labels), the asset-tab winner CF formula form, and the recorded
+  out-of-scope note that hub Ticker columns stay slot-1 to match the
+  slot-1 sleeve hypothetical curves.
 - No decision-log entry: renderer fix, no architectural change (Codex:
   challenge if the CF formula form deserves one).
 
