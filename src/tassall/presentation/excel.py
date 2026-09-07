@@ -1236,6 +1236,20 @@ def _role_slot_count(model: Model, universe: Universe) -> int:
     return model.num_defensive_assets
 
 
+def _join_slot_labels(slots: pd.DataFrame) -> pd.Series:
+    """Space-join each row's filled asset slots into one display label."""
+    labels: list[str] = []
+    for row in slots.itertuples(index=False, name=None):
+        filled: list[str] = []
+        for value in row:
+            if pd.notna(value):
+                label = str(value)
+                if label:
+                    filled.append(label)
+        labels.append(" ".join(filled))
+    return pd.Series(labels, index=slots.index, dtype=object)
+
+
 def build_role_signals_table(
     result: BacktestResult,
     model: Model,
@@ -1294,7 +1308,7 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     Possession Signal — possession decided at close of this period
                         (from decision_data.final_possession).
     Asset Signal      — asset decided at close of this period
-                        (from decision_data.final_assets "final_asset_1").
+                        (space-joined from decision_data.final_assets slots).
 
     Returns None when possession-universe indicator data is unavailable.
 
@@ -1343,7 +1357,7 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     # ---------- Signal columns ----------
     poss_signal = dec_poss.reindex(full_index)
     asset_signal = (
-        dec_assets["final_asset_1"].reindex(full_index)
+        _join_slot_labels(dec_assets).reindex(full_index)
         if "final_asset_1" in dec_assets.columns
         else pd.Series("", index=full_index)
     )
@@ -1412,16 +1426,30 @@ def build_monthly_hub_table(
     return pd.DataFrame(data, index=idx)
 
 
+def _resolve_model_ticker_series(
+    result: BacktestResult, model: Model
+) -> pd.Series | None:
+    """Return the Model tab's held-asset labels, joined only for TAA models."""
+    chosen = result.allocations.chosen_assets
+    if "final_asset_1" not in chosen.columns:
+        return None
+    if model.taa_config is not None:
+        return _join_slot_labels(chosen)
+    return chosen["final_asset_1"]
+
+
 def _resolve_ticker_series(
     col_key: str,
     result: BacktestResult,
+    model: Model,
 ) -> pd.Series | None:
     """
     Derive the Ticker column series for the Monthly Returns table.
 
     For the Model tab:
-        Always returns the model's canonical held asset per period from allocations,
-        independent of source provenance availability.
+        Returns the model's canonical held label from allocations, independent of
+        source provenance. TAA labels join every filled slot; ASSET and PORTFOLIO
+        preserve their slot-1 label.
 
     For Offensive/Defensive tabs:
         Returns that sleeve's shifted canonical pick per period from allocations.
@@ -1434,10 +1462,7 @@ def _resolve_ticker_series(
     # table uses, so they reindex label-for-label; a calendar ME resample
     # would blank every non-month-end row under a weekly trading_frequency.
     if col_key == COL_KEY_MODEL:
-        chosen = result.allocations.chosen_assets
-        if "final_asset_1" not in chosen.columns:
-            return None
-        return chosen["final_asset_1"]
+        return _resolve_model_ticker_series(result, model)
 
     source_tickers = (
         result.price_data.source_tickers if result.price_data is not None else None
@@ -2413,6 +2438,11 @@ def _compute_winner_formula(
         winner = col_key
     if source_col is None:
         return None
+    if col_key not in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
+        return (
+            f'=ISNUMBER(FIND(" {winner} "," "&INDIRECT('
+            f'"Model!${source_col}"&(ROW()-{row_offset}))&" "))'
+        )
     return f'=INDIRECT("Model!${source_col}"&(ROW()-{row_offset}))="{winner}"'
 
 
@@ -2485,10 +2515,11 @@ def _spoke_label_shift(result: BacktestResult) -> int:
 def _build_monthly_hub_layout(
     col_key: str,
     result: BacktestResult,
+    model: Model,
     monthly_hdr_row: int,
 ) -> tuple[pd.DataFrame | None, _ModelTabLayout]:
     """Build one monthly frame and record its physical label coordinates."""
-    ticker_series = _resolve_ticker_series(col_key, result)
+    ticker_series = _resolve_ticker_series(col_key, result, model)
     possession_series = _resolve_possession_series(col_key, result)
     monthly_df = build_monthly_hub_table(
         col_key,
@@ -2580,7 +2611,7 @@ def write_hub_sheet(
     monthly_start = annual_start + (n_years + 2 if n_years > 0 else 0) + 1
     monthly_hdr_row = monthly_start + 1
     monthly_df, local_layout = _build_monthly_hub_layout(
-        col_key, result, monthly_hdr_row
+        col_key, result, model, monthly_hdr_row
     )
     label_shift = local_layout.label_shift
     n_periods = 0

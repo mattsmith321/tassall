@@ -220,3 +220,42 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-09-07)
+
+Implemented the approved v2 spec on `fix/multi-slot-labels`:
+
+- Added `_join_slot_labels` and used it for TAA Model-tab held labels and the
+  Possession Signals `Asset Signal` column. Null and empty slots are omitted in
+  slot order; empty rows render `""`.
+- Threaded `Model` through the hub layout resolver and kept ASSET/PORTFOLIO on
+  their existing slot-1 label semantics. Extracted the Model-specific resolver
+  to keep the xenon complexity rank within B.
+- Changed only asset-tab winner CF to the padded
+  `ISNUMBER(FIND(...))` containment formula. Offensive/Defensive possession
+  equality formulas remain unchanged.
+- Added helper, resolver, signal-table, formula-string, workbook round-trip,
+  static PORTFOLIO, membership PORTFOLIO, and ASSET regression coverage.
+- Updated `docs/layers/presentation.md` for joined TAA labels, preserved
+  non-TAA and sleeve slot-1 behavior, and the containment CF form.
+
+Verification:
+
+- `python -m ruff format . --check`: 89 files already formatted.
+- `python -m ruff check .`: clean.
+- `python -m mypy src/`: clean (47 source files).
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/`:
+  clean.
+- `python -m pytest tests/presentation/test_excel.py -q`: 262 passed.
+- `python -m pytest tests/`: 2491 passed, 1 skipped.
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- Real N=1 CLI: `.venv\\Scripts\\tassall.exe TDM --excel-results` succeeded.
+  A detached-main run against the same cache produced the same sheet set and
+  zero workbook cell-value differences; CF XML differs by design.
+- Real N=2 CLI: `.venv\\Scripts\\tassall.exe TDM --set num_assets=2
+  --excel-results` succeeded. Direct workbook inspection found 182 joined
+  Model labels and 183 joined Possession labels (example `VEU SPY`) and the
+  expected asset CF formula
+  `ISNUMBER(FIND(" SPY "," "&INDIRECT("Model!$C"&(ROW()-0))&" "))`.
+
+No push, PR, merge, or `main` mutation was performed.

@@ -97,6 +97,7 @@ from tassall.presentation.excel import (
     _compute_winner_formula,
     _format_role_signal_sheet,
     _hub_chart_series_specs,
+    _join_slot_labels,
     _model_display,
     _ModelTabLayout,
     _output_path,
@@ -1615,7 +1616,7 @@ class TestModelWinnerFormulas:
             '=INDIRECT("Model!$B"&(ROW()-3))="defensive"'
         )
         assert _compute_winner_formula("SPY", 13, layout) == (
-            '=INDIRECT("Model!$C"&(ROW()-3))="SPY"'
+            '=ISNUMBER(FIND(" SPY "," "&INDIRECT("Model!$C"&(ROW()-3))&" "))'
         )
 
     def test_stance_formula_is_gated_but_asset_formula_is_universal(self):
@@ -1624,7 +1625,7 @@ class TestModelWinnerFormulas:
         assert _compute_winner_formula(COL_KEY_OFFENSIVE, 10, layout) is None
         assert _compute_winner_formula(COL_KEY_DEFENSIVE, 10, layout) is None
         assert _compute_winner_formula("SPY", 10, layout) == (
-            '=INDIRECT("Model!$B"&(ROW()-0))="SPY"'
+            '=ISNUMBER(FIND(" SPY "," "&INDIRECT("Model!$B"&(ROW()-0))&" "))'
         )
         assert _compute_winner_formula(COL_KEY_MODEL, 10, layout) is None
 
@@ -1741,7 +1742,94 @@ class TestExcelFileOutput:
             for rule in rule_group.rules
             for formula in rule.formula
         ]
-        assert any('INDIRECT("Model!$C"' in formula for formula in formulas)
+        assert (
+            'ISNUMBER(FIND(" VFINX "," "&INDIRECT("Model!$C"&(ROW()-0))&" "))'
+        ) in formulas
+        workbook.close()
+
+    def test_multi_asset_taa_writes_joined_model_and_possession_labels(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        result = _make_backtest_result(n=12)
+        result.allocations.chosen_assets["final_asset_2"] = "VGTSX"
+        result.decision_data.final_assets["final_asset_1"] = "VFINX"
+        result.decision_data.final_assets["final_asset_2"] = "VGTSX"
+        model = replace(
+            _make_model(),
+            num_assets=2,
+            offensive_tickers=[
+                TickerConfig(ticker="VFINX", source="YF"),
+                TickerConfig(ticker="VGTSX", source="YF"),
+            ],
+        )
+
+        path = ExcelPresenter().render(
+            result, _make_metrics(n=12), model=model, output_dir=tmp_path
+        )
+        workbook = openpyxl.load_workbook(path, read_only=True)
+        model_sheet = workbook["Model"]
+        model_header_row = self._monthly_header_row(model_sheet)
+        assert model_header_row is not None
+        model_headers = [cell.value for cell in model_sheet[model_header_row]]
+        ticker_column = model_headers.index("Ticker") + 1
+        assert model_sheet.cell(model_header_row + 1, ticker_column).value == (
+            "VFINX VGTSX"
+        )
+
+        possession_sheet = workbook["Possession Signals"]
+        possession_headers = [cell.value for cell in possession_sheet[2]]
+        asset_signal_column = possession_headers.index("Asset Signal") + 1
+        assert possession_sheet.cell(3, asset_signal_column).value == "VFINX VGTSX"
+        workbook.close()
+
+    @pytest.mark.parametrize("membership", [False, True])
+    def test_multi_asset_portfolio_keeps_slot_one_label_and_highlight_anchor(
+        self, tmp_path, membership
+    ):
+        openpyxl = pytest.importorskip("openpyxl")
+        member_windows = ((date(1990, 1, 1), None),) if membership else None
+        tickers = [
+            TickerConfig(ticker="VFINX", source="YF", membership=member_windows),
+            TickerConfig(ticker="VGTSX", source="YF", membership=member_windows),
+        ]
+        model = replace(
+            _make_model(),
+            strategy="PORTFOLIO",
+            taa_config=None,
+            portfolio_config=PortfolioConfig(weights=[] if membership else [50, 50]),
+            tickers=tickers,
+            offensive_tickers=[],
+            defensive_tickers=[],
+            num_assets=2,
+        )
+        result = _make_backtest_result(n=12)
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        result.allocations.chosen_assets = pd.DataFrame(
+            {"final_asset_1": "VFINX", "final_asset_2": "VGTSX"},
+            index=result.allocations.chosen_assets.index,
+        )
+        metrics = _make_metrics(n=12)
+        metrics.asset_metrics = {ticker.ticker: metrics for ticker in tickers}
+
+        path = ExcelPresenter().render(
+            result, metrics, model=model, output_dir=tmp_path
+        )
+        workbook = openpyxl.load_workbook(path)
+        model_sheet = workbook["Model"]
+        model_header_row = self._monthly_header_row(model_sheet)
+        assert model_header_row is not None
+        headers = [cell.value for cell in model_sheet[model_header_row]]
+        ticker_column = headers.index("Ticker") + 1
+        assert model_sheet.cell(model_header_row + 1, ticker_column).value == "VFINX"
+
+        formulas = [
+            formula
+            for group in workbook["VGTSX"].conditional_formatting
+            for rule in group.rules
+            for formula in rule.formula
+        ]
+        assert (
+            'ISNUMBER(FIND(" VGTSX "," "&INDIRECT("Model!$B"&(ROW()-0))&" "))'
+        ) in formulas
         workbook.close()
 
     @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
@@ -1795,7 +1883,9 @@ class TestExcelFileOutput:
             for rule in group.rules
             for formula in rule.formula
         ]
-        assert any('INDIRECT("Model!$B"' in formula for formula in formulas)
+        assert (
+            'ISNUMBER(FIND(" SPY "," "&INDIRECT("Model!$B"&(ROW()-0))&" "))'
+        ) in formulas
         workbook.close()
 
     def test_empty_allocation_does_not_warn(self):
@@ -2192,6 +2282,38 @@ class TestPossessionTickerOrder:
 
 
 # ===========================================================================
+# TestJoinSlotLabels
+# ===========================================================================
+
+
+class TestJoinSlotLabels:
+    def test_joins_filled_slots_in_order_and_ignores_gaps(self):
+        index = _monthly_index(4)
+        slots = pd.DataFrame(
+            [
+                ["SPY", "EFA", None],
+                ["SPY", None, None],
+                [None, "BOND", None],
+                [np.nan, None, ""],
+            ],
+            index=index,
+            columns=["final_asset_1", "final_asset_2", "final_asset_3"],
+            dtype=object,
+        )
+
+        labels = _join_slot_labels(slots)
+
+        assert labels.tolist() == ["SPY EFA", "SPY", "BOND", ""]
+        assert labels.index.equals(index)
+        assert labels.dtype == object
+
+    def test_single_slot_values_are_verbatim_and_nulls_are_blank(self):
+        slots = pd.DataFrame({"final_asset_1": ["SPY", None, np.nan, ""]}, dtype=object)
+
+        assert _join_slot_labels(slots).tolist() == ["SPY", "", "", ""]
+
+
+# ===========================================================================
 # TestBuildPossessionTable
 # ===========================================================================
 
@@ -2341,6 +2463,23 @@ class TestBuildPossessionTable:
         t0 = full_idx[0]
         assert df.loc[t0, "Possession Signal"] != ""
         assert df.loc[t0, "Asset Signal"] != ""
+
+    def test_multi_asset_signal_joins_every_filled_slot(self):
+        result, model, full_idx, _ = self._make_result_with_preperiod()
+        result.decision_data.final_assets["final_asset_2"] = "VGTSX"
+        model = replace(
+            model,
+            num_assets=2,
+            offensive_tickers=[
+                TickerConfig(ticker="VFINX", source="YF"),
+                TickerConfig(ticker="VGTSX", source="YF"),
+            ],
+        )
+
+        table = build_possession_table(result, model)
+
+        assert table is not None
+        assert (table.loc[full_idx, "Asset Signal"] == "VFINX VGTSX").all()
 
     def test_canary_columns_and_scores_come_only_from_possession(self):
         """Explicit possession excludes separate offensive and defensive scores."""
@@ -3518,7 +3657,7 @@ class TestBuildMonthlyHubTableTicker:
     def test_taa_model_has_possession_and_ticker_without_provenance(self):
         result = _make_backtest_result(n=12)
         possession = _resolve_possession_series(COL_KEY_MODEL, result)
-        ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        ticker = _resolve_ticker_series(COL_KEY_MODEL, result, _make_model())
 
         df = build_monthly_hub_table(
             COL_KEY_MODEL,
@@ -3543,7 +3682,7 @@ class TestBuildMonthlyHubTableTicker:
         assert (result.allocations.possession == "offensive").all()
 
         possession = _resolve_possession_series(COL_KEY_MODEL, result)
-        ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        ticker = _resolve_ticker_series(COL_KEY_MODEL, result, _make_model())
         df = build_monthly_hub_table(
             COL_KEY_MODEL,
             result,
@@ -3605,6 +3744,68 @@ def _make_result_with_source_tickers(n: int = 12) -> BacktestResult:
 
 
 class TestResolveTickerSeries:
+    def test_taa_model_joins_every_chosen_asset_slot(self):
+        result = _make_result_with_source_tickers(n=3)
+        result.allocations.chosen_assets = pd.DataFrame(
+            {
+                "final_asset_1": ["SPY", "SPY", None],
+                "final_asset_2": ["EFA", None, "BOND"],
+            },
+            index=result.allocations.chosen_assets.index,
+            dtype=object,
+        )
+
+        series = _resolve_ticker_series(COL_KEY_MODEL, result, _make_model())
+
+        assert series is not None
+        assert series.tolist() == ["SPY EFA", "SPY", "BOND"]
+
+    def test_model_returns_none_without_a_first_slot(self):
+        result = _make_result_with_source_tickers(n=2)
+        result.allocations.chosen_assets = pd.DataFrame(
+            index=result.allocations.chosen_assets.index
+        )
+
+        assert _resolve_ticker_series(COL_KEY_MODEL, result, _make_model()) is None
+
+    def test_non_taa_models_keep_slot_one_labels(self):
+        result = _make_result_with_source_tickers(n=2)
+        result.allocations.chosen_assets["final_asset_2"] = "EFA"
+        tickers = [
+            TickerConfig(ticker="SPY", source="YF"),
+            TickerConfig(ticker="EFA", source="YF"),
+        ]
+        portfolio = replace(
+            _make_model(),
+            strategy="PORTFOLIO",
+            taa_config=None,
+            portfolio_config=PortfolioConfig(weights=[50, 50]),
+            tickers=tickers,
+            num_assets=2,
+        )
+        membership_portfolio = replace(
+            portfolio,
+            tickers=[
+                replace(
+                    ticker,
+                    membership=((date(2000, 1, 1), None),),
+                )
+                for ticker in tickers
+            ],
+            portfolio_config=PortfolioConfig(weights=[]),
+        )
+        asset = replace(
+            _make_model(),
+            strategy="ASSET",
+            taa_config=None,
+            tickers=[tickers[0]],
+        )
+
+        for model in (portfolio, membership_portfolio, asset):
+            series = _resolve_ticker_series(COL_KEY_MODEL, result, model)
+            assert series is not None
+            assert (series == "SPY").all()
+
     def test_weekly_trading_index_labels_survive_without_me_collapse(self):
         # Regression: a calendar ME resample of the allocation-derived series
         # blanks every non-month-end row under a weekly trading_frequency,
@@ -3622,7 +3823,7 @@ class TestResolveTickerSeries:
             period_returns_df=result.period_returns_df.set_axis(weekly_idx),
         )
 
-        ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        ticker = _resolve_ticker_series(COL_KEY_MODEL, result, _make_model())
         possession = _resolve_possession_series(COL_KEY_MODEL, result)
         assert ticker is not None
         assert possession is not None
@@ -3631,29 +3832,31 @@ class TestResolveTickerSeries:
 
     def test_model_ticker_is_independent_of_source_provenance(self):
         result = _make_backtest_result(n=12)
-        model_ticker = _resolve_ticker_series(COL_KEY_MODEL, result)
+        model_ticker = _resolve_ticker_series(COL_KEY_MODEL, result, _make_model())
         assert model_ticker is not None
         assert (model_ticker == "VFINX").all()
-        assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result) is None
-        assert _resolve_ticker_series("SPY", result) is None
+        model = _make_model()
+        assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result, model) is None
+        assert _resolve_ticker_series("SPY", result, model) is None
 
     def test_asset_tab_returns_source_ticker_column(self):
         result = _make_result_with_source_tickers(n=12)
-        series = _resolve_ticker_series("SPY", result)
+        series = _resolve_ticker_series("SPY", result, _make_model())
         assert series is not None
         assert (series.iloc[:6] == "VFINX").all()
         assert (series.iloc[6:] == "SPY").all()
 
     def test_model_tab_returns_chosen_model_assets(self):
         result = _make_result_with_source_tickers(n=12)
-        series = _resolve_ticker_series(COL_KEY_MODEL, result)
+        series = _resolve_ticker_series(COL_KEY_MODEL, result, _make_model())
         assert series is not None
         assert (series == "SPY").all()
 
     def test_universe_tabs_return_their_own_shifted_assets(self):
         result = _make_result_with_source_tickers(n=12)
-        offensive = _resolve_ticker_series(COL_KEY_OFFENSIVE, result)
-        defensive = _resolve_ticker_series(COL_KEY_DEFENSIVE, result)
+        model = _make_model()
+        offensive = _resolve_ticker_series(COL_KEY_OFFENSIVE, result, model)
+        defensive = _resolve_ticker_series(COL_KEY_DEFENSIVE, result, model)
         assert offensive is not None
         assert defensive is not None
         assert (offensive == "SPY").all()
@@ -3666,8 +3869,9 @@ class TestResolveTickerSeries:
             overlap_date, "next_asset_1"
         ] = "SPY"
 
-        offensive = _resolve_ticker_series(COL_KEY_OFFENSIVE, result)
-        defensive = _resolve_ticker_series(COL_KEY_DEFENSIVE, result)
+        model = _make_model()
+        offensive = _resolve_ticker_series(COL_KEY_OFFENSIVE, result, model)
+        defensive = _resolve_ticker_series(COL_KEY_DEFENSIVE, result, model)
 
         assert offensive is not None
         assert defensive is not None
@@ -3677,12 +3881,12 @@ class TestResolveTickerSeries:
     def test_universe_tab_returns_none_when_shifted_source_is_absent(self):
         result = _make_result_with_source_tickers(n=12)
         result.allocations.chosen_universe_assets = {}
-        assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result) is None
+        assert _resolve_ticker_series(COL_KEY_OFFENSIVE, result, _make_model()) is None
 
     def test_asset_tab_returns_none_when_col_key_not_in_source_tickers(self):
         result = _make_result_with_source_tickers(n=12)
         # "EFA" is not a column in source_tickers (only SPY and AGG are)
-        series = _resolve_ticker_series("EFA", result)
+        series = _resolve_ticker_series("EFA", result, _make_model())
         assert series is None
 
 
