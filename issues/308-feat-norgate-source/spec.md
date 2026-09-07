@@ -7,7 +7,7 @@ Updater (NDU) local database via the `norgatedata` package
 (regenerated), `tests/market_data/test_norgate_source.py` (new), plus docs
 (see Docs)
 **Branch:** feat/norgate-source  (this PR closes #308)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v2 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

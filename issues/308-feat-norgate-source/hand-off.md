@@ -143,3 +143,69 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-07)
+
+- Review #1 is folded cleanly. The optional dependency now has the verified
+  `norgatedata>=1.0.77` floor, the owner-approved lock strategy compiles the
+  `norgate` extra into `requirements.txt` for audit coverage, and the spec
+  includes every resulting code, lock, workflow-comment, and documentation
+  file. Keeping CI installs at `.[dev]` means a constraint entry for the pure
+  Python Norgate wheel does not install or import the optional package during
+  ordinary CI tests.
+- Acceptance case 9 now correctly exercises `CacheUtil.cache_path`; the note
+  accurately distinguishes it from the `CacheKey = tuple[str, str]` type
+  alias. The previously verified parser and filename behavior remains correct.
+- The registration tests now name workable hermetic seams. A
+  `sys.modules["norgatedata"] = None` entry produces
+  `ModuleNotFoundError.name == "norgatedata"` for the true-absence branch,
+  while patching the registry-bound constructor/import seam can exercise an
+  unrelated missing dependency without requiring a real import-body failure.
+  These mechanisms restore cleanly under pytest's `monkeypatch` fixture.
+- I verified the installed package in `.venv` directly: it is
+  `norgatedata` 1.0.77, `status()` returned `True`, and the live
+  `price_timeseries` signature contains the exact proposed adjustment,
+  padding, interval, and `timeseriesformat` parameters. A real TOTALRETURN,
+  no-padding daily fetch returned the documented eight columns for `SPY`; a
+  real `$SPX` fetch returned OHLC plus `Volume` and `Turnover`, omitting only
+  `Unadjusted Close` and `Dividend`. The proposed three-column optional fill
+  therefore covers the observed index shape exactly, and dropping `Turnover`
+  remains correct.
+- A strict-mypy probe of the proposed lazy module storage and DataFrame return
+  pattern passed under the repository configuration. No new correctness,
+  scope, layer-boundary, test, or complexity blocker was found.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-07)
+
+Repo access assumed. The spec at issues/308-feat-norgate-source/spec.md is the
+source of truth.
+Follow the Implementation sequence in the spec. Two points of emphasis: after
+adding the `norgate` extra, regenerate and commit the lock with
+`uv pip compile pyproject.toml --extra norgate -o requirements.txt`; and the
+runtime-surface acceptance run uses a scratch model INI (not committed) on
+`ND|SPY` - NDU is confirmed running on this machine, so include that real run's
+outcome in your report.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/norgate-source (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
