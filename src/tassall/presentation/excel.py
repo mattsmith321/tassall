@@ -554,6 +554,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
 
     s["default"] = _fmt()
     s["read_me_body"] = _fmt(text_wrap=True)
+    s["holding_wrapped"] = _fmt(text_wrap=True)
     s["bold"] = _fmt(bold=True)
 
     s["heading1"] = wb.add_format(
@@ -2946,6 +2947,18 @@ def _trade_possession_style(trade: ModelTrade, styles: dict[str, Any]) -> Any:
     return styles["default"]
 
 
+def _format_holding_cell(
+    assets: tuple[str, ...], weights: tuple[float, ...]
+) -> tuple[str, bool]:
+    """Format contract-provided holdings for a Trades worksheet cell."""
+    if len(assets) <= 1:
+        return (assets[0] if assets else ""), False
+    lines = [
+        f"{weight:.2%} {asset}" for asset, weight in zip(assets, weights, strict=True)
+    ]
+    return "\n".join(lines), True
+
+
 def _write_trade_row(
     ws: Any,
     row: int,
@@ -2971,7 +2984,11 @@ def _write_trade_row(
         trade.possession,
         _trade_possession_style(trade, styles),
     )
-    ws.write_string(row, 5, trade.asset, styles["default"])
+    asset_text, is_multi_line = _format_holding_cell(trade.assets, trade.weights)
+    asset_style = styles["holding_wrapped"] if is_multi_line else styles["default"]
+    ws.write_string(row, 5, asset_text, asset_style)
+    if is_multi_line:
+        ws.set_row(row, 15 * len(trade.assets))
     _write_num_or_blank(ws, row, 6, trade.model_return, styles["percent"])
     _write_num_or_blank(ws, row, 7, trade.benchmark_return, styles["percent"])
     _write_num_or_blank(ws, row, 8, trade.excess_return, styles["percent"])
@@ -3089,13 +3106,25 @@ def _write_current_model_signal(
     if signal.awaiting:
         awaited = ", ".join(signal.awaiting)
         next_text = f"Next: {signal.stance} - PARTIAL DATA (awaiting: {awaited})"
-        next_style = styles["bad_bold"]
+        ws.write(row + 1, 0, next_text, styles["bad_bold"])
+        next_row = row + 3
+    elif len(signal.selected_assets) > 1:
+        ws.write(row + 1, 0, f"Next: {signal.stance} -", styles["bold"])
+        holdings_text, _ = _format_holding_cell(
+            signal.selected_assets, signal.selected_weights
+        )
+        for offset, line in enumerate(holdings_text.splitlines(), start=2):
+            ws.write(row + offset, 0, line, styles["bold"])
+        # +3 keeps the one-blank-row separator before the first context
+        # table that every other branch leaves.
+        next_row = row + 3 + len(signal.selected_assets)
     else:
-        selected = signal.selected_asset or "no eligible asset"
+        selected = (
+            signal.selected_assets[0] if signal.selected_assets else "no eligible asset"
+        )
         next_text = f"Next: {signal.stance} - {selected}"
-        next_style = styles["bold"]
-    ws.write(row + 1, 0, next_text, next_style)
-    next_row = row + 3
+        ws.write(row + 1, 0, next_text, styles["bold"])
+        next_row = row + 3
     for table in signal.context_tables:
         next_row = _write_signal_context(ws, next_row, table, signal, styles) + 1
 

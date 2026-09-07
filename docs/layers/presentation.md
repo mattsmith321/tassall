@@ -114,18 +114,23 @@ Its Decision Parameters section records both `Num Assets` and
 `Num Defensive Assets`.
 
 **Trades tab:** rendered only when Analytics supplies a non-None
-`MetricsResult.trades_report`, which is the TAA, single-asset, ME-only v1 gate.
+`MetricsResult.trades_report`, which is the TAA, ME-only gate. ASSET and
+PORTFOLIO models do not receive this report.
 It contains two vertically stacked sections:
 - Trade Log: one row per holding episode, with `start_date` as the inclusive first
   calendar day of the first held period, `end_date` as the last held period-end,
-  duration, possession, asset, and precomputed model/benchmark/excess returns. A
-  genuinely partial in-flight terminal episode is the last row, with an open end
-  marker and the precomputed last-close as-of note directly beneath the table.
-  Missing benchmark and excess values render blank;
-- Current Model Signal: terminal DecisionData stance and selected asset followed
-  by pre-sorted terminal LBP context tables. An empty terminal selection renders
-  "no eligible asset". The authoritative selected row alone receives the Excel
-  Good style. PERF score columns use sign formatting; RANK scores do not.
+  duration, possession, assets, and precomputed model/benchmark/excess returns.
+  A single holding stays a bare ticker; multiple distinct holdings share the
+  Asset cell as wrapped `weight ticker` lines, with an explicit row height. A
+  genuinely partial in-flight terminal episode is the last row, with an open
+  end marker and the precomputed last-close as-of note directly beneath the
+  table. Missing benchmark and excess values render blank;
+- Current Model Signal: terminal DecisionData stance and selected assets followed
+  by pre-sorted terminal LBP context tables. A single selection retains the
+  one-line `Next:` form; multiple selections use a `Next:` heading followed by
+  one bold `weight ticker` worksheet row per holding. An empty terminal selection
+  renders "no eligible asset". Every authoritative selected row receives the
+  Excel Good style. PERF score columns use sign formatting; RANK scores do not.
 
 Presentation does not regroup holdings, compound returns, classify partial
 periods, rank a winner, or calculate BREADTH counts. Those values and decisions
@@ -228,10 +233,10 @@ uses the Neutral-yellow warning fill, which keeps the column's score number
 format. The marker is suppressed when the displayed tail ends before the
 partial anchor row (a Simulation-clipped tail must not mark a complete row).
 Table ranges and conditional-format ranges are unchanged. The Trades-tab
-message only exists where a Trades report does (single-asset monthly TAA):
-ASSET/PORTFOLIO placeholder signal sheets have no score cells to mark, while
-TAA models outside that gate (weekly, or `max_asset_slots > 1`) still render the
-terminal markers and rely on the CLI warning to name the awaited tickers.
+message only exists where a Trades report does (monthly TAA): ASSET/PORTFOLIO
+placeholder signal sheets have no score cells to mark, while weekly TAA models
+still render the terminal markers and rely on the CLI warning to name the
+awaited tickers.
 
 **Conditional formatting conventions:**
 - The Model monthly Possession column and Possession Signal column use orange

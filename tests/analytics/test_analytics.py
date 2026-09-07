@@ -330,6 +330,8 @@ def _trades_score_frame(
 def _make_trades_model(
     end_date: date,
     *,
+    num_assets: int = 1,
+    num_defensive_assets: int = 1,
     trade_execution: str = "signal_close",
     open_run: bool = False,
     possession_mode: str = "ABSOLUTE",
@@ -344,6 +346,8 @@ def _make_trades_model(
         strategy="XDM",
         start_date=date(2021, 1, 1),
         end_date=end_date,
+        num_assets=num_assets,
+        num_defensive_assets=num_defensive_assets,
         trade_execution=trade_execution,
         open_run=open_run,
         offensive_tickers=[
@@ -375,6 +379,8 @@ def _make_trades_result(
     last_close: str,
     decision_stance: object = "offensive",
     decision_asset: object = "SPY",
+    additional_asset_slots: dict[str, list[object]] | None = None,
+    decision_assets: list[object] | None = None,
     possession_scores: dict[str, float] | None = None,
     offensive_scores: dict[str, float] | None = None,
     defensive_scores: dict[str, float] | None = None,
@@ -383,14 +389,19 @@ def _make_trades_result(
     full_index = full_index.append(
         pd.DatetimeIndex([live_index[-1] + pd.offsets.MonthEnd()])
     )
+    chosen_columns = {
+        "final_asset_1": ["OUTSIDE", *assets, "OUTSIDE"],
+        **{
+            column: ["OUTSIDE", *values, "OUTSIDE"]
+            for column, values in (additional_asset_slots or {}).items()
+        },
+    }
     allocation = AllocationSeries(
         weights=pd.DataFrame({"SPY": 1.0}, index=full_index),
         possession=pd.Series(
             ["offensive", *possessions, "defensive"], index=full_index
         ),
-        chosen_assets=pd.DataFrame(
-            {"final_asset_1": ["OUTSIDE", *assets, "OUTSIDE"]}, index=full_index
-        ),
+        chosen_assets=pd.DataFrame(chosen_columns, index=full_index),
         chosen_universe_assets={},
         signal_period=pd.Series(full_index, index=full_index),
     )
@@ -404,10 +415,15 @@ def _make_trades_result(
         ),
         "defensive": _trades_score_frame(live_index, defensive_scores or {"BND": 0.02}),
     }
+    selected_slots = decision_assets or [decision_asset]
     decision = DecisionData(
         decisions=pd.DataFrame(index=live_index),
         final_assets=pd.DataFrame(
-            {"final_asset_1": [decision_asset] * len(live_index)}, index=live_index
+            {
+                f"final_asset_{slot}": [value] * len(live_index)
+                for slot, value in enumerate(selected_slots, start=1)
+            },
+            index=live_index,
         ),
         universe_assets={},
         final_possession=pd.Series(
@@ -461,11 +477,12 @@ class TestModelTradesReport:
         )
         report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
 
-        assert [(trade.possession, trade.asset) for trade in report.trades] == [
-            ("offensive", "SPY"),
-            ("offensive", "VEU"),
-            ("defensive", "BND"),
+        assert [(trade.possession, trade.assets) for trade in report.trades] == [
+            ("offensive", ("SPY",)),
+            ("offensive", ("VEU",)),
+            ("defensive", ("BND",)),
         ]
+        assert [trade.weights for trade in report.trades] == [(1.0,), (1.0,), (1.0,)]
         assert [trade.duration for trade in report.trades] == [2, 1, 2]
         assert report.trades[0].start_date == date(2021, 1, 1)
         assert report.trades[0].end_date == date(2021, 2, 28)
@@ -480,6 +497,99 @@ class TestModelTradesReport:
         assert report.trades[-1].is_open
         assert not report.trades[-1].is_partial
 
+    def test_multi_asset_allocation_keying_and_weights(self):
+        live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive"] * 5,
+            ["SPY", "VEU", "SPY", "SPY", "SPY"],
+            [0.01] * 5,
+            [0.005] * 5,
+            last_close="2021-05-28",
+            additional_asset_slots={"final_asset_2": ["VEU", "SPY", "BND", None, None]},
+            decision_assets=["SPY", "VEU"],
+        )
+        model = _make_trades_model(date(2021, 5, 31), num_assets=2)
+
+        report = _compute_trades_report(result, model)
+
+        assert [trade.assets for trade in report.trades] == [
+            ("SPY", "VEU"),
+            ("SPY", "BND"),
+            ("SPY",),
+        ]
+        assert [trade.weights for trade in report.trades] == [
+            (0.5, 0.5),
+            (0.5, 0.5),
+            (1.0,),
+        ]
+        assert [trade.duration for trade in report.trades] == [2, 1, 2]
+        assert report.current_signal is not None
+        assert report.current_signal.selected_assets == ("SPY", "VEU")
+        assert report.current_signal.selected_weights == (0.5, 0.5)
+        offensive = next(
+            table
+            for table in report.current_signal.context_tables
+            if table.universe == "offensive"
+        )
+        assert [row.is_selected for row in offensive.rows] == [True, True]
+
+    def test_duplicate_slots_use_canonical_per_ticker_weights(self):
+        live_index = pd.date_range("2021-01-31", periods=3, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["offensive"] * 3,
+            ["SPY"] * 3,
+            [0.01] * 3,
+            [0.005] * 3,
+            last_close="2021-03-31",
+            additional_asset_slots={
+                "final_asset_2": ["SPY", "SPY", None],
+                "final_asset_3": ["VEU", None, None],
+            },
+            decision_assets=["SPY", "SPY", "VEU"],
+        )
+        model = _make_trades_model(date(2021, 3, 31), num_assets=3)
+
+        report = _compute_trades_report(result, model)
+
+        assert [trade.assets for trade in report.trades] == [
+            ("SPY", "VEU"),
+            ("SPY",),
+        ]
+        assert np.allclose(report.trades[0].weights, (2 / 3, 1 / 3))
+        assert report.trades[1].weights == (1.0,)
+        assert [trade.duration for trade in report.trades] == [1, 2]
+
+    def test_sparse_slots_and_independent_gaps_break_continuity(self):
+        live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
+        result = _make_trades_result(
+            live_index,
+            ["defensive", "defensive", np.nan, "defensive", "defensive"],
+            [None] * 5,
+            [0.01] * 5,
+            [0.005] * 5,
+            last_close="2021-05-28",
+            additional_asset_slots={
+                "final_asset_2": ["BND", None, "BND", "BND", "BND"],
+                "final_asset_3": [None] * 5,
+            },
+            decision_stance="defensive",
+            decision_assets=[None, "BND", None],
+        )
+        model = _make_trades_model(date(2021, 5, 31), num_defensive_assets=3)
+
+        report = _compute_trades_report(result, model)
+
+        assert [trade.assets for trade in report.trades] == [
+            ("BND",),
+            ("BND",),
+        ]
+        assert [trade.duration for trade in report.trades] == [1, 2]
+        assert report.current_signal is not None
+        assert report.current_signal.selected_assets == ("BND",)
+        assert report.current_signal.selected_weights == (1.0,)
+
     def test_possession_flip_gap_and_configured_cash_symbol(self):
         live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
         result = _make_trades_result(
@@ -492,10 +602,10 @@ class TestModelTradesReport:
         )
         report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
 
-        assert [(trade.possession, trade.asset) for trade in report.trades] == [
-            ("offensive", "SPY"),
-            ("defensive", "SPY"),
-            ("cash", "TBIL"),
+        assert [(trade.possession, trade.assets) for trade in report.trades] == [
+            ("offensive", ("SPY",)),
+            ("defensive", ("SPY",)),
+            ("cash", ("TBIL",)),
         ]
         assert [trade.duration for trade in report.trades] == [1, 1, 2]
 
@@ -516,8 +626,8 @@ class TestModelTradesReport:
         )
         report = _compute_trades_report(result, _make_trades_model(date(2021, 5, 31)))
 
-        assert [(t.possession, t.asset) for t in report.trades] == [
-            ("offensive", "SPY")
+        assert [(t.possession, t.assets) for t in report.trades] == [
+            ("offensive", ("SPY",))
         ]
         assert report.trades[-1].end_date == date(2021, 4, 30)
         assert not report.trades[-1].is_open
@@ -670,7 +780,8 @@ class TestModelTradesReport:
 
         assert signal is not None
         assert signal.stance == "defensive"
-        assert signal.selected_asset == "BND"
+        assert signal.selected_assets == ("BND",)
+        assert signal.selected_weights == (1.0,)
         tables = {table.universe: table for table in signal.context_tables}
         assert set(tables) == {"possession", "offensive", "defensive"}
         assert [row.ticker for row in tables["possession"].rows] == ["TBIL", "SPY"]
@@ -687,7 +798,8 @@ class TestModelTradesReport:
             [0.005],
             last_close="2021-05-28",
             decision_stance="offensive",
-            decision_asset="SPY",
+            decision_assets=["SPY", "VEU"],
+            offensive_scores={"SPY": 0.10, "VEU": 0.05},
         )
         result.price_data.coverage_gaps = [
             CoverageGap(
@@ -707,7 +819,12 @@ class TestModelTradesReport:
 
         assert signal is not None
         assert signal.awaiting == ["VEU", "BND"]
-        assert signal.selected_asset == "SPY"
+        assert signal.selected_assets == ("SPY", "VEU")
+        assert signal.selected_weights == (0.5, 0.5)
+        offensive = next(
+            table for table in signal.context_tables if table.universe == "offensive"
+        )
+        assert [row.is_selected for row in offensive.rows] == [True, True]
 
     def test_rank_context_sort_does_not_choose_the_display_winner(self):
         live_index = pd.DatetimeIndex([pd.Timestamp("2021-05-31")])
@@ -754,7 +871,8 @@ class TestModelTradesReport:
 
         assert signal is not None
         assert signal.stance == "offensive"
-        assert signal.selected_asset is None
+        assert signal.selected_assets == ()
+        assert signal.selected_weights == ()
         assert not any(
             row.is_selected for table in signal.context_tables for row in table.rows
         )
@@ -839,10 +957,10 @@ class TestModelTradesReport:
         )
 
         model.num_assets = 2
-        assert AnalyticsLayer().compute(result, model).trades_report is None
+        assert AnalyticsLayer().compute(result, model).trades_report is not None
         model.num_assets = 1
         model.num_defensive_assets = 3
-        assert AnalyticsLayer().compute(result, model).trades_report is None
+        assert AnalyticsLayer().compute(result, model).trades_report is not None
         model.num_defensive_assets = 1
         model.trading_frequency = "D"
         assert AnalyticsLayer().compute(result, model).trades_report is None

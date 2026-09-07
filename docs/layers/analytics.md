@@ -105,12 +105,19 @@ Producer behavior for `allocation_stats` (held-period masking):
 
 Producer behavior for `trades_report`:
 - populated only for TAA runs whose signal pipeline ran, with
-  `max_asset_slots == 1` and `trading_frequency == "ME"`; all nested benchmark,
-  universe, and asset `MetricsResult` objects keep the default `None`;
-- holding episodes are maximal runs of the same shifted
-  `(allocations.possession, allocations.chosen_assets["final_asset_1"])` key,
-  reindexed to `period_returns.index`; a NaN key is excluded and breaks
-  continuity, while cash uses the configured risk-free holding symbol;
+  `trading_frequency == "ME"`; all nested benchmark, universe, and asset
+  `MetricsResult` objects keep the default `None`;
+- holding episodes are maximal runs of the same shifted possession and
+  canonical per-ticker weight allocation from every filled
+  `allocations.chosen_assets` slot, reindexed to `period_returns.index`.
+  Comparison uses exact rational weights, so rank reshuffles and
+  weight-preserving duplicate-slot reshaping do not break continuity; any
+  possession or per-ticker weight change does. A NaN possession or all-empty
+  slot row is excluded and breaks continuity, while sparse slot rows and the
+  configured risk-free holding symbol remain valid;
+- `ModelTrade.assets` records distinct tickers in first-appearance slot order,
+  with parallel aggregate `weights` (`k / n_filled` for a ticker occupying `k`
+  slots). This keeps the public contract aligned with Allocation's weighting;
 - model and benchmark returns compound over the complete episode. Any missing
   benchmark period makes both benchmark and excess return NaN;
 - terminal partialness preserves the period-relative
@@ -120,14 +127,16 @@ Producer behavior for `trades_report`:
   its latest signal close and strict next-close execution has not occurred.
   `signal_close` behavior is unchanged, and a genuinely clipped next-close run
   whose last booked period precedes the signal edge remains non-partial;
-- the forward-looking stance and selected asset come from terminal
-  `DecisionData`. Terminal LBP scores are display context only. In BREADTH mode,
-  the positive count uses exactly Signal's configured possession-asset set,
-  including an explicitly listed risk-free ticker.
+- the forward-looking stance and selected assets come from terminal
+  `DecisionData`, with distinct tickers and aggregate weights carried in
+  parallel tuples. Terminal LBP scores are display context only. In BREADTH
+  mode, the positive count uses exactly Signal's configured possession-asset
+  set, including an explicitly listed risk-free ticker.
 - `CurrentModelSignal.awaiting` preserves partial-gap ticker order from Market
-  Data. A non-empty list marks the terminal stance and selected asset as having
-  been computed from a partial ranked field. The selected asset remains stored
-  so Presentation can show truthful score context without declaring it the pick.
+  Data. A non-empty list marks the terminal stance and selected assets as having
+  been computed from a partial ranked field. The selected assets remain stored
+  so Presentation can show truthful score context without declaring them as the
+  pick.
 
 Producer behavior for trading activity:
 - the semantic gate admits every `ASSET` model, plus TAA models with
@@ -185,9 +194,9 @@ Producer behavior for trading activity:
 9. **`allocation_stats`** — held-period stats (see Contracts → Output).
 10. **Trading activity** — compute weight-delta trade count and turnover only
     for semantic single-held-asset models, on the top-level result.
-11. **`trades_report`** - the gated single-asset monthly trade log and current
-    signal surface described above. This is populated only on the top-level
-    model result after nested metrics have been built.
+11. **`trades_report`** - the gated monthly TAA trade log and current signal
+    surface described above. This is populated only on the top-level model
+    result after nested metrics have been built.
 
 ---
 

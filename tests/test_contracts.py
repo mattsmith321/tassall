@@ -121,7 +121,8 @@ def test_model_trades_contracts_instantiate_with_documented_defaults():
     signal = CurrentModelSignal(
         signal_date=date(2026, 8, 14),
         stance="offensive",
-        selected_asset="SPY",
+        selected_assets=("SPY",),
+        selected_weights=(1.0,),
         context_tables=[context],
     )
     trade = ModelTrade(
@@ -130,7 +131,8 @@ def test_model_trades_contracts_instantiate_with_documented_defaults():
         end_date=date(2026, 8, 31),
         duration=2,
         possession="offensive",
-        asset="SPY",
+        assets=("SPY",),
+        weights=(1.0,),
         model_return=0.05,
         benchmark_return=0.04,
         excess_return=0.01,
@@ -142,5 +144,9 @@ def test_model_trades_contracts_instantiate_with_documented_defaults():
     assert trade.as_of is None
     assert context.breadth_count is None
     assert context.breadth_threshold is None
+    assert trade.assets == ("SPY",)
+    assert trade.weights == (1.0,)
+    assert signal.selected_assets == ("SPY",)
+    assert signal.selected_weights == (1.0,)
     assert signal.awaiting == []
     assert report.current_signal is signal

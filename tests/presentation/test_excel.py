@@ -95,6 +95,7 @@ from tassall.presentation.excel import (
     _apply_batch_3color_scale,
     _benchmark_display,
     _compute_winner_formula,
+    _format_holding_cell,
     _format_role_signal_sheet,
     _hub_chart_series_specs,
     _join_slot_labels,
@@ -460,11 +461,15 @@ def _make_metrics(
 def _make_trades_report(
     *,
     partial: bool,
-    selected_asset: str | None = "SPY",
+    selected_assets: tuple[str, ...] = ("SPY",),
+    selected_weights: tuple[float, ...] | None = None,
     breadth: bool = True,
     open_only: bool = False,
     awaiting: list[str] | None = None,
 ) -> ModelTradesReport:
+    if selected_weights is None:
+        weight = 1.0 / len(selected_assets) if selected_assets else 0.0
+        selected_weights = tuple(weight for _ in selected_assets)
     trades = []
     if not open_only:
         trades.append(
@@ -474,7 +479,8 @@ def _make_trades_report(
                 end_date=date(2026, 6, 30),
                 duration=1,
                 possession="defensive",
-                asset="BND",
+                assets=("BND",),
+                weights=(1.0,),
                 model_return=-0.01,
                 benchmark_return=float("nan"),
                 excess_return=float("nan"),
@@ -487,7 +493,8 @@ def _make_trades_report(
             end_date=date(2026, 8, 31),
             duration=2,
             possession="offensive",
-            asset="SPY",
+            assets=selected_assets or ("SPY",),
+            weights=selected_weights or (1.0,),
             model_return=0.03,
             benchmark_return=0.02,
             excess_return=0.01,
@@ -515,7 +522,7 @@ def _make_trades_report(
             SignalScoreRow(
                 ticker="SPY",
                 score=0.10,
-                is_selected=selected_asset == "SPY",
+                is_selected="SPY" in selected_assets,
             )
         ],
     )
@@ -524,7 +531,8 @@ def _make_trades_report(
         current_signal=CurrentModelSignal(
             signal_date=date(2026, 8, 14),
             stance="offensive",
-            selected_asset=selected_asset,
+            selected_assets=selected_assets,
+            selected_weights=selected_weights,
             context_tables=[possession, offensive],
             awaiting=awaiting or [],
         ),
@@ -2693,22 +2701,59 @@ class TestWriteTradesSheet:
             for row in ws.iter_rows()
             for cell in row
         )
+        assert ws["F6"].value == "SPY"
+        assert ws["F6"].alignment.wrap_text is None
+        assert ws.row_dimensions[6].height is None
+
+    def test_holding_formatter_preserves_single_and_itemizes_multi(self):
+        assert _format_holding_cell(("SPY",), (1.0,)) == ("SPY", False)
+        assert _format_holding_cell(("SPY", "VEU", "BND"), (1 / 3, 1 / 3, 1 / 3)) == (
+            "33.33% SPY\n33.33% VEU\n33.33% BND",
+            True,
+        )
+
+    def test_multi_asset_trade_cell_and_next_block(self, tmp_path):
+        report = _make_trades_report(
+            partial=False,
+            selected_assets=("SPY", "VEU"),
+            selected_weights=(0.5, 0.5),
+        )
+        ws = self._render(tmp_path, report)["Trades"]
+
+        assert ws["F6"].value == "50.00% SPY\n50.00% VEU"
+        assert ws["F6"].alignment.wrap_text
+        assert ws.row_dimensions[6].height == 30
+        assert ws["A8"].value == "Current Model Signal - as of 2026-08-14"
+        assert ws["A9"].value == "Next: offensive -"
+        assert ws["A10"].value == "50.00% SPY"
+        assert ws["A11"].value == "50.00% VEU"
+        assert ws["A12"].value is None  # blank separator, matching other branches
+        assert ws["A13"].value == (
+            "Possession Gate (1 positive, threshold 1 -> offensive)"
+        )
 
     def test_partial_current_signal_suppresses_pick_and_uses_bad_style(self, tmp_path):
         wb = self._render(
             tmp_path,
             _make_trades_report(
                 partial=True,
+                selected_assets=("SPY", "VEU"),
+                selected_weights=(0.5, 0.5),
                 awaiting=["VEU", "PRWCX"],
             ),
         )
-        cell = wb["Trades"]["A10"]
+        ws = wb["Trades"]
+        cell = ws["A10"]
 
         assert cell.value == ("Next: offensive - PARTIAL DATA (awaiting: VEU, PRWCX)")
         assert "SPY" not in cell.value
         assert cell.fill.fgColor.rgb == "FFFFC7CE"
         assert cell.font.color.rgb == "FF9C0006"
         assert cell.font.bold
+        assert ws["A11"].value is None
+        assert ws["A12"].value == (
+            "Possession Gate (1 positive, threshold 1 -> offensive)"
+        )
         wb.close()
 
     def test_open_trade_only_for_partial_final_episode(self, tmp_path):
@@ -2772,11 +2817,15 @@ class TestWriteTradesSheet:
 
     def test_empty_terminal_selection_renders_without_good_row(self, tmp_path):
         ws = self._render(
-            tmp_path, _make_trades_report(partial=False, selected_asset=None)
+            tmp_path, _make_trades_report(partial=False, selected_assets=())
         )["Trades"]
         values = [cell.value for row in ws.iter_rows() for cell in row]
 
         assert "Next: offensive - no eligible asset" in values
+        assert ws["A10"].value is None
+        assert ws["A11"].value == (
+            "Possession Gate (1 positive, threshold 1 -> offensive)"
+        )
         assert not any(
             cell.fill.fgColor.rgb == "FFFDF0CF"
             for row in ws.iter_rows()
@@ -2786,7 +2835,6 @@ class TestWriteTradesSheet:
     @pytest.mark.parametrize(
         ("strategy", "num_assets", "frequency"),
         [
-            ("XDM", 2, "ME"),
             ("XDM", 1, "W-FRI"),
             ("ASSET", 1, "ME"),
             ("PORTFOLIO", 1, "ME"),
