@@ -3,10 +3,11 @@
 **Type:** feat - add a first-class engine source backed by the Norgate Data
 Updater (NDU) local database via the `norgatedata` package
 **Files:** `src/tassall/market_data/sources/norgate_source.py` (new),
-`src/tassall/market_data/__init__.py`, `pyproject.toml`,
-`tests/market_data/test_norgate_source.py` (new), plus docs (see Docs)
+`src/tassall/market_data/__init__.py`, `pyproject.toml`, `requirements.txt`
+(regenerated), `tests/market_data/test_norgate_source.py` (new), plus docs
+(see Docs)
 **Branch:** feat/norgate-source  (this PR closes #308)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -51,10 +52,29 @@ All decisions below are owner-approved (refined on #308, 2026-09-07).
 ### Dependency handling and registration gating
 
 - `norgatedata` is an **optional dependency**: a new
-  `[project.optional-dependencies]` group `norgate = ["norgatedata"]` in
-  `pyproject.toml`. It is Windows-only and requires the NDU app, so it must
-  NOT join the base `dependencies` list. (mypy: `ignore_missing_imports =
-  true` already covers stub-less packages; no per-module override needed.)
+  `[project.optional-dependencies]` group `norgate = ["norgatedata>=1.0.77"]`
+  in `pyproject.toml`. The `>=1.0.77` floor is the version verified live on
+  the maintainer's machine (2026-09-07); it also guards against older
+  releases whose `price_timeseries` documented a `format` keyword instead of
+  the current `timeseriesformat`. The package only *functions* on Windows
+  with the NDU app, so it must NOT join the base `dependencies` list - but
+  the wheel is pure Python (`py3-none-any`), so it installs and locks on any
+  platform. (mypy: `ignore_missing_imports = true` already covers stub-less
+  packages; no per-module override needed.)
+- **Lock participation (owner-approved 2026-09-07):** the extra joins the
+  compiled lock so pip-audit covers it. The lock-regeneration command
+  becomes `uv pip compile pyproject.toml --extra norgate -o requirements.txt`;
+  regenerate and commit `requirements.txt` (this adds pinned `norgatedata`
+  and its dependency `logbook`). Update the documented command in
+  `docs/AGENTS.md` -> "Dependencies & Lockfile" and the comment repeating it
+  in `.github/workflows/audit.yml`. CI installs only `.[dev]`, so CI still
+  runs without `norgatedata`; the tests-mock-everything property is
+  unaffected.
+- **Plumbing prerequisite (verified 2026-09-07):** on the run machine,
+  install the extra (`python -m pip install -e ".[norgate]"`) and have the
+  NDU app installed and running. Verified end-to-end on the maintainer's
+  machine: `norgatedata` 1.0.77 imports and `norgatedata.status()` returns
+  `True`.
 - `NorgateDataSource.__init__` imports `norgatedata` lazily (the Tiingo
   pattern: import inside `__init__`, not at module top), stores the module on
   `self`, and sets `api_key_required = False`.
@@ -172,11 +192,15 @@ or cache changes are expected.
 
 Single tier; suggested sequence:
 
-1. `pyproject.toml`: add the `norgate` optional-dependency group.
+1. `pyproject.toml`: add the `norgate` optional-dependency group
+   (`norgatedata>=1.0.77`), then regenerate the lock with
+   `uv pip compile pyproject.toml --extra norgate -o requirements.txt` and
+   commit both.
 2. `norgate_source.py`: the class per Design.
 3. `__init__.py`: import, guarded registration, docstring updates.
 4. Tests.
-5. Docs (see Docs).
+5. Docs (see Docs), including the lock-command updates in `docs/AGENTS.md`
+   and the `.github/workflows/audit.yml` comment.
 
 ## Tests
 
@@ -186,9 +210,17 @@ no `norgatedata`, so **all tests mock the module** (e.g. inject a stub
 conventions in `docs/AGENTS.md` -> Testing Conventions). Cases:
 
 1. **Registration absent:** `build_registry()` without `norgatedata`
-   importable -> no `ND` key, warning logged, no raise.
-2. **Registration narrow guard:** a stub `norgatedata` whose import raises
+   importable -> no `ND` key, warning logged, no raise. Mechanism:
+   `monkeypatch.setitem(sys.modules, "norgatedata", None)` (the hermetic
+   pattern; Python reports `exc.name == "norgatedata"` for a None entry, and
+   monkeypatch restores it, so the lazy import creates no cross-test
+   leakage).
+2. **Registration narrow guard:** an unrelated
    `ModuleNotFoundError(name="some_inner_dep")` propagates (not swallowed).
+   Mechanism: a planted stub module cannot raise during the constructor's
+   plain import, so patch the registry-bound `NorgateDataSource` constructor
+   (or the import seam) to raise `ModuleNotFoundError(name="some_inner_dep")`
+   and assert `build_registry()` re-raises it.
 3. **Registration present:** with a stub module -> `ND` in registry,
    instance is `NorgateDataSource`, `frequency_for()` returns `"D"`.
 4. **Column mapping (stock):** stub `price_timeseries` returns a frame with
@@ -207,7 +239,8 @@ conventions in `docs/AGENTS.md` -> Testing Conventions). Cases:
    `PaddingType.NONE`, `interval="D"`, `timeseriesformat="pandas-dataframe"`,
    and no `start_date`/`end_date`.
 9. **`$` symbol pass-through:** `ND|$SPX` parses via ModelStore to
-   `TickerConfig(source="ND", ticker="$SPX")`; `CacheKey.cache_path` with
+   `TickerConfig(source="ND", ticker="$SPX")`; `CacheUtil.cache_path` (in
+   `cache.py`; note `CacheKey` in `fetcher.py` is just a tuple alias) with
    ticker `$SPX` produces a usable path (round-trip save/load a small frame).
 
 Acceptance criteria:
@@ -216,9 +249,9 @@ Acceptance criteria:
 - All nine cases above pass without `norgatedata` installed.
 - Runtime surface: a real CLI run on the maintainer's machine with NDU
   running, using a scratch model INI (not committed; e.g. an ASSET model on
-  `ND|SPY`), fetching successfully end-to-end. If NDU is not yet operational
-  at implementation time, say so in the hand-off report; the run then happens
-  at `/review-implementation`.
+  `ND|SPY`), fetching successfully end-to-end. NDU is confirmed operational
+  on this machine (2026-09-07: `norgatedata.status()` is True), so this run
+  is expected in the implementation report.
 
 ## Constraints
 
@@ -238,17 +271,23 @@ Acceptance criteria:
 - `docs/MODEL-CONFIG.md`: add ND wherever sources are enumerated for the
   `SOURCE|` prefix; grep other docs (`USAGE.md`, `README.md`) for
   YF/TIINGO/FRED/CSV enumerations and extend any that claim completeness.
+- `docs/AGENTS.md` -> "Dependencies & Lockfile": lock-regeneration command
+  gains `--extra norgate`; same for the comment in
+  `.github/workflows/audit.yml`.
 - Decision-log entry in `docs/decisions/2026-09.md` + index line in
   `docs/DECISIONS.md`: ND key contract, engine-side placement (vs lab
-  user-source), TOTALRETURN-only basis, import-gated optional dependency.
+  user-source), TOTALRETURN-only basis, import-gated optional dependency
+  that participates in the lock/audit.
 
 ## Files
 
 - `src/tassall/market_data/sources/norgate_source.py` (new)
 - `src/tassall/market_data/__init__.py`
 - `pyproject.toml`
+- `requirements.txt` (regenerated with `--extra norgate`)
 - `tests/market_data/test_norgate_source.py` (new)
-- `docs/layers/market_data.md`, `docs/MODEL-CONFIG.md`,
+- `docs/layers/market_data.md`, `docs/MODEL-CONFIG.md`, `docs/AGENTS.md`,
+  `.github/workflows/audit.yml` (comment only),
   `docs/decisions/2026-09.md`, `docs/DECISIONS.md`
   (+ any doc found by the enumeration grep)
 

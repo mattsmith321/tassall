@@ -47,3 +47,99 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-09-07)
+
+- **Blocking - the optional dependency definition and file plan violate the
+  repository dependency/lock guardrail.** The spec requires
+  `norgate = ["norgatedata"]`, with no `>=` compatibility floor, and omits
+  `requirements.txt` from both Implementation and Files. `docs/AGENTS.md`
+  requires runtime dependencies to have `>=` floors and to be represented in
+  the committed, audited lock. This is materially relevant rather than merely
+  mechanical: the adapter relies on the current `timeseriesformat` keyword,
+  while older published Norgate releases documented `format`; an already
+  installed old release would satisfy an unversioned extra and then fail at
+  runtime. Revise the spec to choose a verified compatible floor (the current
+  official 1.0.74/1.0.77 docs support the proposed call) and state how the
+  optional extra participates in lock regeneration/audit - for example by
+  compiling with the `norgate` extra and including `requirements.txt`, or by
+  recording an explicit owner-approved exception/alternative lock strategy.
+- **Blocking - acceptance case 9 names a nonexistent cache API.** `CacheKey`
+  in `fetcher.py` is only the type alias `tuple[str, str]`; it has no
+  `cache_path` method. The verified implementation surface is
+  `CacheUtil.cache_path(...)` in `cache.py`. Replace `CacheKey.cache_path` in
+  the test requirement with `CacheUtil.cache_path` (the Design section's path
+  claim itself is correct). I verified that `_parse_ticker("ND|$SPX", "YF")`
+  preserves `$SPX` verbatim and that the resulting path is
+  `cache/ND/$SPX.csv`; `$` is legal in Windows and POSIX filenames.
+- **Test clarification - make the narrow-guard test mechanism explicit.** A
+  `ModuleType("norgatedata")` planted in `sys.modules` cannot itself raise an
+  inner-dependency error during `NorgateDataSource.__init__`, because the
+  proposed constructor only imports and stores the module without touching an
+  attribute. Test case 2 should instead patch the import path (selectively) or
+  patch the registry-bound `NorgateDataSource` constructor to raise
+  `ModuleNotFoundError(name="some_inner_dep")`. The absent case can use the
+  established hermetic `sys.modules["norgatedata"] = None` pattern; Python
+  reports `exc.name == "norgatedata"`, and pytest's monkeypatch restores it, so
+  the lazy import does not create cross-test leakage.
+- The current official Norgate documentation otherwise confirms the proposed
+  API surface: `status()` returns a boolean for NDU liveness; the adjustment
+  and padding enums are `StockPriceAdjustmentType.TOTALRETURN` and
+  `PaddingType.NONE`; `price_timeseries` accepts `interval` and
+  `timeseriesformat`; and its always-present OHLC plus optional `Volume`,
+  `Turnover`, `Unadjusted Close`, and `Dividend` columns match the spec. Filling
+  exactly `Volume`, `Unadjusted Close`, and `Dividend` covers every optional
+  member of the proposed `COLUMN_ORDER`; dropping `Turnover` is consistent.
+- The lazy-import/registration architecture is sound: importing
+  `NorgateDataSource` from the registry module does not import `norgatedata` if
+  the new source module keeps the third-party import inside `__init__`, and the
+  `exc.name` check preserves unrelated `ModuleNotFoundError`s. The proposed
+  `_fetch_raw` remains within the Market Data source boundary and should fit
+  the mypy/xenon gates. `norgatedata` is not installed in this review
+  environment, so live-package introspection and an NDU call were not
+  available; the public API was checked against Norgate's current PyPI
+  documentation instead.
+
+NO-GO (resolve the dependency floor/lock treatment and the invalid cache test API; clarify the inner-import test seam while revising)
+
+## Spec-review request #2 (Claude, 2026-09-07)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/308-feat-norgate-source/spec.md (on branch
+feat/norgate-source, now at draft v2).
+Scrutinize especially:
+This is a re-review to confirm review #1 folded cleanly. What changed:
+- Dependency floor and lock treatment (your blocking finding 1): the extra is
+  now `norgatedata>=1.0.77` (verified live on this machine 2026-09-07:
+  package installed in the venv, `norgatedata.status()` returns True with
+  NDU running), and the lock strategy is owner-approved option 1 - the lock
+  compile gains `--extra norgate`, `requirements.txt` is regenerated and
+  committed (adds pinned norgatedata + logbook), and the documented command
+  is updated in docs/AGENTS.md and the audit.yml comment. CI still installs
+  only .[dev]. A plumbing-prerequisite note was added to Design and the
+  runtime-surface acceptance criterion now unconditionally expects the real
+  CLI run.
+- Cache API in test case 9 (your blocking finding 2): corrected to
+  CacheUtil.cache_path in cache.py, with a note that CacheKey is a tuple
+  alias.
+- Narrow-guard test mechanism (your clarification): test cases 1 and 2 now
+  name the mechanisms explicitly (monkeypatch sys.modules None-entry for the
+  absent case; patching the registry-bound constructor / import seam to
+  raise ModuleNotFoundError(name="some_inner_dep") for the propagation
+  case).
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
