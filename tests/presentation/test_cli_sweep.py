@@ -449,10 +449,9 @@ class TestExpandSweeps:
             ["possession_breadth_threshold={1,2}"],
         )
 
-        assert [spec.overrides["possession_breadth_threshold"] for spec in specs] == [
-            1,
-            2,
-        ]
+        values = [spec.overrides["possession_breadth_threshold"] for spec in specs]
+        assert values == [1, 2]
+        assert all(type(value) is int for value in values)
         assert [spec.variant for spec in specs] == [
             "possession_breadth_threshold=1",
             "possession_breadth_threshold=2",
@@ -1554,10 +1553,83 @@ class TestTradeExecutionSweeps:
         with pytest.raises(ModelError, match="trade_execution"):
             _apply_overrides(TDM_TEST, spec.overrides, cli_module.ModelStore())
 
-    def test_num_assets_sweep_keeps_legacy_list_shape(self):
-        specs = _expand_sweeps("TDM", ["num_assets=[1-2]"])
 
-        assert [spec.overrides["num_assets"] for spec in specs] == [[1], [2]]
+class TestFlatModelFieldSweeps:
+    def test_num_assets_brace_sweep_stores_scalar_ints(self):
+        specs = _expand_sweeps("TDM", ["num_assets={1,2,3}"])
+
+        values = [spec.overrides["num_assets"] for spec in specs]
+        assert values == [1, 2, 3]
+        assert all(type(value) is int for value in values)
+        assert [spec.variant for spec in specs] == [
+            "num_assets=1",
+            "num_assets=2",
+            "num_assets=3",
+        ]
+
+    def test_num_assets_range_sweep_stores_scalar_ints(self):
+        specs = _expand_sweeps("TDM", ["num_assets=[1-3]"])
+
+        values = [spec.overrides["num_assets"] for spec in specs]
+        assert values == [1, 2, 3]
+        assert all(type(value) is int for value in values)
+        assert [spec.variant for spec in specs] == [
+            "num_assets=1",
+            "num_assets=2",
+            "num_assets=3",
+        ]
+
+    def test_num_assets_cross_parameter_product_preserves_shapes(self):
+        specs = _expand_sweeps(
+            "TDM",
+            ["num_assets={1,2}", "lbp_lengths=[3-4]"],
+        )
+
+        assert len(specs) == 4
+        assert [
+            (spec.overrides["num_assets"], spec.overrides["lbp_lengths"])
+            for spec in specs
+        ] == [(1, [3]), (1, [4]), (2, [3]), (2, [4])]
+        assert all(type(spec.overrides["num_assets"]) is int for spec in specs)
+
+    def test_num_assets_multi_glob_is_rejected(self):
+        with pytest.raises(
+            ValueError,
+            match="requires exactly one value per combination",
+        ):
+            _expand_sweeps("TDM", ["num_assets=[1-2] [3-4]"])
+
+    @pytest.mark.parametrize(
+        ("arg", "param"),
+        [
+            ("start_balance={10000,20000}", "start_balance"),
+            ("trading_frequency={ME,W}", "trading_frequency"),
+            ("open_run={0,1}", "open_run"),
+        ],
+    )
+    def test_non_int_model_field_is_not_sweepable(self, arg, param):
+        with pytest.raises(ValueError) as exc_info:
+            _parse_sweep_arg(arg)
+
+        message = str(exc_info.value)
+        assert param in message
+        assert "not sweepable" in message
+        assert "--set" in message
+
+    def test_warmup_days_sweep_reaches_derived_field_guard(self):
+        specs = _expand_sweeps("TDM", ["warmup_days={1,2}"])
+
+        assert [spec.overrides["warmup_days"] for spec in specs] == [1, 2]
+        assert all(type(spec.overrides["warmup_days"]) is int for spec in specs)
+        with pytest.raises(
+            ValueError,
+            match="Derived Model field 'warmup_days' cannot be overridden",
+        ):
+            _apply_overrides(
+                TDM_TEST,
+                specs[0].overrides,
+                cli_module.ModelStore(),
+            )
 
 
 class TestPreflightSource:

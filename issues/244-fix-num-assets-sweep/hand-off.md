@@ -118,3 +118,38 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation #1 (Codex, 2026-09-06)
+
+Implemented the GO v2 spec on `fix/num-assets-sweep`:
+
+- Added the resolved-type `_is_scalar_int_sweep_field` predicate and reused it
+  to scalarize both flat int-typed Model fields and existing int-typed TAA
+  projections.
+- Added the post-special, pre-numeric parse gate for known non-int Model fields,
+  with a parameter-specific not-sweepable error directing users to `--set`.
+- Replaced the stale list-shape `num_assets` regression with brace/range scalar
+  coverage; added cross-product, multi-glob, float/string/bool rejection, and
+  `warmup_days` sweep-to-Orchestrator guard coverage. Strengthened the existing
+  breadth-threshold regression with exact-int assertions.
+- Added the `num_assets` example to CLI help and `docs/USAGE.md`, and documented
+  scalar flat-int sweeps plus non-int rejection in the presentation layer doc.
+- No decision-log entry was added, per the approved spec.
+
+Verification:
+
+- `python -m ruff format .` - clean (2 scoped Python files reformatted)
+- `python -m ruff check .` - passed
+- `python -m mypy src/` - passed (47 source files)
+- `python -m pytest tests/` - passed (2458 passed, 1 skipped)
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` - passed
+- `python -m pip_audit -r requirements.txt --desc` - passed, no known
+  vulnerabilities
+- `.venv\Scripts\tassall.exe TDM --sweep "num_assets={1,2}"` - passed; both
+  scalar-labeled variants completed and appeared in the batch summary
+- `.venv\Scripts\tassall.exe TDM --set "num_assets=2"` - passed; all reported
+  result fields matched the sweep's `num_assets=2` row except the expected
+  sweep-only Variant label
+
+Implementation complete and ready for review. No push, PR, merge, or `main`
+operation performed.
