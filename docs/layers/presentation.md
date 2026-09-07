@@ -164,8 +164,9 @@ silently omitting the table; no name is rejected (load-time constraints are
   yellow `warn_bg` background. Start Date reads
   `BacktestResult.leading_asset_shortfalls`; End Date reads coverage gaps,
 - Annual Returns table with `Inflation` immediately after `Year`,
-- Monthly Returns table (long format). Model always has a held `Ticker` from
-  `allocations.chosen_assets["final_asset_1"]` and TAA Model also has held
+- Monthly Returns table (long format). Model always has a held `Ticker`; TAA
+  models space-join every filled `allocations.chosen_assets` slot in slot order,
+  while ASSET and PORTFOLIO preserve their slot-1 label. TAA Model also has held
   `Possession` before it. Spoke tabs gain a Ticker only when provenance exists,
 - four stacked line charts (Cumulative Return, Compound Return, Balance,
   Drawdown) with model/benchmark cross-series where those sheets exist. Their
@@ -180,7 +181,10 @@ The Model Ticker is independent of backfill provenance. The Offensive and
 Defensive tabs use their own shifted
 `allocations.chosen_universe_assets[universe]["next_asset_1"]` series. Each
 sleeve label therefore names the same canonical ticker whose return is shown;
-the existing month-end resample aligns it to the monthly table.
+these allocation-derived series align label-for-label to the monthly table.
+The sleeve labels deliberately remain slot 1 when their configured cardinality
+is wider because Simulation's corresponding hypothetical curves are also built
+from slot 1 only; making those curves top-N is a separate engine concern.
 
 The Metrics sheet's left table is headed `Metric` plus the two display names
 (model key and `Benchmark (TICKER)`, #277); its internal DataFrame keys stay
@@ -206,7 +210,8 @@ Turnover variants, and `Market Correlation` on the Metrics sheet
 row per live period, so dates align 1:1. `Possession Signals` contains Date,
 the strict possession determinant scores (risk-free first, then explicit
 possession tickers or derived offensive tickers), `Possession Signal`, and
-slot-1 `Asset Signal`. `Offensive Signals` and `Defensive Signals` contain
+`Asset Signal`, which space-joins every filled `DecisionData.final_assets` slot
+in slot order. `Offensive Signals` and `Defensive Signals` contain
 Date, every configured role ticker's score in model order, and the unshifted
 `Asset Signal` pick columns at each role's configured width: `num_assets` for
 Offensive and `num_defensive_assets` for Defensive. A configured ticker
@@ -235,6 +240,9 @@ terminal markers and rely on the CLI warning to name the awaited tickers.
   hub tabs, the Return cell of periods where that tab was the held
   possession/asset - implemented as cross-sheet `INDIRECT("Model!...")`
   formulas using the captured Model column letters and header-row offset.
+  Asset tabs use a space-padded `ISNUMBER(FIND(...))` containment formula so
+  each member of a joined TAA label matches without substring collisions;
+  possession hub tabs retain exact equality.
 - Offensive and Defensive Signals apply the same winner highlight to each
   selected ticker's score cell by comparing the row's Asset Signal slot(s) to
   ticker literals. PERF tabs compose the gold fill/border/bold with green/red
