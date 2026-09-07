@@ -123,3 +123,4 @@ this index.
 - 2026-09-05 [Point-in-time universe membership (#199)](decisions/2026-09.md#2026-09-05-point-in-time-universe-membership-199)
 - 2026-09-06 [Defensive selection cardinality is independent (#301)](decisions/2026-09.md#2026-09-06-defensive-selection-cardinality-is-independent-301)
 - 2026-09-07 [Model Trades uses combined-allocation episodes (#299)](decisions/2026-09.md#2026-09-07-model-trades-uses-combined-allocation-episodes-299)
+- 2026-09-07 [Norgate Data is an optional engine source (#308)](decisions/2026-09.md#2026-09-07-norgate-data-is-an-optional-engine-source-308)

@@ -4,7 +4,7 @@ name: audit
 # (requirements.txt) against the PyPI advisory database on every PR into main
 # and push to main. Blocking — the lockfile pins transitives to fixed
 # versions, so the audit is deterministic and a new advisory fails the build.
-# Regenerate the lock with: uv pip compile pyproject.toml -o requirements.txt
+# Regenerate with: uv pip compile pyproject.toml --extra norgate -o requirements.txt
 on:
   pull_request:
     branches: [main]

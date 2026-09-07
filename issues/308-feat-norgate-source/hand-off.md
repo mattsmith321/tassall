@@ -209,3 +209,43 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-07)
+
+- Added `NorgateDataSource`, with a lazy `norgatedata` import, per-fetch NDU
+  liveness check, daily TOTALRETURN/no-padding fetch contract, explicit no-data
+  failure, optional stock-column NaN fill, and adjusted `Close` duplication
+  into canonical `adj_close`.
+- Registered the stable `ND` key behind the narrow package-absence guard. An
+  unrelated `ModuleNotFoundError` still propagates, while installations without
+  the optional package retain the existing registry behavior plus an actionable
+  warning.
+- Added the `norgate` extra at `norgatedata>=1.0.77` and regenerated
+  `requirements.txt` with
+  `.venv\Scripts\uv.exe pip compile pyproject.toml --extra norgate -o requirements.txt`.
+  The lock now pins `norgatedata==1.0.77` and `logbook==1.10.1`; the documented
+  regeneration command and audit-workflow comment now include the extra.
+- Added hermetic source/registry coverage for package absence, the narrow
+  import guard, registration/frequency, stock and index schemas, NDU failure,
+  None/empty responses, the exact API call, and `$SPX` parser/cache behavior.
+- Updated the source roster and behavior in `docs/layers/market-data.md`, the
+  model-authoring source enumeration, the defaults comment, and the September
+  decision shard/index. Point-in-time constituents and adjustment
+  configurability remain deferred.
+- Real runtime acceptance passed with NDU running and a temporary ASSET model
+  using `ND|SPY>` (the trailing `>` explicitly suppressed the repository's
+  normal SPY-to-VFINX backfill for this isolated source check). Command:
+  `.venv\Scripts\tassall.exe issue-308-norgate-scratch.ini:ND-SPY-Scratch --info --force-refresh`.
+  It performed a fresh `ND / SPY` fetch and completed 2020-01-01 through
+  2022-12-31 with Data Source `ND`, final balance 12464, and CAGR 0.0762. The
+  scratch INI was deleted and was not committed.
+
+Verification:
+- `ruff format .`: clean (91 files unchanged after formatting the new files).
+- `ruff check .`: all checks passed.
+- `mypy src/`: success, 48 source files checked.
+- `xenon --max-absolute B --max-modules B --max-average A src/`: passed.
+- Focused tests: 23 passed.
+- `python -m pytest tests/`: 2508 passed, 1 skipped in 40.37s.
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- `git diff --check`: clean.

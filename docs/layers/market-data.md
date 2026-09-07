@@ -5,7 +5,7 @@
 **Status:** Built ✓
 **Entry point:** `src/tassall/market_data/market_data.py` — `MarketData` class
 **Output contract:** `PriceData` (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-17
+**Last synced with code:** 2026-09-07
 
 ---
 
@@ -41,6 +41,7 @@ src/tassall/market_data/
         yfinance_source.py    ← YF  (no API key)
         tiingo_source.py      ← TIINGO (TIINGO_API_KEY env var)
         fredapi_source.py     ← FRED (FRED_API_KEY env var)
+        norgate_source.py     ← ND (optional norgatedata package + local NDU)
         csv_source.py         ← CSV (tracked date,return CSVs in data/CSV/)
                               (PV/LZP user-source adapters live in the optional
                                tassall_user_sources package, outside this repo)
@@ -222,6 +223,7 @@ user sources resolve their own data dirs (KEY convention above).
 | `YF`     | `YFinanceSource`           | nothing                   |
 | `TIINGO` | `TiingoSource`             | `TIINGO_API_KEY` env var  |
 | `FRED`   | `FredApiSource`            | `FRED_API_KEY` env var    |
+| `ND`     | `NorgateDataSource`        | optional `norgatedata` package, subscription, and running NDU app |
 | `CSV`    | `CsvSource`                | `data_dir` (tracked root, default `data/`; files under `CSV/`) |
 | `PV`, `LZP` | optional user-source adapters (`tassall_user_sources` package) | package installed; data dir `data/<KEY>` from CWD or `TASSALL_<KEY>_DIR` |
 
@@ -234,6 +236,16 @@ Fetcher caches per key with no extra plumbing. Absence of the package means
 those keys do not resolve (a `PV|...` token then fails fast). Registry keys
 are **stable external contracts** (INI prefixes, cache directory names) —
 never rename them.
+
+`ND` reads the subscriber's local Norgate Data database through the optional
+`norgatedata` package. `build_registry()` omits the source with a warning when
+the package is absent; an installed package registers without probing NDU.
+Each fetch checks that NDU is running and raises a runtime infrastructure error
+when it is not. Daily history is requested with no padding and Norgate's
+TOTALRETURN adjustment. The adjusted `Close` supplies both canonical `close`
+and `adj_close`; stock-only `Volume`, `Unadjusted Close`, and `Dividend`
+columns are retained when available and filled with NaN when an instrument,
+such as an index, does not provide them.
 
 `FRED` uses explicit per-series handling. `DTB3` is a daily Treasury-bill discount
 rate converted to a cumulative total-return index. `CPIAUCSL` and `CPIAUCNS` are
