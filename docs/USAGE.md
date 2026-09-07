@@ -477,14 +477,17 @@ EV([glob] ...) strictly-increasing model-level LBP length combinations
 EV(x)         model-level LBP weight distributions with all slots non-zero
 ```
 
-The existing integer grammar supports `lbp_lengths` and integer
-`lbp_weights`. All four weight aliases also accept symbol sets such as
+The existing integer grammar supports flat int-typed Model fields
+(`num_assets`) as well as the `lbp_lengths` and integer `lbp_weights`
+aliases. Flat Model fields that are not int-typed are rejected as not
+sweepable; use `--set` for a single value. All four weight aliases also accept symbol sets such as
 `{EX,-EX,KW,-KW}`. String-valued `lbp_units` sweeps remain unsupported.
 Single-length LBP sweeps retain the existing one unit and `[100]` weight, so
 they remain consistent.
 
 ```powershell
 tassall TDM --sweep lbp_lengths=[1-12]
+tassall TDM --sweep "num_assets={1,2,3}"
 tassall TDM --sweep "trade_execution={signal_close,next_close}"
 tassall TDM --sweep "lbp_lengths=EV([1-12] [1-12])"
 tassall TDM --sweep "lbp_lengths={1 3 6,3 6 9}" --sweep lbp_weights=EV(25)

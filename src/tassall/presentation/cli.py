@@ -757,6 +757,12 @@ def _parse_sweep_arg(arg: str) -> tuple[str, list[Any]]:
     if special is not None:
         return special
 
+    if param in _model_field_types() and not _is_scalar_int_sweep_field(param):
+        raise ValueError(
+            f"--sweep {param!r} is not sweepable via the numeric glob grammar; "
+            "use --set for a single value."
+        )
+
     return param, _parse_numeric_sweep(raw, arg)
 
 
@@ -883,9 +889,17 @@ def _normalize_sweep_combos(
     return per_param_combos
 
 
+def _is_scalar_int_sweep_field(param: str) -> bool:
+    """Return whether a sweep parameter targets a scalar integer field."""
+    if TAA_OVERRIDE_TYPES.get(param) is int:
+        return True
+    hint = _model_field_types().get(param)
+    return hint is not None and _unwrap_optional(hint)[0] is int
+
+
 def _scalar_projection_override(param: str, value: Any) -> tuple[Any, str] | None:
     """Normalize one scalar projection sweep value, if `param` targets one."""
-    if TAA_OVERRIDE_TYPES.get(param) is not int:
+    if not _is_scalar_int_sweep_field(param):
         return None
     if not isinstance(value, list) or len(value) != 1:
         raise ValueError(
@@ -1500,6 +1514,7 @@ def main() -> None:
             "  tassall TDM --set lbp_weighting=RANK\n"
             "  tassall TDM --set possession_lbp_lengths=6\n"
             "  tassall TDM --sweep lbp_lengths=[1-12]\n"
+            '  tassall TDM --sweep "num_assets={1,2,3}"\n'
             "  tassall TDM --sweep source={TIINGO,PV}\n"
             '  tassall TDM --sweep "lbp_weighting={PERF,RANK}"\n'
             "  tassall TDM --sweep lbp_weights={EX,-EX,KW,-KW}\n"

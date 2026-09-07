@@ -505,8 +505,10 @@ projects both aliases onto `TaaConfig` and reuses Model Store validation.
 `trade_execution` uses the same strict brace-only scalar-enum sweep path:
 `trade_execution={signal_close,next_close}` stores scalar strings in two
 `RunSpec` variants. Enum and PORTFOLIO compatibility validation remain shared
-with INI hydration and `--set`. Other Model integer fields retain their legacy
-list-shaped sweep behavior; no generic scalar-integer unwrapping is performed.
+with INI hydration and `--set`. Flat int-typed Model fields such as `num_assets`
+use the numeric glob grammar and store scalar integers. Non-int flat Model
+fields are rejected at parse time as not sweepable, with guidance to use
+`--set` for a single value.
 
 Ticker `--sweep` values are dispatched by field name before numeric and weight
 grammar. Ticker-list fields use brace sets in which commas separate variants
