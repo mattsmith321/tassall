@@ -309,3 +309,37 @@ Verification:
 
 No push, PR, merge, or `main` branch change was made. Runtime workbooks remain
 under the gitignored `output/` directory.
+
+## Verification record (Claude, 2026-09-07)
+
+Independent verification at /review-implementation, all clean:
+- Full suite 2498 green (1 skip) at implementation and again after the
+  code-review fixes; ruff format/check, mypy src/, xenon (max-absolute
+  B), pip-audit all green at both states.
+- Real CLI runs (end_date pinned 2026-08-31): N=1 and
+  --set num_assets=2. N=2 workbook: Trades sheet present with 7
+  multi-asset cells itemized ("50.00% VEU\n50.00% SPY") at explicit
+  height 30, single-asset cells bare ("BND"), Next block = heading + two
+  item rows; two same-composition offensive episodes correctly split by
+  an intervening defensive month.
+- N=1 parity: main-source run (PYTHONPATH to a main worktree's src,
+  shared cache) compared cell-by-cell -> zero cell-value diffs on every
+  sheet, Trades tab included.
+- Source faithful to spec GO v3 on every seam: _canonicalize_holdings
+  keeps the exact Fraction key as local segmentation state with
+  first-appearance display order; _HoldingEpisode dates stay at index 2
+  (terminal open/partial logic verbatim); gate drops only the
+  max_asset_slots clause; awaiting branch precedes the multi-row Next
+  path. Docs incl. the decision-log entry landed, explicitly superseding
+  both the 2026-08 v1-gate paragraphs and the #301 entry's gate
+  sentence.
+
+Matt-run /code-review 2026-09-07: zero correctness bugs, two
+low-severity findings, both applied as cad269a: (1) the multi-asset
+Next block regains the one-blank-row separator before context tables
+(row+3+n; pinned test coordinates updated), (2) cross-reference
+comments tie _canonicalize_holdings' k/n rule to Allocation's
+_build_weights at both sites. Suite re-run green after both.
+
+Remaining owner acceptance: real-Excel check of the N>1 Trades tab
+(wrapped cells, row heights, Next-block spacing).
