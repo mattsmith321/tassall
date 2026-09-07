@@ -900,9 +900,12 @@ class AllocationStats:
 class ModelTrade:
     """
     One holding episode in a model's trade log - a maximal run of consecutive
-    live-window ME periods with the same held (possession, asset). A new episode
-    starts when the held asset changes or possession flips. The possession-flip
-    rule makes the same ticker under offensive and defensive sleeves two rows.
+    live-window ME periods with the same held possession and canonical
+    per-ticker weight allocation. A new episode starts when the allocation
+    changes or possession flips. Rank reshuffles and duplicate-slot reshaping
+    that preserve per-ticker weights stay in one episode. The possession-flip
+    rule makes the same allocation under offensive and defensive sleeves two
+    rows.
 
     start_date is the inclusive first calendar day of the first held period;
     end_date is the last held period-end, and duration is the period count. These
@@ -923,7 +926,8 @@ class ModelTrade:
     end_date: date
     duration: int
     possession: str
-    asset: str
+    assets: tuple[str, ...]
+    weights: tuple[float, ...]
     model_return: float
     benchmark_return: float
     excess_return: float
@@ -971,21 +975,24 @@ class SignalContextTable:
 @dataclass
 class CurrentModelSignal:
     """
-    Forward-looking terminal DecisionData stance and selected asset.
+    Forward-looking terminal DecisionData stance and selected assets.
 
-    stance and selected_asset come from final_possession and final_asset_1 on the
-    terminal DecisionData row. The score tables are display context only.
-    selected_asset is None when the terminal stance exists but its
-    active-universe selection slot is empty; the signal remains available so
-    Presentation can render the stance and "no eligible asset".
+    stance and selected_assets come from final_possession and all filled
+    final_assets slots on the terminal DecisionData row. Repeated tickers are
+    aggregated to per-ticker weights in first-appearance slot order. The score
+    tables are display context only. selected_assets is empty when the terminal
+    stance exists but every active-universe selection slot is empty; the signal
+    remains available so Presentation can render the stance and "no eligible
+    asset".
     A non-empty awaiting list means the terminal selection was computed from a
-    partial ranked field. Presentation retains selected_asset as score context
+    partial ranked field. Presentation retains selected_assets as score context
     but must not present it as the current pick.
     """
 
     signal_date: date
     stance: str
-    selected_asset: str | None
+    selected_assets: tuple[str, ...]
+    selected_weights: tuple[float, ...]
     context_tables: list[SignalContextTable]
     awaiting: list[str] = field(default_factory=list)
 
@@ -1103,8 +1110,7 @@ class MetricsResult:
     annualized_turnover: float | None = None
     average_turnover_per_period: float | None = None
 
-    # Model Trades surface, populated only on the top-level TAA model result
-    # when max_asset_slots == 1 and trading_frequency == "ME".
+    # Model Trades surface, populated only on the top-level monthly TAA result.
     trades_report: ModelTradesReport | None = None
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)

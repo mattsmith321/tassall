@@ -53,6 +53,7 @@ from __future__ import annotations
 import enum
 import logging
 from datetime import date
+from fractions import Fraction
 from typing import cast
 
 import numpy as np
@@ -304,7 +305,7 @@ class AnalyticsLayer:
                 ppy,
             )
 
-        # --- Model Trades surface (single-asset monthly TAA only) ---
+        # --- Model Trades surface (monthly TAA only) ---
         metrics.trades_report = _compute_gated_trades_report(result, model)
 
         logger.debug(
@@ -325,7 +326,9 @@ class AnalyticsLayer:
 # ===========================================================================
 
 
-_HoldingEpisode = tuple[str, str, pd.DatetimeIndex]
+_CanonicalAllocation = tuple[tuple[str, Fraction], ...]
+_Holdings = tuple[tuple[str, float], ...]
+_HoldingEpisode = tuple[str, _Holdings, pd.DatetimeIndex]
 _ACTIVITY_EPSILON = 1e-9
 
 
@@ -369,12 +372,11 @@ def _compute_activity_metrics(
 def _compute_gated_trades_report(
     result: BacktestResult, model: Model
 ) -> ModelTradesReport | None:
-    """Return the report only for a single-asset monthly TAA pipeline."""
+    """Return the report only for a monthly TAA signal pipeline."""
     if (
         model.taa_config is None
         or result.indicator_data is None
         or not result.indicator_data.by_universe
-        or model.max_asset_slots != 1
         or model.trading_frequency != "ME"
     ):
         return None
@@ -382,11 +384,11 @@ def _compute_gated_trades_report(
 
 
 def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesReport:
-    """Build the v1 single-asset monthly Model Trades surface."""
+    """Build the monthly TAA Model Trades surface."""
     live_index = pd.DatetimeIndex(result.period_returns.index)
     hold_possession = result.allocations.possession.reindex(live_index)
-    hold_asset = result.allocations.chosen_assets["final_asset_1"].reindex(live_index)
-    episodes = _segment_holding_episodes(live_index, hold_possession, hold_asset)
+    hold_assets = result.allocations.chosen_assets.reindex(live_index)
+    episodes = _segment_holding_episodes(live_index, hold_possession, hold_assets)
     trades = _build_model_trades(episodes, result, model)
     # Mark the final episode open only when it actually covers the terminal live
     # period. A NaN-key gap in the terminal period (possession/asset NaN, which is
@@ -415,41 +417,72 @@ def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesR
 def _segment_holding_episodes(
     live_index: pd.DatetimeIndex,
     hold_possession: pd.Series,
-    hold_asset: pd.Series,
+    hold_assets: pd.DataFrame,
 ) -> list[_HoldingEpisode]:
-    """Group adjacent non-gap periods by the held (possession, asset) key."""
+    """Group periods by possession and canonical per-ticker allocation."""
     episodes: list[_HoldingEpisode] = []
-    current_key: tuple[str, str] | None = None
+    current_key: tuple[str, _CanonicalAllocation] | None = None
+    current_holdings: _Holdings = ()
     current_dates: list[pd.Timestamp] = []
 
-    for period, possession, asset in zip(
-        live_index, hold_possession, hold_asset, strict=True
+    for period, possession, asset_slots in zip(
+        live_index,
+        hold_possession,
+        hold_assets.itertuples(index=False, name=None),
+        strict=True,
     ):
-        if pd.isna(possession) or pd.isna(asset):
+        allocation = _canonicalize_holdings(list(asset_slots))
+        if pd.isna(possession) or allocation is None:
             if current_key is not None:
                 episodes.append(
-                    (current_key[0], current_key[1], pd.DatetimeIndex(current_dates))
+                    (current_key[0], current_holdings, pd.DatetimeIndex(current_dates))
                 )
             current_key = None
+            current_holdings = ()
             current_dates = []
             continue
 
-        key = (str(possession), str(asset))
+        canonical_allocation, holdings = allocation
+        key = (str(possession), canonical_allocation)
         if current_key != key:
             if current_key is not None:
                 episodes.append(
-                    (current_key[0], current_key[1], pd.DatetimeIndex(current_dates))
+                    (current_key[0], current_holdings, pd.DatetimeIndex(current_dates))
                 )
             current_key = key
+            current_holdings = holdings
             current_dates = [pd.Timestamp(period)]
         else:
             current_dates.append(pd.Timestamp(period))
 
     if current_key is not None:
         episodes.append(
-            (current_key[0], current_key[1], pd.DatetimeIndex(current_dates))
+            (current_key[0], current_holdings, pd.DatetimeIndex(current_dates))
         )
     return episodes
+
+
+def _canonicalize_holdings(
+    asset_slots: list[object],
+) -> tuple[_CanonicalAllocation, _Holdings] | None:
+    """Return exact comparison weights and display-ordered float holdings."""
+    slot_counts: dict[str, int] = {}
+    for value in asset_slots:
+        if pd.isna(value):
+            continue
+        ticker = str(value)
+        slot_counts[ticker] = slot_counts.get(ticker, 0) + 1
+
+    total_filled = sum(slot_counts.values())
+    if total_filled == 0:
+        return None
+
+    exact_weights = {
+        ticker: Fraction(count, total_filled) for ticker, count in slot_counts.items()
+    }
+    canonical = tuple(sorted(exact_weights.items()))
+    holdings = tuple((ticker, float(exact_weights[ticker])) for ticker in slot_counts)
+    return canonical, holdings
 
 
 def _build_model_trades(
@@ -461,7 +494,7 @@ def _build_model_trades(
     assert result.period_returns_df is not None
     benchmark = result.period_returns_df[model.benchmark_ticker.ticker]
     trades: list[ModelTrade] = []
-    for number, (possession, asset, episode_index) in enumerate(episodes, start=1):
+    for number, (possession, holdings, episode_index) in enumerate(episodes, start=1):
         model_return, benchmark_return, excess_return = _episode_returns(
             result.period_returns, benchmark, episode_index
         )
@@ -472,7 +505,8 @@ def _build_model_trades(
                 end_date=episode_index[-1].date(),
                 duration=len(episode_index),
                 possession=possession,
-                asset=asset,
+                assets=tuple(ticker for ticker, _ in holdings),
+                weights=tuple(weight for _, weight in holdings),
                 model_return=model_return,
                 benchmark_return=benchmark_return,
                 excess_return=excess_return,
@@ -506,9 +540,12 @@ def _build_current_model_signal(
     if pd.isna(stance_value):
         return None
 
-    final_asset = result.decision_data.final_assets["final_asset_1"]
-    asset_value = final_asset.iloc[-1]
-    selected_asset = None if pd.isna(asset_value) else str(asset_value)
+    allocation = _canonicalize_holdings(
+        result.decision_data.final_assets.iloc[-1].tolist()
+    )
+    holdings = () if allocation is None else allocation[1]
+    selected_assets = tuple(ticker for ticker, _ in holdings)
+    selected_weights = tuple(weight for _, weight in holdings)
     stance = str(stance_value)
     awaiting = [
         gap.ticker
@@ -518,9 +555,10 @@ def _build_current_model_signal(
     return CurrentModelSignal(
         signal_date=result.price_data.prices.index[-1].date(),
         stance=stance,
-        selected_asset=selected_asset,
+        selected_assets=selected_assets,
+        selected_weights=selected_weights,
         context_tables=_build_signal_context_tables(
-            result, model, stance, selected_asset
+            result, model, stance, selected_assets
         ),
         awaiting=awaiting,
     )
@@ -530,7 +568,7 @@ def _build_signal_context_tables(
     result: BacktestResult,
     model: Model,
     stance: str,
-    selected_asset: str | None,
+    selected_assets: tuple[str, ...],
 ) -> list[SignalContextTable]:
     """Build terminal score context in possession/offensive/defensive order."""
     tables: list[SignalContextTable] = []
@@ -540,7 +578,9 @@ def _build_signal_context_tables(
             continue
         scores = frame.xs("lbp_score", axis=1, level="indicator").iloc[-1]
         tables.append(
-            _build_signal_context_table(scores, universe, model, stance, selected_asset)
+            _build_signal_context_table(
+                scores, universe, model, stance, selected_assets
+            )
         )
     return tables
 
@@ -550,7 +590,7 @@ def _build_signal_context_table(
     universe: Universe,
     model: Model,
     stance: str,
-    selected_asset: str | None,
+    selected_assets: tuple[str, ...],
 ) -> SignalContextTable:
     """Build one pre-sorted score context table."""
     assert model.taa_config is not None
@@ -564,7 +604,7 @@ def _build_signal_context_table(
         SignalScoreRow(
             ticker=str(ticker),
             score=float(score),
-            is_selected=(selected_universe and ticker == selected_asset),
+            is_selected=(selected_universe and ticker in selected_assets),
         )
         for ticker, score in eligible_scores.items()
     ]

@@ -260,3 +260,52 @@ Git / GH boundary - Claude owns all of this, not you:
   clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-07)
+
+Implemented the approved multi-asset Model Trades design on
+`mod/trades-multi-asset`:
+
+- Replaced the single `ModelTrade.asset` and
+  `CurrentModelSignal.selected_asset` fields with parallel asset/weight tuples,
+  including updated contract documentation and the monthly-TAA gate comment.
+- Widened episode segmentation to every chosen-asset slot. A shared Analytics
+  canonicalizer aggregates duplicate slots, uses exact `Fraction` weights for
+  comparison, retains first-appearance order for display, treats sparse rows as
+  valid, and breaks continuity on NaN possession or zero filled slots.
+- Removed the asset-cardinality Trades gate while preserving the monthly TAA,
+  indicator-data, nested-metrics, weekly, and activity-metric boundaries.
+- Added PV-style multi-line trade-log cells with wrapped formatting and explicit
+  row heights. Multi-asset non-awaiting Next selections use separate worksheet
+  rows; single, empty, and awaiting selections retain the prior one-line layout
+  and fixed context position.
+- Updated analytics, presentation, and contract regressions for rank reshuffles,
+  allocation swaps, cardinality changes, duplicate-slot aggregation,
+  weight-preserving duplicate reshaping, sparse/gap rows, multi-selection score
+  marking, the widened gate, N=1 rendering, N=2 rendering, and awaiting layout.
+- Updated the Analytics and Presentation layer docs and appended the September
+  decision/index entry, narratively superseding the earlier single-asset gate
+  and key statements without editing them.
+
+Verification:
+
+- `python -m ruff format .` - clean after formatting (6 files reformatted).
+- `python -m ruff check .` - passed.
+- `python -m mypy src/` - passed, 47 source files.
+- `python -m xenon --max-absolute B --max-modules B --max-average A src/` -
+  passed.
+- Focused pytest - 510 passed.
+- `python -m pytest tests/` - 2498 passed, 1 skipped.
+- `python -m pip_audit -r requirements.txt --desc` - no known vulnerabilities.
+- Real N=1 CLI run:
+  `tassall TDM --set end_date=2026-08-31 --excel-results`. Compared against a
+  detached `main` run using the same cache and inputs: sheet sets matched and
+  all workbook cell values matched (0 differences). The temporary detached
+  worktree was removed afterward.
+- Real N=2 CLI run: `tassall TDM --set num_assets=2 --excel-results`. The Trades
+  sheet was present (`tbl_trades` `A4:I18`), with seven multi-asset trade cells
+  rendered as wrapped 50/50 lines at height 30 and the terminal offensive Next
+  selection rendered as its heading plus two item rows.
+
+No push, PR, merge, or `main` branch change was made. Runtime workbooks remain
+under the gitignored `output/` directory.
