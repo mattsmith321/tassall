@@ -245,7 +245,11 @@ when it is not. Daily history is requested with no padding and Norgate's
 TOTALRETURN adjustment. The adjusted `Close` supplies both canonical `close`
 and `adj_close`; stock-only `Volume`, `Unadjusted Close`, and `Dividend`
 columns are retained when available and filled with NaN when an instrument,
-such as an index, does not provide them.
+such as an index, does not provide them. Note the adjustment setting applies
+to stocks only: index symbols are served as published, so `$SPX` is the
+price-only index and total-return comparisons need Norgate's dedicated
+total-return symbol (e.g. `$SPXTR`); verified empirically 2026-09-07
+(`ND|$SPX` trails a SPY total-return run by roughly the dividend yield).
 
 `FRED` uses explicit per-series handling. `DTB3` is a daily Treasury-bill discount
 rate converted to a cumulative total-return index. `CPIAUCSL` and `CPIAUCNS` are
