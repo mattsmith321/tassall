@@ -126,3 +126,68 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-06)
+
+- Review #1 is folded cleanly. The parity requirement now distinguishes
+  unchanged computational content from the deliberate new parameter row, so a
+  correct implementation can satisfy it. Requiring every other sheet field to
+  match remains strong enough to detect a default-cardinality regression in
+  signals, decisions, allocations, or analytics.
+- No stale promise of byte identity or unqualified field identity remains. The
+  only remaining mention of byte identity explicitly says it is impossible by
+  design, which correctly explains the comparison boundary.
+- `docs/layers/allocation.md` is now explicitly in scope for the max-width and
+  per-sleeve contract wording, while Allocation production code remains
+  correctly unchanged. The shipped-config claim is also accurately narrowed to
+  TAA models and separately accounts for the multi-asset PORTFOLIO configs.
+- Non-blocking terminology cleanup: D7, the presentation test bullet, and the
+  parity criterion call this the "Model tab Parameters section," but the code
+  writes a separate `Parameters` worksheet whose subsection is `Decision
+  Parameters` (`write_parameters_sheet` / `build_parameters_table`). The cited
+  code and required row make the intent unambiguous, so this does not block
+  implementation; spelling it as the "Parameters tab's Decision Parameters
+  section" would make the acceptance wording exact.
+- The prior D2, D4, D6, and D7 implementation findings remain resolved: the
+  shared override validator is reached by all override execution routes, the
+  narrowed object-frame assignments preserve trailing `None` slots, and no
+  additional production cardinality or Excel-width consumer is omitted.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-06)
+
+Repo access assumed. The spec at issues/301-mod-defensive-cardinality/spec.md
+is the source of truth.
+Suggested order follows the data flow (spec Implementation section): D1
+contract -> D2 hydration/validation -> D3 signals -> D4 decisions -> D6
+analytics -> D7 excel -> tests -> docs. Emphasis: the D4 merge assigns each
+sleeve's frame into the LEADING output columns only (output_cols[:k] per
+sleeve) so trailing None slots survive; the shared cardinality validator must
+be called from BOTH hydration and orchestrator._validate_model_overrides; the
+Excel role-tab width helper must feed both call sites (excel.py:1258, :3215)
+so the conditional-format ranges follow it. The parity acceptance criterion
+exempts ONLY the new "Num Defensive Assets" row on the Parameters tab's
+Decision Parameters section - any other workbook diff vs main is a defect.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/defensive-cardinality (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

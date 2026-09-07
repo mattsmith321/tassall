@@ -7,7 +7,7 @@ defensive universe selects its own top-N independent of `num_assets`
 `src/tassall/decisions/decisions.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** mod/defensive-cardinality  (this PR closes #301)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -179,7 +179,8 @@ gate honest meanwhile.
   N=2. The `count == 1 -> ["Asset Signal"]` naming rule now applies per
   tab (an Offensive tab can show `Asset Signal 1..2` while the Defensive
   tab shows a single `Asset Signal`; deliberate).
-- Model tab Parameters section: add `_row("Num Defensive Assets",
+- Parameters tab, "Decision Parameters" section (`build_parameters_table`
+  / `write_parameters_sheet`): add `_row("Num Defensive Assets",
   model.num_defensive_assets)` directly after the existing "Num Assets"
   row (excel.py:1107).
 - Nothing else in Excel changes. The hub/Model-tab slot-1-only rendering is
@@ -239,7 +240,8 @@ New/changed cases (house layout: layer subdirs under `tests/`):
 - `tests/presentation/`: Defensive Signals tab column count follows
   `num_defensive_assets`, Offensive follows `num_assets` (T=2/TD=1: single
   "Asset Signal" defensive header alongside "Asset Signal 1..2"
-  offensive); Model tab Parameters shows the "Num Defensive Assets" row;
+  offensive); the Parameters tab's "Decision Parameters" section shows the
+  "Num Defensive Assets" row;
   CLI: `--sweep "num_defensive_assets={1,2}"` parses as a scalar int sweep
   (mirror the #300 `num_assets` test).
 
@@ -248,8 +250,8 @@ Acceptance criteria:
 - Full suite green; all local CI gates (ruff, xenon max-absolute B, etc.).
 - A real `tassall TDM --excel-results` run on the branch matches main on
   all computational content: every sheet's data fields identical EXCEPT the
-  Model tab Parameters section, which differs only by the new
-  "Num Defensive Assets" row (D7). Any other diff is a defect. (Byte
+  Parameters tab's "Decision Parameters" section, which differs only by the
+  new "Num Defensive Assets" row (D7). Any other diff is a defect. (Byte
   identity of the workbook is impossible by design because of that row;
   compare fields/sheets, e.g. via openpyxl or `--excel-dump` frames.)
 - A real run with `--set num_defensive_assets=2` on a TAA shelf model
