@@ -1357,7 +1357,7 @@ def build_possession_table(result: BacktestResult, model: Model) -> pd.DataFrame
     # ---------- Signal columns ----------
     poss_signal = dec_poss.reindex(full_index)
     asset_signal = (
-        _join_slot_labels(dec_assets).reindex(full_index)
+        _join_slot_labels(dec_assets.reindex(full_index))
         if "final_asset_1" in dec_assets.columns
         else pd.Series("", index=full_index)
     )
@@ -2423,30 +2423,43 @@ def _compute_winner_formula(
         return None
     row_offset = monthly_hdr_row - model_layout.monthly_hdr_row
 
-    if col_key == COL_KEY_OFFENSIVE:
+    if col_key in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
         source_col = model_layout.possession_col_letter
-        winner = "offensive"
-    elif col_key == COL_KEY_DEFENSIVE:
-        source_col = model_layout.possession_col_letter
-        winner = "defensive"
-    else:
-        # Asset tab — col_key is the bare ticker string (e.g. "VFINX").
-        # Key on Asset (col C) — the hold-era column — not Asset Signal.
-        # Asset Signal is the decision made at period T, driving the hold at T+1.
-        # Asset is the hold in effect at T, matching the Return on this tab at T.
-        source_col = model_layout.ticker_col_letter
-        winner = col_key
+        if source_col is None:
+            return None
+        winner = "offensive" if col_key == COL_KEY_OFFENSIVE else "defensive"
+        return f'=INDIRECT("Model!${source_col}"&(ROW()-{row_offset}))="{winner}"'
+    # Asset tab — col_key is the bare ticker string (e.g. "VFINX").
+    # Key on Asset (col C) — the hold-era column — not Asset Signal.
+    # Asset Signal is the decision made at period T, driving the hold at T+1.
+    # Asset is the hold in effect at T, matching the Return on this tab at T.
+    # Space-padded containment so each member of a joined TAA label matches
+    # without substring collisions.
+    source_col = model_layout.ticker_col_letter
     if source_col is None:
         return None
-    if col_key not in {COL_KEY_OFFENSIVE, COL_KEY_DEFENSIVE}:
-        return (
-            f'=ISNUMBER(FIND(" {winner} "," "&INDIRECT('
-            f'"Model!${source_col}"&(ROW()-{row_offset}))&" "))'
-        )
-    return f'=INDIRECT("Model!${source_col}"&(ROW()-{row_offset}))="{winner}"'
+    return (
+        f'=ISNUMBER(FIND(" {col_key} "," "&INDIRECT('
+        f'"Model!${source_col}"&(ROW()-{row_offset}))&" "))'
+    )
 
 
-def _set_hub_column_widths(ws: Any, label_shift: int) -> None:
+def _label_column_width(labels: "pd.Series | None", minimum: int = 14) -> int:
+    """Column width fitting the longest label, never below the shared minimum."""
+    if labels is None or labels.empty:
+        return minimum
+    longest = max((len(str(v)) for v in labels if pd.notna(v)), default=0)
+    return max(minimum, longest + 2)
+
+
+def _monthly_ticker_width(monthly_df: "pd.DataFrame | None") -> int:
+    """Width for the monthly Ticker column, sized to its joined labels."""
+    if monthly_df is None or "Ticker" not in monthly_df.columns:
+        return _label_column_width(None)
+    return _label_column_width(monthly_df["Ticker"])
+
+
+def _set_hub_column_widths(ws: Any, label_shift: int, ticker_width: int = 14) -> None:
     """Set shared summary, annual, and monthly hub-table column widths."""
     ws.set_column(0, 0, 20)  # Name / Year / Date
     if label_shift:
@@ -2454,9 +2467,9 @@ def _set_hub_column_widths(ws: Any, label_shift: int) -> None:
         # Summary, whose Start Date lives there: a worksheet column has one
         # width, so it gets 14 (not the ~10 a ticker needs) to keep
         # YYYY-MM-DD dates un-clipped and match unshifted tabs (#210).
-        ws.set_column(1, 1, 14)  # Ticker (new) / summary Start Date
+        ws.set_column(1, 1, ticker_width if label_shift == 1 else 14)
     if label_shift == 2:
-        ws.set_column(2, 2, 14)  # Ticker
+        ws.set_column(2, 2, ticker_width)  # Ticker
     ws.set_column(1 + label_shift, 1 + label_shift, 14)  # Inflation / Return
     ws.set_column(2 + label_shift, 2 + label_shift, 18)  # Return / Cumulative
     ws.set_column(3 + label_shift, 3 + label_shift, 16)  # Cumulative / Compound
@@ -2648,8 +2661,9 @@ def write_hub_sheet(
         spoke_label_shift,
     )
 
-    # Column widths (covers summary, annual, and monthly columns)
-    _set_hub_column_widths(ws, label_shift)
+    # Column widths (covers summary, annual, and monthly columns); the Ticker
+    # column widens past 14 only when joined multi-slot labels need it.
+    _set_hub_column_widths(ws, label_shift, _monthly_ticker_width(monthly_df))
     return local_layout
 
 
@@ -3215,7 +3229,9 @@ def write_possession_signals_sheet(
     for col_idx in range(ticker_start, ticker_start + len(ticker_cols)):
         ws.set_column(col_idx, col_idx, 10)
     ws.set_column(poss_sig_idx, poss_sig_idx, 18)  # Possession Signal
-    ws.set_column(asset_sig_idx, asset_sig_idx, 14)  # Asset Signal
+    ws.set_column(  # Asset Signal; widens past 14 only for joined labels
+        asset_sig_idx, asset_sig_idx, _label_column_width(df["Asset Signal"])
+    )
 
     # --- Conditional formatting ---
     _write_possession_cf(

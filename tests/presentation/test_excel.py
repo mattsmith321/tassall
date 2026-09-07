@@ -98,8 +98,10 @@ from tassall.presentation.excel import (
     _format_role_signal_sheet,
     _hub_chart_series_specs,
     _join_slot_labels,
+    _label_column_width,
     _model_display,
     _ModelTabLayout,
+    _monthly_ticker_width,
     _output_path,
     _possession_ticker_order,
     _resolve_possession_series,
@@ -2311,6 +2313,27 @@ class TestJoinSlotLabels:
         slots = pd.DataFrame({"final_asset_1": ["SPY", None, np.nan, ""]}, dtype=object)
 
         assert _join_slot_labels(slots).tolist() == ["SPY", "", "", ""]
+
+
+class TestLabelColumnWidth:
+    def test_single_ticker_labels_keep_the_shared_minimum(self):
+        labels = pd.Series(["SPY", "VFINX", None, ""], dtype=object)
+
+        assert _label_column_width(labels) == 14
+        assert _label_column_width(None) == 14
+        assert _label_column_width(pd.Series([], dtype=object)) == 14
+
+    def test_long_joined_labels_widen_past_the_minimum(self):
+        labels = pd.Series(["VFINX VGTSX VBMFX", "SPY"], dtype=object)
+
+        assert _label_column_width(labels) == len("VFINX VGTSX VBMFX") + 2
+
+    def test_monthly_ticker_width_reads_the_ticker_column(self):
+        monthly = pd.DataFrame({"Ticker": ["VFINX VGTSX VBMFX"], "Return": [0.01]})
+
+        assert _monthly_ticker_width(monthly) == len("VFINX VGTSX VBMFX") + 2
+        assert _monthly_ticker_width(None) == 14
+        assert _monthly_ticker_width(pd.DataFrame({"Return": [0.01]})) == 14
 
 
 # ===========================================================================
