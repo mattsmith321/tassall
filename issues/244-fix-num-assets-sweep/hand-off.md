@@ -40,3 +40,81 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-09-06)
+
+Findings:
+
+- No correctness blocker. Runtime inspection of `typing.get_type_hints(Model)`
+  confirms that the only exact-int flat Model fields are `num_assets` and
+  `warmup_days`. `_unwrap_optional` returns the expected base hint for the
+  current PEP 604 optional fields, there is no optional-int Model field today,
+  and exact `is int` correctly excludes `open_run: bool`.
+- D3's proposed placement has the claimed supported-grammar blast radius.
+  Every supported special grammar that names a Model field (`source`,
+  `trade_execution`, and all ticker fields) returns from
+  `_parse_special_sweep` before the gate. `possession_mode`, the four weighting
+  aliases, all other LBP aliases, `possession_breadth_threshold`, and
+  `portfolio_weights` are not Model field names, so the membership test cannot
+  reject their ordinary paths. No currently supported working sweep invocation
+  is newly rejected.
+- The normalization claim is correct. Brace, range, and stepped single-glob
+  forms each become one-element lists through `itertools.product(*groups)`.
+  Two globs become two-element lists, so the unchanged `len(value) != 1` guard
+  retains the existing exactly-one-value diagnostic for scalar int fields.
+- The `warmup_days` derived-field rejection is not bypassed: parsing and scalar
+  projection preserve the key, while `_partition_overrides` rejects by key
+  before applying replacements. Existing
+  `test_explicit_warmup_days_override_rejected` covers direct scalar and mixed
+  overrides, but it does not cover the required sweep-expansion-to-Orchestrator
+  join. Therefore case 8 is absent in its specified form and should be added.
+- `test_num_assets_sweep_keeps_legacy_list_shape` currently pins the behavior
+  this issue intentionally changes. Implement case 2 by rewriting/replacing
+  that test rather than leaving a contradictory regression test in place.
+- Non-blocking test-strengthening recommendation: add
+  `open_run={0,1}` to the non-int parse-time rejection coverage so the explicit
+  bool-is-not-int requirement is protected against a future predicate
+  regression. The exact predicate and the float/string cases otherwise make
+  the acceptance bar sufficient.
+- The documentation scope is appropriate. This is a local correction to the
+  presentation CLI's documented sweep contract, not a new cross-layer or
+  architectural decision; no decision-log entry is warranted.
+- No scope creep, layer-boundary conflict, or ambiguity blocks a clean
+  implementation. The Orchestrator and contracts remain unchanged, and the
+  proposed scalar override matches the existing `--set` contract.
+
+GO
+
+## Implement request (Claude, 2026-09-06)
+
+Repo access assumed. The spec at issues/244-fix-num-assets-sweep/spec.md is the
+source of truth.
+Spec is GO v2 with review #1 folded. Emphasis: implement the D1 predicate and
+D3 gate exactly as specced (exact `is int` via `_model_field_types()` +
+`_unwrap_optional`; gate placed after `_parse_special_sweep`, before
+`_parse_numeric_sweep`); rewrite/replace
+`test_num_assets_sweep_keeps_legacy_list_shape` rather than deleting coverage;
+the `warmup_days` sweep-to-Orchestrator join test (case 9) and the
+`open_run={0,1}` rejection test (case 7) are required, not optional.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/num-assets-sweep (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

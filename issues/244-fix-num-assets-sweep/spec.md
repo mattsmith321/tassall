@@ -7,7 +7,7 @@ fields reached by the numeric glob grammar
 `tests/presentation/test_cli_sweep.py`, `docs/layers/presentation.md`,
 `docs/USAGE.md`
 **Branch:** fix/num-assets-sweep  (this PR closes #244)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** GO v2 (review #1 folded; approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -163,6 +163,10 @@ file's existing conventions (docstring style, helper reuse).
    `type(...) is int`, guarding against both list wrap and bool); variants
    are `num_assets=1` / `num_assets=2` / `num_assets=3`.
 2. Range-glob form `num_assets=[1-3]`: same three scalar variants.
+   NOTE (review #1): the existing
+   `test_num_assets_sweep_keeps_legacy_list_shape` pins the list-shaped
+   behavior this fix removes - rewrite/replace it as part of cases 1-2; do
+   not leave a contradictory regression test in place.
 3. Cross-parameter product: `num_assets={1,2}` plus an `lbp_lengths` sweep
    -> product count; each spec carries a scalar `num_assets` and the length
    override unchanged.
@@ -173,14 +177,20 @@ file's existing conventions (docstring style, helper reuse).
 6. Non-int flat-field rejection (str): `trading_frequency={ME,W}` raises
    the same error (this asserts the gate outranks the old
    "Unrecognised sweep glob token" failure mode).
-7. Regression: `possession_breadth_threshold={1,2}` still expands to scalar
+7. Non-int flat-field rejection (bool): `open_run={0,1}` raises the same
+   error (review #1: pins the exact-`is int` bool exclusion against a
+   future predicate regression).
+8. Regression: `possession_breadth_threshold={1,2}` still expands to scalar
    ints (extend/confirm the existing test rather than duplicating it).
-8. `warmup_days` guard: expansion of `warmup_days={1,2}` succeeds at parse
-   (int-typed) and the Orchestrator's `_partition_overrides` still raises
-   the derived-field error for the resulting scalar override - confirm an
-   existing test pins this; add one only if absent (check
-   `tests/test_orchestrator.py` non-overridable coverage from #280).
-9. `--set` path untouched: no `_coerce_value` changes; existing suite covers.
+9. `warmup_days` guard (REQUIRED - review #1 verified this coverage is
+   absent): expansion of `warmup_days={1,2}` succeeds at parse (int-typed)
+   and the resulting scalar override still raises the Orchestrator's
+   derived-field error through `_partition_overrides`. The existing
+   `test_explicit_warmup_days_override_rejected` covers direct scalar and
+   mixed overrides only, not the sweep-expansion-to-Orchestrator join; add
+   the join test.
+10. `--set` path untouched: no `_coerce_value` changes; existing suite
+    covers.
 
 Acceptance (real CLI, engine root):
 - `tassall TDM --sweep "num_assets={1,2}"` completes both variants and the
