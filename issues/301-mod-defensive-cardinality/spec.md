@@ -7,7 +7,7 @@ defensive universe selects its own top-N independent of `num_assets`
 `src/tassall/decisions/decisions.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** mod/defensive-cardinality  (this PR closes #301)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -26,8 +26,10 @@ becomes the offensive-side control only.
 
 Default 1 is locked (owner decision on #301): it matches the GEM/VAA lineage
 and the maintainer's mental model, and is the only defensive behavior PV can
-cross-validate. All shelf configs run `num_assets=1`, so nothing shipped
-changes. The one N>1 model (lab `MJS-Fab-Five-Best`) changes defensive months
+cross-validate. All shipped TAA configs run `num_assets=1`, so nothing
+shipped changes (PORTFOLIO models in `configs/portfolios.ini` carry
+`num_assets` values 2-11, but they bypass the TAA signal/decision path
+entirely and are untouched here). The one N>1 TAA model (lab `MJS-Fab-Five-Best`) changes defensive months
 from 50/50 top-2 to top-1, accepted knowingly; reproducing its old workbooks
 needs `num_defensive_assets = 2` in the lab INI (lab-side note, not this
 repo).
@@ -196,8 +198,10 @@ CLI edits. Pinned by a test, not by code.
 Single tier; suggested order matches the data flow: D1 (contract) -> D2
 (hydration/validation) -> D3 (signals) -> D4 (decisions) -> D6 (analytics)
 -> D7 (excel) -> tests -> docs. No migration: absent INI key means 1, which
-reproduces today's behavior for every `num_assets=1` config exactly
-(byte-identical expectation, see Tests).
+reproduces today's computational behavior for every `num_assets=1` config
+exactly - all weights, signals, decisions, and metrics identical; the only
+intended workbook difference is D7's new Parameters row (see the parity
+acceptance criterion).
 
 ## Tests
 
@@ -242,8 +246,12 @@ New/changed cases (house layout: layer subdirs under `tests/`):
 Acceptance criteria:
 
 - Full suite green; all local CI gates (ruff, xenon max-absolute B, etc.).
-- A real `tassall TDM --excel-results` run on the branch is field-identical
-  to main (all shelf configs default to 1; any diff is a defect).
+- A real `tassall TDM --excel-results` run on the branch matches main on
+  all computational content: every sheet's data fields identical EXCEPT the
+  Model tab Parameters section, which differs only by the new
+  "Num Defensive Assets" row (D7). Any other diff is a defect. (Byte
+  identity of the workbook is impossible by design because of that row;
+  compare fields/sheets, e.g. via openpyxl or `--excel-dump` frames.)
 - A real run with `--set num_defensive_assets=2` on a TAA shelf model
   completes and its Defensive Signals tab shows two pick columns.
 
@@ -266,6 +274,10 @@ Acceptance criteria:
   entry.
 - `docs/layers/signals.md`: per-universe slot widths.
 - `docs/layers/decisions.md`: merged `max_asset_slots` frame width.
+- `docs/layers/allocation.md`: `final_assets`/`chosen_assets` described at
+  `max_asset_slots` width and the per-sleeve `universe_assets` widths
+  (authoritative contract wording; Allocation production code itself is
+  unchanged).
 - `docs/layers/analytics.md`: gate wording (`max_asset_slots == 1`).
 - `docs/layers/presentation.md`: role-tab widths + Parameters row.
 - `docs/layers/model-store.md`: hydration validation.
