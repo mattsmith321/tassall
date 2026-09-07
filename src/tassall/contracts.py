@@ -503,6 +503,7 @@ class Model:
     trading_frequency: str = "ME"
     trade_execution: str = TRADE_EXECUTION_SIGNAL_CLOSE
     num_assets: int = 1
+    num_defensive_assets: int = 1
     warmup_days: int = 0  # derived calendar-day span; not user-overridable
     start_date: date = field(default_factory=lambda: date(1998, 1, 1))
     end_date: date = field(default_factory=lambda: date(2026, 4, 30))
@@ -533,6 +534,11 @@ class Model:
     # both are None for ASSET
     taa_config: TaaConfig | None = None
     portfolio_config: PortfolioConfig | None = None
+
+    @property
+    def max_asset_slots(self) -> int:
+        """Widest asset-slot count across the offensive and defensive sleeves."""
+        return max(self.num_assets, self.num_defensive_assets)
 
     def indicator_config(self, universe: Universe, indicator: str) -> LbpConfig | None:
         """
@@ -593,9 +599,9 @@ class SignalData:
     by_universe frames (all on the trading_frequency index, full window):
       "possession" → column "next_possession":
                      "offensive" | "defensive" | NaN (warmup / all-NaN row)
-      "offensive"  → columns "next_asset_1".."next_asset_N":
+      "offensive"  → columns "next_asset_1".."next_asset_T":
                      ticker string | NaN (slot unfilled)
-      "defensive"  → same shape as "offensive"
+      "defensive"  → columns "next_asset_1".."next_asset_TD"
 
     possession_winners is a boolean frame on the possession frame's index.
     True identifies a ticker that won or contributed to Gate 1 on that row.
@@ -655,9 +661,10 @@ class DecisionData:
     decisions: pd.DataFrame  # date × {signal_reason, final_reason,
     #          overridden, override_cause}
     # one row per rebalance period
-    final_assets: pd.DataFrame  # date × slot (final_asset_1..N)
+    final_assets: pd.DataFrame  # date × slot (final_asset_1..max_asset_slots)
     universe_assets: dict[str, pd.DataFrame]
-    # "offensive" / "defensive" -> date × next_asset_1..N, unshifted
+    # offensive -> date × next_asset_1..num_assets, unshifted
+    # defensive -> date × next_asset_1..num_defensive_assets, unshifted
     final_possession: pd.Series  # date → "offensive"|"defensive"|NaN
     # confirmed possession stance after any overrides
     # normally mirrors SignalData; may carry the empty-offensive fallback
@@ -690,9 +697,9 @@ class AllocationSeries:
     weights: pd.DataFrame  # date × ticker, sums to 1.0 per row
     possession: pd.Series  # date → "offensive"|"defensive"|NaN
     # ("cash" arrives when Decision's TIMEOUT lands)
-    chosen_assets: pd.DataFrame  # date × slot (up to num_assets), shifted
+    chosen_assets: pd.DataFrame  # date × slot (up to max_asset_slots), shifted
     chosen_universe_assets: dict[str, pd.DataFrame]
-    # "offensive" / "defensive" -> date × next_asset_1..N, shifted
+    # Per-sleeve widths: offensive num_assets, defensive num_defensive_assets
     signal_period: pd.Series  # date → date (audit trail: which signal drove this)
 
 
@@ -1097,7 +1104,7 @@ class MetricsResult:
     average_turnover_per_period: float | None = None
 
     # Model Trades surface, populated only on the top-level TAA model result
-    # when num_assets == 1 and trading_frequency == "ME".
+    # when max_asset_slots == 1 and trading_frequency == "ME".
     trades_report: ModelTradesReport | None = None
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)

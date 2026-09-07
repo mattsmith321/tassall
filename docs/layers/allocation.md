@@ -44,8 +44,9 @@ src/tassall/allocation/
 
 - **`DecisionData`** — defined in `contracts.py`; producing behavior in
   `decisions.md`. Properties relied on: `final_assets`
-  (`final_asset_1..N`, object dtype, ticker strings / None / NaN),
-  `universe_assets` (offensive and defensive `next_asset_1..N` frames),
+  (`final_asset_1..max_asset_slots`, object dtype, ticker strings / None /
+  NaN), `universe_assets` (offensive `next_asset_1..num_assets` and defensive
+  `next_asset_1..num_defensive_assets` frames),
   `final_possession`, and their shared trading-frequency index.
 - **`Model`** — defined in `contracts.py`; hydration behavior in
   `model-store.md`. Fields read: `offensive_tickers`, `defensive_tickers`,
@@ -67,7 +68,8 @@ shift-vs-no-shift producer distinction live in the class docstring in
 1. **`shift(1)`** applied to `final_assets`, every frame in
    `universe_assets`, and `final_possession`; the first row becomes NaN
    (nothing to shift from - a warmup row). The shifted universe frames are
-   exposed as `chosen_universe_assets` with all `next_asset_1..N` slots intact.
+   exposed as `chosen_universe_assets` with every sleeve's configured slots
+   intact. `chosen_assets` retains the merged `max_asset_slots` width.
 2. **`signal_period` audit series** — `index.to_series().shift(1)`:
    for each period, the decision date whose recommendation drove that
    period's weights (`NaT` on the first row).

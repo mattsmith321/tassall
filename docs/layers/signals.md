@@ -50,7 +50,8 @@ src/tassall/signals/
   `model-store.md`. Fields read: `taa_config` (`possession_mode`,
   `possession_breadth_threshold`, `lbp(universe).weighting`),
   `possession_tickers` / `offensive_tickers`, `risk_free_ticker`,
-  `num_assets`, `start_date` (warmup-vs-live logging only).
+  `num_assets`, `num_defensive_assets`, `start_date` (warmup-vs-live logging
+  only).
 
 ### Output
 
@@ -74,8 +75,8 @@ all False. Buy-and-hold stubs leave the field as `None`.
 Answers three questions per rebalance period, one per universe:
 
 1. **POSSESSION** — offensive or defensive stance? (Gate 1, below)
-2. **OFFENSIVE** — if offensive, which top-N assets?
-3. **DEFENSIVE** — if defensive, which top-N assets?
+2. **OFFENSIVE** — if offensive, which top-T assets?
+3. **DEFENSIVE** — if defensive, which top-TD assets?
 
 All output is an end-of-period recommendation for the **next** period. The
 full input index is always preserved — warmup rows and data gaps produce NaN
@@ -121,10 +122,12 @@ Per date, per universe (`_select_top_n`):
    `LbpConfig.weighting` dictates — PERF descending (highest wins), RANK
    ascending (lowest wins). Selection is vectorized across dates with a stable
    NumPy argsort; NaN scores sort behind all valid scores in either direction.
-3. Fill `next_asset_1..N` (N = `model.num_assets`); fewer than N available
-   tickers leaves the remaining slots missing — not an error. The selection
-   helper always returns full-width, object-dtype rows padded with `None`, even
-   when the universe has fewer columns than N.
+3. Fill `next_asset_1..T` for the offensive universe, where T is
+   `model.num_assets`, and `next_asset_1..TD` for the defensive universe,
+   where TD is `model.num_defensive_assets`. Fewer than the configured count
+   of available tickers leaves the remaining slots missing - not an error.
+   The selection helper always returns full-width, object-dtype rows padded
+   with `None`, even when the universe has fewer columns than its slot count.
 
 All-NaN row → all slots missing (`None` before DataFrame inference; warmup
 DEBUG / live WARNING, as above).

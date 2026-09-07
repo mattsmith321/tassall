@@ -513,6 +513,38 @@ def test_decision_falls_back_and_records_audit():
     }
 
 
+def test_decision_fallback_checks_all_defensive_slots():
+    index = pd.DatetimeIndex(["2020-01-31"])
+    signals = SignalData(
+        by_universe={
+            "possession": pd.DataFrame({"next_possession": ["offensive"]}, index=index),
+            "offensive": pd.DataFrame({"next_asset_1": [None]}, index=index),
+            "defensive": pd.DataFrame(
+                {
+                    "next_asset_1": [None],
+                    "next_asset_2": ["BOND"],
+                    "next_asset_3": [None],
+                },
+                index=index,
+            ),
+        },
+        trading_frequency="ME",
+    )
+    model = Model(
+        "M",
+        "test",
+        "XDM",
+        num_assets=1,
+        num_defensive_assets=3,
+        offensive_tickers=[_member("A", (date(2020, 1, 1), None))],
+    )
+
+    result = DecisionLayer().compute(signals, model)
+
+    assert result.final_possession.iloc[0] == "defensive"
+    assert result.final_assets.iloc[0].tolist() == [None, "BOND", None]
+
+
 def test_decision_fallback_is_scoped_to_membership_models():
     index = pd.DatetimeIndex(["2020-01-31"])
     signals = SignalData(

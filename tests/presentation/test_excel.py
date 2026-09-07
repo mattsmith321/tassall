@@ -1352,6 +1352,16 @@ class TestBuildParametersTable:
         assert "Name" in data_rows
         assert data_rows["Name"] == "MyModel"
 
+    def test_defensive_cardinality_follows_num_assets_row(self):
+        rows = build_parameters_table(
+            replace(_make_model(), num_assets=2, num_defensive_assets=3)
+        )
+        keys = [key for key, _, is_sec in rows if not is_sec]
+        values = {key: value for key, value, is_sec in rows if not is_sec}
+
+        assert keys.index("Num Defensive Assets") == keys.index("Num Assets") + 1
+        assert values["Num Defensive Assets"] == "3"
+
     def test_inflation_ticker_row_present(self):
         rows = build_parameters_table(_make_model())
         data_rows = {key: value for key, value, is_sec in rows if not is_sec}
@@ -2697,7 +2707,7 @@ class TestBuildRoleSignalsTable:
 
     def test_multi_asset_names_include_every_slot(self):
         result = self._result_with_role_frames()
-        model = replace(_make_model(), num_assets=2)
+        model = replace(_make_model(), num_assets=2, num_defensive_assets=2)
 
         table = build_role_signals_table(result, model, Universe.DEFENSIVE)
 
@@ -3140,7 +3150,11 @@ class TestWriteRoleSignalsSheets:
         ]
 
     @staticmethod
-    def _multi_ticker_case(weighting="PERF", num_assets=1):
+    def _multi_ticker_case(
+        weighting="PERF",
+        num_assets=1,
+        num_defensive_assets=None,
+    ):
         result = TestBuildRoleSignalsTable._result_with_role_frames()
         assert result.indicator_data is not None
         index = result.indicator_data.by_universe["offensive"].index
@@ -3153,6 +3167,9 @@ class TestWriteRoleSignalsSheets:
         model = replace(
             _make_model(weighting=weighting),
             num_assets=num_assets,
+            num_defensive_assets=(
+                num_assets if num_defensive_assets is None else num_defensive_assets
+            ),
             offensive_tickers=[
                 TickerConfig(ticker="VFINX", source="YF"),
                 TickerConfig(ticker="VGTSX", source="YF"),
@@ -3281,6 +3298,28 @@ class TestWriteRoleSignalsSheets:
                 f'OR($D3="{ticker}",$E3="{ticker}")' for ticker in tickers
             }
 
+        workbook.close()
+
+    def test_role_tabs_use_independent_signal_widths(self, tmp_path):
+        result, model = self._multi_ticker_case(
+            num_assets=2,
+            num_defensive_assets=1,
+        )
+        workbook = self._render(tmp_path, result, model)
+
+        assert [cell.value for cell in workbook["Offensive Signals"][2]] == [
+            "Date",
+            "VFINX",
+            "VGTSX",
+            "Asset Signal 1",
+            "Asset Signal 2",
+        ]
+        assert [cell.value for cell in workbook["Defensive Signals"][2]] == [
+            "Date",
+            "VBMFX",
+            "CASH",
+            "Asset Signal",
+        ]
         workbook.close()
 
     def test_role_signal_winner_cf_rank_mode(self, tmp_path):

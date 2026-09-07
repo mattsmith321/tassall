@@ -29,9 +29,10 @@ See docs/decisions/2026-03.md entry [2026-03] Decision Layer — Pass-Through.
 DecisionData.decisions  — date × {signal_reason, final_reason, overridden,
                            override_cause} DataFrame, one row per rebalance period.
 DecisionData.final_assets — date × slot DataFrame, mirrors SignalData offensive/
-                            defensive selections based on confirmed possession.
+                            defensive selections at max sleeve width based on
+                            confirmed possession.
 DecisionData.universe_assets - dict keyed "offensive"/"defensive", carrying
-                               unshifted next_asset_1..N frames for both sleeves.
+                               each sleeve's unshifted next_asset frames.
 DecisionData.final_possession — pd.Series, date → "offensive"|"defensive"|NaN.
 DecisionData.trading_frequency — carried forward from SignalData.
 
@@ -99,9 +100,11 @@ class DecisionLayer:
         DecisionData
         """
         logger.debug(
-            "DecisionLayer.compute() starting — trading_frequency=%s, num_assets=%d",
+            "DecisionLayer.compute() starting - trading_frequency=%s, "
+            "num_assets=%d, num_defensive_assets=%d",
             signals.trading_frequency,
             model.num_assets,
+            model.num_defensive_assets,
         )
 
         possession_series = _extract_possession(signals)
@@ -243,13 +246,16 @@ def _apply_empty_offensive_fallback(
     """
     if not _model_has_membership(model):
         return possession, pd.Series(False, index=possession.index)
-    slots = [f"next_asset_{index + 1}" for index in range(model.num_assets)]
+    offensive_slots = [f"next_asset_{index + 1}" for index in range(model.num_assets)]
+    defensive_slots = [
+        f"next_asset_{index + 1}" for index in range(model.num_defensive_assets)
+    ]
     offensive = signals.by_universe[_POSSESSION_OFFENSIVE].reindex(possession.index)
     defensive = signals.by_universe[_POSSESSION_DEFENSIVE].reindex(possession.index)
     fallback = (
         possession.eq(_POSSESSION_OFFENSIVE)
-        & offensive.reindex(columns=slots).isna().all(axis=1)
-        & defensive.reindex(columns=slots).notna().any(axis=1)
+        & offensive.reindex(columns=offensive_slots).isna().all(axis=1)
+        & defensive.reindex(columns=defensive_slots).notna().any(axis=1)
     )
     result = possession.copy()
     result.loc[fallback] = _POSSESSION_DEFENSIVE
@@ -274,25 +280,27 @@ def _build_final_assets(
     Build the final_assets DataFrame by mirroring Signal selections.
 
     For each period:
-      - If possession is "offensive" → copy next_asset_1..N from offensive signals
-      - If possession is "defensive" → copy next_asset_1..N from defensive signals
+      - If possession is "offensive" → copy the offensive signal slots
+      - If possession is "defensive" → copy the defensive signal slots
       - If possession is NaN (warmup / no data) → all slots NaN
 
-    Column names: final_asset_1 .. final_asset_N
+    Column names: final_asset_1 .. final_asset_max_asset_slots
 
     Parameters
     ----------
     signals          : SignalData
     possession_series: pd.Series of confirmed possession values
-    model            : Model (used for num_assets)
+    model            : Model (used for both sleeve cardinalities)
 
     Returns
     -------
-    pd.DataFrame, date × final_asset_1..N
+    pd.DataFrame, date × final_asset_1..max_asset_slots
     """
-    n = model.num_assets
-    slot_cols = [f"next_asset_{i + 1}" for i in range(n)]
-    output_cols = [f"final_asset_{i + 1}" for i in range(n)]
+    offensive_slot_cols = [f"next_asset_{i + 1}" for i in range(model.num_assets)]
+    defensive_slot_cols = [
+        f"next_asset_{i + 1}" for i in range(model.num_defensive_assets)
+    ]
+    output_cols = [f"final_asset_{i + 1}" for i in range(model.max_asset_slots)]
 
     off_df = signals.by_universe["offensive"]
     def_df = signals.by_universe["defensive"]
@@ -313,10 +321,14 @@ def _build_final_assets(
     )
 
     off_present = off_mask & index.isin(off_df.index)
-    result.loc[off_present] = off_df.loc[index[off_present], slot_cols].to_numpy()
+    result.loc[off_present, output_cols[: model.num_assets]] = off_df.loc[
+        index[off_present], offensive_slot_cols
+    ].to_numpy()
 
     def_present = def_mask & index.isin(def_df.index)
-    result.loc[def_present] = def_df.loc[index[def_present], slot_cols].to_numpy()
+    result.loc[def_present, output_cols[: model.num_defensive_assets]] = def_df.loc[
+        index[def_present], defensive_slot_cols
+    ].to_numpy()
 
     unexpected = possession_series.notna().to_numpy() & ~off_mask & ~def_mask
     if unexpected.any():

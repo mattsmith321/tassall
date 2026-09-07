@@ -5,8 +5,8 @@ mechanically to produce SignalData.
 
 Answers three questions per rebalance period:
   1. POSSESSION  — offensive or defensive stance? (Gate 1 absolute momentum check)
-  2. OFFENSIVE   — if offensive, which top-N asset(s)?
-  3. DEFENSIVE   — if defensive, which top-N asset(s)?
+  2. OFFENSIVE   — if offensive, which top-T asset(s)?
+  3. DEFENSIVE   — if defensive, which top-TD asset(s)?
 
 All output represents end-of-period recommendations for the NEXT period.
 No shift(1) here — that is the Allocation layer's responsibility.
@@ -349,9 +349,9 @@ def _compute_asset_signal(
     """
     Rank-based asset selection for offensive or defensive universe.
 
-    Produces a DataFrame with columns next_asset_1 .. next_asset_N where N =
-    model.num_assets.  Slots are NaN when fewer than N non-NaN tickers exist
-    for that date.
+    Produces next_asset slots using model.num_assets for the offensive universe
+    and model.num_defensive_assets for the defensive universe. Slots are NaN
+    when fewer than the configured number of non-NaN tickers exist for that date.
 
     PERF mode: highest score wins (idxmax direction).
     RANK mode: lowest score wins (idxmin direction).
@@ -363,7 +363,11 @@ def _compute_asset_signal(
 
     assert model.taa_config is not None  # asset signals run only for TAA models
     weighting = model.taa_config.lbp(Universe(universe)).weighting
-    n = model.num_assets
+    n = (
+        model.num_assets
+        if universe == _UNIVERSE_OFFENSIVE
+        else model.num_defensive_assets
+    )
 
     # Build column names: next_asset_1, next_asset_2, ...
     slot_cols = [f"next_asset_{i + 1}" for i in range(n)]

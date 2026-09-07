@@ -769,6 +769,60 @@ class TestTradeExecutionHydration:
             ModelStore(config_dir=tmp_path).load("PORTFOLIO")
 
 
+class TestAssetCardinalityHydration:
+    def _load(self, tmp_path: Path, fields: str = "") -> Model:
+        _write_ini(tmp_path / "defaults.ini", _required_defaults_ini())
+        _write_minimal_asset_model(tmp_path / "model.ini", fields=fields)
+        return ModelStore(config_dir=tmp_path).load("MODEL")
+
+    def test_absent_defensive_cardinality_defaults_to_one(self, tmp_path: Path) -> None:
+        assert self._load(tmp_path).num_defensive_assets == 1
+
+    def test_blank_defensive_cardinality_defaults_to_one(self, tmp_path: Path) -> None:
+        assert (
+            self._load(tmp_path, "num_defensive_assets:   \n").num_defensive_assets == 1
+        )
+
+    def test_defensive_cardinality_is_parsed(self, tmp_path: Path) -> None:
+        assert (
+            self._load(tmp_path, "num_defensive_assets: 3\n").num_defensive_assets == 3
+        )
+
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("num_assets", 0),
+            ("num_assets", -2),
+            ("num_defensive_assets", 0),
+            ("num_defensive_assets", -2),
+        ],
+    )
+    def test_non_positive_cardinality_is_rejected(
+        self,
+        tmp_path: Path,
+        field_name: str,
+        value: int,
+    ) -> None:
+        with pytest.raises(ModelError) as exc_info:
+            self._load(tmp_path, f"{field_name}: {value}\n")
+
+        message = str(exc_info.value)
+        assert "MODEL" in message
+        assert field_name in message
+        assert str(value) in message
+
+    def test_non_integer_defensive_cardinality_is_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        with pytest.raises(ModelError) as exc_info:
+            self._load(tmp_path, "num_defensive_assets: many\n")
+
+        message = str(exc_info.value)
+        assert "MODEL" in message
+        assert "num_defensive_assets" in message
+        assert "many" in message
+
+
 class TestEndDateDefault:
     _TODAY = date(2026, 8, 4)
 

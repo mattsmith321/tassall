@@ -121,3 +121,4 @@ this index.
 - 2026-08-30 [Excel signal tabs separate decisions from held results (#279)](decisions/2026-08.md#2026-08-30-excel-signal-tabs-separate-decisions-from-held-results-279)
 - 2026-08-31 [Partial canonical last rows suppress terminal pick declarations (#291)](decisions/2026-08.md#2026-08-31-partial-canonical-last-rows-suppress-terminal-pick-declarations-291)
 - 2026-09-05 [Point-in-time universe membership (#199)](decisions/2026-09.md#2026-09-05-point-in-time-universe-membership-199)
+- 2026-09-06 [Defensive selection cardinality is independent (#301)](decisions/2026-09.md#2026-09-06-defensive-selection-cardinality-is-independent-301)

@@ -52,6 +52,7 @@ def _make_model(
     defensive: list[str] | None = None,
     risk_free: str = "CASH",
     num_assets: int = 1,
+    num_defensive_assets: int = 1,
 ) -> Model:
     """
     Build a minimal Model for allocation tests.
@@ -68,6 +69,7 @@ def _make_model(
         defensive_tickers=[TickerConfig(ticker=t, source="YF") for t in dfn],
         risk_free_ticker=TickerConfig(ticker=risk_free, source="PV"),
         num_assets=num_assets,
+        num_defensive_assets=num_defensive_assets,
         trading_frequency="ME",
     )
 
@@ -603,6 +605,28 @@ class TestMultiAsset:
         result = layer.compute(decisions, model)
 
         assert list(result.chosen_assets.columns) == ["final_asset_1", "final_asset_2"]
+
+    def test_three_defensive_slots_receive_equal_weights(self):
+        decisions = _make_decisions(
+            n=3,
+            warmup=0,
+            num_assets=3,
+            possession_values=["defensive"] * 3,
+            defensive_assets=["AGG"] * 3,
+        )
+        decisions.final_assets.loc[:, :] = ["AGG", "TLT", "BIL"]
+        model = _make_model(
+            defensive=["AGG", "TLT", "BIL"],
+            num_assets=1,
+            num_defensive_assets=3,
+        )
+
+        result = AllocationLayer().compute(decisions, model)
+
+        assert np.allclose(
+            result.weights.iloc[1][["AGG", "TLT", "BIL"]],
+            [1 / 3, 1 / 3, 1 / 3],
+        )
 
 
 # ===========================================================================

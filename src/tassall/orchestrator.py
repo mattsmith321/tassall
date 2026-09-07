@@ -58,6 +58,7 @@ from tassall.model_store.model_store import (
     ModelStore,
     _finalize_open_run,
     _normalize_trading_frequency,
+    validate_asset_cardinalities,
     validate_model_status,
     validate_portfolio_trade_execution,
     validate_trade_execution,
@@ -1338,6 +1339,11 @@ def _validate_model_overrides(
     config_dir: Path | None = None,
 ) -> Model:
     """Apply cross-field validators to one final override result."""
+    validate_asset_cardinalities(
+        model.name,
+        model.num_assets,
+        model.num_defensive_assets,
+    )
     validated = _validate_weekly_unit_frequency_override(
         _validate_trade_execution_override(model),
         model_store,

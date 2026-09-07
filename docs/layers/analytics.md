@@ -105,7 +105,7 @@ Producer behavior for `allocation_stats` (held-period masking):
 
 Producer behavior for `trades_report`:
 - populated only for TAA runs whose signal pipeline ran, with
-  `num_assets == 1` and `trading_frequency == "ME"`; all nested benchmark,
+  `max_asset_slots == 1` and `trading_frequency == "ME"`; all nested benchmark,
   universe, and asset `MetricsResult` objects keep the default `None`;
 - holding episodes are maximal runs of the same shifted
   `(allocations.possession, allocations.chosen_assets["final_asset_1"])` key,
@@ -131,7 +131,7 @@ Producer behavior for `trades_report`:
 
 Producer behavior for trading activity:
 - the semantic gate admits every `ASSET` model, plus TAA models with
-  `num_assets == 1`; multi-asset TAA and `PORTFOLIO` models remain unset even
+  `max_asset_slots == 1`; multi-asset TAA and `PORTFOLIO` models remain unset even
   when their realized weights happen to drift;
 - weights are aligned to the live `period_returns.index`. One-way turnover for
   each consecutive, fully observed pair is `sum(abs(weight.diff())) / 2`;

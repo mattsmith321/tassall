@@ -152,7 +152,8 @@ in Windows filenames).
    `end_date` override and rejects direct `open_run` overrides.
    Existing market-data coverage, effective-window, and CPI warnings remain
    unchanged for open-ended runs.
-3. **Core fields:** ticker lists, `trading_frequency`, `trade_execution`, `num_assets`,
+3. **Core fields:** ticker lists, `trading_frequency`, `trade_execution`,
+   `num_assets`, `num_defensive_assets`,
    `start_balance`, `risk_free_ticker`, `benchmark_ticker`,
    `inflation_ticker`, `source`, `status`, `notes`, and `verify`. The current
    global baseline supplies `source: Tiingo`,
@@ -163,7 +164,10 @@ in Windows filenames).
    lowercase; `notes` defaults to empty and remains freeform. `verify` defaults
    to empty and is stored as a trimmed, unparsed raw string. Hydration never
    validates or consumes it, so malformed verification metadata cannot affect a
-   normal backtest.
+   normal backtest. `num_assets` and `num_defensive_assets` must both be
+   integers greater than or equal to 1. `num_defensive_assets` defaults to 1
+   when absent or blank. The same validation runs after CLI overrides so
+   `--set` and `--sweep` cannot bypass hydration constraints.
    Bare `trading_frequency: W` is normalized to `W-FRI` during hydration.
    When `source_override` is present, it replaces the INI source before this
    step and is stripped and uppercased in `_hydrate`.
