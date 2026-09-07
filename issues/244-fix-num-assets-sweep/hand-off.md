@@ -153,3 +153,23 @@ Verification:
 
 Implementation complete and ready for review. No push, PR, merge, or `main`
 operation performed.
+
+## Verification record (Claude, 2026-09-06)
+
+/review-implementation: independently verified - suite 2458 passed / 1
+skipped; CI gates all clean (ruff format, ruff check, mypy src/, xenon
+max-absolute B, pip-audit); real CLI acceptance runs from engine root:
+`tassall TDM --sweep "num_assets={1,2}"` completed both scalar-labeled
+variants, `tassall TDM --set "num_assets=2"` control field-identical to the
+sweep's num_assets=2 row (Variant label only difference),
+`--sweep "start_balance={10000,20000}"` rejected with the new not-sweepable
+error. Source faithful to spec GO v2 on every point (D1 predicate, D3 gate
+placement, D2 predicate swap, test cases 1-10 incl. the three review-#1
+requirements). One trivial fix applied directly: 50cbea0 (USAGE.md wording -
+LBP aliases are not flat Model fields).
+
+Matt-run /code-review: ZERO findings survived verification (candidate
+concerns all refuted against code: lbp_lengths alias immunity to the gate,
+bool exclusion, EV/tuple-set leak, warmup_days parse-then-apply as specced,
+apply-path scalar shape identical to --set, both _parse_sweep_args call
+sites guarded, parser.error wrapping). Branch ready to merge.
