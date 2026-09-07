@@ -296,3 +296,39 @@ Git / GH boundary - Claude owns all of this, not you:
   message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Fix report #1 (Codex, 2026-09-07)
+
+- Replaced eager package import during `NorgateDataSource` construction with a
+  cached first-fetch accessor. `build_registry()` now uses
+  `importlib.util.find_spec("norgatedata")` to gate `ND` registration without
+  importing the package, probing NDU, or triggering package import-time side
+  effects.
+- Wrapped Norgate fetch failures at the adapter boundary. A package
+  `ValueError` now becomes a ticker-specific no-data `ValueError`, and a
+  package `SystemExit` now becomes the NDU-not-running `RuntimeError`; both
+  conversions retain the original exception as their explicit cause.
+- Reworked the registration tests around the presence-check seam, including a
+  regression assertion that constructing the registry does not add
+  `norgatedata` to `sys.modules`. Added lazy first-fetch coverage and explicit
+  cause-preservation coverage for both failure conversions.
+- Updated the Market Data layer documentation with the presence-gated/lazy
+  import lifecycle and failure conversions. Amended the unmerged #308 decision
+  entry from import-gated to presence-gated behavior.
+- Real runtime acceptance passed with NDU running and a temporary root-level
+  ASSET model using `ND|SPY>` plus CSV cash auxiliaries. Command:
+  `.venv\Scripts\tassall.exe --config-dir . issue-308-norgate-scratch.ini:ND-SPY-Scratch --info --force-refresh`.
+  The package initialized only after the fetch began, `ND / SPY` refreshed,
+  and the 2020-01-01 through 2022-12-31 run completed with Data Source `ND`,
+  final balance 12464, and CAGR 0.0762. The scratch INI was deleted and was not
+  committed.
+
+Verification:
+- Focused Market Data tests: 25 passed.
+- `ruff format --check .`: 91 files already formatted.
+- `ruff check .`: all checks passed.
+- `mypy src/`: success, 48 source files checked.
+- `python -m pytest tests/`: 2510 passed, 1 skipped in 71.80s.
+- `xenon --max-absolute B --max-modules B --max-average A src/`: passed.
+- `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
+- `git diff --check`: clean.

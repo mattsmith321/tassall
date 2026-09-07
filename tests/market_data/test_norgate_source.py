@@ -59,34 +59,47 @@ def make_price_frame(*, stock_columns: bool = True) -> pd.DataFrame:
 
 
 class TestRegistry:
-    def test_absent_package_is_tolerated(self, monkeypatch, caplog):
-        monkeypatch.setitem(sys.modules, "norgatedata", None)
+    def test_absent_package_is_tolerated_without_import(self, monkeypatch, caplog):
+        monkeypatch.setattr(
+            "tassall.market_data.importlib.util.find_spec",
+            lambda name: None if name == "norgatedata" else object(),
+        )
+        monkeypatch.delitem(sys.modules, "norgatedata", raising=False)
 
         with caplog.at_level(logging.WARNING, logger="tassall.market_data"):
             registry = build_registry()
 
         assert "ND" not in registry
+        assert "norgatedata" not in sys.modules
         assert "norgatedata not installed" in caplog.text
 
-    def test_unrelated_missing_dependency_propagates(self, monkeypatch):
-        def fail_constructor():
-            raise ModuleNotFoundError(
-                "No module named 'some_inner_dep'",
-                name="some_inner_dep",
-            )
+    def test_present_package_registers_without_import(self, monkeypatch):
+        monkeypatch.setattr(
+            "tassall.market_data.importlib.util.find_spec",
+            lambda name: object() if name == "norgatedata" else None,
+        )
+        monkeypatch.delitem(sys.modules, "norgatedata", raising=False)
 
-        monkeypatch.setattr("tassall.market_data.NorgateDataSource", fail_constructor)
+        registry = build_registry()
 
-        with pytest.raises(ModuleNotFoundError) as exc_info:
-            build_registry()
+        assert isinstance(registry["ND"], NorgateDataSource)
+        assert "norgatedata" not in sys.modules
 
-        assert exc_info.value.name == "some_inner_dep"
+    def test_present_package_imports_on_first_fetch(self, monkeypatch, norgate_module):
+        monkeypatch.setattr(
+            "tassall.market_data.importlib.util.find_spec",
+            lambda name: object() if name == "norgatedata" else None,
+        )
+        norgate_module.price_timeseries.return_value = make_price_frame()
 
-    def test_installed_package_registers_source(self, norgate_module):
         registry = build_registry()
 
         assert isinstance(registry["ND"], NorgateDataSource)
         assert registry["ND"].frequency_for("SPY") == "D"
+        result = registry["ND"].fetch("SPY")
+        norgate_module.status.assert_called_once_with()
+        norgate_module.price_timeseries.assert_called_once()
+        assert np.allclose(result["adj_close"], [101.0, 102.0])
 
 
 class TestFetch:
@@ -150,6 +163,26 @@ class TestFetch:
             interval="D",
             timeseriesformat="pandas-dataframe",
         )
+
+    def test_bare_value_error_names_ticker_and_preserves_cause(self, norgate_module):
+        original = ValueError()
+        norgate_module.price_timeseries.side_effect = original
+
+        with pytest.raises(
+            ValueError, match="Norgate returned no data for ticker 'UNKNOWN'"
+        ) as exc_info:
+            NorgateDataSource().fetch("UNKNOWN")
+
+        assert exc_info.value.__cause__ is original
+
+    def test_system_exit_becomes_ndu_runtime_error(self, norgate_module):
+        original = SystemExit()
+        norgate_module.price_timeseries.side_effect = original
+
+        with pytest.raises(RuntimeError, match=r"\(NDU\) is not running") as exc_info:
+            NorgateDataSource().fetch("SPY")
+
+        assert exc_info.value.__cause__ is original
 
 
 def test_dollar_symbol_parser_and_cache_round_trip(tmp_path):

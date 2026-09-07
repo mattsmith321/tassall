@@ -239,9 +239,13 @@ never rename them.
 
 `ND` reads the subscriber's local Norgate Data database through the optional
 `norgatedata` package. `build_registry()` omits the source with a warning when
-the package is absent; an installed package registers without probing NDU.
-Each fetch checks that NDU is running and raises a runtime infrastructure error
-when it is not. Daily history is requested with no padding and Norgate's
+the package is absent; an installed package is detected and registered without
+importing it or probing NDU. The package import and its import-time side effects
+are deferred until the first ND fetch. Each fetch checks that NDU is running and
+raises a runtime infrastructure error when it is not. A package `SystemExit`
+caused by NDU dying during a fetch is converted to that same runtime error, and
+a bare `ValueError` for an unknown symbol is converted to a ticker-specific
+no-data error. Daily history is requested with no padding and Norgate's
 TOTALRETURN adjustment. The adjusted `Close` supplies both canonical `close`
 and `adj_close`; stock-only `Volume`, `Unadjusted Close`, and `Dividend`
 columns are retained when available and filled with NaN when an instrument,

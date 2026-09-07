@@ -8,11 +8,17 @@ so TASSALL remains usable when the Norgate extra is not installed.
 
 from __future__ import annotations
 
+from types import ModuleType
+
 import pandas as pd
 
 from tassall.market_data.sources.base_source import BaseSource
 
 _OPTIONAL_COLUMNS = ("Volume", "Unadjusted Close", "Dividend")
+_NDU_NOT_RUNNING_MESSAGE = (
+    "NorgateDataSource: the Norgate Data Updater (NDU) is not running. "
+    "Start NDU and retry."
+)
 
 
 class NorgateDataSource(BaseSource):
@@ -44,27 +50,37 @@ class NorgateDataSource(BaseSource):
 
     def __init__(self, api_key: str | None = None) -> None:
         super().__init__(api_key)
-        import norgatedata
+        self._norgate_module: ModuleType | None = None
 
-        self._norgatedata = norgatedata
+    def _norgatedata(self) -> ModuleType:
+        """Import and cache the optional package on first ND use."""
+        if self._norgate_module is None:
+            import norgatedata
+
+            self._norgate_module = norgatedata
+        return self._norgate_module
 
     def _fetch_raw(self, ticker: str) -> pd.DataFrame:
         """Fetch the full daily, total-return-adjusted history for ``ticker``."""
-        if not self._norgatedata.status():
-            raise RuntimeError(
-                "NorgateDataSource: the Norgate Data Updater (NDU) is not running. "
-                "Start NDU and retry."
-            )
+        norgatedata = self._norgatedata()
+        if not norgatedata.status():
+            raise RuntimeError(_NDU_NOT_RUNNING_MESSAGE)
 
-        df = self._norgatedata.price_timeseries(
-            ticker,
-            stock_price_adjustment_setting=(
-                self._norgatedata.StockPriceAdjustmentType.TOTALRETURN
-            ),
-            padding_setting=self._norgatedata.PaddingType.NONE,
-            interval="D",
-            timeseriesformat="pandas-dataframe",
-        )
+        try:
+            df = norgatedata.price_timeseries(
+                ticker,
+                stock_price_adjustment_setting=(
+                    norgatedata.StockPriceAdjustmentType.TOTALRETURN
+                ),
+                padding_setting=norgatedata.PaddingType.NONE,
+                interval="D",
+                timeseriesformat="pandas-dataframe",
+            )
+        except ValueError as exc:
+            raise ValueError(f"Norgate returned no data for ticker '{ticker}'") from exc
+        except SystemExit as exc:
+            raise RuntimeError(_NDU_NOT_RUNNING_MESSAGE) from exc
+
         if df is None or df.empty:
             raise ValueError(f"Norgate returned no data for ticker '{ticker}'")
 

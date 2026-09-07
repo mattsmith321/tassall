@@ -25,6 +25,7 @@ those source keys do not resolve.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 from pathlib import Path
@@ -106,13 +107,11 @@ def build_registry(
             "Set the environment variable to enable FRED data (DTB3, TB3MS, DFF, etc.)"
         )
 
-    # ND: optional local Norgate Data package. Import happens inside the source
-    # constructor so true package absence can be suppressed narrowly here.
-    try:
+    # ND: register when the optional package is present without importing it.
+    # The package import and its NDU-related side effects wait until first fetch.
+    if importlib.util.find_spec("norgatedata") is not None:
         registry["ND"] = NorgateDataSource()
-    except ModuleNotFoundError as exc:
-        if exc.name != "norgatedata":
-            raise
+    else:
         logger.warning(
             "norgatedata not installed - Norgate Data (ND) source unavailable. "
             "Install with 'python -m pip install norgatedata' (requires a "
