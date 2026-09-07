@@ -100,9 +100,11 @@ class DecisionLayer:
         DecisionData
         """
         logger.debug(
-            "DecisionLayer.compute() starting — trading_frequency=%s, num_assets=%d",
+            "DecisionLayer.compute() starting - trading_frequency=%s, "
+            "num_assets=%d, num_defensive_assets=%d",
             signals.trading_frequency,
             model.num_assets,
+            model.num_defensive_assets,
         )
 
         possession_series = _extract_possession(signals)

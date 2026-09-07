@@ -91,9 +91,11 @@ class AllocationLayer:
         AllocationSeries
         """
         logger.debug(
-            "AllocationLayer.compute() starting — trading_frequency=%s, num_assets=%d",
+            "AllocationLayer.compute() starting - trading_frequency=%s, "
+            "num_assets=%d, num_defensive_assets=%d",
             decisions.trading_frequency,
             model.num_assets,
+            model.num_defensive_assets,
         )
 
         # Step 1 - shift(1) the decision outputs.
