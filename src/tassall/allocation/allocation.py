@@ -272,6 +272,10 @@ def _build_weights(
         do not overwrite) — the sums-to-1.0 invariant holds even if a
         future Decision override produces duplicate slots.
 
+    Analytics' `_canonicalize_holdings` (analytics.py) mirrors this k/n rule
+    for the Trades surface; a change to the weighting here must change there
+    too, or the trade log reports weights the simulation did not hold.
+
     The weights DataFrame has a fixed column set (ticker_columns) regardless
     of which tickers are held in any given period. Tickers not held in a period
     receive 0.0 (if the row is non-warmup) or NaN (if the row is warmup).

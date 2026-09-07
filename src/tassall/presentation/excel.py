@@ -3115,7 +3115,9 @@ def _write_current_model_signal(
         )
         for offset, line in enumerate(holdings_text.splitlines(), start=2):
             ws.write(row + offset, 0, line, styles["bold"])
-        next_row = row + 2 + len(signal.selected_assets)
+        # +3 keeps the one-blank-row separator before the first context
+        # table that every other branch leaves.
+        next_row = row + 3 + len(signal.selected_assets)
     else:
         selected = (
             signal.selected_assets[0] if signal.selected_assets else "no eligible asset"

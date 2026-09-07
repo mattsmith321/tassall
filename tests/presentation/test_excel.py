@@ -2727,7 +2727,8 @@ class TestWriteTradesSheet:
         assert ws["A9"].value == "Next: offensive -"
         assert ws["A10"].value == "50.00% SPY"
         assert ws["A11"].value == "50.00% VEU"
-        assert ws["A12"].value == (
+        assert ws["A12"].value is None  # blank separator, matching other branches
+        assert ws["A13"].value == (
             "Possession Gate (1 positive, threshold 1 -> offensive)"
         )
 

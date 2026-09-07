@@ -465,7 +465,13 @@ def _segment_holding_episodes(
 def _canonicalize_holdings(
     asset_slots: list[object],
 ) -> tuple[_CanonicalAllocation, _Holdings] | None:
-    """Return exact comparison weights and display-ordered float holdings."""
+    """Return exact comparison weights and display-ordered float holdings.
+
+    The k-slots-of-n-filled weight rule here must mirror Allocation's
+    `_build_weights` (allocation.py) - the Trades surface reports what the
+    simulation actually held. If the Allocation weighting rule ever changes,
+    this canonicalization changes with it.
+    """
     slot_counts: dict[str, int] = {}
     for value in asset_slots:
         if pd.isna(value):
