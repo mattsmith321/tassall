@@ -6,7 +6,7 @@ combined-allocation episode keying and PV-style itemized trade cells
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Prerequisite:** #301 (landed, PR #302) and #298 (landed, PR #304)
 **Branch:** mod/trades-multi-asset  (this PR closes #299)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -26,11 +26,13 @@ This change removes the `max_asset_slots` half of the gate and makes the
 trade log meaningful at N>1:
 
 - A "trade" is a **combined-allocation episode**: a maximal run of periods
-  with the same `(possession, set of held assets)` - order-insensitive.
-  Any composition change starts a new row (a one-asset swap at N=2 closes
+  with the same `(possession, canonical per-ticker weight allocation)`.
+  Any allocation change starts a new row (a one-asset swap at N=2 closes
   the whole episode, matching PV); a pure rank reshuffle (SPY+EFA ->
-  EFA+SPY) is NOT a trade, because with equal weighting nothing was bought
-  or sold. Episode returns stay the model's blended compounded returns.
+  EFA+SPY) is NOT a trade, and neither is a duplicate-slot reshaping that
+  leaves per-ticker weights unchanged (`("SPY","SPY")` and `("SPY",)` are
+  both 100% SPY). Episode returns stay the model's blended compounded
+  returns.
 - The trade-log asset cell itemizes multi-asset holdings PV-style, one
   asset per line with its weight (`50.00% IWB` newline `50.00% IWM`);
   single-asset episodes keep today's bare-ticker rendering so every
@@ -65,29 +67,39 @@ Out of scope (owner decisions on #299):
 
 `ModelTrade` (contracts.py:900-930):
 - `asset: str` becomes two parallel tuples:
-  `assets: tuple[str, ...]` and `weights: tuple[float, ...]`.
-- `assets` order is the slot order of the episode's FIRST period (the
-  ranking at entry) restricted to filled slots; the episode KEY is
-  order-insensitive but the display order is stable and meaningful.
-- `weights` is Analytics-computed equal weight over the episode's assets
-  (`1/len(assets)` each). Composition is constant within an episode by
-  construction (the key), so weights are constant too. Carrying them on
-  the contract keeps Presentation computation-free per the hard rule -
-  **Codex: challenge if you judge deriving 1/n in the formatter to be
-  mere formatting rather than computation; the owner rule reads
-  "anything that needs calculating belongs in Analytics", so the spec
-  puts the numbers on the contract.**
+  `assets: tuple[str, ...]` and `weights: tuple[float, ...]` - one entry
+  per DISTINCT held ticker.
+- `assets` order is the first-appearance slot order of the episode's
+  FIRST period (the ranking at entry) restricted to filled slots; the
+  episode KEY is order-insensitive but the display order is stable and
+  meaningful.
+- `weights` is the Analytics-computed per-ticker aggregate:
+  `slot_count / total_filled_slots` for that ticker. In the common
+  no-duplicate case this is equal weight `1/len(assets)`; a
+  duplicate-slot allocation (supported by Allocation's `_build_weights`:
+  a ticker in k of n slots gets k/n) aggregates to ONE line per ticker
+  (`("SPY","SPY","EFA")` -> assets `("SPY","EFA")`, weights
+  `(2/3, 1/3)`), never repeated per-slot lines. The allocation is
+  constant within an episode by construction (the key), so weights are
+  constant too. Carrying them on the contract keeps Presentation
+  computation-free per the hard rule (review #1 endorsed: equal-weight
+  numbers are semantic allocation data, not formatting).
 - Docstring: episode definition updated to combined-allocation keying
-  (composition change or possession flip starts a new row; rank
-  reshuffles do not).
+  (per-ticker weight-allocation change or possession flip starts a new
+  row; rank reshuffles and weight-preserving duplicate reshapings do
+  not).
+- Also fix the stale `MetricsResult.trades_report` gate comment
+  (contracts.py:1104-1105): populated for monthly TAA runs, the
+  `max_asset_slots == 1` clause is gone.
 
 `CurrentModelSignal` (contracts.py:972-990):
 - `selected_asset: str | None` becomes
   `selected_assets: tuple[str, ...]` (empty tuple = terminal stance
   exists but no filled selection slot - the old None case) plus
-  `selected_weights: tuple[float, ...]` (equal weight, parallel; empty
-  when `selected_assets` is empty). Docstring updated (final_asset_1 ->
-  the filled terminal `final_assets` slots).
+  `selected_weights: tuple[float, ...]` (per-ticker aggregate as in
+  ModelTrade, parallel; empty when `selected_assets` is empty).
+  Docstring updated (final_asset_1 -> the filled terminal `final_assets`
+  slots, aggregated per distinct ticker).
 
 ### D2. Gate (analytics.py:369-381)
 
@@ -104,20 +116,30 @@ index as today):
 - Per period, the filled slots are the `pd.notna` values in slot order.
 - Gap (episode break, no row) when possession is NaN OR no slot is filled
   - generalizing today's `pd.isna(possession) or pd.isna(asset)`.
-- Key = `(str(possession), tuple(sorted(filled)))`. Sorted tuple, not
-  frozenset, for deterministic equality and hashing.
-- The episode record carries the first period's slot-order filled assets
-  for display (alongside the key and dates); `_HoldingEpisode` shape
-  changes accordingly.
-- `_build_model_trades` fills `assets` from that display order and
-  `weights` as `1/len(assets)` each. `_episode_returns` is untouched
-  (model returns are already blended).
-- The open/partial terminal logic (analytics.py:391-408) is
-  key-shape-independent and stays verbatim.
+- Comparison key = `(str(possession), canonical_allocation)` where
+  `canonical_allocation = tuple(sorted((ticker,
+  Fraction(slot_count, total_filled)) for each distinct ticker))` using
+  `fractions.Fraction` for exact rational equality (no float wobble).
+  This makes `("SPY","SPY")` and `("SPY",)` the same 100%-SPY key, and
+  rank reshuffles the same key, while any per-ticker weight change breaks
+  the episode. The key is LOCAL segmentation state only - it is not
+  stored on the episode record.
+- `_HoldingEpisode` is locked as the three-tuple
+  `tuple[str, tuple[tuple[str, float], ...], pd.DatetimeIndex]`:
+  `(possession, holdings, dates)` with `holdings` = ((ticker, weight),
+  ...) in first-appearance slot order of the episode's first period and
+  weight = float(slot_count / total_filled). Dates REMAIN at index 2, so
+  the terminal open/partial check `episodes[-1][2][-1]`
+  (analytics.py:397) and the open/partial logic (analytics.py:391-408)
+  stay verbatim; only `_build_model_trades`' destructuring of element 1
+  changes shape.
+- `_build_model_trades` fills `assets`/`weights` from `holdings`.
+  `_episode_returns` is untouched (model returns are already blended).
 
 `_build_current_model_signal` (analytics.py:498+): reads all filled
-terminal `final_assets` slots in slot order instead of `final_asset_1`;
-`selected_assets`/`selected_weights` per D1. The context-table
+terminal `final_assets` slots instead of `final_asset_1`, aggregated per
+distinct ticker in first-appearance slot order (same canonicalization as
+D3); `selected_assets`/`selected_weights` per D1. The context-table
 `is_selected` predicate (analytics.py:567) becomes membership:
 `ticker in selected_assets`.
 
@@ -139,11 +161,19 @@ Consumers:
   does not auto-size wrapped rows). Single-line rows keep today's style
   and default height.
 - `_write_current_model_signal` (excel.py:3072-3100): the non-awaiting
-  Next line becomes, for multi-asset selections,
-  `"Next: {stance} -"` followed by the itemized lines in the same cell
-  (bold + wrap + row height as above); single-asset and awaiting branches
-  render byte-identically to today. The `selected or "no eligible asset"`
-  fallback maps to the empty-tuple case.
+  Next line for multi-asset selections itemizes as SEPARATE WORKSHEET
+  ROWS, not an in-cell wrapped block (review #1: the text lands in
+  column A, whose Trades width is 12, so soft wraps would make
+  newline-count row-height math under-size and clip): the heading row
+  writes `"Next: {stance} -"` (bold), then one row per holding writes
+  its `"{weight:.2%} {asset}"` line (bold), and the context tables start
+  after them (`row + 2 + line_count` instead of the fixed `row + 3`; the
+  existing constant spacing is preserved exactly when line_count == 1).
+  Single-asset selections keep today's one-line
+  `"Next: {stance} - {asset}"` byte-identically, and the awaiting branch
+  is untouched. The `selected or "no eligible asset"` fallback maps to
+  the empty-tuple case. No wrap formats or row-height math anywhere in
+  this block.
 - Trades column widths (excel.py:3107-3111, `ws.set_column(4, 5, 14)`):
   the longest itemized line is `"50.00% "` + ticker, e.g. 12-13 chars for
   5-char tickers - within width 14; reuse `_label_column_width` from #298
@@ -168,7 +198,9 @@ the final acceptance for this rendering (house convention).
 The 2026-08 shard's v1-gate narrative ("populated only ... num_assets == 1")
 is narratively superseded, never edited: a new entry in
 `docs/decisions/2026-09.md` records the combined-allocation extension and
-its rationale, plus a `docs/DECISIONS.md` index line.
+its rationale, EXPLICITLY stating that it supersedes the August entry's
+v1-gate and single-asset holding-key paragraphs, plus a
+`docs/DECISIONS.md` index line.
 
 ## Implementation
 
@@ -177,10 +209,21 @@ signal) -> D2 gate -> D4 excel -> tests -> docs.
 
 ## Tests
 
+- `tests/test_contracts.py`:
+  - `test_model_trades_contracts_instantiate_with_documented_defaults`
+    moves to the tuple fields and asserts the parallel `assets`/`weights`
+    and `selected_assets`/`selected_weights` shapes (review #1: this test
+    constructs both dataclasses directly and would otherwise fail).
 - `tests/analytics/`:
-  - Set keying: rank reshuffle (same composition, swapped slots) does NOT
-    break an episode; a one-asset swap DOES; a slot going unfilled (2
-    assets -> 1) starts a new episode with `weights == (1.0,)`.
+  - Allocation keying: rank reshuffle (same composition, swapped slots)
+    does NOT break an episode; a one-asset swap DOES; a slot going
+    unfilled (2 assets -> 1) starts a new episode with
+    `weights == (1.0,)`.
+  - Duplicate-slot canonicalization (review #1): a
+    `("SPY","SPY","EFA")` period yields one trade row with assets
+    `("SPY","EFA")` and weights `(2/3, 1/3)`; a transition from
+    `("SPY","SPY")` to `("SPY",)` does NOT break the episode (both are
+    100% SPY).
   - Gap: possession NaN or zero filled slots breaks the episode chain
     (generalizes the existing NaN-gap test).
   - N=1 regression: existing single-asset episode tests updated to the
@@ -198,8 +241,10 @@ signal) -> D2 gate -> D4 excel -> tests -> docs.
     (`(1/3) -> "33.33%"`).
   - Trade row: multi-asset cell text + wrapped style + row height set;
     single-asset row byte-shape as today.
-  - Next line: single (unchanged), multi (itemized), awaiting (unchanged),
-    empty selection ("no eligible asset").
+  - Next block: single (one line, byte-unchanged, context tables still at
+    `row + 3`), multi (heading row + one row per holding, context tables
+    shifted down accordingly), awaiting (unchanged), empty selection
+    ("no eligible asset").
   - Workbook round-trip at N=2: Trades sheet exists, itemized cell
     content correct.
 - Acceptance criteria:
@@ -233,7 +278,8 @@ signal) -> D2 gate -> D4 excel -> tests -> docs.
 - `src/tassall/contracts.py` - ModelTrade, CurrentModelSignal
 - `src/tassall/analytics/analytics.py` - gate, segmentation, signal
 - `src/tassall/presentation/excel.py` - formatter, trade row, Next line
-- `tests/analytics/test_analytics.py`, `tests/presentation/test_excel.py`
+- `tests/analytics/test_analytics.py`, `tests/presentation/test_excel.py`,
+  `tests/test_contracts.py`
 - `docs/layers/analytics.md`, `docs/layers/presentation.md`,
   `docs/decisions/2026-09.md`, `docs/DECISIONS.md`
 
