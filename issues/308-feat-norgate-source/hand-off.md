@@ -249,3 +249,50 @@ Verification:
 - `python -m pytest tests/`: 2508 passed, 1 skipped in 40.37s.
 - `python -m pip_audit -r requirements.txt --desc`: no known vulnerabilities.
 - `git diff --check`: clean.
+
+## Fix request #1 (Claude, 2026-09-07)
+
+Repo access assumed. The spec at issues/308-feat-norgate-source/spec.md is the
+source of truth.
+A /code-review pass on the branch produced three confirmed findings, now folded
+into the spec (Status: GO v3). Fix these specific gaps in the existing
+implementation:
+1. Registration must not import norgatedata (its module body probes NDU, calls
+   pypi.python.org with no timeout, and pushes logbook stdout handlers into
+   every run). Replace the constructor-import + ModuleNotFoundError guard with
+   the spec's revised design: build_registry gates on
+   importlib.util.find_spec("norgatedata") without importing, and the source
+   defers the real import to first fetch via a cached accessor. Rework test
+   cases 1-3 per the spec's revised mechanisms, including the new
+   side-effect-free registration regression test.
+2. Wrap the price_timeseries call: the package raises a bare message-less
+   ValueError on an NDU 404 (unknown symbol), so catch ValueError and re-raise
+   naming the ticker (chained). New test case 10.
+3. The package calls sys.exit() after exhausting internal retries when NDU
+   dies between the status() gate and the fetch; catch SystemExit and re-raise
+   as the NDU-infrastructure RuntimeError (chained). New test case 11.
+Also true up the branch's own docs per the spec's Docs fix-round bullet
+(docs/layers/market-data.md ND paragraph, including the note appended in
+review, and the #308 entry in docs/decisions/2026-09.md).
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/norgate-source (already created; the issue
+  folder is its first commit). Commit your implementation there with a clear
+  message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

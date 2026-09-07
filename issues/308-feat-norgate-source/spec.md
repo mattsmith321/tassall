@@ -7,7 +7,7 @@ Updater (NDU) local database via the `norgatedata` package
 (regenerated), `tests/market_data/test_norgate_source.py` (new), plus docs
 (see Docs)
 **Branch:** feat/norgate-source  (this PR closes #308)
-**Status:** GO v2 (approved for implementation)
+**Status:** GO v3 (code-review findings folded 2026-09-07; fix round pending)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -75,28 +75,38 @@ All decisions below are owner-approved (refined on #308, 2026-09-07).
   NDU app installed and running. Verified end-to-end on the maintainer's
   machine: `norgatedata` 1.0.77 imports and `norgatedata.status()` returns
   `True`.
-- `NorgateDataSource.__init__` imports `norgatedata` lazily (the Tiingo
-  pattern: import inside `__init__`, not at module top), stores the module on
-  `self`, and sets `api_key_required = False`.
-- `build_registry()` constructs it inside a narrow guard, the same shape as
-  the `tassall_user_sources` hook:
+- **Presence-gated registration, side-effect-free (revised 2026-09-07,
+  code-review round).** Importing `norgatedata` is NOT passive: its module
+  body probes the NDU API, calls `requests.get` to pypi.python.org with no
+  timeout (up to hourly) for a version check, and pushes logbook stdout
+  handlers. So neither `build_registry()` nor `NorgateDataSource.__init__`
+  may import it. Instead:
+  - `build_registry()` gates on presence without importing:
+    `importlib.util.find_spec("norgatedata") is not None` -> construct and
+    register; else log the friendly warning:
 
-  ```python
-  try:
-      registry["ND"] = NorgateDataSource()
-  except ModuleNotFoundError as exc:
-      if exc.name != "norgatedata":
-          raise
-      logger.warning(
-          "norgatedata not installed - Norgate Data (ND) source unavailable. "
-          "Install with 'python -m pip install norgatedata' (requires a "
-          "Norgate Data subscription and the NDU app, norgatedata.com)."
-      )
-  ```
+    ```python
+    if importlib.util.find_spec("norgatedata") is not None:
+        registry["ND"] = NorgateDataSource()
+    else:
+        logger.warning(
+            "norgatedata not installed - Norgate Data (ND) source unavailable. "
+            "Install with 'python -m pip install norgatedata' (requires a "
+            "Norgate Data subscription and the NDU app, norgatedata.com)."
+        )
+    ```
 
-  Only true absence of `norgatedata` is suppressed; defects inside an
-  installed package stay loud. No env-var gate, and **no NDU status probe at
-  registration** (a machine without Norgate behaves exactly as today).
+  - `NorgateDataSource` defers the actual `import norgatedata` to first use
+    (a small cached accessor, e.g. `self._norgatedata()` memoizing the
+    module), so the package's import-time side effects are paid only by runs
+    that actually fetch an ND ticker. An import failure at fetch time stays
+    loud (no guard there).
+  - This supersedes the v2 constructor-import + `ModuleNotFoundError` guard
+    design: that guard imported the package eagerly for every run on any
+    machine with the extra installed, contradicting "registers without
+    probing NDU". No env-var gate, and **no NDU probe or package import at
+    registration** (a machine without Norgate behaves exactly as today; a
+    machine with it pays nothing until an ND fetch).
 - The top-of-module docstring lists of `src/tassall/market_data/__init__.py`
   ("Built-in sources") gain an ND line in both the module docstring and the
   `build_registry` docstring.
@@ -129,10 +139,26 @@ All decisions below are owner-approved (refined on #308, 2026-09-07).
      fabricated quotes.
    - TOTALRETURN so ND `adj_close` matches YF semantics and ND/YF tickers are
      comparable in one model. Hardcoded; no knob until a model needs one.
-3. **No-data check:** if the result is `None` or empty, raise
+   - **Failure wrapping (revised 2026-09-07, code-review round):** the call
+     is wrapped to convert `norgatedata`'s hostile internal failure modes
+     into the designed surfaces:
+     - On an unknown symbol NDU returns 404 and the package raises a bare,
+       message-less `ValueError` internally, so catch `ValueError` and
+       re-raise as `ValueError(f"Norgate returned no data for ticker
+       '{ticker}'")` (chained with `from exc`). Without this the designed
+       message is nearly dead code and a multi-ticker model cannot tell
+       which ticker failed.
+     - If NDU dies between the `status()` gate and the call (or mid-batch),
+       the package exhausts its internal retries and calls `sys.exit()`
+       instead of raising, killing the process uncatchably. Catch
+       `SystemExit` and re-raise as the same "NDU is not running" style
+       `RuntimeError` (chained), so a sweep worker surfaces an
+       infrastructure error instead of vanishing.
+3. **No-data check:** if the result is `None` or empty, raise the same
    `ValueError(f"Norgate returned no data for ticker '{ticker}'")` (the
-   Tiingo no-data shape). `ValueError` = bad ticker; distinguishable from the
-   `RuntimeError` infrastructure case.
+   Tiingo no-data shape; this covers the empty-success path, while the wrap
+   above covers the 404 path). `ValueError` = bad ticker; distinguishable
+   from the `RuntimeError` infrastructure case.
 4. **Optional-column fill:** Norgate returns `Volume`, `Turnover`,
    `Unadjusted Close`, `Dividend` only for some instrument types (stocks get
    all; indices like `$SPX` may lack some). `BaseSource._normalize` raises on
@@ -210,19 +236,21 @@ no `norgatedata`, so **all tests mock the module** (e.g. inject a stub
 conventions in `docs/AGENTS.md` -> Testing Conventions). Cases:
 
 1. **Registration absent:** `build_registry()` without `norgatedata`
-   importable -> no `ND` key, warning logged, no raise. Mechanism:
-   `monkeypatch.setitem(sys.modules, "norgatedata", None)` (the hermetic
-   pattern; Python reports `exc.name == "norgatedata"` for a None entry, and
-   monkeypatch restores it, so the lazy import creates no cross-test
-   leakage).
-2. **Registration narrow guard:** an unrelated
-   `ModuleNotFoundError(name="some_inner_dep")` propagates (not swallowed).
-   Mechanism: a planted stub module cannot raise during the constructor's
-   plain import, so patch the registry-bound `NorgateDataSource` constructor
-   (or the import seam) to raise `ModuleNotFoundError(name="some_inner_dep")`
-   and assert `build_registry()` re-raises it.
-3. **Registration present:** with a stub module -> `ND` in registry,
-   instance is `NorgateDataSource`, `frequency_for()` returns `"D"`.
+   present -> no `ND` key, warning logged, no raise, and no import attempted.
+   Mechanism (revised for find_spec gating): patch the registry module's
+   `find_spec` seam (or `importlib.util.find_spec` via monkeypatch) to
+   return `None` for `"norgatedata"`.
+2. **Registration is side-effect-free:** with `norgatedata` present
+   (`find_spec` returning a truthy spec), `build_registry()` registers `ND`
+   WITHOUT importing the package. Mechanism: assert construction happens
+   with no `"norgatedata"` entry appearing in `sys.modules` (or plant a
+   sentinel module whose attribute access fails and assert nothing touched
+   it). This is the regression test for the code-review finding - the old
+   constructor-import design fails it.
+3. **Registration present + lazy fetch import:** with a stub module planted
+   in `sys.modules` -> `ND` in registry, instance is `NorgateDataSource`,
+   `frequency_for()` returns `"D"`, and the first `fetch()` resolves the
+   stub via the lazy accessor.
 4. **Column mapping (stock):** stub `price_timeseries` returns a frame with
    Date index and Open/High/Low/Close/Volume/Turnover/Unadjusted
    Close/Dividend -> `fetch()` yields `COLUMN_ORDER` exactly;
@@ -238,6 +266,14 @@ conventions in `docs/AGENTS.md` -> Testing Conventions). Cases:
 8. **Fetch call contract:** stub asserts it was called with TOTALRETURN,
    `PaddingType.NONE`, `interval="D"`, `timeseriesformat="pandas-dataframe"`,
    and no `start_date`/`end_date`.
+10. **404 bare ValueError wrap (code-review round):** stub
+    `price_timeseries` raises a message-less `ValueError()` (the package's
+    real 404 behavior) => `fetch()` raises `ValueError` naming the ticker,
+    chained from the original.
+11. **SystemExit conversion (code-review round):** stub `price_timeseries`
+    raises `SystemExit` (the package's real retry-exhaustion behavior when
+    NDU dies mid-run) => `fetch()` raises `RuntimeError` with the NDU
+    infrastructure message, chained; the process is not killed.
 9. **`$` symbol pass-through:** `ND|$SPX` parses via ModelStore to
    `TickerConfig(source="ND", ticker="$SPX")`; `CacheUtil.cache_path` (in
    `cache.py`; note `CacheKey` in `fetcher.py` is just a tuple alias) with
@@ -246,7 +282,7 @@ conventions in `docs/AGENTS.md` -> Testing Conventions). Cases:
 Acceptance criteria:
 
 - Full suite green (`python -m pytest tests/`).
-- All nine cases above pass without `norgatedata` installed.
+- All eleven cases above pass without `norgatedata` installed.
 - Runtime surface: a real CLI run on the maintainer's machine with NDU
   running, using a scratch model INI (not committed; e.g. an ASSET model on
   `ND|SPY`), fetching successfully end-to-end. NDU is confirmed operational
@@ -274,6 +310,14 @@ Acceptance criteria:
 - `docs/AGENTS.md` -> "Dependencies & Lockfile": lock-regeneration command
   gains `--extra norgate`; same for the comment in
   `.github/workflows/audit.yml`.
+- **Fix round (2026-09-07):** true up the docs already committed on this
+  branch: the ND paragraph in `docs/layers/market-data.md` must describe
+  presence-gated registration (no package import at registration; the import
+  and its side effects happen on first ND fetch) and the new failure
+  conversions; the branch's decision entry in `docs/decisions/2026-09.md`
+  (#308) must say presence-gated/lazy-import instead of "import-gated"
+  (amending it is fine - it is unmerged branch content, not a published log
+  entry).
 - Decision-log entry in `docs/decisions/2026-09.md` + index line in
   `docs/DECISIONS.md`: ND key contract, engine-side placement (vs lab
   user-source), TOTALRETURN-only basis, import-gated optional dependency
