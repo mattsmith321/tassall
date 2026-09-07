@@ -6,7 +6,7 @@ columns
 **Files:** `src/tassall/presentation/excel.py`,
 `tests/presentation/test_excel.py`, `docs/layers/presentation.md`
 **Branch:** fix/multi-slot-labels  (this PR closes #298)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v2 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

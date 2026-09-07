@@ -144,3 +144,79 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-07)
+
+1. No blocking findings. D2's `model.taa_config is not None` gate resolves
+   review #1 without relying on frame shape: Model Store sets `taa_config` for
+   XDM/BAA and leaves it None for ASSET/PORTFOLIO
+   (`model_store.py:593-625`). The parameter path is complete and local:
+   `write_hub_sheet` already owns `model`, calls `_build_monthly_hub_layout`
+   once (`excel.py:2582-2584`), and that helper is the sole production caller
+   of `_resolve_ticker_series` (`excel.py:2485-2492`). Updating the direct test
+   calls is mechanical. Static PORTFOLIO, membership PORTFOLIO, and ASSET pins
+   are the right regression matrix for preserving the owner-adjudicated
+   non-TAA slot-1 behavior while TAA joins all slots.
+
+2. D3 needs no additional strategy gate. Production buy-and-hold constructs
+   `IndicatorData(by_universe={})` (`buy_and_hold.py:156-157`), while
+   `build_possession_table` returns None when the possession indicator frame is
+   missing or empty (`excel.py:1310-1319`). `write_possession_sheet` then emits
+   only the existing not-available line (`excel.py:3110-3115`), so a non-TAA
+   `DecisionData.final_assets` frame cannot reach the joined Asset Signal
+   expression.
+
+3. The earlier audit findings are folded consistently. The sleeve hub labels
+   remain paired with Simulation's slot-1 hypothetical curves; the
+   Orchestrator INFO count is explicitly acknowledged as a non-workbook,
+   out-of-scope slot-1 reader; and the Trades surface remains explicitly gated
+   and deferred. The acceptance criterion now limits N=1 parity to label/data
+   cell values and separately identifies the intentional conditional-format
+   XML change. The remaining statement that N=1 renders identically describes
+   visible output, not byte identity, and is consistent with that criterion.
+
+4. The helper, containment formula, test plan, and documentation scope remain
+   correct after the gate. The change stays within Presentation's formatting
+   responsibility, introduces no layout or layer-boundary change, and does not
+   warrant an architectural decision-log entry.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-07)
+
+Repo access assumed. The spec at issues/298-fix-multi-slot-labels/spec.md
+is the source of truth.
+Emphasis: the D2 join is TAA-gated (`model.taa_config is not None`) -
+PORTFOLIO/ASSET workbooks must keep today's slot-1 labels and highlighting
+verbatim, pinned by the static-PORTFOLIO / membership-PORTFOLIO / ASSET
+tests in the spec's Tests section. The `model` parameter threads
+write_hub_sheet -> _build_monthly_hub_layout -> _resolve_ticker_series
+(sole production caller chain; direct test callers update mechanically).
+D4's containment formula replaces only the asset-tab branch of
+_compute_winner_formula; the possession-column equality branches stay
+verbatim, and the pinned formula-string tests at test_excel.py:1611-1629
+and the written-sheet assertions near :1744 update to the new form. N=1
+acceptance is label/data cell-value parity vs main on a shared cache (CF
+XML changes by design).
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch fix/multi-slot-labels (already created; the
+  issue folder is its first commit). Commit your implementation there with a
+  clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
