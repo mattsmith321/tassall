@@ -89,7 +89,7 @@ parameter: `--set name=...` is rejected, so rename the INI section instead.
 
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|
-| `source` | source registry key: `YF`, `FRED`, `PV`, `Tiingo`, … | `Tiingo` | Default source for ticker tokens lacking an explicit `SOURCE:` prefix. Per-ticker prefixes override it. Note the *dataclass* fallback is `YF`; the INI default is `Tiingo`. |
+| `source` | source registry key: `YF`, `FRED`, `ND`, `PV`, `Tiingo`, … | `Tiingo` | Default source for ticker tokens lacking an explicit `SOURCE\|` prefix. Per-ticker prefixes override it. `ND` requires the optional `norgate` extra, a Norgate subscription, and the local NDU app. Note the *dataclass* fallback is `YF`; the INI default is `Tiingo`. |
 | `trading_frequency` | pandas period alias; `ME` (month-end) | `ME` | The rebalance/decision cadence. Bare `W` is normalized to `W-FRI`; weekly `W` lookbacks require an explicit weekday alias from `W-MON` through `W-FRI`. Resampling to this frequency is owned by the Indicator layer (`docs/layers/indicators.md`). |
 | `trade_execution` | `signal_close` or `next_close` | `signal_close` | `signal_close` preserves exact legacy period-end-close behavior. `next_close` realizes returns at the next genuine per-ticker session while retaining period-calendar labels. Supported by ASSET and TAA models; PORTFOLIO requires `signal_close`. |
 | `off_calendar_sources` | space-separated `SOURCE\|SYMBOL` tokens | `FRED\|DTB3 YF\|GC=F` | Source-qualified chain segments that cannot define the canonical calendar used by daily- and weekly-unit LBP. Each token must contain exactly one `\|` with non-empty sides; bare symbols and globs are rejected. The setting has no effect when the model has neither unit. |

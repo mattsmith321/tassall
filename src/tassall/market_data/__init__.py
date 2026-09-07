@@ -9,6 +9,7 @@ Built-in sources:
     YF     — Yahoo Finance (yfinance, no API key required)
     TIINGO — Tiingo (requires TIINGO_API_KEY env var)
     FRED   — Federal Reserve Economic Data (requires FRED_API_KEY env var)
+    ND     - Norgate Data (optional norgatedata package and local NDU app)
 
 Optional user sources (PV, LZP) register via the separately installed
 ``tassall_user_sources`` package (lives in the tassall-lab workspace):
@@ -24,6 +25,7 @@ those source keys do not resolve.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 from pathlib import Path
@@ -42,6 +44,7 @@ from tassall.market_data.market_data import (
 from tassall.market_data.sources.base_source import BaseSource
 from tassall.market_data.sources.csv_source import CsvSource
 from tassall.market_data.sources.fredapi_source import FredApiSource
+from tassall.market_data.sources.norgate_source import NorgateDataSource
 from tassall.market_data.sources.tiingo_source import TiingoSource
 from tassall.market_data.sources.yfinance_source import YFinanceSource
 
@@ -61,6 +64,7 @@ def build_registry(
         YF     — always included, no API key required
         TIINGO — included only if TIINGO_API_KEY env var is set
         FRED   — included only if FRED_API_KEY env var is set
+        ND     - included only if the optional norgatedata package is installed
 
     User sources (PV, LZP) are registered by the optional
     ``tassall_user_sources`` package if it is installed; each resolves its
@@ -101,6 +105,17 @@ def build_registry(
         logger.warning(
             "FRED_API_KEY not set — FRED source unavailable. "
             "Set the environment variable to enable FRED data (DTB3, TB3MS, DFF, etc.)"
+        )
+
+    # ND: register when the optional package is present without importing it.
+    # The package import and its NDU-related side effects wait until first fetch.
+    if importlib.util.find_spec("norgatedata") is not None:
+        registry["ND"] = NorgateDataSource()
+    else:
+        logger.warning(
+            "norgatedata not installed - Norgate Data (ND) source unavailable. "
+            "Install with 'python -m pip install norgatedata' (requires a "
+            "Norgate Data subscription and the NDU app, norgatedata.com)."
         )
 
     # Optional user-sources package (separately installed). The narrow guard
