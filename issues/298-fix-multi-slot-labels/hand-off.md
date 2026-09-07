@@ -259,3 +259,35 @@ Verification:
   `ISNUMBER(FIND(" SPY "," "&INDIRECT("Model!$C"&(ROW()-0))&" "))`.
 
 No push, PR, merge, or `main` mutation was performed.
+
+## Verification record (Claude, 2026-09-07)
+
+Independent verification at /review-implementation, all clean:
+- Full suite 2491 green (1 skip) at implementation, 2494 after the
+  code-review fixes; ruff format/check, mypy src/, xenon (max-absolute B),
+  pip-audit all green at both states.
+- Real CLI runs: TDM N=1 and --set num_assets=2 (end_date pinned
+  2026-08-31). N=2 workbook: 180 joined Model tab Ticker labels and 182
+  joined Possession Signals labels ("VEU SPY"); asset tabs carry the
+  containment CF form.
+- N=1 parity: main-source run (PYTHONPATH to a main worktree's src,
+  engine-root cwd, shared cache) compared cell-by-cell via openpyxl ->
+  zero cell-value diffs on every sheet; re-verified after the code-review
+  fixes including a width check (Model col C identical).
+- Source faithful to spec GO v2 on all points (TAA gate via extracted
+  _resolve_model_ticker_series, model threading, asset-branch-only CF,
+  D3 unmodified gate); tests genuine incl. parametrized static/membership
+  PORTFOLIO slot-1 pins and exact formula-string pins.
+
+Matt-run /code-review 2026-09-07: zero correctness bugs, three cleanup
+findings, all applied as 7613ac2: (1) Ticker / Asset Signal columns now
+size to their longest joined label with a floor of 14
+(_label_column_width / _monthly_ticker_width; N=1 widths unchanged),
+(2) possession-table join moved after the reindex (no compute on
+discarded warmup rows), (3) _compute_winner_formula single-dispatch
+restructure with formula strings unchanged. Three width-helper tests
+added; a transient xenon C on write_hub_sheet was caught and fixed by
+extracting _monthly_ticker_width.
+
+Remaining owner acceptance: real-Excel check of the containment CF
+highlighting on an N>1 workbook.
