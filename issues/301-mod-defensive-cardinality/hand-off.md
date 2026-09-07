@@ -227,3 +227,29 @@ Git / GH boundary - Claude owns all of this, not you:
   and date matched the default branch workbook on sheet order and every cell
   value after removing only the new `Num Defensive Assets = 1` Parameters row.
   The temporary comparison worktree was removed.
+
+## Verification record (Claude, 2026-09-06)
+
+Independent verification at /review-implementation, all clean:
+- Full suite 2482 passed / 1 skipped; ruff format, ruff check, mypy src/,
+  xenon (max-absolute B), pip-audit all green.
+- Real CLI runs: TDM default and --set num_defensive_assets=2 (both
+  --excel-results, end_date pinned 2026-08-31). TD=2 workbook: Defensive
+  Signals shows "Asset Signal 1/2" while Offensive keeps the single
+  "Asset Signal"; Parameters records Num Assets 1 / Num Defensive Assets 2.
+- Parity: main-source run (PYTHONPATH to a main worktree's src, engine
+  root cwd, SHARED cache) compared cell-by-cell via openpyxl -> every
+  sheet identical except exactly the new "Num Defensive Assets = 1"
+  Parameters row. A first worktree-cwd attempt showed 5th-decimal diffs;
+  cause was fresh-cache Yahoo data vintage, not code (resolved on the
+  shared cache).
+- Source review faithful to spec GO v3 on all design points; specced
+  tests present and load-bearing; docs incl. DECISIONS entry + index
+  landed with the implementation.
+
+Matt-run /code-review 2026-09-06: one cleanup-grade finding (layer-entry
+debug logs printed only num_assets - the spec-D4 optional follow-along),
+applied as 9fd3252 with both cardinalities logged and the two log
+strings' pre-existing em-dashes converted to hyphens; affected checks and
+78 decisions/allocation tests re-run green. All other candidates refuted
+against the code.
