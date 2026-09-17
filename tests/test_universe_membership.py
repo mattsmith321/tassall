@@ -641,6 +641,7 @@ def test_coverage_is_per_membership_segment_and_partial_precedence_is_local():
     assert [(gap.window_start, gap.window_end) for gap in gaps] == [
         (date(2020, 1, 1), date(2020, 1, 10))
     ]
+    assert gaps[0].membership_explained is True
 
 
 def _coverage_model(
@@ -669,6 +670,57 @@ def test_significant_nan_run_inside_membership_still_raises():
 
     with pytest.raises(DataCoverageError, match="internal data gap"):
         _check_coverage(pd.DataFrame({"A": values}), model, trading_calendar=calendar)
+
+
+def test_closed_membership_segment_trailing_gap_is_explained():
+    calendar = pd.date_range("2020-01-01", "2020-01-20", freq="D")
+    values = pd.Series(np.nan, index=calendar)
+    values.loc[:"2020-01-10"] = 1.0
+    model = _coverage_model(
+        ((date(2020, 1, 1), date(2020, 1, 20)),),
+        end=date(2020, 1, 20),
+    )
+
+    gaps = _check_coverage(
+        pd.DataFrame({"A": values}), model, trading_calendar=calendar
+    )
+
+    assert len(gaps) == 1
+    assert gaps[0].membership_explained is True
+
+
+def test_open_membership_segment_lag_is_unexplained_on_open_run():
+    calendar = pd.date_range("2020-01-01", "2020-01-31", freq="D")
+    stale = pd.Series(np.nan, index=calendar)
+    stale.loc[:"2020-01-20"] = 1.0
+    fresh = pd.Series(1.0, index=calendar)
+    model = _coverage_model(((date(2020, 1, 1), None),))
+    model.open_run = True
+    model.offensive_tickers.append(_member("FRESH", (date(2020, 1, 1), None)))
+
+    gaps = _check_coverage(
+        pd.DataFrame({"A": stale, "FRESH": fresh}),
+        model,
+        trading_calendar=calendar,
+    )
+
+    assert len(gaps) == 1
+    assert gaps[0].ticker == "A"
+    assert gaps[0].membership_explained is False
+
+
+def test_open_membership_segment_lag_is_unexplained_on_closed_run():
+    calendar = pd.date_range("2020-01-01", "2020-01-31", freq="D")
+    values = pd.Series(np.nan, index=calendar)
+    values.loc[:"2020-01-20"] = 1.0
+    model = _coverage_model(((date(2020, 1, 1), None),))
+
+    gaps = _check_coverage(
+        pd.DataFrame({"A": values}), model, trading_calendar=calendar
+    )
+
+    assert len(gaps) == 1
+    assert gaps[0].membership_explained is False
 
 
 def test_wholly_future_member_has_no_coverage_gap():
@@ -700,6 +752,7 @@ def test_all_nan_membership_segment_uses_segment_start_fallback_bounds():
         date(2020, 1, 10),
         date(2020, 1, 20),
     )
+    assert gap.membership_explained is False
 
 
 def test_membership_end_after_last_canonical_holiday_row_is_covered():
@@ -813,15 +866,16 @@ def _membership_indicators(
         (
             ((date(2020, 3, 1), None),),
             [np.nan, np.nan, np.nan, 1.0],
-            [AssetLeadingShortfall("A", "offensive", 1)],
+            [AssetLeadingShortfall("A", "offensive", 1, membership_explained=True)],
         ),
+        # Aggregate re-entry rule: the later usable segment explains the shortfall.
         (
             (
                 (date(2020, 1, 1), date(2020, 1, 31)),
                 (date(2020, 4, 1), None),
             ),
             [np.nan, np.nan, np.nan, 1.0],
-            [AssetLeadingShortfall("A", "offensive", 1)],
+            [AssetLeadingShortfall("A", "offensive", 1, membership_explained=True)],
         ),
     ],
 )
@@ -844,3 +898,51 @@ def test_leading_shortfall_counts_only_membership_periods(windows, scores, expec
     )
 
     assert actual == expected
+
+
+def test_membership_leading_shortfall_never_usable_stays_unexplained():
+    index = pd.date_range("2020-01-31", periods=4, freq="ME")
+    model = Model(
+        "M",
+        "test",
+        "XDM",
+        offensive_tickers=[_member("A", (date(2020, 1, 1), None))],
+        defensive_tickers=[TickerConfig("DEF", "YF")],
+        indicators=["LBP"],
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+        ),
+    )
+
+    actual = _leading_asset_shortfalls(
+        model,
+        _membership_indicators(index, [np.nan] * len(index)),
+        pd.DataFrame(),
+        index,
+    )
+
+    assert actual == [AssetLeadingShortfall("A", "offensive", 4)]
+
+
+def test_absent_membership_score_column_stays_unexplained():
+    index = pd.date_range("2020-01-31", periods=4, freq="ME")
+    model = Model(
+        "M",
+        "test",
+        "XDM",
+        offensive_tickers=[_member("MISSING", (date(2020, 1, 1), None))],
+        defensive_tickers=[TickerConfig("DEF", "YF")],
+        indicators=["LBP"],
+        taa_config=TaaConfig(
+            default_lbp=LbpConfig(lengths=[1], units=["M"], weights=[100])
+        ),
+    )
+
+    actual = _leading_asset_shortfalls(
+        model,
+        _membership_indicators(index, [1.0] * len(index)),
+        pd.DataFrame(),
+        index,
+    )
+
+    assert actual == [AssetLeadingShortfall("MISSING", "offensive", 4)]

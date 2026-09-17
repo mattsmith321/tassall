@@ -1257,6 +1257,56 @@ class TestLeadingAssetShortfalls:
             AssetLeadingShortfall("ABSENT", None, 3),
         ]
 
+    def test_buy_and_hold_membership_late_availability_is_explained(self):
+        window_index = _make_monthly_index(3)
+        daily_index = pd.date_range("1998-01-01", "1998-03-31", freq="D")
+        model = _make_model()
+        model.strategy = "PORTFOLIO"
+        model.tickers = [
+            TickerConfig(
+                "LATE",
+                "YF",
+                membership=((date(1998, 1, 1), None),),
+            )
+        ]
+        availability = pd.DataFrame({"LATE": True}, index=daily_index)
+        availability.loc[:"1998-01-31", "LATE"] = False
+        indicators = IndicatorData(by_universe={}, trading_frequency="ME")
+
+        actual = _leading_asset_shortfalls(
+            model, indicators, availability, window_index
+        )
+
+        assert actual == [
+            AssetLeadingShortfall("LATE", None, 1, membership_explained=True)
+        ]
+
+    @pytest.mark.parametrize("column_present", [True, False])
+    def test_buy_and_hold_membership_never_usable_stays_unexplained(
+        self, column_present
+    ):
+        window_index = _make_monthly_index(3)
+        daily_index = pd.date_range("1998-01-01", "1998-03-31", freq="D")
+        model = _make_model()
+        model.strategy = "PORTFOLIO"
+        model.tickers = [
+            TickerConfig(
+                "DARK",
+                "YF",
+                membership=((date(1998, 1, 1), None),),
+            )
+        ]
+        availability = pd.DataFrame(index=daily_index)
+        if column_present:
+            availability["DARK"] = False
+        indicators = IndicatorData(by_universe={}, trading_frequency="ME")
+
+        actual = _leading_asset_shortfalls(
+            model, indicators, availability, window_index
+        )
+
+        assert actual == [AssetLeadingShortfall("DARK", None, 3)]
+
     def test_run_populates_shortfalls_using_pre_clip_window_grid(self):
         daily_index = pd.date_range("1997-12-01", "1998-03-15", freq="D")
         prices = _make_prices(["SPY", "AGG"], daily_index)

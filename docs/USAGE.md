@@ -289,6 +289,11 @@ the owner must separately blank the global value. `start_date` remains required.
 Open-ended runs retain the existing DATA GAP, effective-window, and CPI coverage
 warnings when current-period source data is not available.
 
+Point-in-time universe models summarize membership-explained trailing and
+leading data gaps in one WARNING per run. Current-member, no-data, and
+never-usable gaps remain individual WARNINGs. Run with `--info` to restore the
+per-ticker detail for explained gaps.
+
 ### LBP configuration
 
 In model INI files, `lbp_weights` accepts either a space-separated integer

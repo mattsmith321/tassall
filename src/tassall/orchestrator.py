@@ -647,6 +647,7 @@ class Orchestrator:
         strategy = self._build_strategy(strategy_class)
         result = strategy.run(prices=prices, model=config)
         self._log_leading_asset_shortfalls(result, label)
+        self._log_membership_gap_summary(prices, result, label)
         return prices, result
 
     def _fetch_composite_prices(
@@ -709,6 +710,9 @@ class Orchestrator:
             replay_label = f"{label} / {reference}"
             self._log_coverage_gaps(cached[1].price_data, replay_label)
             self._log_leading_asset_shortfalls(cached[1], replay_label)
+            self._log_membership_gap_summary(
+                cached[1].price_data, cached[1], replay_label
+            )
             return cached
 
         constituent = self.model_store.load_section(
@@ -739,7 +743,8 @@ class Orchestrator:
         for gap in prices.coverage_gaps:
             if gap.gap_type == "trailing":
                 days_behind = (gap.window_end - gap.data_end).days
-                logger.warning(
+                log = logger.info if gap.membership_explained else logger.warning
+                log(
                     "[%s] DATA GAP (trailing): %s data ends %s, "
                     "expected through %s (%d day(s) behind)",
                     label,
@@ -762,21 +767,45 @@ class Orchestrator:
     def _log_leading_asset_shortfalls(self, result: BacktestResult, label: str) -> None:
         """Log Simulation's per-asset leading selectability shortfalls."""
         for shortfall in result.leading_asset_shortfalls:
+            log = logger.info if shortfall.membership_explained else logger.warning
             if shortfall.role is None:
-                logger.warning(
+                log(
                     "[%s] DATA GAP (leading): %s missing %d periods",
                     label,
                     shortfall.ticker,
                     shortfall.periods,
                 )
             else:
-                logger.warning(
+                log(
                     "[%s] DATA GAP (leading): %s (%s) missing %d periods",
                     label,
                     shortfall.ticker,
                     shortfall.role,
                     shortfall.periods,
                 )
+
+    def _log_membership_gap_summary(
+        self, prices: PriceData, result: BacktestResult, label: str
+    ) -> None:
+        """Summarize membership-explained gaps demoted to INFO."""
+        trailing = sum(
+            1
+            for gap in prices.coverage_gaps
+            if gap.gap_type == "trailing" and gap.membership_explained
+        )
+        leading = sum(
+            1
+            for shortfall in result.leading_asset_shortfalls
+            if shortfall.membership_explained
+        )
+        if trailing or leading:
+            logger.warning(
+                "[%s] %d trailing / %d leading universe-member data gaps "
+                "(expected for point-in-time universes; run with --info for detail)",
+                label,
+                trailing,
+                leading,
+            )
 
     def _log_run_layers(
         self, label: str, prices: PriceData, result: Any, metrics: Any

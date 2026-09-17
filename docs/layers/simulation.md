@@ -220,6 +220,11 @@ Condensed from `docs/DECISIONS.md` (full rationale there):
 Leading asset shortfalls begin at a ticker's first membership window inside
 the simulation and count only membership-active periods. Pre-membership dates,
 gaps between membership windows, and wholly future memberships are silent.
+The diagnostic is aggregate per ticker and role across all active membership
+periods. A shortfall is membership-explained when the ticker becomes usable at
+least once inside that aggregate window; a ticker with no usable score or
+availability anywhere remains unexplained. The Orchestrator logs explained
+detail at INFO and includes it in one per-run WARNING summary.
 
 - **Transaction costs and slippage** — would deduct at rebalance events
   (detectable as `weights[t] != weights[t-1]`).

@@ -273,6 +273,7 @@ class TestCompositeAssembly:
         )
 
         assert [gap.ticker for gap in result.coverage_gaps] == ["STALE"]
+        assert result.coverage_gaps[0].membership_explained is False
 
     def test_benchmark_only_column_does_not_define_open_frontier(self) -> None:
         model = Model(

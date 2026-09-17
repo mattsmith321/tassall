@@ -407,7 +407,15 @@ def _taa_leading_asset_shortfalls(
                 periods = len(active_index)
             if periods > 0:
                 shortfalls.append(
-                    AssetLeadingShortfall(ticker, universe.value, periods)
+                    AssetLeadingShortfall(
+                        ticker,
+                        universe.value,
+                        periods,
+                        membership_explained=(
+                            config.membership is not None
+                            and periods < len(active_index)
+                        ),
+                    )
                 )
     return shortfalls
 
@@ -435,7 +443,16 @@ def _buy_and_hold_leading_asset_shortfalls(
         else:
             periods = len(active_index)
         if periods > 0:
-            shortfalls.append(AssetLeadingShortfall(ticker, None, periods))
+            shortfalls.append(
+                AssetLeadingShortfall(
+                    ticker,
+                    None,
+                    periods,
+                    membership_explained=(
+                        config.membership is not None and periods < len(active_index)
+                    ),
+                )
+            )
     return shortfalls
 
 

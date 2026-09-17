@@ -332,10 +332,11 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     config = _apply_overrides(config, spec.overrides)   # sweep/--set runs only
     strategy_class = STRATEGY_REGISTRY.get(config.strategy)  # unknown key → fail fast
     prices = market_data.fetch(config)  # composites use fetch_composite after constituent runs
-    # log trailing and partial coverage-gap warnings (PriceData.coverage_gaps)
+    # log trailing gaps (INFO if membership-explained) and partial warnings
     Orchestrator.validate_frequency_compatibility(prices, config)  # fail fast
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
-    # log leading selectability warnings (result.leading_asset_shortfalls)
+    # log leading gaps (INFO if membership-explained; otherwise WARNING)
+    # warn once with the membership-explained trailing / leading summary
     metrics = analytics_layer.compute(result, config, run_context)
     excel_presenter.render(result, metrics, model=config, output_dir=...)  # --excel-results
 scores = compute_batch_scores(summary_records)             # complete batch only
