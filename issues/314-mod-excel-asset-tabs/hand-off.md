@@ -214,3 +214,30 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Codex, 2026-09-16)
+
+- Added `--excel-results-with-assets`; it implies `--excel-results` and passes
+  the independent `excel_assets` boolean through verify, run, batch, serial,
+  parallel, worker-task, and per-run orchestration seams.
+- `ExcelPresenter.render(..., include_asset_tabs=False)` now writes only the
+  benchmark candidate and the risk-free candidate under its existing gate by
+  default. Opt-in mode restores every eligible asset tab. Selection, exemption,
+  and omission logging live in module helpers; `render()` remains B (7).
+- Split the Read Me asset entry into accurate default and opt-in copy, retained
+  benchmark chart series gating, and added coverage for default/forced output,
+  buy-and-hold risk-free gating, missing metrics, omission logs,
+  `MODEL|Section`, benchmark identity cases, CLI/verify derivation, serial and
+  worker plumbing, and auto-open behavior. Existing full-spoke tests explicitly
+  opt in, including the model-blend integration test.
+- Updated `docs/USAGE.md`, the Presentation layer contract/behavior/decision
+  documentation, and the September decision shard plus index.
+- Focused tests: 932 passed.
+- Full suite: 2,534 passed, 1 skipped.
+- Real CLI: ran TDM with a one-value sweep (to suppress GUI opening) under both
+  `--excel-results` and `--excel-results-with-assets`. The slim workbook wrote
+  only BIL and benchmark SPY asset tabs; the opt-in workbook restored BND and
+  VEU. The slim Model tab retained all four `Benchmark (SPY)` chart series.
+- Local gates: `ruff format .` clean; `ruff check .` clean; strict `mypy src/`
+  clean (48 files); xenon clean at max-absolute B / max-modules B / max-average
+  A; pip-audit reported no known vulnerabilities. `git diff --check` is clean.

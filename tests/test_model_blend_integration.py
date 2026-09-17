@@ -235,6 +235,7 @@ class TestModelBlendIntegration:
             [RunSpec(model_name="CSV-Blend-Test")],
             config_dir=_CONFIG_DIR,
             excel_results=True,
+            excel_assets=True,
             output_dir=output_dir,
         )
 

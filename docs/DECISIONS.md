@@ -124,3 +124,4 @@ this index.
 - 2026-09-06 [Defensive selection cardinality is independent (#301)](decisions/2026-09.md#2026-09-06-defensive-selection-cardinality-is-independent-301)
 - 2026-09-07 [Model Trades uses combined-allocation episodes (#299)](decisions/2026-09.md#2026-09-07-model-trades-uses-combined-allocation-episodes-299)
 - 2026-09-07 [Norgate Data is an optional engine source (#308)](decisions/2026-09.md#2026-09-07-norgate-data-is-an-optional-engine-source-308)
+- 2026-09-16 [Per-asset results tabs are opt-in (#314)](decisions/2026-09.md#2026-09-16-per-asset-results-tabs-are-opt-in-314)
