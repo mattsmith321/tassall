@@ -8,7 +8,7 @@ explain keeps its existing per-ticker WARNING
 `src/tassall/simulation/simulation.py`, `src/tassall/orchestrator.py`, tests,
 docs (see Docs)
 **Branch:** mod/membership-gap-classification  (this PR closes #310)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -47,8 +47,12 @@ universe-sourced tickers. Owner decisions recorded on the #310 body
 (2026-09-17):
 
 - Structural classification, no day tolerance.
-- Leading shortfalls on membership tickers with some usable data are explained.
-- A member with zero valid rows in a segment is never explained.
+- Leading shortfalls on membership tickers that ever became usable inside
+  their membership are explained.
+- A member with zero valid rows in a membership segment is never explained on
+  the Market Data (trailing) side; a member that never became usable anywhere
+  in its membership is never explained on the Simulation (leading) side
+  (review #1 narrowing, owner-approved 2026-09-17; see D3).
 - The flag lives on the two contracts, set by the producing layer.
 - One summary WARNING per run label, emitted after the strategy run, both
   counts always shown; per-ticker detail for explained gaps at INFO.
@@ -177,6 +181,27 @@ active window, including the "ticker absent from the frame" branch) stays
 `False`. Membership-free tickers stay `False`. No change to how `periods` is
 counted, to `_effective_universe_members`, or to `_leading_unavailable_periods`.
 
+**Aggregate rule, deliberately not segment-aware (review #1).** The shortfall
+is one aggregate count per ticker and role by contract: `_membership_periods`
+unions every membership segment into one `active_index`, and
+`_leading_unavailable_periods` counts one leading unusable run across that
+union. The leading rule is therefore "explained if the member ever became
+usable inside its membership; unexplained if it never did". The
+zero-valid-segment exclusion applies to Market Data trailing records only
+(D2). Consequences, stated so the implementation is unambiguous:
+
+- A re-entry member whose first segment is wholly unusable but whose later
+  segment scores is `membership_explained=True` on the leading side. No
+  safety signal is lost: a first segment with no price rows at all already
+  produces an unflagged (WARNING) trailing record from
+  `_check_membership_coverage`, so that case stays loud from the price side.
+  A first segment with prices but no scores is the short-stint-without-
+  lookback shape the issue already calls expected.
+- A single-segment member whose scores are never usable (a stint shorter than
+  its lookback with no prior history, or a mapping failure) stays `False` and
+  loud; T8 pins it.
+- No per-segment helper is added to Simulation.
+
 ### D4. Orchestrator routing and summary
 
 `_log_coverage_gaps(prices, label)` (orchestrator.py:737): in the trailing loop,
@@ -302,6 +327,9 @@ Simulation (`tests/test_universe_membership.py` or
 - T7 Extend `test_leading_shortfall_counts_only_membership_periods`: the two
   non-empty expectations become
   `AssetLeadingShortfall("A", "offensive", 1, membership_explained=True)`.
+  The third parametrized case (January closed segment wholly unusable, April
+  open segment usable) is the re-entry regression for the D3 aggregate rule
+  and deliberately expects `True`; add a one-line comment naming it as such.
 - T8 Membership ticker with all-NaN scores across its whole active window ->
   `periods == len(active_index)` and `membership_explained is False`.
 - T9 Membership ticker absent from the score frame -> `False`.
@@ -309,6 +337,11 @@ Simulation (`tests/test_universe_membership.py` or
   ticker with late availability -> `True`; membership-free late ticker ->
   `False` (existing `LATE` / `ABSENT` case at test_simulation.py:1256 keeps
   passing unchanged, which is T10's membership-free half).
+- T10b Buy-and-hold membership ticker never usable: one case with an all-False
+  availability column across its whole active window and one case absent from
+  the availability frame -> `periods == len(active_index)` and
+  `membership_explained is False` in both. This is the buy-and-hold mirror of
+  T8 / T9 so both D3 constructor sites pin the never-usable exclusion.
 
 Orchestrator (`tests/test_orchestrator.py`):
 

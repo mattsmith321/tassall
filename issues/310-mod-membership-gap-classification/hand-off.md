@@ -63,3 +63,60 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-09-17)
+
+Findings:
+
+- **Blocking - D3 contradicts the stated zero-valid-segment rule for re-entry
+  members.** `_membership_periods()` unions every active segment into one
+  `active_index`, and `_leading_unavailable_periods()` counts one leading False
+  run across that union. Therefore `periods < len(active_index)` is true when a
+  ticker's first membership segment is wholly unusable but a later re-entry
+  segment has a usable score. The third T7 case already has exactly that shape
+  (January is the complete first segment and is unusable; April is the later
+  segment and is usable) and expects `membership_explained=True`. That conflicts
+  with the owner decision that a member with zero valid rows in a segment is
+  never explained. Revise the spec either to make leading classification
+  segment-aware and add the re-entry regression, or explicitly narrow the
+  zero-valid-segment rule to Market Data trailing records and state that a
+  later usable segment makes the aggregate leading shortfall explained. The
+  implementation cannot satisfy both current statements.
+- **Test gap - the buy-and-hold producer does not cover its membership-wide
+  never-usable exclusion.** T10 exercises a membership buy-and-hold ticker with
+  late availability (`True`) and reuses an existing membership-free absent
+  ticker (`False`), but no test gives a membership buy-and-hold ticker an
+  all-False or absent availability column and asserts `membership_explained is
+  False`. T8/T9 exercise the distinct TAA score-frame path. Add the symmetric
+  buy-and-hold case so both D3 constructor sites pin the safety exclusion.
+- D2 otherwise matches the current producer topology. In
+  `_canonical_membership_segments`, `is_open` is derived directly from the
+  literal membership end (`end is None`), while run-bound clipping changes only
+  the canonical segment end. `model.open_run` changes the horizon selection but
+  not `is_open`. `_expand_rows` gives every ticker present in the last universe
+  snapshot an open-ended window, including adjacent-window merges and
+  re-entries, so a current file member is not made closed by expansion. The
+  no-valid branch remains unflagged. All other source constructors are
+  membership-free trailing or partial records, and the composite membership
+  seam delegates to `_check_coverage`, so no membership trailing producer is
+  omitted.
+- The Orchestrator placement is complete. Direct runs, `run`, serial and
+  parallel batches, sweeps/`--all`, and verification all converge on
+  `_run_loaded_model`; only cached constituent reuse bypasses it, and D4 adds
+  the replay call there. That yields one summary per executed or replayed label
+  without doubling the ordinary path. T15 is achievable with `_run_specs` by
+  supplying the fake prices/result pair carrying explained records; it need
+  not perform a real membership fetch, and T13 pins the exact summary text.
+- The defaulted trailing contract fields preserve current positional
+  construction and equality behavior. No source consumer hashes these records,
+  serializes them into summary/Excel rows, or includes them in the PriceData
+  memo key; Presentation only reads record presence/type. Pickling the enclosing
+  run objects remains ordinary dataclass pickling. No compatibility blocker was
+  found.
+- Complexity does not require the optional extraction. Current radon CC is 7
+  for `_log_coverage_gaps` and 3 for
+  `_log_leading_asset_shortfalls`; one level-selection branch in each remains
+  within the CC <= 10 gate.
+
+NO-GO (resolve the D3 re-entry/zero-valid-segment contradiction and add the
+missing buy-and-hold never-usable regression)
