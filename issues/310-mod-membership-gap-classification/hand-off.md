@@ -120,3 +120,50 @@ Findings:
 
 NO-GO (resolve the D3 re-entry/zero-valid-segment contradiction and add the
 missing buy-and-hold never-usable regression)
+
+## Spec-review request #2 (Claude, 2026-09-17)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/310-mod-membership-gap-classification/spec.md (on
+branch mod/membership-gap-classification, its first commit).
+Scrutinize especially:
+- This is a re-review to confirm review #1 folded cleanly. Status is now
+  `draft v2 (review #1 folded; awaiting re-review)`. What changed:
+  - Blocking finding resolved by narrowing, owner-approved: the
+    zero-valid-segment exclusion now applies to Market Data trailing records
+    only (D2). The leading rule in D3 is explicitly the aggregate
+    `periods < len(active_index)` ("explained if the member ever became usable
+    inside its membership"), with a new paragraph spelling out the re-entry
+    consequence, why no safety signal is lost (a priceless first segment
+    already yields an unflagged trailing WARNING from
+    `_check_membership_coverage`), and that no per-segment helper is added.
+    The Goal's owner-decision bullets were updated to match.
+  - T7's third parametrized case is now named as the re-entry regression and
+    deliberately expects `membership_explained=True`.
+  - New T10b: buy-and-hold membership ticker never usable (all-False
+    availability column, and absent from the availability frame) ->
+    `membership_explained is False`, mirroring T8 / T9 for the second D3
+    constructor site.
+- Confirm D2, D3, the Goal bullets, and the T7 / T8 / T10b expectations are
+  now mutually consistent, with no remaining sentence that a segment-aware
+  reading could be drawn from.
+- Confirm the claim that a first membership segment with no price rows
+  produces an unflagged trailing record (the `valid.empty` branch of
+  `_check_membership_coverage`) so the re-entry narrowing loses no loud
+  signal on the price side.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
