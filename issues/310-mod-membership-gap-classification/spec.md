@@ -8,7 +8,7 @@ explain keeps its existing per-ticker WARNING
 `src/tassall/simulation/simulation.py`, `src/tassall/orchestrator.py`, tests,
 docs (see Docs)
 **Branch:** mod/membership-gap-classification  (this PR closes #310)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v2 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

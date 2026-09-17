@@ -167,3 +167,65 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-17)
+
+Findings:
+
+- Review #1's blocking ambiguity is resolved. The Goal now scopes
+  zero-valid-segment handling to Market Data and defines Simulation's rule over
+  the union of all membership-active periods. D3 repeats that aggregate rule,
+  explicitly covers a wholly unusable first segment followed by a usable
+  re-entry, and rejects a per-segment Simulation interpretation. D1, D2, D3,
+  T7, and T8 are mutually consistent with that decision.
+- The price-side safety claim matches the current code. For every canonical
+  membership segment with no valid rows, `_check_membership_coverage` enters
+  `valid.empty` and constructs a trailing `CoverageGap` without the new flag;
+  the default remains `False`, so the Orchestrator retains its per-ticker
+  WARNING. A missing source result either remains an all-NaN assembled ticker
+  column and reaches that branch when other price rows establish the calendar,
+  or fails the fetch earlier and cannot be silently summarized.
+- T10b closes review #1's test gap. Its all-False and absent-column cases cover
+  both buy-and-hold paths that set `periods == len(active_index)` and therefore
+  pin `membership_explained=False`, symmetrically with the TAA T8/T9 cases.
+  T10 still pins the positive membership case and preserves the
+  membership-free default.
+- No remaining correctness, acceptance-test, scope, guardrail, layer-boundary,
+  contract-compatibility, execution-path, or complexity issue was found. The
+  implementation remains fully specified by the revised document.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-17)
+
+Repo access assumed. The spec at
+issues/310-mod-membership-gap-classification/spec.md is the source of truth.
+Follow the five-step order in its Implementation section (contracts first, then
+Market Data, Simulation, Orchestrator, docs); one commit or one per step, your
+call. Keep every existing WARNING's message text byte-for-byte unchanged, the
+tests pin it. The Decision log paragraph in D4 and the Docs section name the
+six docs to touch, including the new `docs/decisions/2026-09.md` entry and its
+`docs/DECISIONS.md` index line. Plain hyphens in all prose, log text, and
+comments; no em-dashes.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/membership-gap-classification (already
+  created; the issue folder is its first commit). Commit your implementation
+  there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
