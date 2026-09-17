@@ -6,7 +6,7 @@ the benchmark tab (and the risk-free tab under its existing gate) is always kept
 **Files:** `src/tassall/presentation/cli.py`, `src/tassall/orchestrator.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** mod/excel-asset-tabs  (this PR closes #314)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -145,17 +145,38 @@ defaults to `False`:
   all_asset_names: set[str] = set(metrics.asset_metrics or {})
   if not _show_risk_free_tab(result, model, bm_ticker):
       all_asset_names.discard(model.risk_free_ticker.ticker)
-  asset_sheet_names = (
-      all_asset_names
-      if include_asset_tabs
-      else _required_asset_sheet_names(all_asset_names, model, result)
+  asset_sheet_names = _select_asset_sheet_names(
+      all_asset_names, model, result, include_asset_tabs, metrics.model_name
   )
   hub_sheet_names = {_SHEET_MODEL, _SHEET_OFFENSIVE, _SHEET_DEFENSIVE} | asset_sheet_names
   ```
 
-  with a module-level helper:
+  `render()` gains no new decision: the conditional selection and the
+  omission log (below) both live in module-level helpers. Radon reports
+  `render()` at B (7) on main; it must stay at B (7) after this change.
 
   ```python
+  def _select_asset_sheet_names(
+      candidates: set[str],
+      model: Model,
+      result: BacktestResult,
+      include_asset_tabs: bool,
+      model_name: str,
+  ) -> set[str]:
+      """Choose which asset tabs to write; log the omitted count when suppressed."""
+      if include_asset_tabs:
+          return set(candidates)
+      keep = _required_asset_sheet_names(candidates, model, result)
+      omitted = len(candidates) - len(keep)
+      if omitted:
+          logger.info(
+              "[%s] %d asset tabs omitted (--excel-results-with-assets includes them)",
+              model_name,
+              omitted,
+          )
+      return keep
+
+
   def _required_asset_sheet_names(
       candidates: set[str], model: Model, result: BacktestResult
   ) -> set[str]:
@@ -182,18 +203,17 @@ defaults to `False`:
     `hub_sheet_names`. The benchmark line on the hub charts therefore
     survives suppression by construction; a test pins it (T4).
   - The benchmark tab is written even when the benchmark is also a universe
-    member (one tab, same as today).
-- Log the omission once per workbook, INFO level, immediately after the loop
-  when `include_asset_tabs` is False:
-
-  ```python
-  omitted = len(all_asset_names) - len(asset_sheet_names)
-  if not include_asset_tabs and omitted:
-      logger.info(
-          "[%s] %d asset tabs omitted (--excel-results-with-assets includes them)",
-          metrics.model_name, omitted,
-      )
-  ```
+    member (one tab, same as today). When the benchmark is also the risk-free
+    ticker, `_show_risk_free_tab` already returns True and the set logic
+    yields one tab, same as today.
+  - Only the benchmark tab is a cross-sheet chart source
+    (`_hub_chart_series_specs`, excel.py:2288, adds only Model, the current
+    sheet, and the benchmark). The risk-free tab is retained purely by its
+    existing gate, not because anything reads it. The Read Me copy (D4) keeps
+    those two reasons distinct.
+- The omission is logged once per workbook at INFO level from
+  `_select_asset_sheet_names` (above), only when tabs are suppressed and the
+  omitted count is non-zero.
 
 ### D4. Read Me entry (excel.py)
 
@@ -210,14 +230,18 @@ defaults to `False`:
   _READ_ME_ASSET_TABS_OMITTED = (
       "Asset tabs",
       "Per-asset performance tabs are omitted by default to keep the workbook "
-      "small. The benchmark tab (and the risk-free tab when applicable) is "
-      "still included because the Model, Offensive and Defensive charts read "
-      "from it. Re-run with --excel-results-with-assets to include a "
-      "performance tab for every asset in the model's universes.",
+      "small. The benchmark tab is still included because the Model, "
+      "Offensive and Defensive charts read from it, and the risk-free tab is "
+      "retained when its usual rule applies. Re-run with "
+      "--excel-results-with-assets to include a performance tab for every "
+      "asset in the model's universes.",
   )
   ```
 
-  The included wording is today's text verbatim (excel.py:122-126).
+  The included wording is today's text verbatim (excel.py:122-126). The
+  omitted wording gives each retained tab its own reason (review #1): only
+  the benchmark tab is a chart source; the risk-free tab keeps its existing
+  gate.
 - `write_read_me_sheet(wb, styles)` (excel.py:2708) gains
   `include_asset_tabs: bool` and appends the matching constant after the
   fixed `_READ_ME_CONTENT` entries; `render()` passes it through at
@@ -241,9 +265,11 @@ testable via `render(include_asset_tabs=...)`), then D2, then D1, then docs.
 
 ## Tests
 
-Per `docs/AGENTS.md` -> Testing Conventions. Existing tests that assert a
-ticker tab exists (e.g. `tests/presentation/test_excel.py:2127-2128` VFINX /
-VBMFX) pass `include_asset_tabs=True` explicitly; do not weaken them. The
+Per `docs/AGENTS.md` -> Testing Conventions. Every existing test that opens
+or asserts on a universe-asset sheet (VFINX, VBMFX, VGTSX, SPY, ...; e.g.
+`tests/presentation/test_excel.py:2127-2128` and any test whose subject is
+the full spoke layout) passes `include_asset_tabs=True` explicitly; do not
+weaken them. Tests that only touch the benchmark tab need no change. The
 `_EXPECTED_READ_ME_CONTENT` mirror in `tests/presentation/test_excel.py:150`
 splits the same way as D4.
 
@@ -253,9 +279,10 @@ splits the same way as D4.
   and NOT the two universe tickers. Tab order otherwise unchanged.
 - T2 (presenter forced): same fixture with `include_asset_tabs=True` -> all
   four asset tabs present, sorted after Defensive.
-- T3 (rf gate still applies under suppression): a config where
-  `_show_risk_free_tab` is False -> no rf tab in either state; benchmark tab
-  present in both.
+- T3 (rf gate still applies under suppression): parameterized over an ASSET
+  model and a PORTFOLIO model (both buy-and-hold, empty
+  `indicator_data.by_universe`, so `_show_risk_free_tab` is False) -> no rf
+  tab in either state; benchmark tab present in both.
 - T4 (benchmark chart series survives): in the default state the Model tab
   chart still carries the benchmark cross-sheet series (extend
   `test_model_tab_chart_series_order` or add a sibling) and xlsxwriter emits
@@ -279,6 +306,20 @@ splits the same way as D4.
   3730, 3971) are updated for the extra element.
 - T10 (auto-open unchanged): a single-model run with only the new flag
   resolves `open_per_model=True` under the existing rule.
+- T11 (MODEL|Section benchmark): a model whose benchmark is a `MODEL|Section`
+  reference (its `TickerConfig.ticker` is the bare section name and matches
+  the `asset_metrics` key) -> default state writes exactly that one benchmark
+  tab and the Model chart keeps the benchmark series; forced state adds the
+  universe tabs.
+- T12 (benchmark == universe member): benchmark ticker also in the offensive
+  universe -> exactly one tab for it in both states; no duplicate, no missing
+  tab.
+- T13 (benchmark == risk-free): `benchmark_ticker == risk_free_ticker` ->
+  exactly one tab for it in both states (the rf keep-guard and the benchmark
+  exemption collapse to the same name).
+- T14 (complexity pin): after implementation, `radon cc` reports
+  `ExcelPresenter.render` at B (7), unchanged from main (verified via the
+  xenon gate; no test code needed, listed here as an acceptance check).
 
 Acceptance:
 - `tassall <ETF model> --excel-results` produces a workbook whose only asset
@@ -294,9 +335,11 @@ Acceptance:
 - No new `contracts.py` dataclass; no `AppConfig` / `OrchestratorConfig`
   field.
 - The signal frame and analytics are untouched.
-- xenon gate: max-absolute B, cyclomatic complexity <= 10. `render()` is
-  already long; keep the exemption logic in the `_required_asset_sheet_names`
-  helper so `render()` gains at most one branch.
+- xenon gate: max-absolute B, cyclomatic complexity <= 10. `render()` is at
+  B (7) on main. All new decisions (the include/suppress choice, the
+  omission-log condition, the exemption logic) live in the two module-level
+  helpers in D3, so `render()` gains zero decisions and stays at B (7). Do
+  not inline any of them into `render()`.
 - Plain hyphens in all prose, help text, and log lines; no em-dashes.
 
 ## Docs
