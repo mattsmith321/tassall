@@ -119,11 +119,21 @@ _READ_ME_CONTENT: tuple[tuple[str, str], ...] = (
         "statistics, annual and monthly returns, and charts - the same layout as "
         "the Model tab but scoped to defensive periods.",
     ),
-    (
-        "Asset tabs",
-        "The remaining tabs show the same performance view for each individual "
-        "asset in the model's universes, plus the risk-free asset when applicable.",
-    ),
+)
+
+_READ_ME_ASSET_TABS_INCLUDED = (
+    "Asset tabs",
+    "The remaining tabs show the same performance view for each individual "
+    "asset in the model's universes, plus the risk-free asset when applicable.",
+)
+
+_READ_ME_ASSET_TABS_OMITTED = (
+    "Asset tabs",
+    "Per-asset performance tabs are omitted by default to keep the workbook "
+    "small. The benchmark tab is still included because the Model, Offensive "
+    "and Defensive charts read from it, and the risk-free tab is retained when "
+    "its usual rule applies. Re-run with --excel-results-with-assets to include "
+    "a performance tab for every asset in the model's universes.",
 )
 
 # Number formats. Every percent surface shares one rule: thousands
@@ -438,6 +448,8 @@ class ExcelPresenter:
         metrics: MetricsResult,
         model: Model,
         output_dir: Path | str = Path("output"),
+        *,
+        include_asset_tabs: bool = False,
     ) -> Path:
         import xlsxwriter
 
@@ -459,9 +471,16 @@ class ExcelPresenter:
         # sheet existence — prevents xlsxwriter "Unknown worksheet reference" warnings.
         # The risk-free ticker keeps its asset_metrics entry (Sharpe/Sortino input
         # for every strategy) but only earns a tab per _show_risk_free_tab().
-        asset_sheet_names: set[str] = set(metrics.asset_metrics or {})
+        all_asset_names: set[str] = set(metrics.asset_metrics or {})
         if not _show_risk_free_tab(result, model, bm_ticker):
-            asset_sheet_names.discard(model.risk_free_ticker.ticker)
+            all_asset_names.discard(model.risk_free_ticker.ticker)
+        asset_sheet_names = _select_asset_sheet_names(
+            all_asset_names,
+            model,
+            result,
+            include_asset_tabs,
+            metrics.model_name,
+        )
         hub_sheet_names: set[str] = {
             _SHEET_MODEL,
             _SHEET_OFFENSIVE,
@@ -487,7 +506,7 @@ class ExcelPresenter:
             coverage_gaps=coverage_gaps,
             spoke_label_shift=spoke_label_shift,
         )
-        write_read_me_sheet(wb, styles)
+        write_read_me_sheet(wb, styles, include_asset_tabs)
         write_parameters_sheet(wb, model, styles)
         write_metrics_sheet(wb, metrics, model, result, styles)
         write_trades_sheet(wb, metrics, model, styles)
@@ -870,6 +889,39 @@ def _show_risk_free_tab(result: BacktestResult, model: Model, bm_ticker: str) ->
         and model.taa_config.possession_mode == POSSESSION_MODE_ABSOLUTE
     )
     return pipeline_ran and absolute_mode
+
+
+def _select_asset_sheet_names(
+    candidates: set[str],
+    model: Model,
+    result: BacktestResult,
+    include_asset_tabs: bool,
+    model_name: str,
+) -> set[str]:
+    """Choose which asset tabs to write; log the omitted count when suppressed."""
+    if include_asset_tabs:
+        return set(candidates)
+    keep = _required_asset_sheet_names(candidates, model, result)
+    omitted = len(candidates) - len(keep)
+    if omitted:
+        logger.info(
+            "[%s] %d asset tabs omitted (--excel-results-with-assets includes them)",
+            model_name,
+            omitted,
+        )
+    return keep
+
+
+def _required_asset_sheet_names(
+    candidates: set[str], model: Model, result: BacktestResult
+) -> set[str]:
+    """Return asset tabs required even when optional per-asset tabs are hidden."""
+    benchmark = model.benchmark_ticker.ticker
+    risk_free = model.risk_free_ticker.ticker
+    keep = {benchmark}
+    if _show_risk_free_tab(result, model, benchmark):
+        keep.add(risk_free)
+    return keep & candidates
 
 
 def _write_pct(
@@ -2705,13 +2757,20 @@ def write_asset_sheet(
     )
 
 
-def write_read_me_sheet(wb: Any, styles: dict[str, Any]) -> None:
-    """Write the static workbook orientation tab."""
+def write_read_me_sheet(
+    wb: Any, styles: dict[str, Any], include_asset_tabs: bool
+) -> None:
+    """Write the workbook orientation tab with the active asset-tab policy."""
     ws = wb.add_worksheet(_SHEET_READ_ME)
     ws.write(0, 0, _SHEET_READ_ME, styles["heading1"])
 
     row_idx = 2
-    for heading, body in _READ_ME_CONTENT:
+    asset_tabs_entry = (
+        _READ_ME_ASSET_TABS_INCLUDED
+        if include_asset_tabs
+        else _READ_ME_ASSET_TABS_OMITTED
+    )
+    for heading, body in (*_READ_ME_CONTENT, asset_tabs_entry):
         ws.write(row_idx, 0, heading, styles["bold"])
         ws.write(row_idx + 1, 0, body, styles["read_me_body"])
         row_idx += 3

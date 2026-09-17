@@ -58,11 +58,13 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   signal tabs' LBP score columns; `decision_data` feeds their unshifted picks;
   allocations feed the Model hold labels; and `price_data.source_tickers`
   feeds spoke-tab Ticker columns when backfill provenance exists.
-- **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys
-  decide which per-asset tabs exist; `allocation_stats` fills the Metrics
-  sheet's allocation table; `trades_report` gates and fills the Trades sheet;
-  `annual_inflation` fills every hub's annual table; the real pair fills the
-  Metrics and summary products; `run_context.run_id` names the output file.
+- **`MetricsResult`** (behavior: `analytics.md`). `asset_metrics` keys are the
+  candidates for per-asset tabs; `include_asset_tabs` and the benchmark /
+  risk-free exemptions decide which candidates are written. `allocation_stats`
+  fills the Metrics sheet's allocation table; `trades_report` gates and fills
+  the Trades sheet; `annual_inflation` fills every hub's annual table; the real
+  pair fills the Metrics and summary products; `run_context.run_id` names the
+  output file.
 - **`Model`** (hydration behavior: `model-store.md`). Read for the
   Parameters tab, `benchmark_ticker`, and risk-free tab gating
   (`taa_config.possession_mode`, ticker-list membership).
@@ -96,10 +98,16 @@ written. `--excel-dump` follows the same opening rule. Programmatic
 Orchestrator callers opt in separately and default to no GUI launch.
 
 **Tab order:** `Model | Read Me | Parameters | Metrics | Trades | Possession Signals |
-Offensive Signals | Defensive Signals | Offensive | Defensive | <asset tabs,
-sorted>`. Trades is omitted when `trades_report` is `None`; the three signal
-tabs are always emitted and use a not-available line when their indicator
-universe is missing or empty.
+Offensive Signals | Defensive Signals | Offensive | Defensive | <benchmark tab,
+plus risk-free when gated in; every eligible asset tab only with
+--excel-results-with-assets, sorted>`. Trades is omitted when `trades_report`
+is `None`; the three signal tabs are always emitted and use a not-available
+line when their indicator universe is missing or empty.
+
+The Read Me sheet's final "Asset tabs" entry reflects the active mode. The
+default text explains the omitted tabs and names
+`--excel-results-with-assets`; the opt-in workbook retains the original
+all-assets description in the same cells.
 
 **Parameters ticker rendering:** Model Identity includes the effective model
 source. Traded, universe, benchmark, risk-free, and inflation tickers render as bare
@@ -277,6 +285,7 @@ actually ran (`indicator_data.by_universe` non-empty) **and**
 `possession_mode == "ABSOLUTE"` (BREADTH never consults the rf score).
 Keep-guard: an rf that is also a traded/universe member or the benchmark
 keeps its tab on those grounds. Benchmark tab behavior is unconditional.
+This gate is unchanged when optional per-asset tabs are suppressed.
 
 ---
 
@@ -379,6 +388,7 @@ opt-in gate; non-baselined excluded sections are skipped anyway).
 | Flag | Effect |
 |---|---|
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
+| `--excel-results-with-assets` | the per-run workbook plus every eligible per-asset spoke; implies `--excel-results` |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI; auto-enabled in big-sweep mode (>= `BIG_SWEEP_THRESHOLD` runs, #189), where it replaces the inline Run Summary block |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
 | `--verify` | run only models with a valid `verify:` baseline, replace the console Run Summary with a compact PASS/FAIL block, and exit 1 on any mismatch or failed run; incompatible with `--set`, `--sweep`, and `--dry-run` |
@@ -558,9 +568,11 @@ that so far live only in code/spec docs:
 - **`render()` receives `Model`** — supersedes the original "never receives
   Model" rule; the Parameters tab and rf-tab gating made it unavoidable.
 - **`xlsxwriter` only** — no `openpyxl` in src.
-- **Hub-and-spoke workbook design** — every comparable series (model,
-  universes, benchmark, assets) gets the same tab layout, so navigation is
-  uniform and charts can cross-reference sheets by name.
+- **Hub-and-spoke workbook design** - every comparable series uses the same tab
+  layout. The fixed Model and universe hubs are always present; a benchmark
+  candidate and gated risk-free candidate are retained. Optional asset spokes
+  are included only with `--excel-results-with-assets` since #314. Charts
+  retain the benchmark spoke they cross-reference.
 - **Winner CF keys on Model hold-era columns** - hub-tab highlights reference
   Model's Possession/Ticker labels (what was held), not signal-tab decisions,
   so highlighted returns align with holdings. The earlier Possession-tab

@@ -2495,6 +2495,47 @@ class TestVerifyMode:
         assert baseline.data_source == "YF"
         assert "PASS,VERIFIED" in capsys.readouterr().out
 
+    @pytest.mark.parametrize(
+        ("excel_args", "expected_results", "expected_assets"),
+        [
+            ([], False, False),
+            (["--excel-results"], True, False),
+            (["--excel-results-with-assets"], True, True),
+            (
+                ["--excel-results", "--excel-results-with-assets"],
+                True,
+                True,
+            ),
+        ],
+    )
+    def test_excel_asset_flags_are_derived_for_verify(
+        self,
+        monkeypatch,
+        verify_config_dir,
+        excel_args,
+        expected_results,
+        expected_assets,
+    ):
+        orchestrator = self._mock_orchestrator(
+            monkeypatch,
+            [VerifyResult(model_name="VERIFIED", passed=True)],
+        )
+
+        _run_cli(
+            monkeypatch,
+            [
+                "VERIFIED",
+                "--verify",
+                "--config-dir",
+                str(verify_config_dir),
+                *excel_args,
+            ],
+        )
+
+        kwargs = orchestrator.run_verify.call_args.kwargs
+        assert kwargs["excel_results"] is expected_results
+        assert kwargs["excel_assets"] is expected_assets
+
     def test_pinned_end_replaces_model_store_today_fallback(
         self,
         monkeypatch,
@@ -3022,6 +3063,7 @@ class TestExcelOutputFlags:
         )
         assert kwargs["excel_summary"] is True
         assert kwargs["excel_results"] is False
+        assert kwargs["excel_assets"] is False
 
     def test_excel_results_alone(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
@@ -3029,6 +3071,26 @@ class TestExcelOutputFlags:
         )
         assert kwargs["excel_summary"] is False
         assert kwargs["excel_results"] is True
+        assert kwargs["excel_assets"] is False
+
+    def test_excel_results_with_assets_implies_results(
+        self, monkeypatch, multi_config_dir
+    ):
+        kwargs = self._run_and_capture_kwargs(
+            monkeypatch, multi_config_dir, ["--excel-results-with-assets"]
+        )
+        assert kwargs["excel_results"] is True
+        assert kwargs["excel_assets"] is True
+        assert kwargs["open_per_model"] is True
+
+    def test_both_results_flags_together(self, monkeypatch, multi_config_dir):
+        kwargs = self._run_and_capture_kwargs(
+            monkeypatch,
+            multi_config_dir,
+            ["--excel-results", "--excel-results-with-assets"],
+        )
+        assert kwargs["excel_results"] is True
+        assert kwargs["excel_assets"] is True
 
     def test_excel_dump_alone(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(
@@ -3036,6 +3098,7 @@ class TestExcelOutputFlags:
         )
         assert kwargs["excel_dump"] is True
         assert kwargs["excel_results"] is False
+        assert kwargs["excel_assets"] is False
         assert kwargs["excel_summary"] is False
 
     def test_both_flags_together(self, monkeypatch, multi_config_dir):
@@ -3044,12 +3107,14 @@ class TestExcelOutputFlags:
         )
         assert kwargs["excel_summary"] is True
         assert kwargs["excel_results"] is True
+        assert kwargs["excel_assets"] is False
 
     def test_neither_flag(self, monkeypatch, multi_config_dir):
         kwargs = self._run_and_capture_kwargs(monkeypatch, multi_config_dir, [])
         assert kwargs["excel_dump"] is False
         assert kwargs["excel_summary"] is False
         assert kwargs["excel_results"] is False
+        assert kwargs["excel_assets"] is False
 
     def test_dry_run_short_circuits_before_any_excel(
         self, monkeypatch, multi_config_dir

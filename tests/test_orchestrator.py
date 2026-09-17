@@ -2334,6 +2334,7 @@ class TestRunVerify:
             config_dir=tmp_path,
             excel_dump=False,
             excel_results=True,
+            excel_assets=False,
             excel_summary=False,
             output_dir=Path("output"),
             open_per_model=False,
@@ -3234,6 +3235,7 @@ class TestExcelAutoOpen:
         run_count: int = 1,
         render_paths: list[Path] | None = None,
         dump_paths: list[Path | None] | None = None,
+        expected_include_asset_tabs: bool | None = None,
         **run_batch_kwargs,
     ):
         ini = tmp_path / "auto-open.ini"
@@ -3274,6 +3276,11 @@ class TestExcelAutoOpen:
                 output_dir=tmp_path,
                 **run_batch_kwargs,
             )
+            if expected_include_asset_tabs is not None:
+                assert (
+                    orch.excel_presenter.render.call_args.kwargs["include_asset_tabs"]
+                    is expected_include_asset_tabs
+                )
 
         return open_file, write_summary, dump_debug, summary_path
 
@@ -3287,6 +3294,15 @@ class TestExcelAutoOpen:
         )
 
         open_file.assert_called_once_with(results_path)
+
+    def test_excel_assets_reaches_presenter_on_serial_path(self, tmp_path):
+        self._run_batch(
+            tmp_path,
+            render_paths=[tmp_path / "results.xlsx"],
+            expected_include_asset_tabs=True,
+            excel_results=True,
+            excel_assets=True,
+        )
 
     def test_suppressed_paths_print_count_without_opening(self, tmp_path, capsys):
         paths = [tmp_path / "first.xlsx", tmp_path / "second.xlsx"]
@@ -3700,6 +3716,7 @@ class TestSpawnedParallelBatch:
                 Path("configs/test"),
                 False,
                 False,
+                False,
                 tmp_path,
                 index,
                 2,
@@ -3903,6 +3920,31 @@ trading_frequency: ME\n
 
 
 class TestWorkerConstruction:
+    def test_worker_task_threads_excel_assets(self, tmp_path, monkeypatch):
+        worker = MagicMock()
+        expected = (_make_summary_records()[0], [tmp_path / "results.xlsx"])
+        worker._run_one_spec.return_value = expected
+        monkeypatch.setattr(
+            "tassall.orchestrator._WORKER_ORCHESTRATOR",
+            worker,
+        )
+        spec = RunSpec(model_name="TDM")
+        task = (spec, None, False, True, True, tmp_path, 1, 1)
+
+        result = _run_spec_in_worker(task)
+
+        assert result == expected
+        worker._run_one_spec.assert_called_once_with(
+            spec,
+            None,
+            False,
+            True,
+            True,
+            tmp_path,
+            1,
+            1,
+        )
+
     def test_config_task_and_open_ended_today_are_picklable(self, tmp_path):
         (tmp_path / "Open.ini").write_text(
             "[Open]\n"
@@ -3951,6 +3993,7 @@ class TestWorkerConstruction:
             tmp_path,
             False,
             False,
+            False,
             tmp_path / "output",
             1,
             1,
@@ -3973,6 +4016,7 @@ class TestExtractedRunBody:
                 None,
                 False,
                 False,
+                False,
                 tmp_path,
                 1,
                 2,
@@ -3982,6 +4026,7 @@ class TestExtractedRunBody:
         failure, failure_paths = orchestrator._run_one_spec(
             RunSpec(model_name="NOPE"),
             None,
+            False,
             False,
             False,
             tmp_path,

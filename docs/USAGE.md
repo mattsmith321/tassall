@@ -159,6 +159,10 @@ tassall --all --with-excluded
 tassall TDM --excel-results
 # Opens automatically for single or individually named model targets.
 
+# Include a performance tab for every universe asset
+tassall TDM --excel-results-with-assets
+# Implies --excel-results; routine workbooks omit those tabs to stay small.
+
 # One consolidated summary workbook for the whole batch (one row per run)
 tassall tdm.ini --excel-summary
 # The summary always opens automatically, including batch and sweep runs.
@@ -601,6 +605,7 @@ resolved later against that run's effective lengths and units.
 | `--debug` | DEBUG-level logging |
 | `--excel-dump` | Layer audit DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; Market Data tabs use the trading-calendar view and `prices_off_calendar` preserves omitted price rows; auto-opens only for single or individually named model targets |
 | `--excel-results` | Presentation workbook -> `output/{model}_Results_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
+| `--excel-results-with-assets` | As `--excel-results`, plus one performance tab per asset in the model's universes; implies `--excel-results` |
 | `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI; auto-enabled for batches of 50+ runs, replacing the inline Run Summary |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
@@ -609,7 +614,10 @@ All Excel output lands in `output/` (gitignored). Per-model auto-open is
 suppressed for `--all`, `--sweep`, whole-file `.ini` targets, and ambiguous
 bare names; the CLI prints the number of workbooks written instead. Direct
 Orchestrator API calls never open files unless their explicit open parameters
-are enabled.
+are enabled. Presentation workbooks omit per-universe-asset tabs by default to
+keep files small; the benchmark tab and the risk-free tab under its existing
+gate remain. Use `--excel-results-with-assets` to restore every eligible asset
+tab.
 
 ---
 

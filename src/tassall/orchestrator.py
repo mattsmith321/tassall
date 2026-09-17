@@ -82,7 +82,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RunTask = tuple[RunSpec, Path | None, bool, bool, Path, int, int]
+RunTask = tuple[RunSpec, Path | None, bool, bool, bool, Path, int, int]
 RunResult = tuple[RunSummaryRecord, list[Path]]
 ConstituentResultKey = tuple[str, str, date, date, str]
 ConstituentResult = tuple[Model, BacktestResult]
@@ -193,6 +193,7 @@ class Orchestrator:
         config_dir: Path | None = None,
         excel_dump: bool = False,
         excel_results: bool = False,
+        excel_assets: bool = False,
         output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
@@ -207,6 +208,7 @@ class Orchestrator:
             config_dir:     Optional config directory override.
             excel_dump:     Write debug Excel for each model.
             excel_results:  Write presentation Excel for each model.
+            excel_assets:   Include optional per-asset presentation tabs.
             output_dir:     Output directory for Excel files.
 
         Returns:
@@ -218,6 +220,7 @@ class Orchestrator:
             config_dir=config_dir,
             excel_dump=excel_dump,
             excel_results=excel_results,
+            excel_assets=excel_assets,
             output_dir=output_dir,
         )
 
@@ -227,6 +230,7 @@ class Orchestrator:
         config_dir: Path | None = None,
         excel_dump: bool = False,
         excel_results: bool = False,
+        excel_assets: bool = False,
         excel_summary: bool = False,
         output_dir: Path = Path("output"),
         open_per_model: bool = False,
@@ -246,6 +250,7 @@ class Orchestrator:
             config_dir:     Optional config directory override.
             excel_dump:     Write debug Excel for each run.
             excel_results:  Write presentation Excel for each run.
+            excel_assets:   Include optional per-asset presentation tabs.
             excel_summary:  Write one consolidated summary workbook for the
                             whole batch after the loop completes
                             (outputs/{batch_run_id}_Summary.xlsx). Auto-enabled
@@ -284,7 +289,13 @@ class Orchestrator:
         try:
             if effective_workers <= 1:
                 summary_records, written_paths = self._run_batch_serial(
-                    runs, config_dir, excel_dump, excel_results, output_dir, progress
+                    runs,
+                    config_dir,
+                    excel_dump,
+                    excel_results,
+                    excel_assets,
+                    output_dir,
+                    progress,
                 )
             else:
                 summary_records, written_paths = self._run_batch_parallel(
@@ -292,6 +303,7 @@ class Orchestrator:
                     config_dir,
                     excel_dump,
                     excel_results,
+                    excel_assets,
                     output_dir,
                     effective_workers,
                     progress,
@@ -323,6 +335,7 @@ class Orchestrator:
         config_dir: Path | None,
         excel_dump: bool,
         excel_results: bool,
+        excel_assets: bool,
         output_dir: Path,
         run_index: int,
         total_runs: int,
@@ -363,6 +376,7 @@ class Orchestrator:
                 run_id,
                 excel_dump,
                 excel_results,
+                excel_assets,
                 output_dir,
                 written_paths,
                 config_dir,
@@ -383,6 +397,7 @@ class Orchestrator:
         config_dir: Path | None,
         excel_dump: bool,
         excel_results: bool,
+        excel_assets: bool,
         output_dir: Path,
         progress: "_BatchProgress | None" = None,
     ) -> tuple[list[RunSummaryRecord], list[Path]]:
@@ -396,6 +411,7 @@ class Orchestrator:
                 config_dir,
                 excel_dump,
                 excel_results,
+                excel_assets,
                 output_dir,
                 run_index,
                 total_runs,
@@ -411,6 +427,7 @@ class Orchestrator:
         config_dir: Path | None,
         excel_dump: bool,
         excel_results: bool,
+        excel_assets: bool,
         output_dir: Path,
         workers: int,
         progress: "_BatchProgress | None" = None,
@@ -423,6 +440,7 @@ class Orchestrator:
                 config_dir,
                 excel_dump,
                 excel_results,
+                excel_assets,
                 output_dir,
                 run_index,
                 len(runs),
@@ -479,6 +497,7 @@ class Orchestrator:
         config_dir: Path | None = None,
         excel_dump: bool = False,
         excel_results: bool = False,
+        excel_assets: bool = False,
         excel_summary: bool = False,
         output_dir: Path = Path("output"),
         open_per_model: bool = False,
@@ -490,6 +509,7 @@ class Orchestrator:
             config_dir=config_dir,
             excel_dump=excel_dump,
             excel_results=excel_results,
+            excel_assets=excel_assets,
             excel_summary=excel_summary,
             output_dir=output_dir,
             open_per_model=open_per_model,
@@ -543,6 +563,7 @@ class Orchestrator:
         run_id: str,
         excel_dump: bool,
         excel_results: bool,
+        excel_assets: bool,
         output_dir: Path,
         written_paths: list[Path],
         config_dir: Path | None = None,
@@ -583,7 +604,11 @@ class Orchestrator:
         if excel_results:
             output_dir.mkdir(parents=True, exist_ok=True)
             results_path = self.excel_presenter.render(
-                result, metrics, model=config, output_dir=output_dir
+                result,
+                metrics,
+                model=config,
+                output_dir=output_dir,
+                include_asset_tabs=excel_assets,
             )
             written_paths.append(results_path)
 
@@ -933,12 +958,22 @@ def _init_worker(
 def _run_spec_in_worker(task: RunTask) -> RunResult:
     """Run one picklable task against the initialized worker Orchestrator."""
     assert _WORKER_ORCHESTRATOR is not None
-    spec, config_dir, excel_dump, excel_results, output_dir, run_index, total = task
+    (
+        spec,
+        config_dir,
+        excel_dump,
+        excel_results,
+        excel_assets,
+        output_dir,
+        run_index,
+        total,
+    ) = task
     return _WORKER_ORCHESTRATOR._run_one_spec(
         spec,
         config_dir,
         excel_dump,
         excel_results,
+        excel_assets,
         output_dir,
         run_index,
         total,

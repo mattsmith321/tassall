@@ -1332,7 +1332,8 @@ def _run_verify_mode(
         checks=checks,
         config_dir=args.config_dir,
         excel_dump=args.excel_dump,
-        excel_results=args.excel_results,
+        excel_results=args.excel_results or args.excel_results_with_assets,
+        excel_assets=args.excel_results_with_assets,
         excel_summary=args.excel_summary,
         output_dir=app_config.output_dir,
         open_per_model=_auto_open_per_model(
@@ -1636,6 +1637,13 @@ def main() -> None:
         "or individually named model runs",
     )
     parser.add_argument(
+        "--excel-results-with-assets",
+        action="store_true",
+        help="As --excel-results, plus one performance tab per asset in the "
+        "model's universes (omitted by default to keep the workbook small). "
+        "Implies --excel-results",
+    )
+    parser.add_argument(
         "--excel-summary",
         action="store_true",
         help="Write one consolidated summary workbook for "
@@ -1756,7 +1764,8 @@ def main() -> None:
         runs=all_specs,
         config_dir=args.config_dir,
         excel_dump=args.excel_dump,
-        excel_results=args.excel_results,
+        excel_results=args.excel_results or args.excel_results_with_assets,
+        excel_assets=args.excel_results_with_assets,
         excel_summary=args.excel_summary,
         output_dir=app_config.output_dir,
         open_per_model=_auto_open_per_model(args, resolved),

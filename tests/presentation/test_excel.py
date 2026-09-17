@@ -201,11 +201,21 @@ _EXPECTED_READ_ME_CONTENT = (
         "statistics, annual and monthly returns, and charts - the same layout as "
         "the Model tab but scoped to defensive periods.",
     ),
-    (
-        "Asset tabs",
-        "The remaining tabs show the same performance view for each individual "
-        "asset in the model's universes, plus the risk-free asset when applicable.",
-    ),
+)
+
+_EXPECTED_READ_ME_ASSET_TABS_INCLUDED = (
+    "Asset tabs",
+    "The remaining tabs show the same performance view for each individual "
+    "asset in the model's universes, plus the risk-free asset when applicable.",
+)
+
+_EXPECTED_READ_ME_ASSET_TABS_OMITTED = (
+    "Asset tabs",
+    "Per-asset performance tabs are omitted by default to keep the workbook "
+    "small. The benchmark tab is still included because the Model, Offensive "
+    "and Defensive charts read from it, and the risk-free tab is retained when "
+    "its usual rule applies. Re-run with --excel-results-with-assets to include "
+    "a performance tab for every asset in the model's universes.",
 )
 
 
@@ -1679,30 +1689,36 @@ class TestExcelFileOutput:
 
         assert fixed == RESULT_WORKSHEET_NAMES
 
-    def test_read_me_sheet_position_content_and_readability(self, tmp_path):
+    @pytest.mark.parametrize("include_asset_tabs", [False, True])
+    def test_read_me_sheet_position_content_and_readability(
+        self, tmp_path, include_asset_tabs
+    ):
         openpyxl = pytest.importorskip("openpyxl")
         path = ExcelPresenter().render(
             _make_backtest_result(n=24),
             _make_metrics(n=24),
             model=_make_model(),
             output_dir=tmp_path,
+            include_asset_tabs=include_asset_tabs,
         )
 
         workbook = openpyxl.load_workbook(path)
         assert workbook.sheetnames[1] == "Read Me"
         worksheet = workbook["Read Me"]
         written = tuple(cell.value for cell in worksheet["A"] if cell.value is not None)
+        asset_tabs_entry = (
+            _EXPECTED_READ_ME_ASSET_TABS_INCLUDED
+            if include_asset_tabs
+            else _EXPECTED_READ_ME_ASSET_TABS_OMITTED
+        )
+        expected_content = (*_EXPECTED_READ_ME_CONTENT, asset_tabs_entry)
         expected = (
             "Read Me",
-            *(
-                value
-                for heading_body in _EXPECTED_READ_ME_CONTENT
-                for value in heading_body
-            ),
+            *(value for heading_body in expected_content for value in heading_body),
         )
         assert written == expected
 
-        body_rows = range(4, 4 + 3 * len(_EXPECTED_READ_ME_CONTENT), 3)
+        body_rows = range(4, 4 + 3 * len(expected_content), 3)
         body_cells = [worksheet.cell(row, 1) for row in body_rows]
         assert all(cell.alignment.wrap_text is True for cell in body_cells)
         assert all("\N{EM DASH}" not in str(cell.value) for cell in body_cells)
@@ -1821,7 +1837,11 @@ class TestExcelFileOutput:
         metrics.asset_metrics = {ticker.ticker: metrics for ticker in tickers}
 
         path = ExcelPresenter().render(
-            result, metrics, model=model, output_dir=tmp_path
+            result,
+            metrics,
+            model=model,
+            output_dir=tmp_path,
+            include_asset_tabs=True,
         )
         workbook = openpyxl.load_workbook(path)
         model_sheet = workbook["Model"]
@@ -1876,7 +1896,11 @@ class TestExcelFileOutput:
         metrics = _make_metrics(n=12)
         metrics.asset_metrics = {"SPY": metrics}
         path = ExcelPresenter().render(
-            result, metrics, model=model, output_dir=tmp_path
+            result,
+            metrics,
+            model=model,
+            output_dir=tmp_path,
+            include_asset_tabs=True,
         )
         workbook = openpyxl.load_workbook(path)
 
@@ -1960,6 +1984,8 @@ class TestExcelFileOutput:
             wb.close()
 
     def test_model_tab_chart_series_order(self):
+        import warnings
+
         with tempfile.TemporaryDirectory() as tmpdir:
             result = _make_backtest_result(n=24)
             metrics = _make_metrics(n=24)
@@ -1972,11 +1998,17 @@ class TestExcelFileOutput:
                     with_benchmark=False,
                 )
             }
-            path = ExcelPresenter().render(
-                result,
-                metrics,
-                model=model,
-                output_dir=Path(tmpdir),
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                path = ExcelPresenter().render(
+                    result,
+                    metrics,
+                    model=model,
+                    output_dir=Path(tmpdir),
+                )
+            assert not any(
+                "Unknown worksheet reference" in str(warning.message)
+                for warning in caught
             )
 
             namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
@@ -2116,7 +2148,11 @@ class TestExcelFileOutput:
             m_vbmfx = _make_metrics(model_name="VBMFX", n=24, with_benchmark=False)
             metrics.asset_metrics = {"VFINX": m_vfinx, "VBMFX": m_vbmfx}
             ExcelPresenter().render(
-                result, metrics, model=_make_model(), output_dir=Path(tmpdir)
+                result,
+                metrics,
+                model=_make_model(),
+                output_dir=Path(tmpdir),
+                include_asset_tabs=True,
             )
             files = list(Path(tmpdir).glob("*.xlsx"))
             import shutil
@@ -2127,6 +2163,228 @@ class TestExcelFileOutput:
             assert "VFINX" in wb.sheetnames
             assert "VBMFX" in wb.sheetnames
             wb.close()
+
+
+class TestAssetTabSelection:
+    @staticmethod
+    def _metrics(*tickers: str, n: int = 24) -> MetricsResult:
+        metrics = _make_metrics(n=n)
+        metrics.asset_metrics = {
+            ticker: _make_metrics(model_name=ticker, n=n, with_benchmark=False)
+            for ticker in tickers
+        }
+        return metrics
+
+    @staticmethod
+    def _render_names(
+        output_dir: Path,
+        result: BacktestResult,
+        metrics: MetricsResult,
+        model: Model,
+        *,
+        include_asset_tabs: bool = False,
+    ) -> tuple[Path, list[str]]:
+        openpyxl = pytest.importorskip("openpyxl")
+        path = ExcelPresenter().render(
+            result,
+            metrics,
+            model=model,
+            output_dir=output_dir,
+            include_asset_tabs=include_asset_tabs,
+        )
+        workbook = openpyxl.load_workbook(path, read_only=True)
+        names = list(workbook.sheetnames)
+        workbook.close()
+        return path, names
+
+    @staticmethod
+    def _benchmark_model() -> Model:
+        return replace(
+            _make_model(),
+            benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
+            offensive_tickers=[
+                TickerConfig(ticker="VFINX", source="YF"),
+                TickerConfig(ticker="VGTSX", source="YF"),
+            ],
+            defensive_tickers=[TickerConfig(ticker="VBMFX", source="YF")],
+        )
+
+    def test_default_keeps_only_benchmark_and_gated_risk_free(self, tmp_path):
+        model = self._benchmark_model()
+        result = _make_backtest_result(n=24, tickers=["SPY", "DTB3", "VFINX", "VBMFX"])
+        metrics = self._metrics("SPY", "DTB3", "VFINX", "VBMFX")
+
+        _, names = self._render_names(tmp_path, result, metrics, model)
+
+        assert names[names.index("Defensive") + 1 :] == ["DTB3", "SPY"]
+        assert "VFINX" not in names
+        assert "VBMFX" not in names
+
+    def test_forced_mode_writes_every_eligible_asset_sorted(self, tmp_path):
+        model = self._benchmark_model()
+        result = _make_backtest_result(n=24, tickers=["SPY", "DTB3", "VFINX", "VBMFX"])
+        metrics = self._metrics("SPY", "DTB3", "VFINX", "VBMFX")
+
+        _, names = self._render_names(
+            tmp_path,
+            result,
+            metrics,
+            model,
+            include_asset_tabs=True,
+        )
+
+        assert names[names.index("Defensive") + 1 :] == [
+            "DTB3",
+            "SPY",
+            "VBMFX",
+            "VFINX",
+        ]
+
+    @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
+    @pytest.mark.parametrize("include_asset_tabs", [False, True])
+    def test_buy_and_hold_risk_free_gate_still_applies(
+        self, tmp_path, strategy, include_asset_tabs
+    ):
+        model = replace(
+            _make_model(),
+            strategy=strategy,
+            taa_config=None,
+            portfolio_config=(
+                PortfolioConfig(weights=[100]) if strategy == "PORTFOLIO" else None
+            ),
+            tickers=[TickerConfig(ticker="SPY", source="YF")],
+            offensive_tickers=[],
+            defensive_tickers=[],
+        )
+        result = _make_backtest_result(n=24, tickers=["VFINX", "DTB3", "SPY"])
+        result.indicator_data = IndicatorData(by_universe={}, trading_frequency="ME")
+        metrics = self._metrics("VFINX", "DTB3", "SPY")
+
+        _, names = self._render_names(
+            tmp_path,
+            result,
+            metrics,
+            model,
+            include_asset_tabs=include_asset_tabs,
+        )
+
+        assert "DTB3" not in names
+        assert "VFINX" in names
+
+    @pytest.mark.parametrize("include_asset_tabs", [False, True])
+    def test_missing_asset_metrics_writes_no_benchmark_tab(
+        self, tmp_path, include_asset_tabs
+    ):
+        metrics = _make_metrics(n=24)
+        metrics.asset_metrics = None
+
+        _, names = self._render_names(
+            tmp_path,
+            _make_backtest_result(n=24),
+            metrics,
+            _make_model(),
+            include_asset_tabs=include_asset_tabs,
+        )
+
+        assert "VFINX" not in names
+
+    @pytest.mark.parametrize(
+        ("include_asset_tabs", "expected_message"),
+        [(False, "2 asset tabs omitted"), (True, None)],
+    )
+    def test_omission_log_only_in_suppressed_mode(
+        self, tmp_path, caplog, include_asset_tabs, expected_message
+    ):
+        model = self._benchmark_model()
+        result = _make_backtest_result(n=24, tickers=["SPY", "DTB3", "VFINX", "VBMFX"])
+        metrics = self._metrics("SPY", "DTB3", "VFINX", "VBMFX")
+
+        with caplog.at_level("INFO"):
+            self._render_names(
+                tmp_path,
+                result,
+                metrics,
+                model,
+                include_asset_tabs=include_asset_tabs,
+            )
+
+        messages = [record.getMessage() for record in caplog.records]
+        if expected_message is None:
+            assert not any("asset tabs omitted" in message for message in messages)
+        else:
+            assert any(expected_message in message for message in messages)
+
+    def test_model_sourced_benchmark_survives_suppression(self, tmp_path):
+        model = replace(
+            self._benchmark_model(),
+            benchmark_ticker=TickerConfig(ticker="CORE", source="MODEL"),
+        )
+        result = _make_backtest_result(n=24, tickers=["CORE", "VFINX", "VBMFX"])
+        metrics = self._metrics("CORE", "VFINX", "VBMFX")
+
+        slim_path, slim_names = self._render_names(
+            tmp_path / "slim", result, metrics, model
+        )
+        _, full_names = self._render_names(
+            tmp_path / "full",
+            result,
+            metrics,
+            model,
+            include_asset_tabs=True,
+        )
+
+        assert slim_names[slim_names.index("Defensive") + 1 :] == ["CORE"]
+        assert {"CORE", "VBMFX", "VFINX"}.issubset(full_names)
+        namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+        with zipfile.ZipFile(slim_path) as archive:
+            series_orders = [
+                [
+                    node.text
+                    for node in ET.fromstring(archive.read(part)).findall(
+                        ".//c:ser/c:tx//c:v", namespace
+                    )
+                ]
+                for part in archive.namelist()
+                if part.startswith("xl/charts/chart") and part.endswith(".xml")
+            ]
+        assert [model.name, "Benchmark (CORE)"] in series_orders
+
+    @pytest.mark.parametrize("include_asset_tabs", [False, True])
+    def test_benchmark_universe_identity_writes_one_tab(
+        self, tmp_path, include_asset_tabs
+    ):
+        model = _make_model()
+        metrics = self._metrics("VFINX", "VBMFX")
+
+        _, names = self._render_names(
+            tmp_path,
+            _make_backtest_result(n=24),
+            metrics,
+            model,
+            include_asset_tabs=include_asset_tabs,
+        )
+
+        assert names.count("VFINX") == 1
+
+    @pytest.mark.parametrize("include_asset_tabs", [False, True])
+    def test_benchmark_risk_free_identity_writes_one_tab(
+        self, tmp_path, include_asset_tabs
+    ):
+        base_model = _make_model()
+        risk_free = base_model.risk_free_ticker.ticker
+        model = replace(base_model, benchmark_ticker=base_model.risk_free_ticker)
+        result = _make_backtest_result(n=24, tickers=[risk_free, "VFINX", "VBMFX"])
+        metrics = self._metrics(risk_free, "VFINX", "VBMFX")
+
+        _, names = self._render_names(
+            tmp_path,
+            result,
+            metrics,
+            model,
+            include_asset_tabs=include_asset_tabs,
+        )
+
+        assert names.count(risk_free) == 1
 
 
 # ===========================================================================
