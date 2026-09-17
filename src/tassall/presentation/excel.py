@@ -126,6 +126,13 @@ _READ_ME_CONTENT: tuple[tuple[str, str], ...] = (
     ),
 )
 
+# Number formats. Every percent surface shares one rule: thousands
+# separator on, decimals per surface. Cells show two decimals; chart axes
+# keep the coarser no-decimal ticks. Long-run compound returns exceed
+# 1,000%, so the separator is what keeps them readable (#312).
+_PCT_FMT = "#,##0.00%"
+_PCT_AXIS_FMT = "#,##0%"
+
 # ---------------------------------------------------------------------------
 # Colour palette (hex) — every colour used in this file lives here.
 #
@@ -583,16 +590,16 @@ def _make_styles(wb: Any) -> dict[str, Any]:
     s["center"] = _fmt(align="center")
 
     s["currency"] = _fmt(num_format="$#,##0", align="right")
-    s["percent"] = _fmt(num_format="0.00%", align="right")
+    s["percent"] = _fmt(num_format=_PCT_FMT, align="right")
     s["ratio"] = _fmt(num_format="0.00", align="right")
     s["integer"] = _fmt(num_format="0", align="right")
     s["date_fmt"] = _fmt(num_format="yyyy-mm-dd", align="left", num_format_index=14)
     s["date_ym"] = _fmt(num_format="yyyy-mm", align="left")
 
-    s["pct_pos"] = _fmt(num_format="0.00%", align="right", font_color=_CLR_GOOD_TEXT)
-    s["pct_neg"] = _fmt(num_format="0.00%", align="right", font_color=_CLR_BAD_TEXT)
+    s["pct_pos"] = _fmt(num_format=_PCT_FMT, align="right", font_color=_CLR_GOOD_TEXT)
+    s["pct_neg"] = _fmt(num_format=_PCT_FMT, align="right", font_color=_CLR_BAD_TEXT)
 
-    s["month_pct"] = _fmt(num_format="0.00%", align="center")
+    s["month_pct"] = _fmt(num_format=_PCT_FMT, align="center")
     s["month_hdr"] = _fmt(
         bold=True,
         bg_color=_CLR_HEADER_BG,
@@ -622,7 +629,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
         }
     )
     s["winner_percent"] = _fmt(
-        num_format="0.00%",
+        num_format=_PCT_FMT,
         align="right",
         bg_color=_CLR_SELECTED_BG,
         border=1,
@@ -638,7 +645,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
         bold=True,
     )
     s["good_percent"] = _fmt(
-        num_format="0.00%",
+        num_format=_PCT_FMT,
         align="right",
         bg_color=_CLR_SELECTED_BG,
         border=1,
@@ -670,7 +677,7 @@ def _make_styles(wb: Any) -> dict[str, Any]:
     # shortfall.
     s["warn_bg"] = _fmt(bg_color=_CLR_NEUTRAL_BG, font_color=_CLR_NEUTRAL_TEXT)
     s["warn_percent"] = _fmt(
-        num_format="0.00%",
+        num_format=_PCT_FMT,
         align="right",
         bg_color=_CLR_NEUTRAL_BG,
         font_color=_CLR_NEUTRAL_TEXT,
@@ -2335,10 +2342,10 @@ def _write_hub_charts(
 
     # (monthly_table_col_idx, title, y_format, y_axis_label)
     chart_defs = [
-        (2, "Cumulative Return", "0%", "Cumulative Return"),
-        (3, "Compound Return", "0%", "Compound Return"),
+        (2, "Cumulative Return", _PCT_AXIS_FMT, "Cumulative Return"),
+        (3, "Compound Return", _PCT_AXIS_FMT, "Compound Return"),
         (4, "Balance", "$#,##0", "Portfolio Value ($)"),
-        (5, "Drawdown", "0%", "Drawdown"),
+        (5, "Drawdown", _PCT_AXIS_FMT, "Drawdown"),
     ]
 
     # Series order and title prefix are identical for all four charts on this

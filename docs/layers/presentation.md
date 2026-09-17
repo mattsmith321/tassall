@@ -221,7 +221,7 @@ Date, every configured role ticker's score in model order, and the unshifted
 `Asset Signal` pick columns at each role's configured width: `num_assets` for
 Offensive and `num_defensive_assets` for Defensive. A configured ticker
 missing from an indicator frame remains as a blank score column. PERF scores
-use `0.00%`; RANK scores use `0.00` and resolve independently per universe.
+use the shared `#,##0.00%` percent format; RANK scores use `0.00` and resolve independently per universe.
 On each role tab, the score cell for every ticker named in that row's Asset
 Signal slot(s) receives the selected gold highlight.
 
