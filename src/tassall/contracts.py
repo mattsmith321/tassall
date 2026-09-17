@@ -167,6 +167,10 @@ class CoverageGap:
     frontier for open-run lag records.
     A no-valid-rows record retains model.end_date because it has no frontier
     comparison.
+    membership_explained: true only for a trailing record on a closed
+    membership segment with at least one valid row. It is false for
+    membership-free tickers, open-ended segments, no-valid-row records,
+    partial records, and internal records.
     """
 
     ticker: str
@@ -178,6 +182,7 @@ class CoverageGap:
     gap_start: date | None = None  # internal gaps only: first NaN date
     gap_end: date | None = None  # internal gaps only: last NaN date
     gap_days: int = 0  # internal gaps only: calendar days in gap
+    membership_explained: bool = False
 
 
 @dataclass
@@ -743,11 +748,15 @@ class AssetLeadingShortfall:
     periods is the count of leading trading-frequency periods, from start_date,
     that the asset has no valid indicator score (TAA) or no price availability
     (buy-and-hold) in that role.
+    membership_explained is true only for a membership ticker whose shortfall
+    is shorter than its membership-active period count. Membership-free
+    tickers and members with no usable period at all remain false.
     """
 
     ticker: str
     role: str | None
     periods: int
+    membership_explained: bool = False
 
 
 @dataclass

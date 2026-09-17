@@ -1124,6 +1124,7 @@ def _check_membership_coverage(
                     last_valid,
                     start,
                     horizon,
+                    membership_explained=not is_open,
                 )
             )
     return gaps

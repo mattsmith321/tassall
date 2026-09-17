@@ -229,3 +229,38 @@ Git / GH boundary - Claude owns all of this, not you:
   there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-09-17)
+
+Implemented the approved v2 spec on `mod/membership-gap-classification`:
+
+- Added defaulted `membership_explained` fields and contract documentation to
+  `CoverageGap` and `AssetLeadingShortfall`.
+- Market Data now marks valid-row trailing gaps on closed membership segments
+  as explained while leaving open-segment and no-valid-row records loud.
+- Simulation now marks aggregate leading shortfalls explained only when a
+  membership ticker becomes usable during its active periods, in both TAA and
+  buy-and-hold paths.
+- Orchestrator preserves every existing per-ticker message, routes explained
+  detail to INFO, emits one WARNING summary per run label, and replays the same
+  summary for cached constituents.
+- Added the specified Market Data, Simulation, Orchestrator, end-to-end logging,
+  and membership-free compatibility regressions.
+- Updated the Market Data and Simulation layer docs, architecture flow, usage
+  guide, September decision shard, and decision index.
+
+Verification:
+
+- `ruff format .` / `ruff format --check .`: clean (91 files formatted)
+- `ruff check .`: clean
+- `mypy src/`: clean (48 source files)
+- Focused tests: 557 passed
+- Full suite: 2,546 passed, 1 skipped
+- `xenon --max-absolute B --max-modules B --max-average A src/`: clean
+- `pip-audit -r requirements.txt --desc`: no known vulnerabilities
+- Real CLI: `.venv\Scripts\tassall.exe TDM --excel-results` completed
+  successfully; membership-free output contained no membership-gap summary.
+- The owner-only Norgate-Top100 default/`--info` visual acceptance remains as
+  stated in the spec because the licensed lab model is outside this repo.
+
+Implementation complete. No push, PR, merge, or `main` operation performed.

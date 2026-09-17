@@ -2979,6 +2979,173 @@ class TestRunIdFromHydratedModelName:
             "expected through 2020-04-30 (30 day(s) behind)"
         )
 
+    def test_trailing_gap_logging_routes_by_membership_explanation(self, caplog):
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [
+            CoverageGap(
+                "EXPECTED",
+                "trailing",
+                date(2020, 1, 1),
+                date(2020, 3, 31),
+                date(2020, 1, 1),
+                date(2020, 4, 30),
+                membership_explained=True,
+            ),
+            CoverageGap(
+                "LOUD",
+                "trailing",
+                date(2020, 1, 1),
+                date(2020, 3, 31),
+                date(2020, 1, 1),
+                date(2020, 4, 30),
+            ),
+        ]
+        orch = object.__new__(Orchestrator)
+
+        with caplog.at_level(logging.INFO, logger="tassall.orchestrator"):
+            orch._log_coverage_gaps(prices, "TEST")
+
+        records = {
+            record.getMessage(): record.levelno
+            for record in caplog.records
+            if "DATA GAP (trailing)" in record.getMessage()
+        }
+        assert records == {
+            "[TEST] DATA GAP (trailing): EXPECTED data ends 2020-03-31, "
+            "expected through 2020-04-30 (30 day(s) behind)": logging.INFO,
+            "[TEST] DATA GAP (trailing): LOUD data ends 2020-03-31, "
+            "expected through 2020-04-30 (30 day(s) behind)": logging.WARNING,
+        }
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            orch._log_coverage_gaps(prices, "TEST")
+        assert [
+            record.getMessage()
+            for record in caplog.records
+            if "DATA GAP (trailing)" in record.getMessage()
+        ] == [
+            "[TEST] DATA GAP (trailing): LOUD data ends 2020-03-31, "
+            "expected through 2020-04-30 (30 day(s) behind)"
+        ]
+
+    def test_leading_gap_logging_routes_both_message_shapes(self, caplog):
+        result = _make_fake_result(
+            [
+                AssetLeadingShortfall(
+                    "ROLE-INFO", "offensive", 2, membership_explained=True
+                ),
+                AssetLeadingShortfall("ROLE-WARN", "offensive", 3),
+                AssetLeadingShortfall("PLAIN-INFO", None, 4, membership_explained=True),
+                AssetLeadingShortfall("PLAIN-WARN", None, 5),
+            ]
+        )
+        orch = object.__new__(Orchestrator)
+
+        with caplog.at_level(logging.INFO, logger="tassall.orchestrator"):
+            orch._log_leading_asset_shortfalls(result, "TEST")
+
+        records = {
+            record.getMessage(): record.levelno
+            for record in caplog.records
+            if "DATA GAP (leading)" in record.getMessage()
+        }
+        assert records == {
+            "[TEST] DATA GAP (leading): ROLE-INFO (offensive) missing 2 periods": (
+                logging.INFO
+            ),
+            "[TEST] DATA GAP (leading): ROLE-WARN (offensive) missing 3 periods": (
+                logging.WARNING
+            ),
+            "[TEST] DATA GAP (leading): PLAIN-INFO missing 4 periods": logging.INFO,
+            "[TEST] DATA GAP (leading): PLAIN-WARN missing 5 periods": logging.WARNING,
+        }
+
+    def test_membership_gap_summary_counts_explained_records(self, caplog):
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [
+            CoverageGap(
+                ticker=ticker,
+                gap_type="trailing",
+                data_start=date(2020, 1, 1),
+                data_end=date(2020, 3, 31),
+                window_start=date(2020, 1, 1),
+                window_end=date(2020, 4, 30),
+                membership_explained=True,
+            )
+            for ticker in ("A", "B")
+        ]
+        result = _make_fake_result(
+            [AssetLeadingShortfall("C", "offensive", 1, membership_explained=True)]
+        )
+        orch = object.__new__(Orchestrator)
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            orch._log_membership_gap_summary(prices, result, "TEST")
+
+        assert [record.getMessage() for record in caplog.records] == [
+            "[TEST] 2 trailing / 1 leading universe-member data gaps "
+            "(expected for point-in-time universes; run with --info for detail)"
+        ]
+
+        caplog.clear()
+        prices.coverage_gaps.pop()
+        result.leading_asset_shortfalls = []
+        orch._log_membership_gap_summary(prices, result, "TEST")
+        assert [record.getMessage() for record in caplog.records] == [
+            "[TEST] 1 trailing / 0 leading universe-member data gaps "
+            "(expected for point-in-time universes; run with --info for detail)"
+        ]
+
+        caplog.clear()
+        prices.coverage_gaps[0].membership_explained = False
+        result.leading_asset_shortfalls = [AssetLeadingShortfall("C", None, 1)]
+        orch._log_membership_gap_summary(prices, result, "TEST")
+        assert caplog.records == []
+
+    def test_run_routes_explained_gap_detail_behind_summary(self, tmp_path, caplog):
+        ini = tmp_path / "assets.ini"
+        ini.write_text(self._INI_BODY)
+        spec = RunSpec(model_name=f"{ini.as_posix()}:VFINX")
+        prices = _make_fake_prices()
+        prices.coverage_gaps = [
+            CoverageGap(
+                "TRAIL",
+                "trailing",
+                date(2020, 1, 1),
+                date(2020, 3, 31),
+                date(2020, 1, 1),
+                date(2020, 4, 30),
+                membership_explained=True,
+            )
+        ]
+        result = _make_fake_result(
+            [AssetLeadingShortfall("LEAD", None, 1, membership_explained=True)]
+        )
+
+        with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
+            self._run_specs(tmp_path, [spec], prices=prices, result=result)
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert (
+            "[VFINX] 1 trailing / 1 leading universe-member data gaps "
+            "(expected for point-in-time universes; run with --info for detail)"
+            in messages
+        )
+        assert not any("DATA GAP (trailing)" in message for message in messages)
+        assert not any("DATA GAP (leading)" in message for message in messages)
+
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="tassall.orchestrator"):
+            self._run_specs(tmp_path, [spec], prices=prices, result=result)
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert (
+            "[VFINX] DATA GAP (trailing): TRAIL data ends 2020-03-31, "
+            "expected through 2020-04-30 (30 day(s) behind)" in messages
+        )
+        assert "[VFINX] DATA GAP (leading): LEAD missing 1 periods" in messages
+
     @pytest.mark.parametrize(
         ("data_end", "window_end", "days_behind"),
         [
@@ -3070,10 +3237,12 @@ class TestRunIdFromHydratedModelName:
         orch.model_store.load_section.return_value = constituent
         orch._log_coverage_gaps = MagicMock()
         orch._log_leading_asset_shortfalls = MagicMock()
+        orch._log_membership_gap_summary = MagicMock()
 
         def run_loaded(imposed, label, config_dir):
             orch._log_coverage_gaps(prices, label)
             orch._log_leading_asset_shortfalls(result, label)
+            orch._log_membership_gap_summary(prices, result, label)
             return prices, result
 
         orch._run_loaded_model = MagicMock(side_effect=run_loaded)
@@ -3089,6 +3258,10 @@ class TestRunIdFromHydratedModelName:
         assert orch._log_leading_asset_shortfalls.call_args_list == [
             call(result, "PARENT-A / REF"),
             call(result, "PARENT-B / REF"),
+        ]
+        assert orch._log_membership_gap_summary.call_args_list == [
+            call(prices, result, "PARENT-A / REF"),
+            call(prices, result, "PARENT-B / REF"),
         ]
 
     def test_leading_warnings_are_logged_from_result_with_role_aware_messages(

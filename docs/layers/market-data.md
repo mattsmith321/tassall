@@ -396,6 +396,10 @@ offensive + defensive; the benchmark and risk-free are exempt), clipped to
   This cross-ticker frontier suppresses end-date noise while retaining warnings
   for assets that lag their peers. A valid single-ticker open universe is its
   own frontier, and a uniformly stale feed is therefore clean by design.
+  A trailing record on a closed membership segment with at least one valid row
+  carries `membership_explained=True`; the Orchestrator logs that detail at
+  INFO and includes it in the per-run membership-gap summary. Open membership
+  segments and no-valid-row records remain unexplained per-ticker warnings.
   Leading selectability is computed from indicator scores by Simulation.
   (Summary-date `*` decoration is driven by the model-level effective window
   on `BacktestResult`, not by these per-ticker gaps — see
@@ -512,6 +516,13 @@ gap may therefore still yellow-highlight the model End Date in Excel.
 
 Membership is part of the structural `PriceData` memo key so models with
 different windows never share an availability result.
+
+Closed membership segments with at least one valid price row mark their
+trailing `CoverageGap` records as membership-explained. This identifies the
+expected delisting-to-next-snapshot tail without hiding current-member feed
+problems: open-ended segments never receive the flag, and a segment with no
+valid rows stays unexplained. The Orchestrator routes explained per-ticker
+detail to INFO and emits one WARNING summary with trailing and leading counts.
 
 - **BYOD / BYOT** — user-supplied data/tickers; exclusively this layer's
   concern; credentials never in INI files; future user-supplied data rides
