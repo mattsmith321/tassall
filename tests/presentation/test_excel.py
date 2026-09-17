@@ -3051,7 +3051,7 @@ class TestWritePossessionSignalsSheet:
 
     @pytest.mark.parametrize(
         ("weighting", "expected_format"),
-        [("PERF", "0.00%"), ("RANK", "0.00")],
+        [("PERF", "#,##0.00%"), ("RANK", "0.00")],
     )
     def test_score_number_format_tracks_possession_weighting(
         self, tmp_path, weighting, expected_format
@@ -3069,7 +3069,7 @@ class TestWritePossessionSignalsSheet:
 
     @pytest.mark.parametrize(
         ("weighting", "expected_format"),
-        [("PERF", "0.00%"), ("RANK", "0.00")],
+        [("PERF", "#,##0.00%"), ("RANK", "0.00")],
     )
     def test_winner_cell_uses_gold_numeric_style(
         self, tmp_path, weighting, expected_format
@@ -3327,7 +3327,7 @@ class TestWritePossessionSignalsSheet:
         headers = [cell.value for cell in ws[2]]
         poss_signal_col = headers.index("Possession Signal") + 1
         for col in range(2, poss_signal_col):
-            assert ws.cell(3, col).number_format == "0.00%"
+            assert ws.cell(3, col).number_format == "#,##0.00%"
         sign_rules = [
             (cell_range, rule)
             for cell_range, rule in self._cf_rules(ws)
