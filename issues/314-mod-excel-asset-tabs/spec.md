@@ -6,7 +6,7 @@ the benchmark tab (and the risk-free tab under its existing gate) is always kept
 **Files:** `src/tassall/presentation/cli.py`, `src/tassall/orchestrator.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** mod/excel-asset-tabs  (this PR closes #314)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v2 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -288,7 +288,9 @@ splits the same way as D4.
   `test_model_tab_chart_series_order` or add a sibling) and xlsxwriter emits
   no "Unknown worksheet reference" warning.
 - T5 (benchmark without metrics entry): `asset_metrics` lacking the benchmark
-  key -> no benchmark tab, no error, in both states.
+  key -> no benchmark tab, no error, in both states. Use an empty dict or
+  `None` as the strongest instance; the `metrics.asset_metrics or {}`
+  normalization makes both the same path (review #2).
 - T6 (Read Me both states): default -> the "Asset tabs" body is the OMITTED
   text and names `--excel-results-with-assets`; forced -> today's text.
   Row positions unchanged.

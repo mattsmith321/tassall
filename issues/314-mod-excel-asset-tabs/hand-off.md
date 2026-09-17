@@ -145,3 +145,72 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-16)
+
+- Review #1's D3 complexity finding is fully resolved. `render()` retains its
+  existing risk-free filtering decision but gains no new one: it calls
+  `_select_asset_sheet_names(...)` and `write_read_me_sheet(...)`
+  unconditionally. The include/suppress branch and omission-log branch are
+  isolated in `_select_asset_sheet_names`, while the exemption branch remains
+  isolated in `_required_asset_sheet_names`. The prescribed implementation
+  therefore supports the B (7) pin in T14 without approaching the B (10) gate.
+- The helper split is complete and preserves the intended semantics.
+  Candidates are first filtered by the unchanged risk-free gate; forced mode
+  returns that full eligible set, while suppressed mode intersects the
+  benchmark/risk-free exemptions with actual `asset_metrics` keys. Omission
+  count and logging occur once only in suppressed mode. No conditional choice
+  or log remains prescribed inside `render()`.
+- D4 is now accurate. `_hub_chart_series_specs()` can source cross-sheet data
+  from `Model` and the benchmark, never from the risk-free sheet merely because
+  it is risk-free. The revised copy separately says that charts require the
+  benchmark tab and that the risk-free tab retains its usual gate, matching
+  `_write_hub_charts_if_available()` and `_show_risk_free_tab()`.
+- T1-T14 now cover the requested edge matrix: default and forced modes, both
+  buy-and-hold strategies, missing benchmark metrics, Read Me states, logging,
+  CLI/verify derivation, serial/worker plumbing, auto-open, `MODEL|Section`,
+  benchmark/universe identity, benchmark/risk-free identity, and the complexity
+  pin. T5 can use an empty or `None` `asset_metrics` value as the strongest
+  instance of "lacking the benchmark key"; the `metrics.asset_metrics or {}`
+  normalization makes both forms the same path. The blanket opt-in instruction
+  also correctly covers every existing test that opens a non-required asset
+  spoke, not just the original VFINX/VBMFX example.
+- D1, D2, and D5 remain correct against the current CLI, orchestrator worker
+  seams, chart gating, and documentation structure. No new layer-boundary,
+  guardrail, scope, or acceptance-criteria conflict was introduced.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-09-16)
+
+Repo access assumed. The spec at issues/314-mod-excel-asset-tabs/spec.md is the source of truth.
+Sequencing: D3 + D4 first (presenter helpers, Read Me split, testable via
+`render(include_asset_tabs=...)`), then D2 (orchestrator plumbing, including
+the RunTask 8-tuple and every test fixture that builds or unpacks it), then
+D1 (CLI flag + derivation), then docs and the D5 decision-log entry.
+Emphasis: `ExcelPresenter.render` must stay at B (7) (T14); every existing
+test that opens a universe-asset sheet opts in with `include_asset_tabs=True`
+rather than being weakened; the real CLI run should cover both
+`--excel-results` and `--excel-results-with-assets` on one ETF model and
+confirm the benchmark line is still on the Model chart in the slim workbook.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/excel-asset-tabs (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
