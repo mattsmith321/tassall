@@ -16,7 +16,7 @@ et-xmlfile==2.0.0
     # via openpyxl
 fredapi==0.5.2
     # via tassall (pyproject.toml)
-idna==3.19
+idna==3.20
     # via requests
 logbook==1.10.1
     # via norgatedata
@@ -34,7 +34,7 @@ numpy==2.5.3
     #   yfinance
 openpyxl==3.1.5
     # via tassall (pyproject.toml)
-pandas==3.0.5
+pandas==3.0.6
     # via
     #   tassall (pyproject.toml)
     #   fredapi
@@ -42,9 +42,9 @@ pandas==3.0.5
     #   yfinance
 peewee==4.5.1
     # via yfinance
-platformdirs==4.11.8
+platformdirs==4.11.10
     # via yfinance
-protobuf==7.36.1
+protobuf==7.36.2
     # via yfinance
 pycparser==3.0
     # via cffi
@@ -67,9 +67,9 @@ typing-extensions==4.16.0
     # via
     #   beautifulsoup4
     #   logbook
-tzdata==2026.3
+tzdata==2026.4
     # via pandas
-urllib3==2.7.0
+urllib3==2.8.0
     # via requests
 websocket-client==1.9.2
     # via tiingo
