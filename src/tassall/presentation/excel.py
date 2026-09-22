@@ -2613,7 +2613,6 @@ def _write_hub_charts(
     spoke_label_shift: int = 0,
 ) -> None:
     """Write four line charts followed by available annual/active bar charts."""
-    del styles
     if n_periods == 0:
         return
 
