@@ -9,8 +9,8 @@ All three share a T0-plus-live date layout.
 The Model Monthly Returns table owns the hold-era labels. TAA models show
 Possession and Ticker; non-TAA models show Ticker. Winner conditional formats
 on role and asset Return cells use the Model table's captured columns and
-header row. Charts are inserted at fixed column J, while each cross-sheet
-series resolves its values from the source sheet's own label shift.
+header row. Charts are inserted after the widest possible hub table, while each
+cross-sheet series resolves its values from the source sheet's own layout.
 
 Values come directly from BacktestResult, MetricsResult, or upstream-populated
 RunSummaryRecord fields. Presentation only reindexes, groups, and formats them.
@@ -71,7 +71,10 @@ _READ_ME_CONTENT: tuple[tuple[str, str], ...] = (
         "Model",
         "The main results tab. Shows a performance summary comparing the model "
         "to its benchmark, annual and monthly returns in a long-format table, "
-        "and return charts.",
+        "and return charts. Active Return columns and charts show this tab's "
+        "return minus the benchmark's over the periods both have data; on the "
+        "Active Returns chart each bar is green when the benchmark was up that "
+        "period and red when it was down.",
     ),
     (
         "Parameters",
@@ -2404,6 +2407,190 @@ def _hub_chart_series_specs(
     return specs
 
 
+def _hub_date_axis_options() -> dict[str, Any]:
+    """Shared period-axis settings for line and active-return charts."""
+    return {
+        "name": "Date",
+        "date_axis": True,
+        "major_unit": 12,
+        "major_unit_type": "months",
+        "label_position": "low",
+    }
+
+
+def _monthly_source_layout(
+    source_sheet: str,
+    sheet_name: str,
+    monthly_hdr_row: int,
+    label_shift: int,
+    model_layout: _ModelTabLayout | None,
+    spoke_label_shift: int,
+) -> tuple[int, int]:
+    """Return the source sheet's monthly header row and label shift."""
+    if source_sheet == sheet_name:
+        return monthly_hdr_row, label_shift
+    if source_sheet == _SHEET_MODEL and model_layout is not None:
+        return model_layout.monthly_hdr_row, model_layout.label_shift
+    return monthly_hdr_row, spoke_label_shift
+
+
+def _annual_source_header(
+    source_sheet: str,
+    sheet_name: str,
+    annual_hdr_row: int,
+    model_layout: _ModelTabLayout | None,
+) -> int:
+    """Return the source sheet's annual table header row."""
+    if source_sheet == _SHEET_MODEL and source_sheet != sheet_name:
+        if model_layout is not None:
+            return model_layout.annual_hdr_row
+    return annual_hdr_row
+
+
+def _insert_hub_chart(ws: Any, chart: Any, slot: int, chart_col: int) -> None:
+    """Insert one chart in the next contiguous vertical slot."""
+    chart_row = _CHART_TOP_ROW_OFFSET + slot * _CHART_HEIGHT_ROWS
+    ws.insert_chart(chart_row, chart_col, chart)
+
+
+def _active_return_points(
+    bm_period_returns: pd.Series | None,
+    active_period_returns: pd.Series | None,
+    n_periods: int,
+) -> list[dict[str, dict[str, str]] | None]:
+    """Build per-bar benchmark-direction colours without calculating returns."""
+    if bm_period_returns is None or active_period_returns is None:
+        return [None] * n_periods
+
+    points: list[dict[str, dict[str, str]] | None] = []
+    for bm_return, active_return in zip(
+        bm_period_returns.iloc[:n_periods],
+        active_period_returns.iloc[:n_periods],
+        strict=True,
+    ):
+        if pd.isna(bm_return) or pd.isna(active_return):
+            points.append(None)
+        else:
+            color = _CLR_GOOD_TEXT if bm_return >= 0 else _CLR_BAD_TEXT
+            points.append({"fill": {"color": color}})
+    return points
+
+
+def _write_hub_bar_charts(
+    wb: Any,
+    ws: Any,
+    sheet_name: str,
+    col_key: str,
+    model: Model,
+    monthly_hdr_row: int,
+    n_periods: int,
+    annual_hdr_row: int,
+    n_years: int,
+    has_bm_tab: bool,
+    has_active_annual: bool,
+    has_active_period: bool,
+    bm_period_returns: pd.Series | None,
+    active_period_returns: pd.Series | None,
+    chart_col: int,
+    label_shift: int,
+    model_layout: _ModelTabLayout | None,
+    slot: int,
+) -> int:
+    """Write the annual and active-return bar charts; return the next slot."""
+    tab_prefix = _tab_display(sheet_name, model)
+    first_year_row = annual_hdr_row + 1
+    last_year_row = annual_hdr_row + n_years
+
+    if n_years > 0:
+        chart = wb.add_chart({"type": "column"})
+        for series_name, source_sheet in _hub_chart_series_specs(
+            sheet_name, col_key, model, include_benchmark=has_bm_tab
+        ):
+            source_hdr_row = _annual_source_header(
+                source_sheet, sheet_name, annual_hdr_row, model_layout
+            )
+            chart.add_series(
+                {
+                    "name": series_name,
+                    "values": [
+                        source_sheet,
+                        source_hdr_row + 1,
+                        2,
+                        source_hdr_row + n_years,
+                        2,
+                    ],
+                    "categories": [
+                        sheet_name,
+                        first_year_row,
+                        0,
+                        last_year_row,
+                        0,
+                    ],
+                }
+            )
+        chart.set_title({"name": f"{tab_prefix} - Annual Returns"})
+        chart.set_x_axis({"name": "Year"})
+        chart.set_y_axis({"name": "Return", "num_format": _PCT_AXIS_FMT})
+        chart.set_legend({"position": "bottom"})
+        chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
+        _insert_hub_chart(ws, chart, slot, chart_col)
+        slot += 1
+
+    if n_years > 0 and has_active_annual:
+        chart = wb.add_chart({"type": "column"})
+        chart.add_series(
+            {
+                "name": "Active Return",
+                "values": [sheet_name, first_year_row, 6, last_year_row, 6],
+                "categories": [sheet_name, first_year_row, 0, last_year_row, 0],
+            }
+        )
+        chart.set_title({"name": f"{tab_prefix} - Annual Active Return"})
+        chart.set_x_axis({"name": "Year"})
+        chart.set_y_axis({"name": "Active Return", "num_format": _PCT_AXIS_FMT})
+        chart.set_legend({"none": True})
+        chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
+        _insert_hub_chart(ws, chart, slot, chart_col)
+        slot += 1
+
+    if n_periods > 0 and has_active_period:
+        first_period_row = monthly_hdr_row + 1
+        last_period_row = monthly_hdr_row + n_periods
+        chart = wb.add_chart({"type": "column"})
+        chart.add_series(
+            {
+                "name": "Active Return",
+                "values": [
+                    sheet_name,
+                    first_period_row,
+                    6 + label_shift,
+                    last_period_row,
+                    6 + label_shift,
+                ],
+                "categories": [
+                    sheet_name,
+                    first_period_row,
+                    0,
+                    last_period_row,
+                    0,
+                ],
+                "points": _active_return_points(
+                    bm_period_returns, active_period_returns, n_periods
+                ),
+                "gap": 50,
+            }
+        )
+        chart.set_title({"name": f"{tab_prefix} - Active Returns"})
+        chart.set_x_axis(_hub_date_axis_options())
+        chart.set_y_axis({"name": "Active Return", "num_format": _PCT_AXIS_FMT})
+        chart.set_legend({"none": True})
+        chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
+        _insert_hub_chart(ws, chart, slot, chart_col)
+        slot += 1
+
+    return slot
+
+
 def _write_hub_charts(
     wb: Any,
     ws: Any,
@@ -2412,58 +2599,46 @@ def _write_hub_charts(
     model: Model,
     monthly_hdr_row: int,
     n_periods: int,
+    annual_hdr_row: int,
+    n_years: int,
     has_bm_tab: bool,
+    has_active_annual: bool,
+    has_active_period: bool,
+    bm_period_returns: pd.Series | None,
+    active_period_returns: pd.Series | None,
     chart_col: int,
     styles: dict[str, Any],
     label_shift: int = 0,
     model_layout: _ModelTabLayout | None = None,
     spoke_label_shift: int = 0,
 ) -> None:
-    """
-    Write 4 stacked line charts to the right of the data tables.
-
-    All charts source from the Monthly Returns table on this sheet.
-    Charts: Cumulative Return | Compound Return | Balance | Drawdown
-
-    Each series resolves columns and rows from its source sheet's layout.
-    Model may have two label columns, while all spoke tabs share the
-    provenance-driven spoke_label_shift.
-    Positioning is controlled by the module-level _CHART_* constants.
-    """
+    """Write four line charts followed by available annual/active bar charts."""
+    del styles
     if n_periods == 0:
         return
 
-    date_col = 0  # "Date" column index in monthly table
-
-    # (monthly_table_col_idx, title, y_format, y_axis_label)
     chart_defs = [
         (2, "Cumulative Return", _PCT_AXIS_FMT, "Cumulative Return"),
         (3, "Compound Return", _PCT_AXIS_FMT, "Compound Return"),
         (4, "Balance", "$#,##0", "Portfolio Value ($)"),
         (5, "Drawdown", _PCT_AXIS_FMT, "Drawdown"),
     ]
-
-    # Series order and title prefix are identical for all four charts on this
-    # tab (inputs are loop-invariant), so resolve them once.
     series_specs = _hub_chart_series_specs(
         sheet_name, col_key, model, include_benchmark=has_bm_tab
     )
     tab_prefix = _tab_display(sheet_name, model)
 
-    for chart_idx, (base_dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
-        full_title = f"{tab_prefix} - {raw_title}"
+    for slot, (base_dcol, raw_title, y_fmt, y_label) in enumerate(chart_defs):
         chart = wb.add_chart({"type": "line"})
-
         for series_name, source_sheet in series_specs:
-            if source_sheet == sheet_name:
-                source_hdr_row = monthly_hdr_row
-                source_shift = label_shift
-            elif source_sheet == _SHEET_MODEL and model_layout is not None:
-                source_hdr_row = model_layout.monthly_hdr_row
-                source_shift = model_layout.label_shift
-            else:
-                source_hdr_row = monthly_hdr_row
-                source_shift = spoke_label_shift
+            source_hdr_row, source_shift = _monthly_source_layout(
+                source_sheet,
+                sheet_name,
+                monthly_hdr_row,
+                label_shift,
+                model_layout,
+                spoke_label_shift,
+            )
             first_data_row = source_hdr_row + 1
             last_data_row = source_hdr_row + n_periods
             data_col = base_dcol + source_shift
@@ -2480,35 +2655,44 @@ def _write_hub_charts(
                     "categories": [
                         source_sheet,
                         first_data_row,
-                        date_col,
+                        0,
                         last_data_row,
-                        date_col,
+                        0,
                     ],
                 }
             )
 
-        _x_axis_opts = {
-            "name": "Date",
-            "date_axis": True,
-            "major_unit": 12,
-            "major_unit_type": "months",
-            "label_position": "low",
-        }
-
-        chart.set_title({"name": full_title})
-        chart.set_x_axis(
-            _x_axis_opts
-            if raw_title != "Drawdown"
-            else {**_x_axis_opts, "crossing": "min"}
-        )
+        x_axis_options = _hub_date_axis_options()
+        if raw_title == "Drawdown":
+            x_axis_options["crossing"] = "min"
+        chart.set_title({"name": f"{tab_prefix} - {raw_title}"})
+        chart.set_x_axis(x_axis_options)
         chart.set_y_axis({"name": y_label, "num_format": y_fmt})
         chart.set_legend({"position": "bottom"})
         chart.set_size({"x_scale": _CHART_X_SCALE, "y_scale": _CHART_Y_SCALE})
+        _insert_hub_chart(ws, chart, slot, chart_col)
 
-        chart_row = _CHART_TOP_ROW_OFFSET + chart_idx * _CHART_HEIGHT_ROWS
-        ws.insert_chart(chart_row, chart_col, chart)
-
-    logger.debug("_write_hub_charts [%s]: 4 charts inserted", sheet_name)
+    chart_count = _write_hub_bar_charts(
+        wb,
+        ws,
+        sheet_name,
+        col_key,
+        model,
+        monthly_hdr_row,
+        n_periods,
+        annual_hdr_row,
+        n_years,
+        has_bm_tab,
+        has_active_annual,
+        has_active_period,
+        bm_period_returns,
+        active_period_returns,
+        chart_col,
+        label_shift,
+        model_layout,
+        len(chart_defs),
+    )
+    logger.debug("_write_hub_charts [%s]: %d charts inserted", sheet_name, chart_count)
 
 
 # ===========================================================================
@@ -2594,6 +2778,12 @@ def _write_hub_charts_if_available(
     hub_sheet_names: set[str] | None,
     monthly_hdr_row: int,
     n_periods: int,
+    annual_hdr_row: int,
+    n_years: int,
+    has_active_annual: bool,
+    has_active_period: bool,
+    bm_period_returns: pd.Series | None,
+    active_period_returns: pd.Series | None,
     styles: dict[str, Any],
     label_shift: int,
     model_layout: _ModelTabLayout | None,
@@ -2614,7 +2804,13 @@ def _write_hub_charts_if_available(
             model,
             monthly_hdr_row,
             n_periods,
+            annual_hdr_row,
+            n_years,
             has_bm_series,
+            has_active_annual,
+            has_active_period,
+            bm_period_returns,
+            active_period_returns,
             chart_col,
             styles,
             label_shift=label_shift,
@@ -2668,6 +2864,40 @@ def _build_monthly_hub_layout(
         ticker_letter,
         chart_col,
     )
+
+
+def _hub_chart_return_inputs(
+    result: BacktestResult,
+    model: Model,
+    tab_metrics: MetricsResult,
+    annual_df: pd.DataFrame | None,
+    monthly_df: pd.DataFrame | None,
+) -> tuple[bool, bool, pd.Series | None, pd.Series | None]:
+    """Align the already-computed series used for chart gating and colours."""
+    has_active_annual = annual_df is not None and "Active Return" in annual_df.columns
+    has_active_period = monthly_df is not None and "Active Return" in monthly_df.columns
+    if monthly_df is None:
+        return has_active_annual, has_active_period, None, None
+
+    benchmark_returns = None
+    period_frame = result.period_returns_df
+    bm_ticker = model.benchmark_ticker.ticker
+    if period_frame is not None and bm_ticker in period_frame.columns:
+        benchmark_returns = period_frame[bm_ticker].reindex(monthly_df.index)
+
+    active_returns = tab_metrics.active_period_returns
+    if active_returns is not None:
+        active_returns = active_returns.reindex(monthly_df.index)
+    return has_active_annual, has_active_period, benchmark_returns, active_returns
+
+
+def _chart_layout_for_tab(
+    col_key: str,
+    local_layout: _ModelTabLayout,
+    model_layout: _ModelTabLayout | None,
+) -> _ModelTabLayout | None:
+    """Use the captured Model layout for spokes and the local layout for Model."""
+    return local_layout if col_key == COL_KEY_MODEL else model_layout
 
 
 def write_hub_sheet(
@@ -2763,9 +2993,16 @@ def write_hub_sheet(
             ws, monthly_df, monthly_start, styles, winner_cf_formula=winner_formula
         )
 
+    (
+        has_active_annual,
+        has_active_period,
+        bm_period_returns,
+        active_period_returns,
+    ) = _hub_chart_return_inputs(result, model, tab_metrics, annual_df, monthly_df)
+
     # monthly_hdr_row is the table header row inside _write_monthly_section
     # 4. Charts (sourced from monthly table)
-    chart_layout = local_layout if col_key == COL_KEY_MODEL else model_layout
+    chart_layout = _chart_layout_for_tab(col_key, local_layout, model_layout)
     _write_hub_charts_if_available(
         wb,
         ws,
@@ -2776,6 +3013,12 @@ def write_hub_sheet(
         hub_sheet_names,
         monthly_hdr_row,
         n_periods,
+        annual_start + 1,
+        n_years,
+        has_active_annual,
+        has_active_period,
+        bm_period_returns,
+        active_period_returns,
         styles,
         label_shift,
         chart_layout,

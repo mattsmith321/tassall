@@ -539,3 +539,58 @@ Git / GH boundary - Claude owns all of this, not you:
   a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-09-22)
+
+Implemented spec v4 on `feat/hub-active-return-charts` in the required three
+review boundaries:
+
+1. `7da731a feat: add active return analytics series`
+   - Added the two optional `MetricsResult` active-return fields.
+   - Factored the shared portfolio/benchmark/risk-free alignment, computed
+     period and difference-of-compounds annual active returns, and wired model,
+     universe, and asset results.
+   - Kept the benchmark ticker asset entry's existing Tier-2 scalars while
+     nulling only its two active series.
+   - Added analytics coverage for shared-frame consistency, risk-free NaNs,
+     partial years, one shared period, ragged benchmark tails, no overlap, and
+     benchmark/non-benchmark asset entries.
+   - Gate at commit: 2,562 passed, 1 skipped.
+
+2. `eed7a70 feat: add active return hub table columns`
+   - Added trailing Active Return columns to annual and monthly hub tables,
+     including blank alignment, percent formatting, sign CF, and widths.
+   - Captured Model annual/monthly layout and derived a workbook-wide chart
+     column with the active column and blank gap reserved.
+   - Added fixture data and table/layout round-trip tests, including TAA column
+     K, one-label column J, benchmark omission, and the reserved-width case.
+   - Kept both table writers at B(9).
+   - Gate at commit: 2,569 passed, 1 skipped.
+
+3. `feat: add active return hub charts` (this final commit)
+   - Added Annual Returns, Annual Active Return, and Active Returns column
+     charts after the four existing line charts, with contiguous slotting.
+   - Added shared annual cross-sheet sources, active chart gating, date-axis
+     settings, hidden active legends, gap 50, and per-bar benchmark-direction
+     colours with no override on either NaN input.
+   - Updated Read Me text, analytics/presentation layer docs, the September
+     decision shard, and the decision index.
+   - Added MagicMock and openpyxl coverage for chart types, titles, source
+     ranges/order, legends, point colours, slots, anchors, and the benchmark's
+     five-chart end-to-end path.
+
+Final verification:
+
+- `ruff format --check .`: 91 files already formatted.
+- `ruff check .`: clean.
+- `mypy src`: clean, 48 source files.
+- `pytest tests/`: 2,570 passed, 1 skipped.
+- `xenon --max-absolute B --max-modules B --max-average A src/`: clean;
+  maximum changed-function complexity is B(10).
+- `pip-audit -r requirements.txt --desc`: no known vulnerabilities.
+- Real `.venv\\Scripts\\tassall.exe ADM --excel-results`: succeeded and wrote
+  `output/ADM_Results_20260922T170950_1.xlsx`. Openpyxl inspection found seven
+  Model charts at column K (index 10), five SPY benchmark charts at column K,
+  and both `006100` and `9C0006` Active Returns point colours.
+
+No push, PR, merge, or `main` operation was performed.

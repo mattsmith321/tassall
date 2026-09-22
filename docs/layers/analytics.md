@@ -7,7 +7,7 @@ produces `MetricsResult` and batch Scores
 `src/tassall/analytics/batch.py` — `compute_batch_scores()`
 **Output contracts:** `MetricsResult`; batch-scoped `RunSummaryRecord.score`
 (defined in `src/tassall/contracts.py`)
-**Last synced with code:** 2026-08-18
+**Last synced with code:** 2026-09-22
 
 ---
 
@@ -87,6 +87,10 @@ definitions, full field lists, and semantics live in their docstrings in
   Top-level semantic single-held-asset models also carry `trade_count`,
   `annualized_turnover`, and `average_turnover_per_period`; unsupported and
   nested results retain `None`.
+  `active_period_returns` and `active_annual_returns` provide the full
+  tab-versus-benchmark series used by Presentation. Both are `None` for the
+  benchmark result, the benchmark ticker's asset entry, and any tab with no
+  shared benchmark periods.
 - **`AllocationStats`** — held-period selection statistics.
 - **Batch Scores** — a list aligned with the input records. Each finite Score
   is the sum of descending competition ranks for CAGR, Sortino, and UPI.
@@ -174,6 +178,10 @@ Producer behavior for trading activity:
    benchmark-relative metrics, align model, benchmark, and risk-free returns to
    their common non-NaN period span. This does not shorten the portfolio's own
    metric window or convert a missing benchmark execution to zero.
+   The same three-way frame supplies `active_period_returns`, so with at least
+   two shared periods its sample standard deviation times `sqrt(ppy)` equals
+   tracking error. A single shared period is retained while tracking error uses
+   its existing `n < 2` guard value of zero.
 5. **Model metrics** then **benchmark metrics** via the same
    `_compute_metrics()` helper — the benchmark is compared against itself
    (`is_benchmark=True`), so its `active_return`/`beta`/`alpha` etc. are
@@ -190,7 +198,9 @@ Producer behavior for trading activity:
    rf/benchmark realigned; skipped below 2 usable periods.
 8. **`asset_metrics`** — same treatment for every ticker column of
    `period_returns_df` (everything except the model/offensive/defensive
-   keys). These keys drive the Excel per-asset tabs.
+   keys). These keys drive the Excel per-asset tabs. The benchmark ticker's
+   asset entry retains its existing benchmark-relative scalar metrics but sets
+   both active-return series to `None`, matching its role as the benchmark tab.
 9. **`allocation_stats`** — held-period stats (see Contracts → Output).
 10. **Trading activity** — compute weight-delta trade count and turnover only
     for semantic single-held-asset models, on the top-level result.
@@ -221,6 +231,11 @@ choices verified against real PortfolioVisualizer output.
 - `market_correlation` is Pearson correlation vs the **model benchmark** —
   it will not match PV's "Stock Market Correlation" when the benchmark
   isn't a broad market index (known, accepted).
+- Annual active return is the tab's compound return minus the benchmark's
+  compound return, with both sides compounded only over their shared periods
+  in that calendar year. It can therefore differ from subtracting the visible
+  Annual Returns bars in an incomplete shared year, such as a shorter-history
+  tab's partial first year or a model year with a ragged benchmark tail.
 
 ---
 

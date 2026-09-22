@@ -152,7 +152,10 @@ _EXPECTED_READ_ME_CONTENT = (
         "Model",
         "The main results tab. Shows a performance summary comparing the model "
         "to its benchmark, annual and monthly returns in a long-format table, "
-        "and return charts.",
+        "and return charts. Active Return columns and charts show this tab's "
+        "return minus the benchmark's over the periods both have data; on the "
+        "Active Returns chart each bar is green when the benchmark was up that "
+        "period and red when it was down.",
     ),
     (
         "Parameters",
@@ -970,7 +973,13 @@ class TestIdentitySurfaceWriters:
             _make_model(),
             monthly_hdr_row=10,
             n_periods=2,
+            annual_hdr_row=5,
+            n_years=2,
             has_bm_tab=True,
+            has_active_annual=True,
+            has_active_period=True,
+            bm_period_returns=pd.Series([0.01, -0.01]),
+            active_period_returns=pd.Series([0.02, -0.02]),
             chart_col=10,
             styles=self._styles(),
         )
@@ -981,6 +990,9 @@ class TestIdentitySurfaceWriters:
             "Test Model - Compound Return",
             "Test Model - Balance",
             "Test Model - Drawdown",
+            "Test Model - Annual Returns",
+            "Test Model - Annual Active Return",
+            "Test Model - Active Returns",
         ]
 
     def test_unavailable_line_uses_plain_hyphen(self):
@@ -1782,9 +1794,10 @@ class TestHubChartSourceLayouts:
         workbook = MagicMock()
         worksheet = MagicMock()
         charts = []
+        chart_options = []
 
         def make_chart(options):
-            del options
+            chart_options.append(options)
             chart = MagicMock()
             charts.append(chart)
             return chart
@@ -1802,8 +1815,14 @@ class TestHubChartSourceLayouts:
             COL_KEY_OFFENSIVE,
             model,
             monthly_hdr_row=30,
-            n_periods=2,
+            n_periods=4,
+            annual_hdr_row=30,
+            n_years=2,
             has_bm_tab=True,
+            has_active_annual=True,
+            has_active_period=True,
+            bm_period_returns=pd.Series([0.01, -0.01, np.nan, 0.02]),
+            active_period_returns=pd.Series([0.02, -0.02, 0.03, np.nan]),
             chart_col=10,
             styles={},
             label_shift=spoke_shift,
@@ -1811,25 +1830,119 @@ class TestHubChartSourceLayouts:
             spoke_label_shift=spoke_shift,
         )
 
-        for base_column, chart in zip((2, 3, 4, 5), charts, strict=True):
+        assert chart_options == ([{"type": "line"}] * 4 + [{"type": "column"}] * 3)
+        for base_column, chart in zip((2, 3, 4, 5), charts[:4], strict=True):
             series = [call.args[0] for call in chart.add_series.call_args_list]
             assert [item["values"] for item in series] == [
-                ["Model", 21, base_column + model_shift, 22, base_column + model_shift],
-                ["SPY", 31, base_column + spoke_shift, 32, base_column + spoke_shift],
+                ["Model", 21, base_column + model_shift, 24, base_column + model_shift],
+                ["SPY", 31, base_column + spoke_shift, 34, base_column + spoke_shift],
                 [
                     "Offensive",
                     31,
                     base_column + spoke_shift,
-                    32,
+                    34,
                     base_column + spoke_shift,
                 ],
             ]
             assert [item["categories"] for item in series] == [
-                ["Model", 21, 0, 22, 0],
-                ["SPY", 31, 0, 32, 0],
-                ["Offensive", 31, 0, 32, 0],
+                ["Model", 21, 0, 24, 0],
+                ["SPY", 31, 0, 34, 0],
+                ["Offensive", 31, 0, 34, 0],
             ]
+
+        annual_series = [call.args[0] for call in charts[4].add_series.call_args_list]
+        assert [item["values"] for item in annual_series] == [
+            ["Model", 11, 2, 12, 2],
+            ["SPY", 31, 2, 32, 2],
+            ["Offensive", 31, 2, 32, 2],
+        ]
+        assert all(
+            item["categories"] == ["Offensive", 31, 0, 32, 0] for item in annual_series
+        )
+        annual_active = charts[5].add_series.call_args.args[0]
+        assert annual_active["values"] == ["Offensive", 31, 6, 32, 6]
+        period_active = charts[6].add_series.call_args.args[0]
+        assert period_active["values"] == [
+            "Offensive",
+            31,
+            6 + spoke_shift,
+            34,
+            6 + spoke_shift,
+        ]
+        assert period_active["points"] == [
+            {"fill": {"color": "#006100"}},
+            {"fill": {"color": "#9C0006"}},
+            None,
+            None,
+        ]
+        assert period_active["gap"] == 50
+        assert charts[4].set_legend.call_args.args[0] == {"position": "bottom"}
+        assert charts[5].set_legend.call_args.args[0] == {"none": True}
+        assert charts[6].set_legend.call_args.args[0] == {"none": True}
+        assert charts[6].set_x_axis.call_args.args[0] == {
+            "name": "Date",
+            "date_axis": True,
+            "major_unit": 12,
+            "major_unit_type": "months",
+            "label_position": "low",
+        }
+        assert [chart.set_title.call_args.args[0]["name"] for chart in charts[4:]] == [
+            "Offensive - Annual Returns",
+            "Offensive - Annual Active Return",
+            "Offensive - Active Returns",
+        ]
         assert all(call.args[1] == 10 for call in worksheet.insert_chart.call_args_list)
+        assert [call.args[0] for call in worksheet.insert_chart.call_args_list] == [
+            5,
+            28,
+            51,
+            74,
+            97,
+            120,
+            143,
+        ]
+
+    def test_benchmark_flags_write_five_charts_without_reading_colour_inputs(self):
+        from unittest.mock import MagicMock
+
+        workbook = MagicMock()
+        worksheet = MagicMock()
+        charts = []
+        workbook.add_chart.side_effect = lambda options: (
+            charts.append(MagicMock(options=options)) or charts[-1]
+        )
+        benchmark_returns = MagicMock()
+        active_returns = MagicMock()
+
+        _write_hub_charts(
+            workbook,
+            worksheet,
+            "VFINX",
+            "VFINX",
+            _make_model(),
+            monthly_hdr_row=20,
+            n_periods=4,
+            annual_hdr_row=5,
+            n_years=2,
+            has_bm_tab=False,
+            has_active_annual=False,
+            has_active_period=False,
+            bm_period_returns=benchmark_returns,
+            active_period_returns=active_returns,
+            chart_col=10,
+            styles={},
+        )
+
+        assert workbook.add_chart.call_count == 5
+        assert benchmark_returns.mock_calls == []
+        assert active_returns.mock_calls == []
+        assert [call.args[0] for call in worksheet.insert_chart.call_args_list] == [
+            5,
+            28,
+            51,
+            74,
+            97,
+        ]
 
 
 class TestModelWinnerFormulas:
@@ -1976,6 +2089,7 @@ class TestExcelFileOutput:
         for name in available:
             assert workbook[name]._charts
             assert {chart.anchor._from.col for chart in workbook[name]._charts} == {10}
+        assert len(workbook["Model"]._charts) == 7
         formulas = [
             formula
             for rule_group in workbook["VFINX"].conditional_formatting
@@ -2034,6 +2148,7 @@ class TestExcelFileOutput:
         assert monthly_header is not None
         assert "Active Return" not in [cell.value for cell in worksheet[annual_header]]
         assert "Active Return" not in [cell.value for cell in worksheet[monthly_header]]
+        assert len(worksheet._charts) == 5
         workbook.close()
 
     def test_chart_column_reserves_active_width_when_only_spoke_has_data(
@@ -2321,7 +2436,7 @@ class TestExcelFileOutput:
                 assert series_names.index(model_name) < series_names.index(
                     benchmark_name
                 )
-        assert series_orders.count([model_name, benchmark_name]) == 4
+        assert series_orders.count([model_name, benchmark_name]) == 5
 
     def test_real_nan_cells_are_blank_on_metrics_sheet(self):
         try:

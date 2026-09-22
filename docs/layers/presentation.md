@@ -5,7 +5,7 @@
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-08-18
+**Last synced with code:** 2026-09-22
 
 ---
 
@@ -177,18 +177,36 @@ silently omitting the table; no name is rejected (load-time constraints are
   yellow `warn_bg` background. Start Date reads
   `BacktestResult.leading_asset_shortfalls`; End Date reads coverage gaps,
 - Annual Returns table with `Inflation` immediately after `Year`,
+- an `Active Return` column at the end of the Annual Returns table when
+  Analytics supplies annual active data,
 - Monthly Returns table (long format). Model always has a held `Ticker`; TAA
   models space-join every filled `allocations.chosen_assets` slot in slot order,
   while ASSET and PORTFOLIO preserve their slot-1 label. TAA Model also has held
-  `Possession` before it. Spoke tabs gain a Ticker only when provenance exists,
+  `Possession` before it. Spoke tabs gain a Ticker only when provenance exists.
+  When Analytics supplies period active data, `Active Return` is the trailing
+  monthly column. Both active columns are omitted from the benchmark tab,
 - four stacked line charts (Cumulative Return, Compound Return, Balance,
   Drawdown) with model/benchmark cross-series where those sheets exist. Their
   canonical series/legend order is model, benchmark, universe/asset - rendered
   as the model key then `Benchmark (TICKER)` (#277); the Model tab shows model
   then benchmark because its own series is the leading model series. Every
-  chart is anchored at column J. Cross-sheet values use the source sheet's
+  Cross-sheet values use the source sheet's
   label shift: captured Model layout for Model series, provenance-based spoke
-  layout for benchmark series, and the writing tab's layout for its own series.
+  layout for benchmark series, and the writing tab's layout for its own series,
+- three following column charts: Annual Returns on every tab, then Annual
+  Active Return and per-period Active Returns when that tab has active data.
+  The benchmark tab therefore has five charts and other active tabs have seven.
+  Annual Active Return uses Analytics' shared-period annual series rather than
+  subtracting the two displayed annual bars. Active Returns bars are green when
+  the benchmark return for that period is non-negative and red when it is
+  negative; a missing benchmark or active value has no colour override. Charts
+  occupy contiguous slots and share a column derived from the widest possible
+  Model or spoke monthly table, reserving the active column and one blank gap.
+  That anchor is K for a TAA Model with Possession and Ticker, and J for a
+  one-label Model with no wider spoke provenance.
+
+The Read Me Model entry explains that Active Return uses periods shared with
+the benchmark and states the green/up, red/down colour rule.
 
 The Model Ticker is independent of backfill provenance. The Offensive and
 Defensive tabs use their own shifted
