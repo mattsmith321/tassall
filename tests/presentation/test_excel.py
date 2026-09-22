@@ -363,6 +363,12 @@ def _make_run_context(run_id: str = "Test_Model_Results_20260319T120000") -> Run
     return RunContext(run_id=run_id, timestamp=datetime(2026, 3, 19, 12, 0, 0))
 
 
+def _fixture_benchmark_returns(n: int) -> pd.Series:
+    """Mixed-sign benchmark returns with a repeated missing period."""
+    values = np.resize(np.array([0.007, -0.004, np.nan, 0.003]), n)
+    return pd.Series(values, index=_monthly_index(n), dtype=float)
+
+
 def _make_model(name: str = "Test Model", weighting: str = "PERF") -> Model:
     return Model(
         name=name,
@@ -388,6 +394,16 @@ def _make_metrics(
     run_id: str = "Test_Model_Results_20260319T120000",
 ) -> MetricsResult:
     """Build a minimal MetricsResult with plausible values."""
+    model_returns = pd.Series(0.008, index=_monthly_index(n), dtype=float)
+    benchmark_returns = _fixture_benchmark_returns(n)
+    shared = pd.concat([model_returns, benchmark_returns], axis=1).dropna()
+    active_period_returns = shared.iloc[:, 0] - shared.iloc[:, 1]
+    annual_model = (1 + shared.iloc[:, 0]).resample("YE").prod() - 1
+    annual_benchmark = (1 + shared.iloc[:, 1]).resample("YE").prod() - 1
+    active_annual_returns = {
+        int(ts.year): float(value)
+        for ts, value in (annual_model - annual_benchmark).items()
+    }
 
     def _m(name: str, is_bm: bool = False) -> MetricsResult:
         return MetricsResult(
@@ -435,6 +451,8 @@ def _make_metrics(
             market_correlation=_TDM_CORR if not is_bm else 0.99,
             tracking_error=0.106 if not is_bm else 0.0,
             information_ratio=0.11 if not is_bm else 0.0,
+            active_period_returns=None if is_bm else active_period_returns,
+            active_annual_returns=None if is_bm else active_annual_returns,
             real_cagr=0.071 if not is_bm else 0.061,
             real_end_balance=98_000.0 if not is_bm else 82_000.0,
             trade_count=4 if not is_bm else None,
@@ -571,7 +589,7 @@ def _make_backtest_result(
         COL_KEY_MODEL: np.array([0.008] * n),
         COL_KEY_OFFENSIVE: np.array([0.010] * n),
         COL_KEY_DEFENSIVE: np.array([0.005] * n),
-        bm_ticker: np.array([0.007] * n),
+        bm_ticker: _fixture_benchmark_returns(n).values,
     }
     for t in tickers:
         if t not in ret_data:
@@ -953,6 +971,7 @@ class TestIdentitySurfaceWriters:
             monthly_hdr_row=10,
             n_periods=2,
             has_bm_tab=True,
+            chart_col=10,
             styles=self._styles(),
         )
 
@@ -1031,6 +1050,7 @@ class TestHubColumnWidths:
             (5, 5): 16,
             (6, 6): 14,
             (7, 7): 14,
+            (8, 8): 14,
             (5, len(_SUMMARY_COLS) - 1): 14,
         }
         actual = {
@@ -1140,6 +1160,24 @@ class TestBuildAnnualHubTable:
         assert df_off is not None and not df_off.empty
         assert df_def is not None and not df_def.empty
 
+    def test_active_return_is_trailing_and_aligned_by_year(self):
+        result = _make_backtest_result(n=24)
+        active = {1998: 0.03}
+        df = build_annual_hub_table(
+            COL_KEY_MODEL,
+            result,
+            _make_model(),
+            active_annual_returns=active,
+        )
+        assert df.columns[-1] == "Active Return"
+        assert np.isclose(df.loc[1998, "Active Return"], 0.03)
+        assert np.isnan(df.loc[1999, "Active Return"])
+
+    def test_active_return_column_omitted_when_none(self):
+        result = _make_backtest_result(n=12)
+        df = build_annual_hub_table(COL_KEY_MODEL, result, _make_model())
+        assert "Active Return" not in df.columns
+
 
 # ===========================================================================
 # TestBuildMonthlyHubTable
@@ -1244,6 +1282,23 @@ class TestBuildMonthlyHubTable:
         df = build_monthly_hub_table(COL_KEY_MODEL, result)
         assert len(df) == 1
         assert not df["Return"].isna().any()
+
+    def test_active_return_is_trailing_and_aligned_by_date(self):
+        result = _make_backtest_result(n=4)
+        idx = result.period_returns_df.index
+        active = pd.Series([0.01, -0.02], index=idx[[0, 2]])
+        df = build_monthly_hub_table(
+            COL_KEY_MODEL, result, active_period_returns=active
+        )
+        assert df.columns[-1] == "Active Return"
+        assert np.isclose(df.loc[idx[0], "Active Return"], 0.01)
+        assert np.isnan(df.loc[idx[1], "Active Return"])
+        assert np.isclose(df.loc[idx[2], "Active Return"], -0.02)
+
+    def test_active_return_column_omitted_when_none(self):
+        result = _make_backtest_result(n=4)
+        df = build_monthly_hub_table(COL_KEY_MODEL, result)
+        assert "Active Return" not in df.columns
 
 
 # ===========================================================================
@@ -1739,7 +1794,7 @@ class TestHubChartSourceLayouts:
             _make_model(),
             benchmark_ticker=TickerConfig(ticker="SPY", source="YF"),
         )
-        model_layout = _ModelTabLayout(20, model_shift, "B", "C")
+        model_layout = _ModelTabLayout(10, 20, model_shift, "B", "C", 10)
         _write_hub_charts(
             workbook,
             worksheet,
@@ -1749,6 +1804,7 @@ class TestHubChartSourceLayouts:
             monthly_hdr_row=30,
             n_periods=2,
             has_bm_tab=True,
+            chart_col=10,
             styles={},
             label_shift=spoke_shift,
             model_layout=model_layout,
@@ -1773,12 +1829,12 @@ class TestHubChartSourceLayouts:
                 ["SPY", 31, 0, 32, 0],
                 ["Offensive", 31, 0, 32, 0],
             ]
-        assert all(call.args[1] == 9 for call in worksheet.insert_chart.call_args_list)
+        assert all(call.args[1] == 10 for call in worksheet.insert_chart.call_args_list)
 
 
 class TestModelWinnerFormulas:
     def test_formula_uses_model_columns_and_captured_header_offset(self):
-        layout = _ModelTabLayout(10, 2, "B", "C")
+        layout = _ModelTabLayout(5, 10, 2, "B", "C", 10)
 
         assert _compute_winner_formula(COL_KEY_OFFENSIVE, 13, layout) == (
             '=INDIRECT("Model!$B"&(ROW()-3))="offensive"'
@@ -1791,7 +1847,7 @@ class TestModelWinnerFormulas:
         )
 
     def test_stance_formula_is_gated_but_asset_formula_is_universal(self):
-        layout = _ModelTabLayout(10, 1, None, "B")
+        layout = _ModelTabLayout(5, 10, 1, None, "B", 9)
 
         assert _compute_winner_formula(COL_KEY_OFFENSIVE, 10, layout) is None
         assert _compute_winner_formula(COL_KEY_DEFENSIVE, 10, layout) is None
@@ -1802,6 +1858,13 @@ class TestModelWinnerFormulas:
 
 
 class TestExcelFileOutput:
+    @staticmethod
+    def _annual_header_row(worksheet):
+        for row in range(1, worksheet.max_row + 1):
+            if worksheet.cell(row, 1).value == "Annual Returns":
+                return row + 1
+        return None
+
     @staticmethod
     def _monthly_header_row(worksheet):
         for row in range(1, worksheet.max_row + 1):
@@ -1912,7 +1975,7 @@ class TestExcelFileOutput:
         }
         for name in available:
             assert workbook[name]._charts
-            assert {chart.anchor._from.col for chart in workbook[name]._charts} == {9}
+            assert {chart.anchor._from.col for chart in workbook[name]._charts} == {10}
         formulas = [
             formula
             for rule_group in workbook["VFINX"].conditional_formatting
@@ -1922,6 +1985,77 @@ class TestExcelFileOutput:
         assert (
             'ISNUMBER(FIND(" VFINX "," "&INDIRECT("Model!$C"&(ROW()-0))&" "))'
         ) in formulas
+        workbook.close()
+
+    def test_rendered_active_columns_and_sign_cf_ranges(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        n = 24
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=n),
+            _make_metrics(n=n),
+            model=_make_model(),
+            output_dir=tmp_path,
+        )
+        workbook = openpyxl.load_workbook(path)
+        worksheet = workbook["Model"]
+        annual_header = self._annual_header_row(worksheet)
+        monthly_header = self._monthly_header_row(worksheet)
+        assert annual_header is not None
+        assert monthly_header is not None
+        assert worksheet.cell(annual_header, 7).value == "Active Return"
+        assert worksheet.cell(monthly_header, 9).value == "Active Return"
+
+        ranges = {
+            str(formatting.sqref) for formatting in worksheet.conditional_formatting
+        }
+        assert f"G{annual_header + 1}:G{annual_header + 2}" in ranges
+        assert f"I{monthly_header + 1}:I{monthly_header + n}" in ranges
+        workbook.close()
+
+    def test_benchmark_asset_entry_omits_active_columns(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        metrics = _make_metrics(n=12)
+        benchmark_asset = _make_metrics(model_name="VFINX", n=12, with_benchmark=False)
+        benchmark_asset.active_period_returns = None
+        benchmark_asset.active_annual_returns = None
+        metrics.asset_metrics = {"VFINX": benchmark_asset}
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=12),
+            metrics,
+            model=_make_model(),
+            output_dir=tmp_path,
+            include_asset_tabs=True,
+        )
+        workbook = openpyxl.load_workbook(path)
+        worksheet = workbook["VFINX"]
+        annual_header = self._annual_header_row(worksheet)
+        monthly_header = self._monthly_header_row(worksheet)
+        assert annual_header is not None
+        assert monthly_header is not None
+        assert "Active Return" not in [cell.value for cell in worksheet[annual_header]]
+        assert "Active Return" not in [cell.value for cell in worksheet[monthly_header]]
+        workbook.close()
+
+    def test_chart_column_reserves_active_width_when_only_spoke_has_data(
+        self, tmp_path
+    ):
+        openpyxl = pytest.importorskip("openpyxl")
+        metrics = _make_metrics(n=12)
+        metrics.active_period_returns = None
+        metrics.active_annual_returns = None
+        spoke_metrics = _make_metrics(n=12, with_benchmark=False)
+        metrics.universe_metrics = {COL_KEY_OFFENSIVE: spoke_metrics}
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=12),
+            metrics,
+            model=_make_model(),
+            output_dir=tmp_path,
+        )
+        workbook = openpyxl.load_workbook(path)
+        assert {chart.anchor._from.col for chart in workbook["Model"]._charts} == {10}
+        assert {chart.anchor._from.col for chart in workbook["Offensive"]._charts} == {
+            10
+        }
         workbook.close()
 
     def test_multi_asset_taa_writes_joined_model_and_possession_labels(self, tmp_path):
@@ -2071,6 +2205,7 @@ class TestExcelFileOutput:
         assert (
             'ISNUMBER(FIND(" SPY "," "&INDIRECT("Model!$B"&(ROW()-0))&" "))'
         ) in formulas
+        assert {chart.anchor._from.col for chart in workbook["Model"]._charts} == {9}
         workbook.close()
 
     def test_empty_allocation_does_not_warn(self):
