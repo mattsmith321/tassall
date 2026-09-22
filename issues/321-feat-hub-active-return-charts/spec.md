@@ -7,7 +7,7 @@ Analytics computes per tab and Presentation writes as table columns
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** feat/hub-active-return-charts  (this PR closes #321)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -113,37 +113,70 @@ Docstring semantics:
 
 ### Analytics (`src/tassall/analytics/analytics.py`)
 
-`_benchmark_relative_metrics` (analytics.py:1366) keeps its signature and
-tuple. Add a sibling:
+**Shared alignment (review #1).** `_benchmark_relative_metrics`
+(analytics.py:1366) aligns portfolio, benchmark *and risk-free* returns with
+a three-way inner join and drops any row where one of the three is NaN
+(analytics.py:1377-1385). Tracking error is computed on that frame. The
+active series must use the identical frame, so factor the join into one
+helper both callers use:
+
+```python
+def _align_benchmark_frame(
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    rf_returns: pd.Series,
+) -> pd.DataFrame:
+    """Inner-join portfolio / benchmark / risk_free and drop NaN rows."""
+```
+
+`_benchmark_relative_metrics` calls it in place of its inline `pd.concat`
+(no behaviour change; its signature and eight-tuple are unchanged). Add:
 
 ```python
 def _compute_active_series(
     is_benchmark: bool,
     period_returns: pd.Series,
     benchmark_returns: pd.Series,
+    rf_returns: pd.Series,
 ) -> tuple[pd.Series | None, dict[int, float] | None]:
 ```
 
-- Returns `(None, None)` when `is_benchmark` or when the inner join of the
-  two series (same `pd.concat(..., join="inner").dropna()` shape as
-  `_benchmark_relative_metrics`, without the risk-free column) is empty.
-- Otherwise `active = common["portfolio"] - common["benchmark"]`, and the
-  annual dict is `{int(ts.year): float(v) for ts, v in
+- Returns `(None, None)` when `is_benchmark` or when
+  `_align_benchmark_frame(...)` is empty - the same two conditions under
+  which `_benchmark_relative_metrics` returns its zeros.
+- Otherwise, on `common = _align_benchmark_frame(...)`:
+  `active = common["portfolio"] - common["benchmark"]`, and the annual dict
+  is `{int(ts.year): float(v) for ts, v in
   (_compute_yearly_returns(common["portfolio"], "") -
   _compute_yearly_returns(common["benchmark"], "")).items()}`.
-- The implementer may factor the inner join into a shared helper used by
-  both functions; the alignment must be identical. Do not widen
-  `_benchmark_relative_metrics`'s eight-tuple (xenon and readability).
+- Because the frame is shared, `active.std(ddof=1) * sqrt(ppy) ==
+  tracking_error` holds by construction, not by an upstream NaN-free
+  risk-free invariant.
 
 `_compute_metrics` (analytics.py:1417) calls it after
-`_benchmark_relative_metrics` and passes both values into the
-`MetricsResult(...)` constructor. Because `_compute_universe_metrics`
-(analytics.py:1603) and `_compute_asset_metrics` (analytics.py:1669) both go
-through `_compute_metrics` with the benchmark's period returns, every spoke
-`MetricsResult` gets its own series with no further change; the benchmark
-call passes `is_benchmark=True` and gets `None`.
+`_benchmark_relative_metrics`, passing the same four inputs, and hands both
+values to the `MetricsResult(...)` constructor. Because
+`_compute_universe_metrics` (analytics.py:1603) and `_compute_asset_metrics`
+(analytics.py:1669) both go through `_compute_metrics` with the benchmark's
+period returns, every spoke `MetricsResult` gets its own series with no
+further change; the benchmark call passes `is_benchmark=True` and gets
+`None`.
 
-No new logging. NaN handling: the inner join drops NaN rows before the
+**Annual window (review #1).** `active_annual_returns` compounds *both*
+sides over the shared (inner-joined) periods only. The Annual Returns table
+(`build_annual_hub_table`) compounds each tab's own column over every period
+that column has. The two agree for any year in which the tab and the
+benchmark both have every period, which is every year of a full-history tab
+(Model, Offensive, Defensive, an asset with full coverage). They diverge in
+a partial year of a shorter-history tab (an asset or universe that starts,
+ends, or has a gap mid-year): the tab's visible bar covers its own periods,
+the benchmark's visible bar covers the whole year, and Chart 2 covers only
+the shared periods. This is deliberate: subtracting a partial-year tab
+return from a full-year benchmark return is not an active return. The
+contract docstring, `docs/layers/analytics.md`, and the Read Me text (below)
+state it, and an analytics test asserts it on a shorter-history asset.
+
+No new logging. NaN handling: the join drops NaN rows before the
 subtraction, so both outputs are NaN-free.
 
 ### Presentation (`src/tassall/presentation/excel.py`)
@@ -178,7 +211,11 @@ subtraction, so both outputs are NaN-free.
   `col_active = 6 + label_shift`; `_write_monthly_data_rows` writes it like
   Drawdown (`percent` style, blank on NaN); `_write_monthly_cf` includes
   `col_active` in the sign-CF loop. Keep the winner CF on the Return column
-  only.
+  only. `_write_monthly_data_rows` is already B(9) (review #1): do not add
+  a nested branch there. Fold Balance / Drawdown / Active Return into one
+  data-driven `(col_name, col_idx, style)` loop, or write the active cell
+  from a small helper, so the function stays at or below its current
+  complexity.
 - `_set_hub_column_widths` (excel.py:2542) adds
   `ws.set_column(6 + label_shift, 6 + label_shift, 14)`. This column index
   overlaps the Performance Summary's fixed metric columns (5..14), which are
@@ -191,16 +228,34 @@ subtraction, so both outputs are NaN-free.
   (`annual_start + 1`), so chart 1 can reference the Model tab's annual
   Return column cross-sheet, mirroring `monthly_hdr_row`.
 - `chart_col: int` - the chart insert column, derived once on the Model
-  tab as `1 + label_shift + len(_MONTHLY_COLS[1:]) + (1 if active column
-  present else 0) + 1`, i.e. the Model tab's monthly table width plus one
-  gap column. With Possession + Ticker + Active Return that is column K
-  (index 10); with fewer columns it is smaller, always leaving exactly one
-  blank column. Every spoke uses the Model tab's `chart_col` so charts sit
-  in the same column on every tab. `_CHART_INSERT_COL` is deleted;
-  `_write_hub_charts` takes the column as a parameter.
+  tab from the *maximum possible* hub-table width in this workbook (review
+  #1), not from the Model tab's realised columns:
+
+  ```
+  chart_col = 1                                   # Date
+            + max(model_label_shift, spoke_label_shift)
+            + len(_MONTHLY_COLS[1:])              # 5 numeric columns
+            + 1                                   # Active Return, always reserved
+            + 1                                   # one blank gap column
+  ```
+
+  `model_label_shift` is the Model tab's own label count (Possession +
+  Ticker on a TAA model, Ticker alone on ASSET / PORTFOLIO) and
+  `spoke_label_shift` is `_spoke_label_shift(result)` (0 or 1), both
+  already in hand in `write_hub_sheet`. The Active Return column is
+  reserved whether or not the Model tab's `active_*` fields are present, so
+  a spoke that has active data when the Model tab does not (no shared
+  periods on the Model, some on a spoke) still gets its gap. On the
+  fixture's TAA model (label shift 2) that is column K (index 10); on a
+  one-label Model with no provenance spokes it is J (index 9); it is never
+  smaller than 8 + spoke_label_shift + 1. Every spoke uses the Model tab's
+  `chart_col` so charts sit in the same column on every tab.
+  `_CHART_INSERT_COL` is deleted; `_write_hub_charts` takes the column as a
+  parameter.
 
 `_build_monthly_hub_layout` (excel.py:2608) is the natural place to compute
-both, given `monthly_hdr_row`, the annual header row, and the frame.
+both, given `monthly_hdr_row`, the annual header row, the frame, and
+`spoke_label_shift`.
 
 **Chart writer.** `_write_hub_charts` (excel.py:2385) currently loops four
 `chart_defs` and inserts at `_CHART_TOP_ROW_OFFSET + chart_idx *
@@ -209,9 +264,28 @@ chart that is actually written, then add the three bar charts after the
 four line charts, in this order. Implementer may split the bar charts into
 `_write_hub_bar_charts` (or one helper per chart) to keep every function
 under the xenon ceiling; `_write_hub_charts` stays the single entry point
-called by `_write_hub_charts_if_available` (excel.py:2563), which gains the
-annual inputs (`annual_hdr_row`, `n_years`, `model_layout.annual_hdr_row`)
-and the tab's `active` presence flags.
+called by `_write_hub_charts_if_available` (excel.py:2563).
+
+**Chart inputs (review #1).** Both chart helpers gain the same new
+parameters, passed by `write_hub_sheet`, so the MagicMock tests call
+`_write_hub_charts` with exactly these:
+
+- `annual_hdr_row: int` - this tab's Annual Returns header row.
+- `n_years: int` - annual rows on this tab (0 skips charts 1-2).
+- `has_active_annual: bool` / `has_active_period: bool` - whether this
+  tab's annual / monthly frame carries the `Active Return` column (i.e.
+  `tab_metrics.active_annual_returns` / `.active_period_returns` is not
+  None and the frame is non-empty).
+- `bm_period_returns: pd.Series | None` - the benchmark's raw period
+  returns, `result.period_returns_df[model.benchmark_ticker.ticker]`
+  reindexed onto the monthly frame's DatetimeIndex by `write_hub_sheet`
+  (NaN where the benchmark has no value). `None` when the monthly frame is
+  None. This is the only Chart 3 colour input; `_write_hub_charts` never
+  touches `result`.
+- `chart_col: int` from `model_layout` (the Model tab passes its own).
+
+`model_layout.annual_hdr_row` reaches the helpers through the existing
+`model_layout` parameter.
 
 Shared settings for all three: `wb.add_chart({"type": "column"})`,
 `set_title({"name": f"{tab_prefix} - {raw_title}"})`,
@@ -254,10 +328,12 @@ monthly frame has the `Active Return` column):
 - Per-bar colour via the series `"points"` option: a list of `n_periods`
   entries, `{"fill": {"color": _CLR_GOOD_TEXT}}` when the benchmark's period
   return for that row is `>= 0`, `{"fill": {"color": _CLR_BAD_TEXT}}` when
-  `< 0`, and `None` (xlsxwriter's "no override") when the benchmark return
-  or the active value is NaN. The benchmark return per row is
-  `result.period_returns_df[model.benchmark_ticker.ticker]` reindexed onto
-  the monthly frame's index. Reading a sign to pick a style is the same
+  `< 0`, and `None` (xlsxwriter's "no override"; confirmed for the pinned
+  3.2.9 in review #1) when the benchmark return for that row is NaN. The
+  benchmark return per row comes from the `bm_period_returns` parameter
+  (see Chart inputs), already reindexed onto the monthly frame's index by
+  `write_hub_sheet`; positionally, entry *i* of `points` pairs with data row
+  *i* of the monthly table. Reading a sign to pick a style is the same
   presentational rule `_write_pct` applies to cells; no arithmetic.
 - Pass `"gap": 50` so thin bars remain visible on long histories (PV's look);
   the implementer may tune within 30-100 after a real run.
@@ -274,8 +350,9 @@ The `logger.debug("... 4 charts inserted")` line reports the actual count.
 "The main results tab. Shows a performance summary comparing the model "
 "to its benchmark, annual and monthly returns in a long-format table, "
 "and return charts. Active Return columns and charts show this tab's "
-"return minus the benchmark's; on the Active Returns chart each bar is "
-"green when the benchmark was up that period and red when it was down."
+"return minus the benchmark's over the periods both have data; on the "
+"Active Returns chart each bar is green when the benchmark was up that "
+"period and red when it was down."
 ```
 
 The Offensive / Defensive / asset entries say "the same layout as the Model
@@ -314,12 +391,37 @@ is green after each:
   every year, using the same `(1+r).prod()-1` compounding; keys are `int`.
 - Consistency: `tracking_error` equals
   `active_period_returns.std(ddof=1) * sqrt(ppy)` (ties the new series to
-  the existing metric).
-- Asset with a shorter history: the series index equals the asset's
-  non-NaN periods (inner join), and the annual dict covers only years with
-  shared periods.
+  the existing metric), including on an input where the risk-free series
+  has a NaN period inside the overlap - that row must be absent from
+  `active_period_returns` exactly as it is absent from tracking error
+  (the shared-frame guarantee, review #1). Build that input directly
+  against `_compute_metrics` / `_compute_active_series`, since
+  `AnalyticsLayer.compute` rejects NaN risk-free periods upstream.
+- Asset with a shorter history that starts mid-year: the series index
+  equals the asset's non-NaN periods (inner join); the annual dict covers
+  only years with shared periods; and for the partial first year the value
+  equals `yearly(asset over its periods) - yearly(benchmark over the SAME
+  periods)`, which differs from `yearly(benchmark over the full year)` -
+  assert both the equality and the inequality (annual-window convention,
+  review #1).
 - No overlap between tab and benchmark: both fields `None`, and the
   existing zeroed Tier-2 metrics are unchanged.
+
+### Presentation fixtures (`tests/presentation/test_excel.py`)
+
+Review #1 found the current fixtures insufficient; these changes are part
+of commit 2:
+
+- `_make_metrics` populates `active_period_returns` and
+  `active_annual_returns` on the model `MetricsResult` (and on the
+  `asset_metrics` entries it builds), consistent with the returns
+  `_make_backtest_result` generates; `benchmark_metrics` keeps both `None`.
+- `_make_backtest_result`'s benchmark column carries a mix of positive,
+  negative, and at least one NaN period return (today it is a constant
+  `+0.007`), so the red and `None` point branches are exercised, and the
+  fixture's active series is built from that column.
+- Existing tests that relied on the constant benchmark return are
+  adjusted, not weakened.
 
 ### Presentation (`tests/presentation/test_excel.py`)
 
@@ -333,10 +435,13 @@ is green after each:
 - Sign CF ranges cover the new columns (assert via the worksheet's
   conditional-format ranges as existing CF tests do).
 - Chart column: with the `_make_backtest_result` fixture's Model tab
-  (Possession + Ticker present, Active Return present) every chart anchor
-  on every hub tab is column K (index 10); replace the two `== 9` / `{9}`
-  assertions. Add a case with no label columns to prove the column is
-  derived (anchor index 8).
+  (Possession + Ticker present) every chart anchor on every hub tab is
+  column K (index 10); replace the two `== 9` / `{9}` assertions. Add two
+  derivation cases: a one-label Model (ASSET / PORTFOLIO shape: Ticker
+  only, no Possession) with no provenance spokes anchors at J (index 9);
+  and a Model whose `active_*` fields are `None` while a spoke's are set
+  still anchors at the reserved column (the column is reserved, not
+  conditional).
 - `_write_hub_charts` via the existing MagicMock pattern
   (test_excel.py:933, :1729): seven `add_chart` calls on a spoke with a
   benchmark tab, types `line` x4 then `column` x3; titles
@@ -347,8 +452,12 @@ is green after each:
   sheet; chart 2 `values` reference this tab's annual column 6; chart 3
   `values` reference monthly column `6 + label_shift`; chart 3 `points`
   list has `n_periods` entries whose colours match the sign of the
-  benchmark's period returns (`>= 0` green, `< 0` red); legend `bottom` on
-  chart 1, `none` on 2-3.
+  `bm_period_returns` argument (`>= 0` green, `< 0` red, `None` for NaN),
+  with the fixture supplying all three cases; legend `bottom` on chart 1,
+  `none` on 2-3.
+- `_write_hub_charts` with `has_active_annual=False` and
+  `has_active_period=False` (the benchmark tab's inputs) makes five
+  `add_chart` calls and never reads `bm_period_returns`.
 - Benchmark tab: five `add_chart` calls (four line + Annual Returns), and
   the fifth chart's `insert_chart` row is slot 4 (no gap).
 - Read Me test expected text updated.
@@ -369,8 +478,11 @@ is green after each:
   the same rule `_write_pct` applies; anything else belongs in Analytics.
 - `contracts.py` remains the only home for dataclass fields.
 - xenon: max-absolute B, cyclomatic complexity <= 10 per function.
-  `_write_hub_charts` and `_write_monthly_section` are already near the
-  ceiling; split rather than extend.
+  Current radon scores (review #1): `_write_monthly_data_rows` B(9),
+  `_write_annual_section` B(8), `_write_hub_charts` B(8),
+  `_write_monthly_section` B(7). `_write_monthly_data_rows` has the least
+  headroom; extend it with a data-driven loop or helper, never a nested
+  branch. Factor the bar charts beneath `_write_hub_charts`.
 - No em-dashes in new prose, comments, or strings (Read Me test asserts it).
 - Registry keys, CLI flags, INI fields: untouched.
 - `_x_axis_opts` and the chart size constants are shared with the line
@@ -378,9 +490,11 @@ is green after each:
 
 ## Docs
 
-- `docs/layers/analytics.md`: document the two fields, the inner-join
-  alignment, the annual convention (difference of annual compound returns),
-  and the None cases.
+- `docs/layers/analytics.md`: document the two fields, the shared
+  three-way alignment with tracking error, the annual convention
+  (difference of annual compound returns over shared periods) and its
+  stated divergence from the Annual Returns table in partial years of a
+  shorter-history tab, and the None cases.
 - `docs/layers/presentation.md`: hub tab layout paragraph - the two Active
   Return columns (omitted on the benchmark tab), the derived chart column
   (replacing "fixed column J" at line 12 of excel.py's module docstring
