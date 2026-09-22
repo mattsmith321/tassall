@@ -3801,6 +3801,20 @@ class TestActiveReturnSeries:
             metrics.active_annual_returns[2000], full_window_difference
         )
 
+    def test_year_with_no_shared_periods_is_absent_not_zero(self):
+        # 36 months; the whole middle year has no benchmark overlap. A YE
+        # resample of the shared frame still bins that year (empty prod() ->
+        # 1.0 -> 0.0 active), which must not surface as a genuine 0% year.
+        idx = _monthly_index(36, start="2000-01-31")
+        portfolio = _make_period_returns([0.02] * 36, idx)
+        bm_values = [0.01] * 12 + [np.nan] * 12 + [0.01] * 12
+        benchmark = _make_period_returns(bm_values, idx)
+        metrics = self._metrics(portfolio, benchmark, _flat_rf(36, index=idx))
+
+        assert metrics.active_annual_returns is not None
+        assert sorted(metrics.active_annual_returns) == [2000, 2002]
+        assert 2001 not in metrics.active_annual_returns
+
     def test_no_overlap_returns_none_and_preserves_zeroed_tier_two(self):
         idx = _monthly_index(3)
         portfolio = _make_period_returns([0.01, 0.02, 0.03], idx)

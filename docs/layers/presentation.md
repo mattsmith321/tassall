@@ -189,10 +189,10 @@ silently omitting the table; no name is rejected (load-time constraints are
   Drawdown) with model/benchmark cross-series where those sheets exist. Their
   canonical series/legend order is model, benchmark, universe/asset - rendered
   as the model key then `Benchmark (TICKER)` (#277); the Model tab shows model
-  then benchmark because its own series is the leading model series. Every
-  Cross-sheet values use the source sheet's
-  label shift: captured Model layout for Model series, provenance-based spoke
-  layout for benchmark series, and the writing tab's layout for its own series,
+  then benchmark because its own series is the leading model series.
+  Cross-sheet values use the source sheet's label shift: captured Model layout
+  for Model series, provenance-based spoke layout for benchmark series, and
+  the writing tab's layout for its own series,
 - three following column charts: Annual Returns on every tab, then Annual
   Active Return and per-period Active Returns when that tab has active data.
   The benchmark tab therefore has five charts and other active tabs have seven.

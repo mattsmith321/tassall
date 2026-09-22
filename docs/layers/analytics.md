@@ -235,7 +235,10 @@ choices verified against real PortfolioVisualizer output.
   compound return, with both sides compounded only over their shared periods
   in that calendar year. It can therefore differ from subtracting the visible
   Annual Returns bars in an incomplete shared year, such as a shorter-history
-  tab's partial first year or a model year with a ragged benchmark tail.
+  tab's partial first year or a model year with a ragged benchmark tail. A
+  calendar year inside the shared span with no shared periods at all (a
+  universe spoke the model never held that year) is absent from the dict, not
+  reported as 0.0.
 
 ---
 

@@ -1442,6 +1442,12 @@ def _compute_active_series(
     annual = _compute_yearly_returns(common["portfolio"], "") - _compute_yearly_returns(
         common["benchmark"], ""
     )
+    # A calendar year inside the shared span with no shared periods (e.g. a
+    # universe spoke held nowhere that year) resamples to an empty bin whose
+    # prod() is 1.0, i.e. a spurious 0.0 active return; keep only years that
+    # actually have shared periods.
+    shared_counts = active.resample("YE").size()
+    annual = annual[shared_counts.reindex(annual.index).fillna(0) > 0]
     return active, {
         int(timestamp.year): float(value) for timestamp, value in annual.items()
     }

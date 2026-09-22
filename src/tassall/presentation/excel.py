@@ -187,15 +187,15 @@ _TABLE_STYLE = "Table Style Medium 6"
 # ---------------------------------------------------------------------------
 _SUMMARY_TITLE_ROW = 0  # "Performance Summary" heading row
 _SUMMARY_HDR_ROW = 1  # Table header row
-_MONTHLY_TABLE_COLS = (
-    6  # Date + Return + Cumulative Return + Compound Return + Balance + Drawdown
-)
+# The optional trailing Active Return column sits after the six base columns
+# of both the annual table (fixed) and the monthly table (plus label shift).
+_ACTIVE_COL_OFFSET = 6
+_CHART_GAP_COLS = 1  # blank columns between the widest hub table and the charts
 
 # Chart sizing / positioning — adjust these to move/resize all charts at once
 _CHART_TOP_ROW_OFFSET = (
     5  # chart 0 starts this many rows below row 0 (accounts for summary table)
 )
-_CHART_WIDTH_COLS = 8  # approximate width in columns
 _CHART_HEIGHT_ROWS = 23  # approximate height in rows (used for stacking)
 _CHART_X_SCALE = 2.0
 _CHART_Y_SCALE = 1.5
@@ -2148,7 +2148,9 @@ def _write_annual_section(
     """
     Write 'Annual Returns' heading + table starting at start_row.
 
-    Columns: Year | Inflation | Return | Cumulative Return | Compound Return | Balance
+    Columns: Year | Inflation | Return | Cumulative Return | Compound Return |
+    Balance [| Active Return]. The trailing Active Return column is present
+    when annual_df carries it (every hub tab except the benchmark's).
     Returns number of data rows written (0 if empty).
     """
     if annual_df is None or annual_df.empty:
@@ -2157,8 +2159,20 @@ def _write_annual_section(
     ws.write(start_row, 0, "Annual Returns", styles["heading1"])
     hdr_row = start_row + 1
 
-    has_active = "Active Return" in annual_df.columns
-    col_headers = [*_ANNUAL_COLS, *(["Active Return"] * has_active)]
+    col_headers = list(_ANNUAL_COLS)
+    # (col_name, col_idx, style) for every numeric column after Year
+    value_columns = [
+        ("Inflation", 1, "percent"),
+        ("Return", 2, "percent"),
+        ("Cumulative Return", 3, "percent"),
+        ("Compound Return", 4, "percent"),
+        ("Balance", 5, "currency"),
+    ]
+    sign_columns = [2, 3, 4]
+    if "Active Return" in annual_df.columns:
+        col_headers.append("Active Return")
+        value_columns.append(("Active Return", _ACTIVE_COL_OFFSET, "percent"))
+        sign_columns.append(_ACTIVE_COL_OFFSET)
 
     for col_idx, col_name in enumerate(col_headers):
         ws.write(hdr_row, col_idx, col_name, styles["header"])
@@ -2166,20 +2180,7 @@ def _write_annual_section(
     n_years = len(annual_df)
     for row_offset, (year, row) in enumerate(annual_df.iterrows()):
         excel_row = hdr_row + 1 + row_offset
-
         ws.write_number(excel_row, 0, int(year), styles["integer"])
-
-        # Inflation (col 1), Return (col 2), Cumulative (col 3), Compound (col 4)
-        for col_idx, col_name in enumerate(
-            ["Inflation", "Return", "Cumulative Return", "Compound Return"], start=1
-        ):
-            _write_num_or_blank(
-                ws, excel_row, col_idx, row[col_name], styles["percent"]
-            )
-
-        value_columns = [("Balance", 5, "currency")] + (
-            [("Active Return", 6, "percent")] * has_active
-        )
         for col_name, col_idx, style_name in value_columns:
             _write_num_or_blank(
                 ws, excel_row, col_idx, row[col_name], styles[style_name]
@@ -2188,9 +2189,8 @@ def _write_annual_section(
     last_data_row = hdr_row + n_years
     _add_table(ws, hdr_row, 0, last_data_row, len(col_headers) - 1, col_headers)
 
-    # Sign CF on Return (2), Cumulative Return (3), Compound Return (4)
+    # Sign CF on Return, Cumulative Return, Compound Return [, Active Return]
     if n_years > 0:
-        sign_columns = [2, 3, 4] + ([6] * has_active)
         for col_idx in sign_columns:
             col_range = (
                 f"{_xl_col(col_idx)}{hdr_row + 2}:{_xl_col(col_idx)}{last_data_row + 1}"
@@ -2212,6 +2212,17 @@ def _write_monthly_data_rows(
     styles: dict[str, Any],
 ) -> None:
     """Write all Monthly Returns table data rows."""
+    # (col_name, col_idx, style) for every numeric column after the labels
+    value_columns = [
+        ("Return", col_return, styles["percent"]),
+        ("Cumulative Return", col_return + 1, styles["percent"]),
+        ("Compound Return", col_return + 2, styles["percent"]),
+        ("Balance", col_balance, styles["currency"]),
+        ("Drawdown", col_drawdown, styles["percent"]),
+    ]
+    if col_active is not None:
+        value_columns.append(("Active Return", col_active, styles["percent"]))
+
     for row_offset, (dt, row) in enumerate(monthly_df.iterrows()):
         excel_row = hdr_row + 1 + row_offset
 
@@ -2234,22 +2245,6 @@ def _write_monthly_data_rows(
                 styles["default"],
             )
 
-        # Return, Cumulative Return, Compound Return — percent cols
-        for col_idx, col_name in enumerate(
-            ["Return", "Cumulative Return", "Compound Return"], start=col_return
-        ):
-            val = row[col_name]
-            if pd.notna(val):
-                ws.write_number(excel_row, col_idx, val, styles["percent"])
-            else:
-                ws.write_blank(excel_row, col_idx, None, styles["percent"])
-
-        value_columns = [
-            ("Balance", col_balance, styles["currency"]),
-            ("Drawdown", col_drawdown, styles["percent"]),
-        ]
-        if col_active is not None:
-            value_columns.append(("Active Return", col_active, styles["percent"]))
         for col_name, col_idx, style in value_columns:
             _write_num_or_blank(ws, excel_row, col_idx, row[col_name], style)
 
@@ -2328,7 +2323,11 @@ def _write_monthly_section(
     col_comp_ret = 3 + label_shift
     col_balance = 4 + label_shift
     col_drawdown = 5 + label_shift
-    col_active = 6 + label_shift if "Active Return" in monthly_df.columns else None
+    col_active = (
+        _ACTIVE_COL_OFFSET + label_shift
+        if "Active Return" in monthly_df.columns
+        else None
+    )
 
     col_headers = ["Date", *label_columns, *_MONTHLY_COLS[1:]]
     if col_active is not None:
@@ -2541,7 +2540,13 @@ def _write_hub_bar_charts(
         chart.add_series(
             {
                 "name": "Active Return",
-                "values": [sheet_name, first_year_row, 6, last_year_row, 6],
+                "values": [
+                    sheet_name,
+                    first_year_row,
+                    _ACTIVE_COL_OFFSET,
+                    last_year_row,
+                    _ACTIVE_COL_OFFSET,
+                ],
                 "categories": [sheet_name, first_year_row, 0, last_year_row, 0],
             }
         )
@@ -2563,9 +2568,9 @@ def _write_hub_bar_charts(
                 "values": [
                     sheet_name,
                     first_period_row,
-                    6 + label_shift,
+                    _ACTIVE_COL_OFFSET + label_shift,
                     last_period_row,
-                    6 + label_shift,
+                    _ACTIVE_COL_OFFSET + label_shift,
                 ],
                 "categories": [
                     sheet_name,
@@ -2761,7 +2766,8 @@ def _set_hub_column_widths(ws: Any, label_shift: int, ticker_width: int = 14) ->
     ws.set_column(3 + label_shift, 3 + label_shift, 16)  # Cumulative / Compound
     ws.set_column(4 + label_shift, 4 + label_shift, 14)  # Compound / Balance
     ws.set_column(5 + label_shift, 5 + label_shift, 14)  # Balance / Drawdown
-    ws.set_column(6 + label_shift, 6 + label_shift, 14)  # Active Return
+    active_col = _ACTIVE_COL_OFFSET + label_shift
+    ws.set_column(active_col, active_col, 14)  # Active Return
     # Performance Summary metrics remain at fixed indices 5..14 regardless of
     # label_shift; keep their widths uniform and independent of metric order.
     ws.set_column(5, len(_SUMMARY_COLS) - 1, 14)
@@ -2854,7 +2860,11 @@ def _build_monthly_hub_layout(
     ticker_letter = None
     if ticker_series is not None:
         ticker_letter = _xl_col(1 + (1 if possession_series is not None else 0))
-    chart_col = 1 + max(label_shift, spoke_label_shift) + len(_MONTHLY_COLS[1:]) + 1 + 1
+    # Widest possible hub table (Date + labels + numeric columns + the always-
+    # reserved Active Return column) plus the blank gap.
+    chart_col = (
+        1 + max(label_shift, spoke_label_shift) + _ACTIVE_COL_OFFSET + _CHART_GAP_COLS
+    )
     return monthly_df, _ModelTabLayout(
         annual_hdr_row,
         monthly_hdr_row,
@@ -2875,7 +2885,10 @@ def _hub_chart_return_inputs(
     """Align the already-computed series used for chart gating and colours."""
     has_active_annual = annual_df is not None and "Active Return" in annual_df.columns
     has_active_period = monthly_df is not None and "Active Return" in monthly_df.columns
-    if monthly_df is None:
+    active_returns = tab_metrics.active_period_returns
+    if monthly_df is None or not has_active_period or active_returns is None:
+        # Only the Active Returns chart consumes the aligned series; skip the
+        # reindexing on tabs that will not draw it (the benchmark tab).
         return has_active_annual, has_active_period, None, None
 
     benchmark_returns = None
@@ -2884,9 +2897,7 @@ def _hub_chart_return_inputs(
     if period_frame is not None and bm_ticker in period_frame.columns:
         benchmark_returns = period_frame[bm_ticker].reindex(monthly_df.index)
 
-    active_returns = tab_metrics.active_period_returns
-    if active_returns is not None:
-        active_returns = active_returns.reindex(monthly_df.index)
+    active_returns = active_returns.reindex(monthly_df.index)
     return has_active_annual, has_active_period, benchmark_returns, active_returns
 
 
@@ -2926,7 +2937,7 @@ def write_hub_sheet(
       [blank row]
       Heading 1: "Monthly Returns"
       Monthly long-format table
-      Charts (right side, col 7+)
+      Charts (right side, one blank column after the widest hub table)
 
     hub_sheet_names: the complete set of hub tab names being written in this
     workbook. Used to gate benchmark cross-sheet chart series on actual sheet
