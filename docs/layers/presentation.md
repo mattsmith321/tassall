@@ -219,6 +219,20 @@ Turnover variants, and `Market Correlation` on the Metrics sheet
 (`_METRIC_NEUTRAL_PCT_METRICS`); and `Stdev`, `Turnover`, and
 `US Mkt Correlation` on the batch Summary (`_BATCH_NEUTRAL_PCT_COLS`).
 
+The Metrics sheet's right table (`tbl_allocation`, from column E) reads
+`allocation_stats` and only labels and orders the rows (#319). Columns are
+`Universe | Asset | Periods Held | % of Periods | Avg Return | Avg Gain |
+Avg Loss`. A `-- Universes --` section comes first (Offensive then Defensive,
+Asset cell blank), then `-- Assets --`. A ticker is labeled `Offensive` if it
+is in the offensive universe, otherwise `Defensive`; only held tickers get
+stats and only role tickers get held, so Possession is never a label, and a
+ticker in both role universes appears once under Offensive (the Analytics
+dedup order). Asset rows are grouped Offensive then Defensive and sorted
+within each group by Periods Held descending, ticker alphabetical as the
+tiebreak. Every Universe cell carries the Offensive/Defensive highlight
+(`alloc_off` / `alloc_def`, the same colours as the signal tabs' conditional
+formats, in the table font).
+
 **Signal tabs:** each starts at T₀ (the last warmup period) and continues one
 row per live period, so dates align 1:1. `Possession Signals` contains Date,
 the strict possession determinant scores (risk-free first, then explicit
