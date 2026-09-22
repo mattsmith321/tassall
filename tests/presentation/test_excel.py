@@ -1340,10 +1340,161 @@ class TestBuildMetricsTable:
         row = df[df["Metric"] == "Maximum Drawdown"].iloc[0]
         assert float(row["Strategy"]) < 0
 
-    def test_allocation_universe_placeholder_is_plain_hyphen(self):
-        table = build_allocation_table(_make_metrics(), _make_model())
-        universe_row = table[table["Asset"] == "Offensive"].iloc[0]
-        assert universe_row["Universe"] == "-"
+
+def _alloc(periods_held: int) -> AllocationStats:
+    return AllocationStats(
+        periods_held=periods_held,
+        pct_of_periods=periods_held / 100,
+        average_gain=0.02,
+        average_loss=-0.01,
+        geometric_mean_period=0.005,
+    )
+
+
+def _two_universe_model() -> Model:
+    model = _make_model()
+    model.offensive_tickers = [
+        TickerConfig(ticker="SPY", source="YF"),
+        TickerConfig(ticker="EFA", source="YF"),
+        TickerConfig(ticker="EEM", source="YF"),
+    ]
+    model.defensive_tickers = [
+        TickerConfig(ticker="TLT", source="YF"),
+        TickerConfig(ticker="BIL", source="YF"),
+    ]
+    return model
+
+
+# ===========================================================================
+# TestBuildAllocationTable (#319)
+# ===========================================================================
+
+
+class TestBuildAllocationTable:
+    """Metrics-tab allocation panel: Universes first, Universe column leading,
+    assets grouped by label and ordered by Periods Held desc, ticker asc."""
+
+    def _table(self):
+        metrics = _make_metrics()
+        # Analytics dict order: possession -> offensive -> defensive -> universes
+        metrics.allocation_stats = {
+            "SPY": _alloc(40),
+            "EFA": _alloc(10),
+            "EEM": _alloc(40),
+            "TLT": _alloc(5),
+            "BIL": _alloc(15),
+            COL_KEY_OFFENSIVE: _alloc(90),
+            COL_KEY_DEFENSIVE: _alloc(20),
+        }
+        return build_allocation_table(metrics, _two_universe_model())
+
+    def test_column_order_leads_with_universe(self):
+        assert list(self._table().columns) == [
+            "Universe",
+            "Asset",
+            "Periods Held",
+            "% of Periods",
+            "Avg Return",
+            "Avg Gain",
+            "Avg Loss",
+        ]
+
+    def test_universes_section_precedes_assets_section(self):
+        first_col = list(self._table()["Universe"])
+        assert first_col.index("-- Universes --") < first_col.index("-- Assets --")
+        assert first_col[0] == "-- Universes --"
+
+    def test_universe_rows_name_in_universe_column_asset_blank(self):
+        table = self._table()
+        universe_rows = table[(table["Asset"] == "") & (table["Periods Held"] != "")]
+        assert list(universe_rows["Universe"]) == ["Offensive", "Defensive"]
+        assert list(universe_rows["Periods Held"]) == [90, 20]
+        assert "-" not in set(table["Universe"]) | set(table["Asset"])
+
+    def test_assets_grouped_then_periods_held_desc_ticker_asc(self):
+        table = self._table()
+        asset_rows = table[table["Asset"] != ""]
+        assert list(asset_rows["Universe"]) == ["Offensive"] * 3 + ["Defensive"] * 2
+        # EEM/SPY tie at 40 -> alphabetical; EFA 10 last in group
+        assert list(asset_rows["Asset"]) == ["EEM", "SPY", "EFA", "BIL", "TLT"]
+
+    def test_dual_universe_ticker_labeled_offensive_once(self):
+        model = _two_universe_model()
+        model.defensive_tickers.append(TickerConfig(ticker="SPY", source="YF"))
+        metrics = _make_metrics()
+        metrics.allocation_stats = {"SPY": _alloc(3), "TLT": _alloc(9)}
+        table = build_allocation_table(metrics, model)
+        asset_rows = table[table["Asset"] != ""]
+        assert list(zip(asset_rows["Universe"], asset_rows["Asset"])) == [
+            ("Offensive", "SPY"),
+            ("Defensive", "TLT"),
+        ]
+
+    def test_possession_is_never_a_label(self):
+        model = _two_universe_model()
+        model.possession_tickers = [
+            TickerConfig(ticker="VT", source="YF"),
+            TickerConfig(ticker="SPY", source="YF"),
+        ]
+        metrics = _make_metrics()
+        metrics.allocation_stats = {"SPY": _alloc(3)}
+        table = build_allocation_table(metrics, model)
+        assert "Possession" not in set(table["Universe"])
+        assert table[table["Asset"] == "SPY"]["Universe"].iloc[0] == "Offensive"
+
+    def test_no_universe_stats_gives_assets_section_only(self):
+        metrics = _make_metrics()
+        metrics.allocation_stats = {"SPY": _alloc(3)}
+        table = build_allocation_table(metrics, _two_universe_model())
+        assert list(table["Universe"]) == ["-- Assets --", "Offensive"]
+
+    def test_empty_stats_gives_empty_table_with_columns(self):
+        metrics = _make_metrics()
+        metrics.allocation_stats = {}
+        table = build_allocation_table(metrics, _make_model())
+        assert table.empty and list(table.columns)[:2] == ["Universe", "Asset"]
+
+    def test_rendered_panel_headers_sections_and_universe_fills(self, tmp_path):
+        openpyxl = pytest.importorskip("openpyxl")
+        result = _make_backtest_result(n=24)
+        metrics = _make_metrics(n=24)
+        metrics.allocation_stats = {
+            "SPY": _alloc(20),
+            "TLT": _alloc(4),
+            COL_KEY_OFFENSIVE: _alloc(20),
+            COL_KEY_DEFENSIVE: _alloc(4),
+        }
+        path = ExcelPresenter().render(
+            result, metrics, model=_two_universe_model(), output_dir=tmp_path
+        )
+        ws = openpyxl.load_workbook(path)["Metrics"]
+        headers = [ws.cell(1, c).value for c in range(5, 12)]
+        assert headers[:2] == ["Universe", "Asset"]
+
+        col_e = [ws.cell(r, 5).value for r in range(2, 10)]
+        assert col_e == [
+            "-- Universes --",
+            "Offensive",
+            "Defensive",
+            None,
+            "-- Assets --",
+            "Offensive",
+            "Defensive",
+            None,
+        ]
+        # Universe cells (col E) carry the offensive / defensive highlight;
+        # the neighbouring Asset cell does not.
+        assert ws.cell(3, 5).fill.fgColor.rgb == "FFDBF5E0"
+        assert ws.cell(4, 5).fill.fgColor.rgb == "FFFFD9DE"
+        assert ws.cell(7, 5).fill.fgColor.rgb == "FFDBF5E0"
+        assert ws.cell(8, 5).fill.fgColor.rgb == "FFFFD9DE"
+        assert ws.cell(7, 5).font.name == "Arial"
+        assert ws.cell(7, 6).value == "SPY"
+        assert ws.cell(7, 6).fill.fgColor.rgb != "FFDBF5E0"
+        # Universe rows leave the Asset cell blank
+        assert ws.cell(3, 6).value is None
+        # Section markers span the panel in heading style
+        assert ws.cell(2, 5).font.bold and ws.cell(2, 5).font.size == 13
 
 
 # ===========================================================================
