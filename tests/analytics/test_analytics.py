@@ -43,6 +43,7 @@ from tassall.analytics.analytics import (
     _compute_activity_metrics,
     _compute_allocation_stats,
     _compute_alpha_treynor,
+    _compute_active_series,
     _compute_annual_inflation,
     _compute_asset_metrics,
     _compute_cagr,
@@ -3475,6 +3476,8 @@ class TestComputeMetrics:
         )
         assert m.active_return == 0.0
         assert m.beta == 0.0
+        assert m.active_period_returns is None
+        assert m.active_annual_returns is None
 
     def test_best_worst_year(self):
         # 2 full years: year 1 all positive, year 2 all negative
@@ -3685,6 +3688,133 @@ class TestTier1Tier2:
 
 
 # ===========================================================================
+# TestActiveReturnSeries
+# ===========================================================================
+
+
+class TestActiveReturnSeries:
+    def _metrics(
+        self,
+        period_returns: pd.Series,
+        benchmark_returns: pd.Series,
+        rf_returns: pd.Series,
+    ) -> MetricsResult:
+        portfolio_value = 10_000.0 * (1 + period_returns).cumprod()
+        return _compute_metrics(
+            portfolio_value=portfolio_value,
+            period_returns=period_returns,
+            rf_returns=rf_returns,
+            benchmark_returns=benchmark_returns,
+            periods_per_year=12.0,
+            start_balance=10_000.0,
+            model_name="TEST",
+            run_context=_make_run_context(),
+            is_benchmark=False,
+        )
+
+    def test_period_and_annual_values_use_compounded_shared_returns(self):
+        idx = _monthly_index(14, start="2000-01-31")
+        portfolio = _make_period_returns([0.02, -0.01] * 7, idx)
+        benchmark = _make_period_returns([0.01, -0.005] * 7, idx)
+        metrics = self._metrics(portfolio, benchmark, _flat_rf(14, index=idx))
+
+        expected_period = portfolio - benchmark
+        assert metrics.active_period_returns is not None
+        assert metrics.active_period_returns.index.equals(idx)
+        assert np.allclose(metrics.active_period_returns, expected_period)
+        assert metrics.active_annual_returns is not None
+        expected_annual = _compute_yearly_returns(
+            portfolio, ""
+        ) - _compute_yearly_returns(benchmark, "")
+        assert set(metrics.active_annual_returns) == {2000, 2001}
+        assert all(isinstance(year, int) for year in metrics.active_annual_returns)
+        assert all(
+            np.isclose(metrics.active_annual_returns[int(ts.year)], value)
+            for ts, value in expected_annual.items()
+        )
+
+    def test_tracking_error_uses_same_frame_when_risk_free_has_nan(self):
+        idx = _monthly_index(6)
+        portfolio = _make_period_returns([0.02, 0.01, -0.01, 0.03, 0.0, 0.02], idx)
+        benchmark = _make_period_returns([0.01, 0.0, -0.02, 0.01, 0.01, 0.0], idx)
+        risk_free = _flat_rf(6, index=idx)
+        risk_free.iloc[2] = np.nan
+
+        metrics = self._metrics(portfolio, benchmark, risk_free)
+
+        assert metrics.active_period_returns is not None
+        assert idx[2] not in metrics.active_period_returns.index
+        expected = metrics.active_period_returns.std(ddof=1) * np.sqrt(12.0)
+        assert np.isclose(metrics.tracking_error, expected)
+
+    def test_shorter_midyear_history_compounds_benchmark_on_shared_window(self):
+        full_idx = _monthly_index(18, start="2000-01-31")
+        asset_idx = full_idx[6:]
+        asset = _make_period_returns([0.02] * len(asset_idx), asset_idx)
+        benchmark = _make_period_returns([0.01] * len(full_idx), full_idx)
+        risk_free = _flat_rf(len(full_idx), index=full_idx)
+
+        active, annual = _compute_active_series(False, asset, benchmark, risk_free)
+
+        assert active is not None
+        assert active.index.equals(asset_idx)
+        assert annual is not None
+        shared_benchmark = benchmark.reindex(asset_idx)
+        expected = _compute_yearly_returns(asset, "") - _compute_yearly_returns(
+            shared_benchmark, ""
+        )
+        assert set(annual) == {2000, 2001}
+        assert np.isclose(annual[2000], expected.iloc[0])
+        full_benchmark_2000 = _compute_yearly_returns(benchmark.loc["2000"], "").iloc[0]
+        assert not np.isclose(
+            annual[2000],
+            _compute_yearly_returns(asset.loc["2000"], "").iloc[0]
+            - full_benchmark_2000,
+        )
+
+    def test_exactly_one_shared_period_keeps_series_and_zero_tracking_error(self):
+        idx = _monthly_index(3)
+        portfolio = _make_period_returns([0.01, 0.03, -0.01], idx)
+        benchmark = _make_period_returns([np.nan, 0.01, np.nan], idx)
+        metrics = self._metrics(portfolio, benchmark, _flat_rf(3, index=idx))
+
+        assert metrics.active_period_returns is not None
+        assert len(metrics.active_period_returns) == 1
+        assert np.isclose(metrics.active_period_returns.iloc[0], 0.02)
+        assert metrics.active_annual_returns is not None
+        assert np.isclose(metrics.active_annual_returns[2000], 0.02)
+        assert metrics.tracking_error == 0.0
+
+    def test_ragged_benchmark_tail_uses_shared_model_periods(self):
+        idx = _monthly_index(12, start="2000-01-31")
+        portfolio = _make_period_returns([0.02] * 12, idx)
+        benchmark = _make_period_returns([0.01] * 11 + [np.nan], idx)
+        metrics = self._metrics(portfolio, benchmark, _flat_rf(12, index=idx))
+
+        assert metrics.active_annual_returns is not None
+        shared_portfolio = portfolio.iloc[:-1]
+        shared_benchmark = benchmark.iloc[:-1]
+        expected = (1 + shared_portfolio).prod() - (1 + shared_benchmark).prod()
+        full_window_difference = (1 + portfolio).prod() - (1 + shared_benchmark).prod()
+        assert np.isclose(metrics.active_annual_returns[2000], expected)
+        assert not np.isclose(
+            metrics.active_annual_returns[2000], full_window_difference
+        )
+
+    def test_no_overlap_returns_none_and_preserves_zeroed_tier_two(self):
+        idx = _monthly_index(3)
+        portfolio = _make_period_returns([0.01, 0.02, 0.03], idx)
+        benchmark = _make_period_returns([np.nan] * 3, idx)
+        metrics = self._metrics(portfolio, benchmark, _flat_rf(3, index=idx))
+
+        assert metrics.active_period_returns is None
+        assert metrics.active_annual_returns is None
+        assert metrics.active_return == 0.0
+        assert metrics.beta == 0.0
+        assert metrics.tracking_error == 0.0
+
+
+# ===========================================================================
 # TestEdgeCases
 # ===========================================================================
 
@@ -3862,6 +3992,11 @@ class TestAssetMetrics:
             ["CASH", "VFINX"], n_daily=800, start="1999-01-01"
         )
         result = _make_stub_backtest_result(pv, pr, price_data=price_data)
+        assert result.period_returns_df is not None
+        assert result.portfolio_values_df is not None
+        spy_returns = pd.Series([0.015, -0.005] * 12, index=idx)
+        result.period_returns_df["SPY"] = spy_returns
+        result.portfolio_values_df["SPY"] = 10_000.0 * (1 + spy_returns).cumprod()
         model = _make_model()
         run_context = _make_run_context()
         return AnalyticsLayer().compute(result, model, run_context)
@@ -3885,6 +4020,23 @@ class TestAssetMetrics:
     def test_benchmark_ticker_has_asset_metrics_entry(self):
         metrics = self._run()
         assert "VFINX" in metrics.asset_metrics
+
+    def test_benchmark_entry_only_nulls_active_series(self):
+        metrics = self._run()
+        assert metrics.asset_metrics is not None
+        benchmark_entry = metrics.asset_metrics["VFINX"]
+        assert benchmark_entry.active_period_returns is None
+        assert benchmark_entry.active_annual_returns is None
+        assert metrics.benchmark_metrics is not None
+        assert benchmark_entry.beta != metrics.benchmark_metrics.beta
+        assert np.isclose(benchmark_entry.beta, 1.0)
+
+    def test_non_benchmark_asset_has_active_series(self):
+        metrics = self._run()
+        assert metrics.asset_metrics is not None
+        spy_entry = metrics.asset_metrics["SPY"]
+        assert spy_entry.active_period_returns is not None
+        assert spy_entry.active_annual_returns is not None
 
 
 # ===========================================================================
@@ -4402,6 +4554,7 @@ class TestUniverseMetricsNaNBehavior:
             result=result,
             rf_returns=rf,
             bm_period_returns=bm,
+            bm_ticker="VFINX",
             ppy=12.0,
             start_balance=10_000.0,
             run_context=_make_run_context(),
