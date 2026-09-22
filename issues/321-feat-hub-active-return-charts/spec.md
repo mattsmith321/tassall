@@ -7,7 +7,7 @@ Analytics computes per tab and Presentation writes as table columns
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** feat/hub-active-return-charts  (this PR closes #321)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 

@@ -454,3 +454,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-09-22)
+
+Findings:
+
+- No blocking findings. The two aligned colour inputs are sufficient and are
+  the only per-row series the chart writer needs. `write_hub_sheet` has both the
+  monthly frame and `tab_metrics`, so it can reindex `bm_period_returns` and
+  `active_period_returns` onto the identical index before passing them through
+  `_write_hub_charts_if_available` to `_write_hub_charts`. The chart writer can
+  then choose green, red, or `None` positionally without touching
+  `BacktestResult`, reading worksheet cells, or subtracting returns.
+
+- The four-case points test is constructible: finite positive benchmark plus
+  finite active, finite negative benchmark plus finite active, NaN benchmark,
+  and finite benchmark plus NaN active can be represented by two four-element
+  Series on the monthly index. The revised assertion now independently proves
+  the active-NaN gate instead of relying on the fixture's benchmark NaN to make
+  both values missing at once.
+
+- The tracking-error language is now consistent throughout the contract,
+  Analytics design, tests, and docs requirements: equality with the sample
+  standard deviation applies for at least two shared periods, while exactly one
+  shared period retains its active observation and annual value but uses the
+  existing `0.0` tracking-error guard.
+
+- The Goal and locked decisions now match current Presentation behavior.
+  `MetricsResult.active_return` exists on model/universe/asset results, only the
+  top-level scalar is rendered on the Metrics sheet, and no Active Return field
+  is claimed or added on the hub Performance Summary. No remaining section
+  relies on the removed premise.
+
+- The benchmark ticker asset-entry handling remains isolated and safe. Nulling
+  only the two new fields after the existing `is_benchmark=False` computation
+  preserves its current Tier-2 metrics; other readers use the entry's key or
+  unrelated scalar fields. It cannot affect universe metrics or the separately
+  constructed top-level benchmark result, and the end-to-end five-chart test is
+  constructible with the specified fixtures.
+
+- The earlier-reviewed annual row alignment, incomplete-shared-year semantics,
+  chart-column reservation, fixture coverage, xlsxwriter behavior,
+  zero-computation boundary, and xenon factoring remain internally consistent.
+  No scope creep or registry/CLI/INI conflict was introduced.
+
+GO
+
+## Implement request (Claude, 2026-09-22)
+
+Repo access assumed. The spec at
+issues/321-feat-hub-active-return-charts/spec.md is the source of truth.
+Spec status is GO v4 after four review rounds; every reviewed decision is in
+the spec text, so implement from it, not from the review history. Land the
+three commits in the spec's Implementation order (contract + analytics;
+tables + layout + chart column; charts + Read Me + docs) with the suite green
+after each. Two points of emphasis from the reviews: the presentation
+fixtures must change as the "Presentation fixtures" section requires (both
+active fields on `_make_metrics`, a benchmark column mixing positive,
+negative and NaN returns) before the chart tests can prove anything; and
+`_write_monthly_data_rows` is already B(9), so add its Active Return cell via
+the data-driven loop or a helper, never a nested branch. The real CLI run for
+the verification bar is `tassall ADM --excel-results` from the engine root;
+report the chart count and anchor column you observe on the Model and
+benchmark tabs.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/hub-active-return-charts (already created;
+  the issue folder is its first commit). Commit your implementation there with
+  a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
