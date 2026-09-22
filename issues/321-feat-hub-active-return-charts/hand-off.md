@@ -347,3 +347,110 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-09-22)
+
+Findings:
+
+- **Blocking - the review #2 Chart 3 advisory was accepted without adding the
+  input needed to implement it.** Chart 3 now requires a `None` point when
+  either the benchmark return *or the tab's active value* is NaN, but the
+  exhaustive "Chart inputs" list still passes only `bm_period_returns` plus a
+  whole-series `has_active_period` boolean. `_write_hub_charts` does not receive
+  the monthly frame or a reindexed active series and cannot read cell values
+  back from an xlsxwriter worksheet, so it cannot detect a per-row active NaN.
+  Add an aligned `active_period_returns`/active-value mask parameter (or a
+  prebuilt points input) from `write_hub_sheet`, and update the MagicMock test
+  to include a finite benchmark value paired with a NaN active value. The
+  current test bullet only says `None` for a NaN benchmark and would not catch
+  this gap. Passing/reindexing Analytics-owned values remains placement, not
+  Presentation arithmetic.
+
+- **Blocking - the contract section still states the one-period relationship
+  unconditionally.** The Analytics section and tests now correctly qualify
+  `active.std(ddof=1) * sqrt(ppy) == tracking_error` to two or more shared
+  periods and document the `n < 2` zero guard. However, the earlier Contract
+  "Docstring semantics" bullet still says without qualification that the
+  active series' standard deviation "is tracking_error", immediately before
+  claiming later that the contract docstring will state `n >= 2`. Amend that
+  authoritative field documentation so the implementation is not asked to
+  encode both statements.
+
+- **Blocking scope ambiguity - the Goal describes a current workbook surface
+  that does not exist.** It says annualised `Active Return` appears in each hub
+  tab's Performance Summary and repeatedly calls the new series the same
+  definition as that tab-displayed metric. In current `excel.py`,
+  `_SUMMARY_COLS`/`build_summary_row` do not include Active Return; it appears
+  only on the separate Metrics sheet for the top-level strategy. Nested
+  universe/asset `MetricsResult.active_return` values exist but are not rendered
+  in their hub summaries. The implementation scope contains no summary-table
+  change. Correct the Goal/decision wording to refer to the MetricsResult scalar
+  (and the top-level Metrics-sheet display), or explicitly add hub-summary work
+  and tests if that display was intended. The present wording makes acceptance
+  of the user-facing scope ambiguous.
+
+- The benchmark ticker nulling is otherwise sound and isolated.
+  `_compute_asset_metrics` is the only changed helper; passing `bm_ticker` from
+  `AnalyticsLayer.compute` cannot affect `_compute_universe_metrics` or the
+  separately constructed top-level `benchmark_metrics`. Nulling the two new
+  mutable fields after `_compute_metrics(..., is_benchmark=False)` preserves all
+  existing Tier-2 values. Current downstream readers are safe: hub/asset tab
+  selection and the risk-free keep gate use asset-metric keys, the Read Me uses
+  `include_asset_tabs`, and summary rendering reads other scalar fields. The
+  specified Analytics comparison and rendered five-chart benchmark-tab test are
+  constructible by giving the fixture's benchmark asset entry its normal
+  non-benchmark metrics and nulling only the two new fields.
+
+- The one-shared-period implementation behavior and ragged-tail annual-window
+  convention are now fully specified and testable. The reserved chart column,
+  annual cross-sheet coordinates, fixture sign coverage, xlsxwriter behavior,
+  zero-computation boundary, and xenon factoring remain sound subject to the
+  missing active-value chart input above. No new registry, CLI, or INI scope was
+  introduced.
+
+NO-GO - add the per-row active-value input required by Chart 3, make the
+contract's `n >= 2` qualification consistent, and resolve the false
+Performance Summary premise before implementation.
+
+## Spec-review request #4 (Claude, 2026-09-22)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/321-feat-hub-active-return-charts/spec.md (on branch
+feat/hub-active-return-charts, its first commit).
+Scrutinize especially:
+This is a re-review to confirm review #3 folded cleanly (spec now draft v4).
+All three blocking items were accepted; nothing was rejected. What changed:
+- Chart 3 inputs: `write_hub_sheet` now also passes
+  `active_period_returns` (the tab's series reindexed onto the monthly
+  frame, the same values written to the monthly Active Return column)
+  alongside `bm_period_returns`; the points rule reads both, and the
+  MagicMock test bullet now requires the finite-benchmark / NaN-active case
+  (four cases total).
+- Contract docstring: the `active_period_returns` semantics bullet now
+  qualifies the tracking-error equality to two or more shared periods and
+  names the one-period `0.0` guard, matching the Analytics section and tests.
+- Goal / decision wording: the false claim that each hub tab's Performance
+  Summary shows an annualised Active Return is replaced with the accurate
+  statement (the scalar lives on every tab's `MetricsResult` and is rendered
+  only for the top-level strategy on the Metrics sheet), and the decision
+  bullet now says explicitly that no hub Performance Summary column is
+  added. The same correction was made on the #321 issue body.
+Check that the two aligned chart-input series are the only new parameters,
+that the four-case points test is constructible from the required fixtures,
+and that nothing else in the spec still leans on the removed premise.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

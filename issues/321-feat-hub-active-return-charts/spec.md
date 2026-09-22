@@ -7,7 +7,7 @@ Analytics computes per tab and Presentation writes as table columns
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** feat/hub-active-return-charts  (this PR closes #321)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -23,10 +23,12 @@ that tab exists) and, on spokes, the tab's own series, in the legend order
 fixed by `_hub_chart_series_specs` (excel.py:2360). All four are
 level-over-time lines. Nothing in the workbook shows performance year by
 year or period by period against the benchmark, and active return (the tab's
-return minus the benchmark's) appears only as the single annualised
-`Active Return` metric in each tab's Performance Summary. Analytics computes
-the per-period active series inside `_compute_tracking_error`
-(analytics.py:1331) and discards it.
+return minus the benchmark's) surfaces only as the annualised scalar
+`MetricsResult.active_return`, which every tab's `MetricsResult` carries but
+which the workbook renders only for the top-level strategy, on the Metrics
+sheet (the hub Performance Summary does not include it; review #3).
+Analytics computes the per-period active series inside
+`_compute_tracking_error` (analytics.py:1331) and discards it.
 
 Portfolio Visualizer's benchmark comparison shows exactly that view with
 three bar charts. This change adds the same three to every hub/spoke tab so
@@ -43,8 +45,10 @@ Owner decisions recorded on #321 (all locked):
 
 - All three charts on every hub/spoke tab. Charts 2-3 plot the *tab's own*
   active return (Model minus benchmark on the Model tab; sleeve or asset
-  minus benchmark on a spoke), the same definition as the tab's annualised
-  `Active Return` metric. They are skipped on the benchmark's own tab.
+  minus benchmark on a spoke), the same tab-vs-benchmark definition as
+  that tab's `MetricsResult.active_return` scalar. They are skipped on the
+  benchmark's own tab. No hub Performance Summary column is added; the
+  scalar's display stays as it is today.
 - Analytics owns the numbers; Presentation does no subtraction.
 - The numbers land as table columns the charts reference.
 - No colour pinning of the existing palette. Only chart 3 sets colours,
@@ -100,8 +104,10 @@ Docstring semantics:
 - `active_period_returns`: DatetimeIndex of the periods the tab and the
   benchmark share (the inner join `_benchmark_relative_metrics` already
   builds at analytics.py:1377), value = tab period return minus benchmark
-  period return. Plain per-period difference; its `std(ddof=1) *
-  sqrt(ppy)` is `tracking_error`.
+  period return. Plain per-period difference; for two or more shared
+  periods its `std(ddof=1) * sqrt(ppy)` equals `tracking_error` (with one
+  shared period the series has one element and `tracking_error` is its
+  `n < 2` guard value `0.0`).
 - `active_annual_returns`: for each calendar year present in that joined
   index, `annual(tab, y) - annual(bm, y)` where `annual(s, y) =
   (1 + s[y]).prod() - 1` over the year's shared periods - the rule
@@ -305,8 +311,14 @@ parameters, passed by `write_hub_sheet`, so the MagicMock tests call
   returns, `result.period_returns_df[model.benchmark_ticker.ticker]`
   reindexed onto the monthly frame's DatetimeIndex by `write_hub_sheet`
   (NaN where the benchmark has no value). `None` when the monthly frame is
-  None. This is the only Chart 3 colour input; `_write_hub_charts` never
-  touches `result`.
+  None.
+- `active_period_returns: pd.Series | None` - the tab's
+  `tab_metrics.active_period_returns` reindexed onto the same monthly
+  DatetimeIndex by `write_hub_sheet` (NaN where the tab has no active
+  value), i.e. exactly the values written into the monthly `Active Return`
+  column. `None` when the tab has no active series (review #3).
+  These two aligned series are the only Chart 3 colour inputs;
+  `_write_hub_charts` never touches `result` and never reads cells back.
 - `chart_col: int` from `model_layout` (the Model tab passes its own).
 
 `model_layout.annual_hdr_row` reaches the helpers through the existing
@@ -357,10 +369,11 @@ monthly frame has the `Active Return` column):
   3.2.9 in review #1) when either the benchmark return or the tab's active
   value for that row is NaN (a blank bar gets no colour override; review
   #2 advisory). The
-  benchmark return per row comes from the `bm_period_returns` parameter
-  (see Chart inputs), already reindexed onto the monthly frame's index by
-  `write_hub_sheet`; positionally, entry *i* of `points` pairs with data row
-  *i* of the monthly table. Reading a sign to pick a style is the same
+  benchmark return and the active value per row come from the
+  `bm_period_returns` and `active_period_returns` parameters (see Chart
+  inputs), both already reindexed onto the monthly frame's index by
+  `write_hub_sheet`; positionally, entry *i* of `points` pairs with data
+  row *i* of the monthly table. Reading a sign to pick a style is the same
   presentational rule `_write_pct` applies to cells; no arithmetic.
 - Pass `"gap": 50` so thin bars remain visible on long histories (PV's look);
   the implementer may tune within 30-100 after a real run.
@@ -497,9 +510,10 @@ of commit 2:
   sheet; chart 2 `values` reference this tab's annual column 6; chart 3
   `values` reference monthly column `6 + label_shift`; chart 3 `points`
   list has `n_periods` entries whose colours match the sign of the
-  `bm_period_returns` argument (`>= 0` green, `< 0` red, `None` for NaN),
-  with the fixture supplying all three cases; legend `bottom` on chart 1,
-  `none` on 2-3.
+  `bm_period_returns` argument (`>= 0` green, `< 0` red, `None` for NaN)
+  and are `None` wherever the `active_period_returns` argument is NaN even
+  when the benchmark value there is finite (review #3); the test supplies
+  all four cases; legend `bottom` on chart 1, `none` on 2-3.
 - `_write_hub_charts` with `has_active_annual=False` and
   `has_active_period=False` (the benchmark tab's inputs) makes five
   `add_chart` calls and never reads `bm_period_returns`.
