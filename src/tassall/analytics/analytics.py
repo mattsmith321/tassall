@@ -281,6 +281,7 @@ class AnalyticsLayer:
             result=result,
             rf_returns=rf_returns,
             bm_period_returns=bm_period_returns,
+            bm_ticker=bm_ticker,
             ppy=ppy,
             start_balance=model.start_balance,
             run_context=run_context,
@@ -1374,15 +1375,7 @@ def _benchmark_relative_metrics(
     if is_benchmark:
         return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
-    common = pd.concat(
-        {
-            "portfolio": period_returns,
-            "benchmark": benchmark_returns,
-            "risk_free": rf_returns,
-        },
-        axis=1,
-        join="inner",
-    ).dropna()
+    common = _align_benchmark_frame(period_returns, benchmark_returns, rf_returns)
     if common.empty:
         return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     period_returns = common["portfolio"]
@@ -1412,6 +1405,52 @@ def _benchmark_relative_metrics(
         te_val,
         ir_val,
     )
+
+
+def _align_benchmark_frame(
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    rf_returns: pd.Series,
+) -> pd.DataFrame:
+    """Inner-join portfolio, benchmark, and risk-free returns; drop NaNs."""
+    return pd.concat(
+        {
+            "portfolio": period_returns,
+            "benchmark": benchmark_returns,
+            "risk_free": rf_returns,
+        },
+        axis=1,
+        join="inner",
+    ).dropna()
+
+
+def _compute_active_series(
+    is_benchmark: bool,
+    period_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    rf_returns: pd.Series,
+) -> tuple[pd.Series | None, dict[int, float] | None]:
+    """Return period and calendar-year active returns on the shared frame."""
+    if is_benchmark:
+        return None, None
+
+    common = _align_benchmark_frame(period_returns, benchmark_returns, rf_returns)
+    if common.empty:
+        return None, None
+
+    active = common["portfolio"] - common["benchmark"]
+    annual = _compute_yearly_returns(common["portfolio"], "") - _compute_yearly_returns(
+        common["benchmark"], ""
+    )
+    # A calendar year inside the shared span with no shared periods (e.g. a
+    # universe spoke held nowhere that year) resamples to an empty bin whose
+    # prod() is 1.0, i.e. a spurious 0.0 active return; keep only years that
+    # actually have shared periods.
+    shared_counts = active.resample("YE").size()
+    annual = annual[shared_counts.reindex(annual.index).fillna(0) > 0]
+    return active, {
+        int(timestamp.year): float(value) for timestamp, value in annual.items()
+    }
 
 
 def _compute_metrics(
@@ -1539,6 +1578,12 @@ def _compute_metrics(
         rf_returns,
         periods_per_year,
     )
+    active_period_returns, active_annual_returns = _compute_active_series(
+        is_benchmark,
+        period_returns,
+        benchmark_returns,
+        rf_returns,
+    )
 
     real_cagr, real_end_balance = _compute_real_metrics(
         period_returns,
@@ -1594,6 +1639,8 @@ def _compute_metrics(
         market_correlation=corr_val,
         tracking_error=te_val,
         information_ratio=ir_val,
+        active_period_returns=active_period_returns,
+        active_annual_returns=active_annual_returns,
         real_cagr=real_cagr,
         real_end_balance=real_end_balance,
         benchmark_metrics=None,  # caller sets this
@@ -1670,6 +1717,7 @@ def _compute_asset_metrics(
     result: BacktestResult,
     rf_returns: pd.Series,
     bm_period_returns: pd.Series,
+    bm_ticker: str,
     ppy: float,
     start_balance: float,
     run_context: "RunContext",
@@ -1686,6 +1734,9 @@ def _compute_asset_metrics(
     result : BacktestResult
     rf_returns : pd.Series
     bm_period_returns : pd.Series
+    bm_ticker : str
+        Benchmark column key. Its asset entry retains existing Tier-2 metrics
+        but omits the two active-return series used by Presentation.
     ppy : float
     start_balance : float
     run_context : RunContext
@@ -1713,7 +1764,7 @@ def _compute_asset_metrics(
         rf_aligned = rf_returns.reindex(period_returns.index)
         bm_aligned = bm_period_returns.reindex(period_returns.index)
 
-        asset_metrics[ticker] = _compute_metrics(
+        entry = _compute_metrics(
             portfolio_value=portfolio_value,
             period_returns=period_returns,
             rf_returns=rf_aligned,
@@ -1724,6 +1775,10 @@ def _compute_asset_metrics(
             run_context=run_context,
             is_benchmark=False,
         )
+        if ticker == bm_ticker:
+            entry.active_period_returns = None
+            entry.active_annual_returns = None
+        asset_metrics[ticker] = entry
 
     return asset_metrics
 

@@ -1093,6 +1093,16 @@ class MetricsResult:
     tracking_error: float  # annualised std of active returns
     information_ratio: float  # active_return / tracking_error
 
+    # Active-return series use the same portfolio / benchmark / risk-free
+    # common frame as the benchmark-relative metrics. With at least two shared
+    # periods, std(active_period_returns, ddof=1) * sqrt(ppy) equals
+    # tracking_error; a single shared period retains its value while tracking
+    # error uses the existing n < 2 guard value 0.0. Annual values subtract
+    # compound returns calculated over shared periods within each calendar year.
+    # Both fields are None on benchmark results and when no periods are shared.
+    active_period_returns: pd.Series | None = None
+    active_annual_returns: dict[int, float] | None = None
+
     # Inflation-aware reference metrics use a monthly CPI grid over the covered
     # window. Finite real values may trail the nominal endpoint by up to two CPI
     # months. NaN means CPI is absent, gap-broken, or at least three months stale;

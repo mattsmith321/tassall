@@ -126,3 +126,4 @@ this index.
 - 2026-09-07 [Norgate Data is an optional engine source (#308)](decisions/2026-09.md#2026-09-07-norgate-data-is-an-optional-engine-source-308)
 - 2026-09-16 [Per-asset results tabs are opt-in (#314)](decisions/2026-09.md#2026-09-16-per-asset-results-tabs-are-opt-in-314)
 - 2026-09-17 [Membership-explained data gaps summarize, unexplained gaps stay loud (#310)](decisions/2026-09.md#2026-09-17-membership-explained-data-gaps-summarize-unexplained-gaps-stay-loud-310)
+- 2026-09-22 [Active-return series on MetricsResult and PV-style bar charts (#321)](decisions/2026-09.md#2026-09-22-active-return-series-on-metricsresult-and-pv-style-bar-charts-321)
