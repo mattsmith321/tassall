@@ -7,7 +7,7 @@ Analytics computes per tab and Presentation writes as table columns
 **Files:** `src/tassall/contracts.py`, `src/tassall/analytics/analytics.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** feat/hub-active-return-charts  (this PR closes #321)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -150,8 +150,12 @@ def _compute_active_series(
   (_compute_yearly_returns(common["portfolio"], "") -
   _compute_yearly_returns(common["benchmark"], "")).items()}`.
 - Because the frame is shared, `active.std(ddof=1) * sqrt(ppy) ==
-  tracking_error` holds by construction, not by an upstream NaN-free
-  risk-free invariant.
+  tracking_error` holds by construction for two or more shared periods,
+  not by an upstream NaN-free risk-free invariant. With exactly one shared
+  period `_compute_tracking_error` returns its `n < 2` guard value `0.0`
+  while a one-element `std(ddof=1)` is NaN; the active series still has
+  its one element and the annual dict its one year (review #2). The
+  contract docstring states the `n >= 2` qualification.
 
 `_compute_metrics` (analytics.py:1417) calls it after
 `_benchmark_relative_metrics`, passing the same four inputs, and hands both
@@ -159,22 +163,43 @@ values to the `MetricsResult(...)` constructor. Because
 `_compute_universe_metrics` (analytics.py:1603) and `_compute_asset_metrics`
 (analytics.py:1669) both go through `_compute_metrics` with the benchmark's
 period returns, every spoke `MetricsResult` gets its own series with no
-further change; the benchmark call passes `is_benchmark=True` and gets
-`None`.
+further change; the top-level benchmark call passes `is_benchmark=True` and
+gets `None`.
+
+**The benchmark ticker's asset entry (review #2).** The benchmark's hub tab
+is written from `metrics.asset_metrics[bm_ticker]` (via
+`write_asset_sheet`), not from `metrics.benchmark_metrics`, and
+`_compute_asset_metrics` builds every ticker with `is_benchmark=False`.
+Left alone, that entry would carry an all-zero active series and the
+benchmark tab would grow both columns and Charts 2-3. Analytics owns the
+fix so Presentation keeps its no-branching rule: `_compute_asset_metrics`
+gains a `bm_ticker: str` parameter (passed by `compute`, which already has
+it at analytics.py:210), and after building the entry whose key equals
+`bm_ticker` sets `entry.active_period_returns = None` and
+`entry.active_annual_returns = None`. Nothing else on that entry changes:
+its Tier-2 metrics stay whatever `is_benchmark=False` produced today (do
+not switch it to `is_benchmark=True`, which would zero beta, R-squared and
+the rest and is a behaviour change outside this issue). `MetricsResult` is
+a mutable dataclass (`benchmark_metrics` is attached the same way), so this
+is a plain attribute assignment.
 
 **Annual window (review #1).** `active_annual_returns` compounds *both*
 sides over the shared (inner-joined) periods only. The Annual Returns table
 (`build_annual_hub_table`) compounds each tab's own column over every period
 that column has. The two agree for any year in which the tab and the
-benchmark both have every period, which is every year of a full-history tab
-(Model, Offensive, Defensive, an asset with full coverage). They diverge in
-a partial year of a shorter-history tab (an asset or universe that starts,
-ends, or has a gap mid-year): the tab's visible bar covers its own periods,
-the benchmark's visible bar covers the whole year, and Chart 2 covers only
-the shared periods. This is deliberate: subtracting a partial-year tab
-return from a full-year benchmark return is not an active return. The
-contract docstring, `docs/layers/analytics.md`, and the Read Me text (below)
-state it, and an analytics test asserts it on a shorter-history asset.
+benchmark share every period. They diverge in any *incomplete shared year*:
+a partial first, last, or gap year of a shorter-history asset or universe,
+and equally the final year on the Model tab when the benchmark's execution
+tail is missing (`docs/layers/analytics.md` documents that the model return
+is kept past a missing benchmark tail while benchmark-relative metrics use
+the common span; review #2). In such a year the tab's visible bar covers
+its own periods, the benchmark's visible bar covers the benchmark's own
+periods, and Chart 2 covers only the shared periods, so Chart 2 is not
+"Chart 1 bar minus bar" there. This is deliberate: subtracting returns
+compounded over different periods is not an active return. The contract
+docstring, `docs/layers/analytics.md`, and the Read Me text (below) state
+it, and analytics tests assert it for both a shorter-history asset and a
+ragged benchmark tail on the model series.
 
 No new logging. NaN handling: the join drops NaN rows before the
 subtraction, so both outputs are NaN-free.
@@ -329,7 +354,9 @@ monthly frame has the `Active Return` column):
   entries, `{"fill": {"color": _CLR_GOOD_TEXT}}` when the benchmark's period
   return for that row is `>= 0`, `{"fill": {"color": _CLR_BAD_TEXT}}` when
   `< 0`, and `None` (xlsxwriter's "no override"; confirmed for the pinned
-  3.2.9 in review #1) when the benchmark return for that row is NaN. The
+  3.2.9 in review #1) when either the benchmark return or the tab's active
+  value for that row is NaN (a blank bar gets no colour override; review
+  #2 advisory). The
   benchmark return per row comes from the `bm_period_returns` parameter
   (see Chart inputs), already reindexed onto the monthly frame's index by
   `write_hub_sheet`; positionally, entry *i* of `points` pairs with data row
@@ -371,8 +398,9 @@ superseded.
 Single PR, three commits in this order so each is reviewable and the suite
 is green after each:
 
-1. **Contract + Analytics.** Fields, `_compute_active_series`, wiring in
-   `_compute_metrics`, analytics tests.
+1. **Contract + Analytics.** Fields, `_align_benchmark_frame`,
+   `_compute_active_series`, wiring in `_compute_metrics`, the `bm_ticker`
+   nulling in `_compute_asset_metrics`, analytics tests.
 2. **Tables.** Builder parameters, writer columns, CF, widths, layout
    fields (`annual_hdr_row`, `chart_col`) and the derived insert column
    replacing `_CHART_INSERT_COL`; presentation table tests; update the two
@@ -389,7 +417,7 @@ is green after each:
   `benchmark_metrics`.
 - `active_annual_returns[y]` equals `yearly(tab)[y] - yearly(bm)[y]` for
   every year, using the same `(1+r).prod()-1` compounding; keys are `int`.
-- Consistency: `tracking_error` equals
+- Consistency: with two or more shared periods, `tracking_error` equals
   `active_period_returns.std(ddof=1) * sqrt(ppy)` (ties the new series to
   the existing metric), including on an input where the risk-free series
   has a NaN period inside the overlap - that row must be absent from
@@ -404,6 +432,17 @@ is green after each:
   periods)`, which differs from `yearly(benchmark over the full year)` -
   assert both the equality and the inequality (annual-window convention,
   review #1).
+- Exactly one shared period (a tab with several own returns of which one
+  survives the three-way alignment): `active_period_returns` has one
+  element, `active_annual_returns` one year, and `tracking_error` is `0.0`
+  (review #2).
+- Ragged benchmark tail: model series one period longer than the
+  benchmark's non-NaN span; the final year's `active_annual_returns` equals
+  `yearly(model over shared periods) - yearly(bm over shared periods)` and
+  differs from `yearly(model over its full year) - yearly(bm)` (review #2).
+- `metrics.asset_metrics[bm_ticker]` has both active fields `None` while
+  its other fields equal what `_compute_metrics(..., is_benchmark=False)`
+  returns today; every other asset entry has both fields set (review #2).
 - No overlap between tab and benchmark: both fields `None`, and the
   existing zeroed Tier-2 metrics are unchanged.
 
@@ -431,7 +470,13 @@ of commit 2:
   column aligned by date; without it, no column.
 - Rendered Model tab (openpyxl round-trip): Annual header row ends with
   `Active Return` at column G; Monthly header row ends with `Active Return`
-  after Drawdown; the benchmark tab has neither column.
+  after Drawdown.
+- Rendered benchmark tab, end to end through `ExcelPresenter.render` with
+  `asset_metrics[bm_ticker]` as `AnalyticsLayer` now produces it (both
+  active fields `None`): neither Active Return column, and exactly five
+  charts (`len(ws._charts) == 5`). This is the assertion that would have
+  caught the review #2 mismatch; a direct `_write_hub_charts` call with
+  false flags does not (review #2).
 - Sign CF ranges cover the new columns (assert via the worksheet's
   conditional-format ranges as existing CF tests do).
 - Chart column: with the `_make_backtest_result` fixture's Model tab
@@ -493,8 +538,10 @@ of commit 2:
 - `docs/layers/analytics.md`: document the two fields, the shared
   three-way alignment with tracking error, the annual convention
   (difference of annual compound returns over shared periods) and its
-  stated divergence from the Annual Returns table in partial years of a
-  shorter-history tab, and the None cases.
+  stated divergence from the Annual Returns table in any incomplete shared
+  year (shorter-history tab partial years, ragged benchmark tail on the
+  model), the `n >= 2` tracking-error equality, the benchmark ticker's
+  asset entry carrying `None`, and the other None cases.
 - `docs/layers/presentation.md`: hub tab layout paragraph - the two Active
   Return columns (omitted on the benchmark tab), the derived chart column
   (replacing "fixed column J" at line 12 of excel.py's module docstring

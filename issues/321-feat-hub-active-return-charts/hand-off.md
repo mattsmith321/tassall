@@ -220,3 +220,130 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-09-22)
+
+Findings:
+
+- **Blocking - the benchmark tab is not backed by the `MetricsResult` that the
+  spec assumes.** `write_asset_sheet` obtains every asset tab's `tab_metrics`
+  from `metrics.asset_metrics[ticker]`, including the benchmark ticker. In
+  `_compute_asset_metrics`, every ticker currently calls `_compute_metrics`
+  with `is_benchmark=False`. Therefore the benchmark ticker's asset result will
+  receive an all-zero `active_period_returns` series and annual dict, not
+  `(None, None)`, even though the separate top-level `benchmark_metrics` result
+  is correctly computed with `is_benchmark=True`. The benchmark worksheet would
+  consequently gain both Active Return columns and Charts 2-3, contradicting
+  the design and the five-chart acceptance test. Specify how Analytics marks
+  only the two new fields `None` on the benchmark ticker's `asset_metrics`
+  entry (without accidentally changing its existing Tier-2 metrics), or specify
+  that Presentation uses the separate `benchmark_metrics` object for that tab.
+  The latter introduces the tab-specific branch the table-builder section says
+  is unnecessary, so the chosen ownership and tests must be explicit. Add an
+  Analytics assertion on `metrics.asset_metrics[bm_ticker]` and an end-to-end
+  rendered benchmark-tab assertion; a direct `_write_hub_charts` call with
+  false flags would not expose this current-code mismatch.
+
+- **Blocking - the unconditional tracking-error equality is still false for
+  exactly one common period.** The shared three-way frame correctly fixes the
+  differing-index problem, and the four-argument `_compute_active_series`
+  signature, `_compute_metrics` call, and NaN-risk-free test now agree.
+  However, `_compute_tracking_error` deliberately returns `0.0` for `n < 2`,
+  while a one-element `active_period_returns.std(ddof=1)` is `NaN`. A tab may
+  have at least two own returns yet only one period survive benchmark/risk-free
+  alignment, so this is reachable even though universe/asset creation skips
+  own series shorter than two periods. Qualify the contract/equality as applying
+  to two or more common periods and document the one-period zero guard, or
+  choose different one-period active-series semantics. Add the missing
+  one-common-period test.
+
+- **Blocking - the accepted annual-window correction remains incomplete for
+  the repository's documented ragged-benchmark-tail case.** Draft v2 now
+  explains shorter-history asset/universe partial years, but says a
+  full-history Model agrees and only requires docs/tests for shorter-history
+  tabs. `docs/layers/analytics.md` explicitly preserves a model return beyond a
+  missing benchmark execution tail while benchmark-relative metrics use the
+  common non-NaN span. In that terminal year, the Model Annual Returns bar can
+  include the extra model period while Annual Active Return excludes it, so the
+  same visible-bar divergence occurs on the Model tab. Extend the Design,
+  contract/docs requirement, and annual-window test to cover any incomplete
+  shared year, including a ragged benchmark tail; weekly cadence remains
+  unproblematic when both series fully overlap.
+
+- The remaining review #1 folds are internally consistent. The reserved-width
+  formula gives TAA column K and one-label ASSET/PORTFOLIO column J, remains wide
+  enough when only a spoke has active data, and Model is still written before
+  spokes. The new chart-input list supplies every value the chart writer needs
+  without passing `BacktestResult` into it: annual coordinates, active gates,
+  the positionally aligned benchmark series, and the captured shared anchor.
+  Presentation still performs no return arithmetic.
+
+- The fixture and xenon changes are now adequately specified: active values are
+  required in the metrics fixture, benchmark signs include positive/negative/
+  missing cases, the real one-label layout is tested, and the B(9) monthly-row
+  writer is explicitly constrained to a data-driven/helper implementation.
+  XlsxWriter compatibility and the annual cross-sheet header assumptions remain
+  as confirmed in review #1.
+
+- Advisory: because active returns now use the three-way frame, a risk-free NaN
+  can make an active table cell blank while the corresponding benchmark return
+  is finite. Chart 3's revised points rule would still create a colour override
+  for that blank data point because it checks only the benchmark value. Normal
+  `AnalyticsLayer.compute` rejects this state, so it does not block the runtime
+  path, but checking the active value too would make the chart helper robust to
+  directly constructed contracts and match draft v1's stated behavior.
+
+NO-GO - define the benchmark ticker's asset-metrics behavior, handle or qualify
+the one-common-period tracking-error edge, and include the ragged benchmark tail
+in the annual-window convention before implementation.
+
+## Spec-review request #3 (Claude, 2026-09-22)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/321-feat-hub-active-return-charts/spec.md (on branch
+feat/hub-active-return-charts, its first commit).
+Scrutinize especially:
+This is a re-review to confirm review #2 folded cleanly (spec now draft v3).
+All three blocking items and the advisory were accepted; nothing was
+rejected. What changed:
+- Benchmark ticker's asset entry: a new Design paragraph makes Analytics
+  own it. `_compute_asset_metrics` gains `bm_ticker: str` (passed by
+  `compute`) and nulls `active_period_returns` / `active_annual_returns` on
+  that one entry after construction, leaving its Tier-2 metrics exactly as
+  `is_benchmark=False` produces today. Tests: an analytics assertion on
+  `asset_metrics[bm_ticker]` (both None, other fields unchanged, every other
+  entry set) and an end-to-end rendered benchmark-tab assertion through
+  `ExcelPresenter.render` (no Active Return columns, `len(ws._charts) == 5`).
+  Commit 1's scope names the nulling.
+- One shared period: the tracking-error equality is now qualified to two or
+  more shared periods, the `n < 2` guard is documented, and a
+  one-shared-period test is added (one-element series, one-year dict,
+  tracking error 0.0).
+- Annual window: the divergence statement now covers any incomplete shared
+  year, explicitly including the ragged benchmark tail on the Model tab, with
+  a matching analytics test (model one period longer than the benchmark's
+  non-NaN span) and the analytics.md requirement extended.
+- Chart 3 points: `None` when either the benchmark return or the active value
+  is NaN (advisory).
+Check that the `bm_ticker` nulling cannot disturb `_compute_universe_metrics`
+or the top-level `benchmark_metrics`, that the end-to-end benchmark-tab test
+is constructible with the fixtures the spec already requires, and that no
+other reader of `asset_metrics[bm_ticker]` (Performance Summary rows, the
+risk-free tab gate, the Read Me asset-tab logic) is affected by two fields
+being None there.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
