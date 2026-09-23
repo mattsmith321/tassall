@@ -222,8 +222,14 @@ The Metrics sheet's left table is headed `Metric` plus the two display names
 `Strategy`/`Benchmark`. It places `Real End Balance` after End Balance and
 `Real CAGR (inflation-adjusted)` after nominal CAGR for both strategy and
 benchmark. Non-finite real values render blank. The hub Performance Summary
-remains nominal. After Annual Statistics, a Trading Activity section shows
-Trade Count plus annualized and average-per-period turnover. Unsupported
+remains nominal. Portfolio Performance carries `Best Year` / `Worst Year` as
+calendar years (integer format) each followed by its `Best Year Return` /
+`Worst Year Return` (percent); there is no separate Annual Statistics
+section (#306 - the old headline rows reused the year labels for the return
+values and were int-truncated to 0). Note the Model tab summary, batch
+summary, and run-summary CSV keep PV's usage, where `Best Year` / `Worst
+Year` are the returns. After Period Statistics, a Trading Activity section
+shows Trade Count plus annualized and average-per-period turnover. Unsupported
 strategy values and every benchmark value render `N/A`; trade count is an
 integer and turnover uses percentage formatting.
 

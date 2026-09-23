@@ -288,7 +288,6 @@ _METRIC_SECTION_MARKERS = frozenset(
         "-- Risk and Return Metrics --",
         "-- Drawdown Detail --",
         "-- Period Statistics --",
-        "-- Annual Statistics --",
         "-- Trading Activity --",
     }
 )
@@ -1737,13 +1736,25 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
             "Strategy": metrics.annualised_volatility,
             "Benchmark": _bm("annualised_volatility"),
         },
+        # Best/Worst Year is the calendar year (integer format); the return
+        # sits beside it under its own label. One label, one meaning (#306).
         {
             "Metric": "Best Year",
+            "Strategy": metrics.best_year,
+            "Benchmark": _bm("best_year"),
+        },
+        {
+            "Metric": "Best Year Return",
             "Strategy": metrics.best_year_return,
             "Benchmark": _bm("best_year_return"),
         },
         {
             "Metric": "Worst Year",
+            "Strategy": metrics.worst_year,
+            "Benchmark": _bm("worst_year"),
+        },
+        {
+            "Metric": "Worst Year Return",
             "Strategy": metrics.worst_year_return,
             "Benchmark": _bm("worst_year_return"),
         },
@@ -1928,28 +1939,6 @@ def build_metrics_table(metrics: MetricsResult, model: Model) -> pd.DataFrame:
             "Metric": "Worst Period Date",
             "Strategy": str(metrics.worst_period_date),
             "Benchmark": str(_bm("worst_period_date", "N/A")),
-        },
-        {"Metric": "", "Strategy": "", "Benchmark": ""},
-        {"Metric": "-- Annual Statistics --", "Strategy": "", "Benchmark": ""},
-        {
-            "Metric": "Best Year Return",
-            "Strategy": metrics.best_year_return,
-            "Benchmark": _bm("best_year_return"),
-        },
-        {
-            "Metric": "Best Year",
-            "Strategy": metrics.best_year,
-            "Benchmark": _bm("best_year"),
-        },
-        {
-            "Metric": "Worst Year Return",
-            "Strategy": metrics.worst_year_return,
-            "Benchmark": _bm("worst_year_return"),
-        },
-        {
-            "Metric": "Worst Year",
-            "Strategy": metrics.worst_year,
-            "Benchmark": _bm("worst_year"),
         },
         {"Metric": "", "Strategy": "", "Benchmark": ""},
         {"Metric": "-- Trading Activity --", "Strategy": "", "Benchmark": ""},
