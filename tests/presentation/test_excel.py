@@ -5755,3 +5755,100 @@ class TestExcelStyleVocabulary:
             assert str(cell.fill.start_color.rgb).endswith("FFEB9C")
             assert str(cell.font.color.rgb).endswith("9C6500")
             wb.close()
+
+
+class TestSummaryDateHighlightScope:
+    """#317: the yellow per-asset date warning lands on the Model tab's
+    strategy row only, and only for unexplained records. The red
+    effective-window decoration still applies to every row."""
+
+    _WARN = "FFEB9C"
+    _EXC = "FFC7CE"
+    _ROW_STRATEGY, _ROW_BENCHMARK = 3, 4
+    _COL_START, _COL_END = 2, 3
+
+    @staticmethod
+    def _gap(ticker: str, explained: bool) -> CoverageGap:
+        return CoverageGap(
+            ticker=ticker,
+            gap_type="trailing",
+            data_start=date(1998, 1, 31),
+            data_end=date(1999, 6, 30),
+            window_start=date(1998, 1, 31),
+            window_end=date(1999, 12, 31),
+            membership_explained=explained,
+        )
+
+    def _render(self, tmp_path, result):
+        openpyxl = pytest.importorskip("openpyxl")
+        metrics = _make_metrics(n=24)
+        metrics.universe_metrics = {COL_KEY_OFFENSIVE: metrics}
+        metrics.asset_metrics = {"VFINX": metrics}
+        path = ExcelPresenter().render(
+            result,
+            metrics,
+            model=_make_model(),
+            output_dir=tmp_path,
+            include_asset_tabs=True,
+        )
+        return openpyxl.load_workbook(path)
+
+    @staticmethod
+    def _fill(ws, row, col):
+        cell = ws.cell(row=row, column=col)
+        return str(cell.fill.start_color.rgb) if cell.fill.patternType else None
+
+    def test_unexplained_records_warn_strategy_row_only_on_model_tab(self, tmp_path):
+        result = _make_backtest_result(n=24)
+        result.leading_asset_shortfalls = [
+            AssetLeadingShortfall("VGTSX", "offensive", 12, membership_explained=True),
+            AssetLeadingShortfall("VFINX", "offensive", 3, membership_explained=False),
+        ]
+        result.price_data.coverage_gaps = [
+            self._gap("VGTSX", explained=True),
+            self._gap("VFINX", explained=False),
+        ]
+        wb = self._render(tmp_path, result)
+
+        model = wb["Model"]
+        for col in (self._COL_START, self._COL_END):
+            assert self._fill(model, self._ROW_STRATEGY, col).endswith(self._WARN)
+            assert self._fill(model, self._ROW_BENCHMARK, col) is None
+        # Spoke tabs: neither row is highlighted, whichever series it is.
+        for name in ("Offensive", "VFINX", "VBMFX"):
+            if name not in wb.sheetnames:
+                continue
+            for row in (self._ROW_STRATEGY, self._ROW_BENCHMARK):
+                for col in (self._COL_START, self._COL_END):
+                    assert self._fill(wb[name], row, col) is None, (name, row, col)
+        wb.close()
+
+    def test_explained_only_records_do_not_warn(self, tmp_path):
+        result = _make_backtest_result(n=24)
+        result.leading_asset_shortfalls = [
+            AssetLeadingShortfall("VGTSX", "offensive", 12, membership_explained=True)
+        ]
+        result.price_data.coverage_gaps = [self._gap("VGTSX", explained=True)]
+        wb = self._render(tmp_path, result)
+        model = wb["Model"]
+        for row in (self._ROW_STRATEGY, self._ROW_BENCHMARK):
+            for col in (self._COL_START, self._COL_END):
+                assert self._fill(model, row, col) is None
+        wb.close()
+
+    def test_effective_window_decoration_still_shared_by_both_rows(self, tmp_path):
+        result = _make_backtest_result(n=24)
+        result.start_shortfall = True
+        result.effective_start = result.period_returns.index[0].date()
+        result.end_shortfall = True
+        result.effective_end = result.period_returns.index[-1].date()
+        # An explained-only record must not downgrade the red decoration.
+        result.leading_asset_shortfalls = [
+            AssetLeadingShortfall("VGTSX", "offensive", 12, membership_explained=True)
+        ]
+        wb = self._render(tmp_path, result)
+        model = wb["Model"]
+        for row in (self._ROW_STRATEGY, self._ROW_BENCHMARK):
+            for col in (self._COL_START, self._COL_END):
+                assert self._fill(model, row, col).endswith(self._EXC), (row, col)
+        wb.close()
