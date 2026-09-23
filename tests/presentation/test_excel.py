@@ -1324,6 +1324,56 @@ class TestBuildMetricsTable:
         df = build_metrics_table(metrics, _make_model())
         assert list(df.columns) == ["Metric", "Strategy", "Benchmark"]
 
+    def test_metric_labels_are_unique(self):
+        # Cell formatting is keyed by label, so one label can carry only one
+        # meaning; #306 was a "Best Year" year/return collision.
+        df = build_metrics_table(_make_metrics(), _make_model())
+        labels = [m for m in df["Metric"] if m and not m.startswith("--")]
+        assert len(labels) == len(set(labels)), sorted(
+            m for m in set(labels) if labels.count(m) > 1
+        )
+
+    def test_best_worst_year_rows_live_in_portfolio_performance(self):
+        metrics = _make_metrics()
+        df = build_metrics_table(metrics, _make_model())
+        labels = list(df["Metric"])
+        assert "-- Annual Statistics --" not in labels
+        start = labels.index("Standard Deviation (annualized)")
+        assert labels[start + 1 : start + 6] == [
+            "Best Year",
+            "Best Year Return",
+            "Worst Year",
+            "Worst Year Return",
+            "Maximum Drawdown",
+        ]
+        by_label = df.set_index("Metric")
+        assert by_label.loc["Best Year", "Strategy"] == 2013
+        assert by_label.loc["Best Year Return", "Strategy"] == _TDM_BEST_YEAR
+        assert by_label.loc["Worst Year", "Strategy"] == 2000
+        assert by_label.loc["Worst Year Return", "Strategy"] == _TDM_WORST_YEAR
+        assert by_label.loc["Best Year", "Benchmark"] == 2013
+        assert by_label.loc["Worst Year Return", "Benchmark"] == -0.3702
+
+    def test_rendered_best_worst_year_cells_keep_their_values(self, tmp_path):
+        # Regression for #306: the year rows write integers and the return
+        # rows write percents; neither is int-truncated.
+        openpyxl = pytest.importorskip("openpyxl")
+        path = ExcelPresenter().render(
+            _make_backtest_result(n=24),
+            _make_metrics(n=24),
+            model=_make_model(),
+            output_dir=tmp_path,
+        )
+        ws = openpyxl.load_workbook(path)["Metrics"]
+        cells = {ws.cell(r, 1).value: ws.cell(r, 2) for r in range(1, 80)}
+        assert cells["Best Year"].value == 2013
+        assert cells["Best Year"].number_format == "0"
+        assert cells["Best Year Return"].value == pytest.approx(_TDM_BEST_YEAR)
+        assert "%" in cells["Best Year Return"].number_format
+        assert cells["Worst Year"].value == 2000
+        assert cells["Worst Year Return"].value == pytest.approx(_TDM_WORST_YEAR)
+        assert "%" in cells["Worst Year Return"].number_format
+
     def test_cagr_row_present(self):
         metrics = _make_metrics()
         df = build_metrics_table(metrics, _make_model())
