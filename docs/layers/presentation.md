@@ -172,10 +172,16 @@ silently omitting the table; no name is rejected (load-time constraints are
   never recomputes). A healthy `open_run` instead shows the earlier of its
   requested end and effective edge without an asterisk; a genuine end shortfall
   retains precedence. Shortfalls use the red `exception_date` style (`#FFC7CE` bg,
-  `#9C0006` font); a per-asset leading shortfall or trailing coverage gap
-  without a model-level shortfall keeps the plain requested date with the
-  yellow `warn_bg` background. Start Date reads
-  `BacktestResult.leading_asset_shortfalls`; End Date reads coverage gaps,
+  `#9C0006` font) on both rows of every hub tab, since the window is a
+  property of the run. An *unexplained* per-asset leading shortfall or
+  trailing coverage gap without a model-level shortfall keeps the plain
+  requested date with the yellow `warn_bg` background, on the Model tab's
+  strategy row only (#317): the flags describe the model's universe, not the
+  benchmark or any spoke series, and membership-explained records (#310)
+  are expected rather than warnings. Start Date reads
+  `BacktestResult.leading_asset_shortfalls` with `membership_explained`
+  false; End Date reads trailing coverage gaps with `membership_explained`
+  false,
 - Annual Returns table with `Inflation` immediately after `Year`,
 - an `Active Return` column at the end of the Annual Returns table when
   Analytics supplies annual active data,

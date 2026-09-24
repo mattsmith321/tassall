@@ -2038,22 +2038,49 @@ def _write_summary_rows(
     has_trailing: bool,
     styles: dict[str, Any],
 ) -> None:
-    """Write all Performance Summary data rows."""
+    """Write all Performance Summary data rows.
+
+    The yellow per-asset warning applies to the first (strategy) row only;
+    the red effective-window decoration applies to every row.
+    """
     for row_offset, row_dict in enumerate(rows):
         excel_row = hdr_row + 1 + row_offset
+        is_strategy_row = row_offset == 0
         for col_idx, col_name in enumerate(_SUMMARY_COLS):
             val = row_dict.get(col_name)
             date_warn_fmt = _summary_date_fmt(
                 col_name,
                 start_shortfall,
                 end_shortfall,
-                has_leading,
-                has_trailing,
+                has_leading and is_strategy_row,
+                has_trailing and is_strategy_row,
                 styles,
             )
             _write_summary_cell(
                 ws, excel_row, col_idx, col_name, val, date_warn_fmt, styles
             )
+
+
+def _summary_asset_warnings(
+    sheet_name: str,
+    result: "BacktestResult | None",
+    coverage_gaps: "list[CoverageGap] | None",
+) -> tuple[bool, bool]:
+    """(has_leading, has_trailing) yellow-warning flags for a hub tab (#317).
+
+    Only the Model tab warns, and only on unexplained records: the flags
+    describe the model's universe, and membership-explained records (#310)
+    are expected, not warnings.
+    """
+    if sheet_name != _SHEET_MODEL:
+        return False, False
+    shortfalls = result.leading_asset_shortfalls if result is not None else []
+    has_leading = any(not s.membership_explained for s in shortfalls)
+    has_trailing = any(
+        g.gap_type == "trailing" and not g.membership_explained
+        for g in (coverage_gaps or [])
+    )
+    return has_leading, has_trailing
 
 
 def _write_summary_section(
@@ -2071,15 +2098,22 @@ def _write_summary_section(
 
     Returns the row index immediately after the last table row.
 
-    Date cell semantics (both rows — strategy and benchmark share dates):
+    Date cell semantics:
       - Model-level window shortfall (result.start_shortfall /
         end_shortfall): the cell shows the asterisk-decorated EFFECTIVE
         date (format_effective_window) with the red exception_date style.
-      - Otherwise, a per-asset leading shortfall or trailing coverage gap keeps
-        the plain requested date with the yellow warn_bg style.
+        This is a property of the run, so it decorates both rows on every
+        hub tab.
+      - Otherwise, an UNEXPLAINED per-asset leading shortfall or trailing
+        coverage gap keeps the plain requested date with the yellow warn_bg
+        style - on the Model tab's strategy row only (#317). The flags
+        describe the model's universe, not the benchmark or any spoke
+        series, and membership-explained records (#310) are expected, not
+        warnings.
     """
-    has_leading = bool(result is not None and result.leading_asset_shortfalls)
-    has_trailing = any(g.gap_type == "trailing" for g in (coverage_gaps or []))
+    has_leading, has_trailing = _summary_asset_warnings(
+        sheet_name, result, coverage_gaps
+    )
     start_shortfall = bool(result is not None and result.start_shortfall)
     end_shortfall = bool(result is not None and result.end_shortfall)
 
