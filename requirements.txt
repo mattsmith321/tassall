@@ -8,7 +8,7 @@ certifi==2026.7.22
     #   requests
 cffi==2.1.1
     # via curl-cffi
-charset-normalizer==3.5.1
+charset-normalizer==3.5.2
     # via requests
 curl-cffi==0.16.3
     # via yfinance
@@ -40,9 +40,9 @@ pandas==3.0.6
     #   fredapi
     #   norgatedata
     #   yfinance
-peewee==4.5.1
+peewee==4.5.2
     # via yfinance
-platformdirs==4.11.10
+platformdirs==4.12.2
     # via yfinance
 protobuf==7.36.2
     # via yfinance
@@ -50,7 +50,7 @@ pycparser==3.0
     # via cffi
 python-dateutil==2.9.0.post0
     # via pandas
-pytz==2026.3.post1
+pytz==2026.4
     # via yfinance
 requests==2.34.2
     # via
@@ -59,7 +59,7 @@ requests==2.34.2
     #   yfinance
 six==1.17.0
     # via python-dateutil
-soupsieve==2.9.2
+soupsieve==2.10
     # via beautifulsoup4
 tiingo==0.16.1
     # via tassall (pyproject.toml)
