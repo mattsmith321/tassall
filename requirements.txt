@@ -2,7 +2,7 @@
 #    uv pip compile pyproject.toml --extra norgate -o requirements.txt
 beautifulsoup4==4.15.0
     # via yfinance
-certifi==2026.7.22
+certifi==2026.10.18
     # via
     #   curl-cffi
     #   requests
