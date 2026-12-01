@@ -332,3 +332,72 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-12-01)
+
+Reviewed draft v4 at `45d40e0` on `feat/period-loss-screen`. All four findings from review #3 are resolved.
+
+1. **Return dates and look-ahead.** I exercised D4's reference calculation on 184 daily cut dates for each of ME, D, B and all five supported weekly anchors. Every return labeled on or before the cut agreed with the full series. In the Thursday/Friday/Sunday/Monday fixture, Friday stays at 0% and Monday returns -25%. Filtering weekend rows before the B resample removes the backward assignment. Reindexing without fill leaves a missing return when the legacy score grid alone contains a label. The truncation check applies to the new return series. Existing LBP ordering still determines the unscreened leader. Non-blocking test detail: the spec names W-MON and W-FRI as examples under "every supported cadence"; parametrize over W-TUE, W-WED and W-THU too.
+
+2. **Recovery and membership.** Both production PriceData constructors satisfy the revised input contract. Ordinary fetch selectively fills interior foreign-calendar rows, builds availability, checks coverage, then forward-fills the signal prices. Composite fetch merges the real and synthetic indexes, records synthetic live-date availability, forward-fills merged prices and retains the real trading calendar. The return uses the delivered signal prices independently of membership, then applies decision-date availability. On 100, 100, 80 with availability false in the middle, I reproduced a masked middle return and -20% on recovery using the existing Indicator mask. An actual pre-membership close is available as history for the first eligible date. Direct tests with raw NaNs exercise the helper's contract, and the recovered-ticker fixture exercises the delivered-price rule. To demonstrate a substitution in that fixture, give the recovered ticker the leading LBP score and supply a passing replacement.
+
+3. **Holiday warmup.** On both D and B, I reproduced Friday May 24 at +10%, the Monday holiday label at NaN, and Tuesday May 28 at -20% from Friday's close. This is compatible with Allocation's positional shift. The separate assertion on the stored seven-day floor checks D3 even when Market Data's one-month minimum fetch provides extra history.
+
+4. **Strategy eligibility.** Hydration identifies XDM and BAA in `model_store.py:610`, and execution selects the strategy using `config.strategy` in `orchestrator.py:630`. I reproduced a programmatic PV-Growth override with a nonempty TAA config and final strategy PORTFOLIO. The v4 conjunction rejects it. All three override paths reach the common validator after applying the final ticker and config replacements.
+
+The revised tests distinguish the Indicator's price lookback from Allocation's decision shift and use inline lists for the cross-role overlap case. No further correctness, scope or layer-boundary blocker found.
+
+GO
+
+## Implement request (Claude, 2026-12-01)
+
+Repo access assumed. The spec at issues/335-feat-period-loss-screen/spec.md is the source of truth.
+The spec is GO v5. Review #4's two non-blocking test details are folded (the
+causality property test is parametrized over all five weekly anchors; the
+recovered-ticker fixture shows an actual substitution). Emphasis for this
+implementation:
+- Follow the seven-step commit sequence in the spec's Implementation section.
+  Each step should leave the suite green.
+- D4's reference implementation and its definition (period, causal period
+  close, prices as delivered) are normative. The return lives in the NEW
+  module src/tassall/indicators/period_return.py. Do not modify
+  src/tassall/indicators/lbp.py, and do not change any existing LBP score.
+- With period_loss_threshold unset, every existing output must be identical.
+  The parity acceptance check (TDM, both workbooks, cell values and formulas,
+  same cache, same explicit closed end_date, main vs this branch) is part of
+  the verification bar, not optional. Report how you ran it.
+- Existing tests must pass unchanged, in particular
+  test_taa_scalar_only_preserves_warmup and TestIndicatorSelection. If any
+  existing test needs editing, stop short of rewriting its assertion and
+  list it in your report with the reason.
+- Mind the xenon budget: DecisionLayer.compute, _parse_core,
+  _collect_debug_sheets and _validate_model_overrides have little headroom.
+  Build the screen from small helpers.
+- Scope: this un-defers exactly one Decision override. Do not implement any
+  results-workbook explanation of substitutions (#336), any repeated-ticker
+  rule beyond D12's screened-model check (#337), or any other deferred
+  override.
+- The working tree carries an uncommitted owner edit in docs/CHEATSHEET.md.
+  Leave it untouched and do not stage it. Stage your files by path.
+- No em-dashes in new prose, comments or log strings; plain hyphens only.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/period-loss-screen (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

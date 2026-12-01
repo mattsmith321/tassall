@@ -10,7 +10,7 @@ ended is ineligible; the model holds the highest-ranked eligible candidate(s)
 `src/tassall/signals/signals.py`, `src/tassall/decisions/decisions.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** feat/period-loss-screen  (this PR closes #335)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** GO v5 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -849,8 +849,9 @@ computed independently from the fixture prices, never by calling LBP code.
   Friday 06-28 = 100 give Friday 0%. Appending canonical rows Sunday
   06-30 = 75 and Monday 07-01 = 75 leaves Friday at 0% and gives Monday
   -25%.
-- Causality property, every supported cadence (`ME`, `W-FRI`, `W-MON`, `D`,
-  `B`), on a fixture whose calendar includes weekend rows: for a series of
+- Causality property, parametrized over every supported cadence (`ME`, `D`,
+  `B` and all five weekly anchors `W-MON`, `W-TUE`, `W-WED`, `W-THU`,
+  `W-FRI`), on a fixture whose calendar includes weekend rows: for a series of
   cut dates, the returns computed on the data truncated at the cut equal
   the full-data returns on every completed label before the cut.
 
@@ -879,8 +880,11 @@ computed independently from the fixture prices, never by calling LBP code.
   in the middle period. Through the Indicator layer the middle
   `period_return` is NaN (masked) and the final one is -20%. Carried through
   Signal and Decision at threshold 10, the recovered ticker is screened out
-  in the final period. This pins the owner decision that carried prices
-  count.
+  in the final period. So that this shows an actual substitution, give the
+  recovered ticker the leading LBP score in that period and include a
+  second candidate whose return passes: the row must be a `substitution`
+  holding the replacement, with the recovered ticker in `screened_out`.
+  This pins the owner decision that carried prices count.
 - A new universe-file member whose prior-period price was observed outside
   its membership window gets a real (non-NaN) return in its first member
   period.
