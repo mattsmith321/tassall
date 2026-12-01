@@ -24,7 +24,13 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
-from tassall.contracts import IndicatorData, Model, SignalData, Universe
+from tassall.contracts import (
+    PERIOD_RETURN_COL,
+    IndicatorData,
+    Model,
+    SignalData,
+    Universe,
+)
 
 logger = logging.getLogger("tassall.signals")
 
@@ -74,7 +80,7 @@ class SignalLayer:
         logger.debug("Possession signal:\n%s", possession_df.head())
         logger.debug("Possession signal tail:\n%s", possession_df.tail())
 
-        offensive_df = _compute_asset_signal(indicators, model, _UNIVERSE_OFFENSIVE)
+        offensive_df, ranking, returns = _compute_offensive_signal(indicators, model)
         logger.debug("Offensive signal:\n%s", offensive_df.head())
         logger.debug("Offensive signal tail:\n%s", offensive_df.tail())
 
@@ -92,6 +98,8 @@ class SignalLayer:
             by_universe=by_universe,
             trading_frequency=indicators.trading_frequency,
             possession_winners=possession_winners,
+            offensive_ranking=ranking,
+            offensive_period_returns=returns,
         )
 
         logger.debug("SignalLayer.compute() complete")
@@ -341,6 +349,31 @@ def _possession_breadth_comparison(
     return result, winners
 
 
+def _compute_offensive_signal(
+    indicators: IndicatorData, model: Model
+) -> tuple[pd.DataFrame, pd.DataFrame | None, pd.DataFrame | None]:
+    if getattr(model, "period_loss_threshold", None) is None:
+        return _compute_asset_signal(indicators, model, _UNIVERSE_OFFENSIVE), None, None
+    frame = indicators.by_universe[_UNIVERSE_OFFENSIVE]
+    if PERIOD_RETURN_COL not in frame.columns.get_level_values("indicator"):
+        raise ValueError(
+            "Offensive indicators require period_return when the screen is active"
+        )
+    scores = _extract_scores(frame)
+    width = len(scores.columns)
+    ranked = _rank_asset_scores(
+        scores, model, _UNIVERSE_OFFENSIVE, max(model.num_assets, width)
+    )
+    ranking = ranked.iloc[:, :width].copy()
+    ranking.columns = [f"rank_{i + 1}" for i in range(width)]
+    returns = frame.xs(PERIOD_RETURN_COL, axis=1, level="indicator")
+    return (
+        ranked.iloc[:, : model.num_assets],
+        ranking,
+        returns.loc[:, ~returns.columns.duplicated()],
+    )
+
+
 def _compute_asset_signal(
     indicators: IndicatorData,
     model: Model,
@@ -361,14 +394,20 @@ def _compute_asset_signal(
     universe_df = indicators.by_universe[universe]
     scores = _extract_scores(universe_df)
 
-    assert model.taa_config is not None  # asset signals run only for TAA models
-    weighting = model.taa_config.lbp(Universe(universe)).weighting
     n = (
         model.num_assets
         if universe == _UNIVERSE_OFFENSIVE
         else model.num_defensive_assets
     )
 
+    return _rank_asset_scores(scores, model, universe, n)
+
+
+def _rank_asset_scores(
+    scores: pd.DataFrame, model: Model, universe: str, n: int
+) -> pd.DataFrame:
+    assert model.taa_config is not None  # asset signals run only for TAA models
+    weighting = model.taa_config.lbp(Universe(universe)).weighting
     # Build column names: next_asset_1, next_asset_2, ...
     slot_cols = [f"next_asset_{i + 1}" for i in range(n)]
 

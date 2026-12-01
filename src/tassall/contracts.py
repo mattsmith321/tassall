@@ -621,13 +621,15 @@ class SignalData:
     False. Buy-and-hold stubs leave this field as None.
 
     All values are END-of-period recommendations for the NEXT period —
-    no shift applied here (Allocation's job). Selections only: scores stay
-    in IndicatorData; DecisionReason is entirely a Decision layer concern.
+    no shift applied here (Allocation's job). Screened models also carry the full offensive
+    ranking and period returns for Decision. Scores remain in IndicatorData.
     """
 
     by_universe: dict[str, pd.DataFrame]
     trading_frequency: str  # carried forward
     possession_winners: pd.DataFrame | None = None
+    offensive_ranking: pd.DataFrame | None = None
+    offensive_period_returns: pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------
