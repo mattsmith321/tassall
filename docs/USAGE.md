@@ -438,6 +438,18 @@ a clear error during override application. `PERF` is the standalone default.
 `BREADTH`. `possession_breadth_threshold` must be an integer of at least one.
 Both reuse the same validation as INI hydration, including rejection of
 BREADTH possession when the effective possession LBP weighting is `RANK`.
+To screen offensive candidates after a one-period loss, set a whole percent
+or sweep several thresholds:
+
+```powershell
+tassall TDM --set period_loss_threshold=10 --excel-dump
+tassall TDM --sweep 'period_loss_threshold={5,10,15}' --excel-summary
+```
+
+The debug workbook includes per-ticker returns in `ind_offensive`,
+the original rank order in `sig_offensive_ranking` and the compared picks,
+skipped names and retained failures in `dec_offensive_screen`.
+
 Scalar possession overrides do not change or rederive `warmup_days`.
 
 `trade_execution` selects when period returns are realized while retaining the

@@ -150,3 +150,21 @@ def test_model_trades_contracts_instantiate_with_documented_defaults():
     assert signal.selected_weights == (1.0,)
     assert signal.awaiting == []
     assert report.current_signal is signal
+
+
+def test_screen_inputs_and_audit_default_to_none():
+    import pandas as pd
+
+    from tassall.contracts import DecisionData, SignalData
+
+    signals = SignalData(by_universe={}, trading_frequency="ME")
+    decisions = DecisionData(
+        decisions=pd.DataFrame(),
+        final_assets=pd.DataFrame(),
+        universe_assets={},
+        final_possession=pd.Series(dtype=object),
+        trading_frequency="ME",
+    )
+    assert signals.offensive_ranking is None
+    assert signals.offensive_period_returns is None
+    assert decisions.offensive_screen is None

@@ -401,3 +401,16 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation result (Codex, 2026-12-01)
+
+Implemented GO v5 on `feat/period-loss-screen` in the requested seven steps. The optional threshold is validated on hydration and final overrides, including strategy, cadence and resolved offensive-name checks. Market Data honors the clean-calendar requirement in its batch cache. Indicator computes causal period returns. Signal ranks once. Decision screens the offensive sleeve, preserves slot counts, and records skipped and retained failures. Debug workbooks carry the ranking and audit, and the Parameters sheet displays the numeric threshold.
+
+Verification:
+
+- Full engine suite passed at each committed step. Final suite: 2,645 passed, 1 skipped. Utility suite: 28 passed. Existing test assertions were preserved. Ruff format and lint, strict mypy (49 source files), Xenon (B/B/A limits) and whitespace checks passed.
+- Workbook parity: exported local `main` source and configs with `git archive` into a temporary directory. Ran the real CLI entry point on both revisions with `TDM --set end_date=2025-12-31 --excel-dump --excel-results`, separate output directories and the same frozen copy of the local YF/FRED cache. Disabled file auto-opening in the verification launcher. The ordered sheet lists, cell types, values, formulas and cached results matched on all 12 results sheets (21,795 cell positions) and 24 debug sheets (127,654). Derived warmup matched main for all 82 shipped sections.
+- Screened CLI: `TDM --set period_loss_threshold=5 --excel-dump --excel-results --info` logged six offensive substitutions. On 2010-01-31 VEU returned -5.755574% and SPY returned -3.634286%. The workbook shows VEU screened out, SPY held, and the model audit records `period_loss_screen`. Verified both optional debug sheets, the indicator return columns and the numeric Parameters value 5. The snapshot's open run reported partial terminal coverage.
+- The real three-threshold sweep completed with default spawned workers and with one worker. Its summary contained the three scalar variants 5, 10 and 15. Verified the CLI errors for PV-Growth, a fractional TDM threshold, and a repeated offensive ticker. Invalid model runs follow the existing CLI convention of reporting ERROR in their summary; the fractional argument exits with parser status 2.
+- **Outstanding dependency gate.** The CI command `python -m pip_audit -r requirements.txt --desc` failed on the existing lockfile, which is identical to main. It reported six entries across two packages: certifi 2026.7.22 (PYSEC-2026-4320 reported twice) and soupsieve 2.9.2 (CVE-2026-126190 through CVE-2026-126193). Clearing the audit requires a dependency update, including a soupsieve major-version change. This is the only failed gate.
+- The post-merge research replay belongs to the maintainer. The owner's existing CHEATSHEET edit remains outside the implementation commits.

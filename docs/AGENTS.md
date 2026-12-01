@@ -121,7 +121,7 @@ In stack order (see `docs/ARCHITECTURE.md` → Layer Stack):
 | Strategies: XDM, BAA, ASSET, PORTFOLIO | ✅ Complete | `docs/layers/strategies.md` |
 | Indicator | ✅ Complete (LBP; per-universe overrides active) | `docs/layers/indicators.md` |
 | Signal | ✅ Complete (ABSOLUTE + BREADTH possession modes) | `docs/layers/signals.md` |
-| Decision | ✅ Complete as pass-through (override logic deferred) | `docs/layers/decisions.md` |
+| Decision | ✅ Complete (period-loss substitution and membership fallback) | `docs/layers/decisions.md` |
 | Allocation | ✅ Complete | `docs/layers/allocation.md` |
 | Simulation | ✅ Complete — PV-verified | `docs/layers/simulation.md` |
 | Analytics | ✅ Complete — PV-verified | `docs/layers/analytics.md` |

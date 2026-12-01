@@ -119,7 +119,9 @@ PORTFOLIO models.
 The Parameters sheet's Simulation section records `Trade Execution`, ensuring
 the workbook preserves the execution-timing assumption used for the run.
 Its Decision Parameters section records both `Num Assets` and
-`Num Defensive Assets`.
+`Num Defensive Assets`. Screened models also show the integer `Period Loss Threshold`.
+The substitution audit is available in the debug workbook. Results-workbook
+explanations are tracked separately in #336.
 
 **Trades tab:** rendered only when Analytics supplies a non-None
 `MetricsResult.trades_report`, which is the TAA, ME-only gate. ASSET and

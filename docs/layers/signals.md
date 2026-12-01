@@ -56,8 +56,15 @@ src/tassall/signals/
 ### Output
 
 **`SignalData`** — canonical definition, per-universe frame shapes, and the
-next-period/selections-only semantics live in the class docstring in
+next-period selection semantics live in the class docstring in
 `src/tassall/contracts.py`.
+
+When the period-loss screen is active, Signal ranks offensive scores once at
+the greater of the configured slot count and the number of score columns.
+The leading slots supply the ordinary offensive pick. `offensive_ranking`
+carries the complete stable ordering, and `offensive_period_returns` carries
+the matching ticker returns to Decision. Both optional frames default to
+`None`. NaN scores remain unranked and a live all-NaN row is logged once.
 
 `possession_winners` is the Signal-owned boolean audit frame for Gate 1, on
 the same index as the possession stance. In ABSOLUTE mode its deduplicated

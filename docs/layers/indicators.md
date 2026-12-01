@@ -34,6 +34,22 @@ src/tassall/indicators/
 
 ---
 
+## Offensive period return
+
+A configured period-loss screen adds `(ticker, period_return)` to the offensive
+frame. This derived field is independent of the user-selectable LBP indicator.
+It samples the last delivered price in each occupied trading-frequency bucket
+on the canonical calendar and compares consecutive closes with no additional
+fill. An empty bucket has no close. A partially completed terminal bucket
+uses its latest close. On B trading, weekend observations are excluded before
+resampling so a Sunday price cannot revise Friday's return.
+
+Market Data's forward-filled prices count, including pre-membership price
+history. Apply availability at decision time and align to the offensive score
+index without filling missing labels. The calculation lives in
+`period_return.py` because the LBP frequency and anchoring rules serve a
+different purpose. It reads only signal prices through the requested end date.
+
 ## Contracts
 
 ### Input

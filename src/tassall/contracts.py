@@ -474,8 +474,8 @@ class Model:
 
     warmup_days is the derived calendar-day span of price history required
     before start_date to warm up all indicators. It is internal, computed by
-    Model Store from the LBP configuration and optional period-loss screen, never set from INI, and not
-    user-overridable.
+    Model Store from the LBP configuration and optional period-loss screen.
+    Users cannot override the derived span.
 
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups

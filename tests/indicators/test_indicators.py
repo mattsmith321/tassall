@@ -561,3 +561,21 @@ def test_friday_return_is_stable_through_indicator_with_weekend_data():
     prices.trading_calendar = prices.prices.index
     after = layer.compute(prices, model).by_universe["offensive"].at[friday, col]
     assert np.allclose(before, after)
+
+
+def test_monthly_floor_supplies_return_for_first_live_allocation():
+    from tassall.model_store.model_store import period_loss_warmup_days
+
+    model = make_model(lbp_lengths=[20], lbp_units=["D"], trading_frequency="ME")
+    model.period_loss_threshold = 10
+    model.start_date = date(2024, 5, 1)
+    start = pd.Timestamp(model.start_date) - pd.Timedelta(
+        days=period_loss_warmup_days(model)
+    )
+    prices = make_daily_price_data(
+        ["SPY", "EFA", "IEF", "CASH"], start=start, n_days=70
+    )
+    frame = IndicatorLayer().compute(prices, model).by_universe["offensive"]
+    anchor = frame.index[frame.index < pd.Timestamp(model.start_date)][-1]
+    assert anchor == pd.Timestamp("2024-04-30")
+    assert np.isfinite(frame.loc[anchor, ("SPY", "period_return")])

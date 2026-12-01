@@ -244,6 +244,11 @@ contracts and their owners:
 | `BacktestResult`   | Simulation                           | Analytics, Presentation              |
 | `MetricsResult`    | Analytics                            | Presentation                         |
 
+For screened TAA models Indicator computes one-period offensive returns.
+Signal carries those returns and the full ranking. Decision publishes the
+screened sleeve, final picks and substitution audit before Allocation shifts
+holdings into the following period.
+
 Supporting types (same file): `TickerConfig`, `LbpConfig`, `TaaConfig`,
 `PortfolioConfig` (components of `Model`); `Universe`, `DecisionReason`,
 `PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data trailing
@@ -423,7 +428,7 @@ each layer doc's Deferred section.
   indicator; `indicators/drawdown.py` is reserved for it.
 - **Decision layer discretionary override logic** - Gate 2, drawdown
   thresholds, AUDIBLE/TURNOVER/TIMEOUT. The membership empty-offensive PUNT
-  fallback is implemented; other overrides remain deferred
+  fallback and offensive period-loss substitution are implemented. Other overrides remain deferred
   (`docs/layers/decisions.md`).
 - **DecisionProfile** — decision switches/levers defined separately from
   model definitions, so one model can run multiple ways without multiple

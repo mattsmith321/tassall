@@ -27,9 +27,8 @@ See docs/decisions/2026-03.md entry [2026-03] Decision Layer — Pass-Through.
 
 DecisionData.decisions  — date × {signal_reason, final_reason, overridden,
                            override_cause} DataFrame, one row per rebalance period.
-DecisionData.final_assets — date × slot DataFrame, mirrors SignalData offensive/
-                            defensive selections at max sleeve width based on
-                            confirmed possession.
+DecisionData.final_assets - confirmed offensive or defensive slots at max sleeve width.
+DecisionData.offensive_screen - optional comparison of ranked and screened offensive picks.
 DecisionData.universe_assets - dict keyed "offensive"/"defensive", carrying
                                each sleeve's unshifted next_asset frames.
 DecisionData.final_possession — pd.Series, date → "offensive"|"defensive"|NaN.
@@ -309,7 +308,7 @@ def _screen_offensive(
     if ranking is None or returns is None:
         raise ValueError("Offensive screen requires rankings and period returns")
 
-    names = ranking.to_numpy(dtype=object)
+    names = ranking.to_numpy(dtype=object, na_value=None)
     valid = ranking.notna().to_numpy(dtype=bool)
     failed = _ranked_failures(names, returns.reindex(ranking.index), threshold)
     # Stable order within each class: eligible, failed, empty.
@@ -378,7 +377,7 @@ def _build_final_assets(
     offensive: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """
-    Build the final_assets DataFrame by mirroring Signal selections.
+    Build final_assets from the confirmed offensive and defensive slots.
 
     For each period:
       - If possession is "offensive" → copy the offensive signal slots
