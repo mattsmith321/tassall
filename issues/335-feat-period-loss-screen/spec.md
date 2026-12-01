@@ -5,14 +5,12 @@ lost `period_loss_threshold` percent or more over the trading period just
 ended is ineligible; the model holds the highest-ranked eligible candidate(s)
 **Files:** `src/tassall/contracts.py`, `src/tassall/model_store/model_store.py`,
 `src/tassall/orchestrator.py`, `src/tassall/market_data/market_data.py`,
-`src/tassall/indicators/lbp.py`, `src/tassall/indicators/indicators.py`,
+`src/tassall/indicators/period_return.py` (new),
+`src/tassall/indicators/indicators.py`,
 `src/tassall/signals/signals.py`, `src/tassall/decisions/decisions.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
-**Prerequisite:** #337 (reject a ticker repeated within a model role at
-load) must be merged to `main` before this PR merges. It does not block
-implementation on this branch. See D12.
 **Branch:** feat/period-loss-screen  (this PR closes #335)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -53,7 +51,8 @@ frames, no new sheets, and every existing output is identical.
 In scope:
 
 - `Model.period_loss_threshold` (optional whole number), INI parsing,
-  validation at load and after overrides, and the derived warmup (D1-D3).
+  validation at load and after overrides, including distinct offensive
+  ticker names on a screened model (D12), and the screened warmup (D1-D3).
 - A one-period return per offensive ticker in the Indicator layer (D4), and
   the Market Data clean-calendar requirement it creates (D11).
 - The full offensive ranking and the per-candidate return carried through
@@ -73,8 +72,9 @@ Out of scope:
   lookback.
 - Substitution to cash or defensive, falling to the least-bad candidate,
   intra-period stop-losses, and every other deferred override.
-- Handling a ticker repeated within `offensive_tickers`. That is rejected
-  for every model by #337 (D12); this change adds no repeat handling.
+- Supporting a ticker repeated within `offensive_tickers` on a screened
+  model (it is rejected, D12), and rejecting repeats on unscreened models
+  or in other roles (#337).
 - `asset_drawdown_threshold`: the commented-out placeholder in
   `configs/defaults.ini` stays exactly as is.
 - Any change to shipped model INIs. No shipped model sets the parameter.
@@ -108,153 +108,196 @@ from the hand-off.
   `PERIOD_RETURN_COL = "period_return"` (the indicator column name, used by
   the Indicator and Signal layers).
 
-### D2 - Validation: one function, both seams
+### D2 - Validation at both seams
 
 Add a module-level function in `model_store.py`:
 
 ```python
-def finalize_period_loss_threshold(model: Model) -> Model:
-    """Validate period_loss_threshold and derive the final warmup."""
+def validate_period_loss_threshold(model: Model) -> None:
+    """Raise ModelError when period_loss_threshold cannot apply to model."""
 ```
 
-Behaviour:
+`model.period_loss_threshold is None` returns immediately. Otherwise, in this
+order:
 
-- `model.period_loss_threshold is None`: no screen checks; only the D3
-  warmup derivation applies.
-- Value that is not a plain `int` (a `float`, a `str`, or a `bool`):
-  `ModelError`
-  `"Model '<name>': period_loss_threshold must be a whole number (got <v!r>)"`.
-  This check runs BEFORE the range check. The CLI already coerces `--set`
-  and `--sweep` values to `int`, but programmatic `RunSpec` flat overrides
-  bypass that coercion, so `7.5` or `True` can reach this seam.
-- Value outside `1..99`: `ModelError`
-  `"Model '<name>': period_loss_threshold must be a whole number from 1 to 99 (got <v>)"`.
-- `model.taa_config is None` (ASSET, PORTFOLIO): `ModelError`
-  `"Model '<name>': period_loss_threshold applies only to TAA strategies; set it on the constituent sections"`.
-  This is deliberate fail-fast. A PORTFOLIO of `MODEL|` sleeves that carried
-  the parameter would otherwise run unscreened and read as "the screen made
-  no difference".
-- `model.trading_frequency` not one of `ME`, `W-MON`..`W-FRI`, `D`, `B`:
-  `ModelError`
-  `"Model '<name>': period_loss_threshold supports trading_frequency ME, W-MON..W-FRI, D or B (got <f>)"`.
-  "One trading period" has no defined lookback on any other cadence.
-- In every non-raising case return the model with the D3 warmup applied.
+1. Value that is not a plain `int` (a `float`, a `str`, or a `bool`):
+   `ModelError`
+   `"Model '<name>': period_loss_threshold must be a whole number (got <v!r>)"`.
+   This runs BEFORE the range check. The CLI already coerces `--set` and
+   `--sweep` values to `int`, but programmatic `RunSpec` flat overrides bypass
+   that coercion, so `7.5` or `True` can reach this seam.
+2. Value outside `1..99`: `ModelError`
+   `"Model '<name>': period_loss_threshold must be a whole number from 1 to 99 (got <v>)"`.
+3. `model.taa_config is None` (ASSET, PORTFOLIO): `ModelError`
+   `"Model '<name>': period_loss_threshold applies only to TAA strategies; set it on the constituent sections"`.
+   This is deliberate fail-fast. A PORTFOLIO of `MODEL|` sleeves that carried
+   the parameter would otherwise run unscreened and read as "the screen made
+   no difference".
+4. `model.trading_frequency` not one of `ME`, `W-MON`..`W-FRI`, `D`, `B`:
+   `ModelError`
+   `"Model '<name>': period_loss_threshold supports trading_frequency ME, W-MON..W-FRI, D or B (got <f>)"`.
+   The warmup (D3) and the clean-calendar requirement (D11) are defined for
+   these cadences only.
+5. Repeated resolved offensive ticker names (D12): `ModelError`
+   `"Model '<name>': period_loss_threshold requires distinct offensive tickers (repeated: <names>)"`.
 
 Call sites (both required):
 
 1. `_finish_hydration` (`model_store.py`), next to
-   `validate_universe_role_disjointness(model)`. `_finish_hydration` must
-   return the finalized model. This covers `load()`, `load_section()` (and so
-   `MODEL|` constituents) and universe-file models.
-2. `_validate_model_overrides` (`orchestrator.py:1399`), so `--set`, `--sweep`
-   and batch workers are covered after every override. It must return the
-   finalized model.
+   `validate_universe_role_disjointness(model)`. This covers `load()`,
+   `load_section()` (and so `MODEL|` constituents) and universe-file models.
+2. `_validate_model_overrides` (`orchestrator.py:1399`), which runs on the
+   final model of every override path (`--set`, `--sweep`, batch workers and
+   programmatic `RunSpec` overrides, including ticker-list and direct
+   `taa_config` overrides).
+
+The warmup handling in D3 happens at the same two seams, after validation.
 
 Accepted consequence (owner decision): the parameter cannot sit in a
 file-level `[DEFAULT]` or in `defaults.ini` when that scope also contains an
 ASSET or PORTFOLIO section, because the section inherits it and fails. The
 loader cannot tell an inherited value from one written in the section.
 
-### D3 - Warmup: derived from the final inputs
+### D3 - Warmup for a screened model
 
 `_derive_warmup_days` (`model_store.py:1281`) derives warmup from LBP
-lookbacks only. The one-period return needs one trading period of history
-before the first decision. A model whose longest lookback is shorter than its
-own trading period (for example monthly trading with nothing longer than a
-20-day lookback) would have no one-period return at its first decision, and a
-missing return passes (D6), so the screen would be silently off there.
+lookbacks only. The one-period return at the decision that drives the first
+live period needs two consecutive period closes before `start_date`. A model
+whose longest lookback is shorter than that (for example monthly trading with
+nothing longer than a 20-day lookback) would have no one-period return at its
+first decision, and a missing return passes (D6), so the screen would be
+silently off there.
 
-For a TAA model, `finalize_period_loss_threshold` DERIVES the final warmup
-from the final inputs. It never takes a `max` with the stored
-`model.warmup_days`:
+**Screened warmup.** Add a module-level helper in `model_store.py`:
 
 ```python
-lbp_warmup = <the _derive_warmup_days computation on model.taa_config>
-floor = <one-period span for model.trading_frequency> if threshold set else 0
-warmup_days = max(lbp_warmup, floor)
+def period_loss_warmup_days(model: Model) -> int:
+    """Warmup for a screened TAA model: LBP reach or two period closes."""
 ```
 
-The one-period span reuses the existing per-term conversions from
-`_derive_warmup_days` with length 1: `ME` -> `(1 + 1) * 31 = 62`,
-weekly -> `(1 + 1) * 8 = 16`, `D` / `B` -> `(1 + 1) * 2 = 4`. Factor the
-per-term conversion and the LBP derivation into module-level helpers so
-`_derive_warmup_days`, the floor and the finalizer share one implementation.
+It returns `max(<the _derive_warmup_days computation on model.taa_config>,
+<floor for model.trading_frequency>)`, computed from the model's CURRENT
+`taa_config` and cadence, never from the stored `model.warmup_days`. Floors
+(calendar days), as a named constant table:
 
-Why derive and not `max` with the stored value (review #1): a stale floor
-must not survive an override. Loading a screened `ME` model whose only
-lookback is `1 D` gives 62. Overriding only `trading_frequency` to `D` on the
-flat override path, or clearing the threshold with a programmatic `None`
-override, must give exactly what loading that final configuration directly
-gives (4), not 62. More warmup changes the fetch window and the debug-dump
-history.
+| cadence | floor | why |
+|---|---|---|
+| `ME` | 62 | `(1 + 1) * 31`, the existing monthly conversion: always spans two month-ends |
+| `W-MON`..`W-FRI` | 16 | `(1 + 1) * 8`, the existing weekly conversion |
+| `D`, `B` | 7 | two consecutive trading days must precede `start_date`; the existing daily conversion (4) can contain only one trading day across a three-day weekend |
 
-Invariant relied on, and pinned by a test: for every TAA model produced by
-today's code, `model.warmup_days == _derive_warmup_days(model.taa_config)`
-(the only two writers are hydration at `model_store.py:625` and the
-LBP-override recompute at `orchestrator.py:1791`). So for an unscreened model
-the derivation is a no-op and `warmup_days` is exactly as today. If an
-existing test hand-builds a `Model` whose `warmup_days` disagrees with its
-LBP config and asserts the value survives the override seam, report it in the
-implementation report; do not silently rewrite the assertion.
+Factor the LBP derivation into a module-level function so
+`_derive_warmup_days` and this helper share one implementation.
 
-- Non-TAA models (`taa_config is None`): `warmup_days` untouched.
+**Where it is applied.**
+
+- Hydration (`_finish_hydration`, after validation): if the threshold is set,
+  `warmup_days = period_loss_warmup_days(model)`. If it is unset the model is
+  returned untouched.
+- Override seam (`_validate_model_overrides`, after validation). It gains a
+  keyword parameter carrying the pre-override base model; its three call
+  sites (`orchestrator.py:1748`, `:1779`, `:1793`) pass the `model` they
+  started from. Three cases:
+
+  | base threshold | final threshold | final `warmup_days` |
+  |---|---|---|
+  | any | set | `period_loss_warmup_days(final)` |
+  | set | `None` (screen cleared) | the LBP derivation on the final `taa_config` |
+  | `None` | `None` | exactly what the existing override code produced |
+
+Why these three cases (reviews #1 and #2):
+
+- A stale floor must not survive an override. Loading a screened `ME` model
+  whose only lookback is `1 D` gives 62. Overriding only `trading_frequency`
+  to `D`, or clearing the threshold with a programmatic `None` override, or
+  replacing `taa_config` directly, must each give exactly what loading that
+  final configuration directly gives. More warmup changes the fetch window
+  and the debug-dump history.
+- The unscreened-to-unscreened row preserves legacy behaviour byte for byte,
+  including two things that are NOT general invariants and are deliberately
+  left alone: `test_taa_scalar_only_preserves_warmup`
+  (`tests/test_orchestrator.py:1735`) expects a hand-built model's 37 days to
+  survive a breadth-only override, and a direct programmatic `taa_config`
+  replacement keeps the stored warmup today. Neither is changed by this
+  spec. Draft v2's "derive always" rule would have changed both.
+
+Also:
+
 - `warmup_days` stays non-overridable by the user (the existing guard in
   `_partition_overrides` is unchanged); this is the engine deriving it.
 - Update the `Model.warmup_days` comment in `contracts.py` to say it covers
-  the LBP lookbacks and, when the screen is on, one trading period.
+  the LBP lookbacks and, when the screen is on, two period closes.
+- A larger warmup changes the fetch window, so on a REAL run turning the
+  screen on can change the fetched history when the floor binds. That is
+  intended. The "identical with the screen on and off" statements in D5 are
+  about identical input `PriceData`.
 
 ### D4 - Indicator layer: the one-period return
 
-The one-period return is a single one-period lookback computed with the
-existing period-performance code, so it inherits every calendar rule (#203,
-#222, #223, #232) with no new arithmetic.
+**Definition.** The one-period return of a ticker is the change between its
+closes in two consecutive trading periods, where:
 
-**New function in `src/tassall/indicators/lbp.py`** (additive only;
-`compute_lbp`, `_compute_period_perf` and every existing function keep their
-exact behaviour):
+- A *period* is a `trading_frequency` bucket that contains at least one
+  canonical trading-calendar row. A bucket with no canonical row is not a
+  period (a weekend on daily trading; a week the market never opened).
+- A ticker's *period close* is its last non-NaN price on a canonical row
+  inside that period, or NaN if it has none.
+- `period_return[p] = close[p] / close[p-1] - 1` over consecutive periods.
+  It is NaN when either close is NaN. Nothing is forward-filled, so a ticker
+  with no price in a period has no return for that period AND none for the
+  next one.
+
+This is a new, self-contained computation. Drafts v1 and v2 reused the LBP
+period-performance code; review #2 showed that is wrong for this purpose in
+ways that are legacy LBP behaviour and must not be touched here:
+
+- On monthly-native inputs with mixed reporting dates (one ticker on the
+  15th, another at month-end, two joined rows per month) the ME-source branch
+  takes `pct_change` between adjacent rows and can report 0% for a month in
+  which the ticker fell 20%.
+- On a daily-resolved model with monthly-dated observations, the business
+  month-end bucketing can put a weekend-dated month-end observation
+  (2024-03-31, a Sunday) in the following month and repeat the prior return.
+- After an empty bucket, a forward-filled value inside the next bucket can
+  re-apply an old loss.
+
+The LBP scores keep their existing behaviour exactly. `lbp.py` is not
+changed.
+
+**New module `src/tassall/indicators/period_return.py`** with one public
+function:
 
 ```python
 def compute_period_return(
     prices: pd.DataFrame,
-    model: Model,
-    source_frequency: str,
+    tickers: list[str],
     trading_frequency: str,
     trading_calendar: pd.DatetimeIndex | None,
 ) -> pd.DataFrame:
-    """One-trading-period total return per offensive ticker."""
+    """One-trading-period total return per ticker (see D4 definition)."""
 ```
 
-Steps:
+Reference implementation (the definition above, literally):
 
-1. Map the trading frequency to a lookback unit: `ME` -> `"M"`,
-   `W-MON`..`W-FRI` -> `"W"`, `D` / `B` -> `"D"`. (D2 guarantees no other
-   value reaches here; raise `ValueError` as a backstop.)
-2. Take the OFFENSIVE compute and output ticker scope from
-   `_resolve_ticker_scope(model, Universe.OFFENSIVE)`, exactly as
-   `compute_lbp` does.
-3. `perf = _compute_period_perf(compute_prices, length=1, unit=<unit>,
-   source_frequency, trading_frequency, trading_calendar)`.
-4. ALWAYS restrict to canonical rows before the final resample, whatever the
-   unit: `perf = perf.reindex(calendar)` where `calendar` is
-   `trading_calendar`, or `prices.index` when it is `None`. Then
-   `perf.resample(trading_frequency).last()` and select the output tickers.
+```python
+calendar = prices.index if trading_calendar is None else trading_calendar
+canonical = prices[[t for t in tickers if t in prices.columns]].reindex(calendar)
+closes = canonical.resample(trading_frequency).last()   # last non-NaN per bucket
+rows = pd.Series(1, index=calendar).resample(trading_frequency).count()
+closes = closes.loc[rows.index[rows > 0]]                # keep real periods only
+returns = closes / closes.shift(1) - 1.0                 # no fill
+```
 
-Step 4 is the deliberate difference from `compute_lbp` (review #1).
-`compute_lbp` reindexes to the calendar only when a config contains a `D` or
-`W` unit (`lbp.py:219`); an M-only config resamples the full outer-joined
-index, so foreign rows after the last canonical row can create an extra
-terminal bucket whose value is a forward-filled repeat of the previous
-period. For the screen that would re-apply last period's loss to a period
-that has no canonical observation. Restricting to canonical rows first means
-a trading-period bucket with no canonical row has no return.
+The result is indexed by the resample labels of the real periods (the same
+label convention the score frame uses). It does not depend on
+`source_frequency` and needs no unit mapping.
 
 **In `IndicatorLayer.compute`** (`indicators.py:88`), for
 `Universe.OFFENSIVE` only, and only when
 `model.period_loss_threshold is not None`:
 
-1. Call `compute_period_return` with the same `prices.prices`,
-   `source_frequency`, `trading_frequency` and `trading_calendar` used for the
-   offensive `lbp_score`.
+1. Call `compute_period_return(prices.prices, <offensive ticker names>,
+   model.trading_frequency, prices.trading_calendar)`.
 2. Apply `_apply_availability` (`indicators.py:186`) with the same arguments
    used for `lbp_score` (including `canonical_projection` for membership
    models), so an unavailable (date, ticker) cell is NaN.
@@ -280,8 +323,9 @@ Notes:
   empty frames.
 - Only `prices.prices` (the signal frame, bounded by `end_date`) is read. The
   `next_close` execution tail must never feed this.
-- Monthly-native (`ME` source) inputs are supported on `ME` trading only, by
-  the existing frequency-compatibility gate; nothing new is needed.
+- The computation counts `trading_calendar` rows, never the raw outer-joined
+  index, in every cadence. D11 makes sure a clean calendar exists where the
+  cadence needs one.
 - On an open run the terminal row is a period-to-date return, exactly as the
   terminal `lbp_score` is a period-to-date score. No special handling.
 - Possession and defensive universe frames are unchanged in every case.
@@ -320,10 +364,12 @@ Implementation constraints:
   `next_asset_*` frame must be identical to what today's call produces.
 - When the threshold is unset, the offensive path is today's code path
   exactly, and both new fields are `None`.
-- Turning the screen on must not change `by_universe` at all: the
-  possession, offensive and defensive frames are identical (values, index
-  and columns) with the threshold set and unset. D4's score-index
-  alignment is what guarantees the index part.
+- Given identical input `PriceData`, turning the screen on must not change
+  `by_universe` at all: the possession, offensive and defensive frames are
+  identical (values, index and columns) with the threshold set and unset.
+  D4's score-index alignment is what guarantees the index part. (On a real
+  run the screened warmup can fetch a longer history, D3; that is a
+  different input, not a Signal-layer difference.)
 - If the threshold is set but the offensive indicator frame has no
   `PERIOD_RETURN_COL` level, raise `ValueError` (contract breach, fail fast).
 - The defensive and possession paths are untouched.
@@ -539,17 +585,20 @@ instead of raising `TradingCalendarError`. The same predicate is the last
 element of `_pricedata_key`, so batch cache hits preserve the raise-vs-fallback
 choice.
 
-A screened model on `D`, `B` or weekly trading computes a synthetic `D` or
-`W` term (D4) that needs the clean calendar exactly as a configured `D` / `W`
-lookback does, but an M-only LBP config hides it from the predicate. Left
-alone, such a model would silently count foreign rows.
+A screened model on `D`, `B` or weekly trading counts canonical rows as
+trading periods (D4), so it needs the clean calendar exactly as a configured
+`D` / `W` lookback does, but an M-only LBP config hides that from the
+predicate. Left alone, such a model would silently count foreign rows as
+trading days or weeks.
 
 Change: generalize the predicate (rename it to say what it means, for example
 `_requires_clean_calendar`) so it is also true when
 `model.period_loss_threshold is not None` and `model.trading_frequency` is
 `D`, `B` or `W-MON`..`W-FRI`. It stays the single source for both the raise
 and the `_pricedata_key` element. `ME` trading with the screen on adds no
-requirement (its synthetic unit is `M`).
+requirement: a month's close is the ticker's last price in the month on
+whichever rows the calendar holds, so the full-index fallback is harmless
+there, as it is for monthly lookbacks today.
 
 - The threshold VALUE is not part of the PriceData key: thresholds with the
   same calendar requirement and warmup share prices, which is what keeps a
@@ -559,7 +608,7 @@ requirement (its synthetic unit is `M`).
 - Reword the `TradingCalendarError` message so it also fits the screen (it
   names "daily- or weekly-unit LBP" today).
 
-### D12 - Repeated offensive tickers: a precondition, not handled here
+### D12 - Repeated offensive tickers are rejected on a screened model
 
 The engine currently accepts the same ticker more than once in
 `offensive_tickers`. Review #1 showed the D6 audit is wrong in that case:
@@ -568,25 +617,34 @@ the model has moved to B, but `screened_out` is empty because A is still
 "held" by name; and with `Ax Ax B B` at `num_assets` 3 the name SET is
 unchanged while the allocation moves from 2/3 A to 1/3 A, which breaks I4.
 
-Owner decision (2026-12-01): a ticker repeated within a model role is to be a
-hard load-time error on ANY model. That is its own change, tracked as #337,
-because it alters behaviour for every model and touches code this spec does
-not. Both catalogs were hydrated at spec time (82 sections here, 185 in the
-research workspace) and none repeats a ticker in any role, so no existing
-model depends on repeats.
+Decision: a screened model must have distinct offensive ticker names. This is
+check 5 of `validate_period_loss_threshold` (D2), so it runs at hydration AND
+on the final model of every override path, including a ticker-list override
+(`--set offensive_tickers=...`) and programmatic `RunSpec` overrides.
 
-Consequences for this spec:
+- "Name" is the resolved `TickerConfig.ticker`, compared exactly as the
+  Signal layer ranks it. Two tokens with the same ticker but different
+  sources or backfill chains ARE a repeat (the ranking is keyed by ticker
+  name, not source).
+- A universe-file member that leaves and re-enters is one ticker with several
+  membership windows, not a repeat.
+- The same ticker in a different universe of the model (possession,
+  defensive) is not a repeat and stays legal.
+- Unscreened models are untouched: a repeated offensive name stays legal
+  wherever the threshold is unset, and D5's unscreened path is today's code.
 
-- D5, D6 and D7 are specified for distinct offensive ticker names, and the
-  implementation may assume them. No occurrence tracking, no per-ticker slot
-  counts, and no screened-model-only rejection are added here.
-- No test in this change builds a repeated offensive list with the screen on.
-  Existing unscreened behaviour with repeated names must be left exactly as
-  it is (the single-ranking-pass rule in D5 must still reproduce today's
-  frame for a repeated list when the threshold is unset, which it does
-  trivially because that path is unchanged).
-- Merge order is the guard: #337 lands on `main` before this PR merges, and
-  `/close-issue` checks it. The dependency is recorded on both issues.
+With this guard, D5, D6 and D7 are specified for distinct offensive names and
+the implementation may assume them: no occurrence tracking, no per-ticker
+slot counts.
+
+Relationship to #337: the owner has decided that a ticker repeated within any
+universe of ANY model is to be a load-time error. That broader change is
+tracked separately as #337 and is NOT a prerequisite for this one (draft v2
+made it one; review #2 showed merge order is not an adequate guard while
+#337's override and identity questions are open). When #337 lands it
+subsumes this check and may remove it. Both catalogs were hydrated at spec
+time (82 sections here, 185 in the research workspace) and none repeats a
+ticker in any universe.
 
 ### Decision log
 
@@ -606,11 +664,11 @@ this one slice only. Never edit the old entry.
 Suggested commit sequence (one commit is acceptable if cleaner):
 
 1. Contracts + Model Store + Orchestrator seam: the field, the constant,
-   INI parsing, `finalize_period_loss_threshold`, the warmup derivation,
+   INI parsing, `validate_period_loss_threshold`, the screened warmup,
    both call sites, tests.
 2. Market Data: the generalized clean-calendar predicate (D11), tests.
-3. Indicator: `compute_period_return` and the `period_return` column,
-   tests.
+3. Indicator: the new `period_return.py` module and the `period_return`
+   column, tests.
 4. Signal: ranking and returns frames, tests.
 5. Decision: the screen, `offensive_screen`, audit values, log line, tests.
 6. Surfaces: dump sheets, Parameters row, tests.
@@ -632,8 +690,15 @@ local to their test file. Use `np.allclose` for float comparisons.
   strategies" `ModelError`, at load.
 - Set on a TAA model with an unsupported `trading_frequency` -> the cadence
   `ModelError`.
-- The same three failures through the override seam (`--set` on a model that
-  loads clean).
+- Repeated offensive names (D12): a screened model listing a ticker twice
+  fails at load; the same list with the threshold unset loads; two tokens
+  with the same ticker and different sources count as a repeat; the same
+  ticker in the offensive and defensive universes is accepted; a
+  re-entering universe-file member is accepted.
+- The same failures through the override seam: `--set` of the threshold on
+  a model that loads clean, AND a ticker-list override that creates a
+  repeat on a model that loaded screened and clean (both via the CLI path
+  and via a programmatic override).
 - Programmatic flat overrides (bypassing CLI coercion): `7.5`, `"10"` and
   `True` each raise the whole-number `ModelError`, and the type check fires
   before the range check.
@@ -641,18 +706,23 @@ local to their test file. Use `np.allclose` for float comparisons.
   hydrates with `warmup_days == 62` when the threshold is set and with
   today's value when unset. A model with a `12 M` lookback is unchanged by
   the threshold. `--set period_loss_threshold=10` on the short-lookback
-  model yields 62. The LBP-override path plus the threshold ends at
+  model yields 62. A daily-trading model with a `1 D` lookback yields 7.
+  The LBP-override path plus the threshold ends at
   `max(lbp warmup, floor)`.
-- Warmup, shrinking (review #1): load a screened `ME` model whose only
-  lookback is `1 D` (62). Override only `trading_frequency` to `D` on the
-  flat path -> 4, equal to loading that final configuration directly.
-  Clear the threshold with a programmatic `None` override -> today's
-  unscreened value. In each case assert equality with a direct load of the
-  final configuration.
-- Warmup invariant: for every shipped TAA model,
-  `finalize_period_loss_threshold(model).warmup_days == model.warmup_days`.
-- First usable decision: on a dated fixture with monthly trading and a
-  short daily lookback, the one-period return at the last warmup row (the
+- Warmup, the three override cases of D3, each asserted equal to a direct
+  load of the final configuration where the final screen is set or was
+  cleared: (a) screened `ME` model with a `1 D` lookback (62), override
+  only `trading_frequency` to `D` -> 7; (b) clear the threshold with a
+  programmatic `None` override -> the LBP derivation on the final config;
+  (c) a direct programmatic `taa_config` replacement (12 M -> 1 D) on a
+  screened model -> derived from the final config, while the same
+  replacement on an unscreened model keeps the stored warmup as today.
+- `test_taa_scalar_only_preserves_warmup` passes UNCHANGED (unscreened to
+  unscreened keeps the hand-built 37).
+- Every shipped TAA model's `warmup_days` is unchanged by this branch.
+- First usable decision, on dated fixtures: with monthly trading and a
+  short daily lookback, and with daily trading starting the Tuesday after
+  a three-day weekend, the one-period return at the last warmup row (the
   row that drives the first live period) is non-NaN when the screen is on.
 - A `MODEL|` constituent section that sets the threshold loads through
   `load_section` and carries the field.
@@ -665,8 +735,13 @@ local to their test file. Use `np.allclose` for float comparisons.
   `TradingCalendarError`.
 - Batch cache: the unscreened and screened variants of that model do NOT
   share a PriceData cache entry (running unscreened first, then screened,
-  still raises). Two thresholds on the same model DO share one.
-- `ME` trading with the screen on: predicate and key unchanged.
+  still raises).
+- Threshold reuse, on a separate model that fetches successfully: two
+  thresholds on the same model share one PriceData entry.
+- `ME` trading with the screen on: the calendar element of the key is
+  unchanged. The FULL key differs from the unscreened key exactly when the
+  screened warmup (D3) is larger, because `warmup_days` is already a key
+  component; assert both a model where it grows and one where it does not.
 - Threshold unset: `_pricedata_key` is identical to today's for a
   representative model of each strategy.
 
@@ -677,27 +752,52 @@ local to their test file. Use `np.allclose` for float comparisons.
   scalar variants (the #244 path); `--set period_loss_threshold=7.5` fails
   with the int-parse error.
 
+**Period return (`tests/indicators/test_period_return.py`, new)**
+
+Direct unit tests of `compute_period_return`. Every expected value is
+computed independently from the fixture prices, never by calling LBP code.
+
+- Clean monthly, weekly (`W-FRI`) and daily fixtures with hand-computed
+  returns.
+- Daily trading: Monday's return is Monday close over Friday close (the
+  weekend is not a period), and the day after a mid-week holiday uses the
+  last trading day before it.
+- Review #2 fixture A, monthly-native mixed dates: ticker A reports on the
+  15th and ticker B at month-end (two joined rows per month). A is 100 in
+  January and 80 in February. A's February return is -20%, not 0%.
+- Review #2 fixture B, monthly observations among daily rows: a ticker
+  observed at true month-ends 2024-01-31, 02-29, 03-31 (a Sunday) and
+  04-30 at 100, 110, 88 and 95, with daily reference rows and all four
+  dates canonical. Returns: February +10%, March -20%, April 95/88 - 1.
+- Review #2 fixture C, a calendar-empty bucket: canonical rows on
+  2024-01-05, 01-12, 01-22 and 01-26 with closes 100, 80, 95 and 100,
+  weekly `W-FRI`. The week ending 01-12 returns -20%. The week ending
+  01-19 has no canonical row, so it is not a period and has no label. The
+  week ending 01-26 returns 100/80 - 1 = +25% (the change since the
+  previous period's close). It must never return -20%.
+- A ticker-level gap (canonical rows exist in the period but the ticker
+  has no price in it): that period's return is NaN AND the next period's
+  return is NaN. Weekly and monthly variants.
+- An incomplete terminal week and an incomplete terminal month give a
+  period-to-date return.
+
 **Indicator (`tests/indicators/test_indicators.py`)**
 
 - Threshold unset: the offensive frame has only `lbp_score` columns (I1).
 - Threshold set: `(ticker, "period_return")` exists for every offensive
   ticker, shares the `lbp_score` frame's index, and the possession and
   defensive frames are unchanged.
-- Equivalence: on a model whose offensive LBP is `1 M`, weight 100, PERF,
-  monthly trading, `period_return` equals `lbp_score` for every cell
-  (`np.allclose`, `equal_nan=True`).
-- Hand-computed values on a small synthetic price frame for monthly, weekly
-  (`W-FRI`) and daily trading.
-- Index authority, both directions (review #1), on a fixture whose
-  canonical calendar ends on a Friday and whose outer-joined price index
-  has foreign rows after it (the following Saturday and Monday, crossing a
-  month-end): (a) weekly trading with M-only scores, where the score frame
-  has a terminal label the return lacks -> that row's `period_return` is
-  NaN; (b) `ME` trading with D-unit scores, where the return would have a
-  terminal label the score frame lacks -> the label is absent. In both, the
-  offensive frame's index equals the screen-off index, and no row carries a
-  forward-filled repeat of the previous period's return.
-- An incomplete terminal week and an incomplete terminal month.
+- Equivalence, on a CLEAN business-day fixture only (the two definitions
+  coincide there and are not required to elsewhere): with an offensive LBP
+  of `1 M`, weight 100, PERF, monthly trading, `period_return` equals
+  `lbp_score` for every cell (`np.allclose`, `equal_nan=True`).
+- Index authority (review #1), on a fixture whose canonical calendar ends
+  Friday 2024-06-28 and whose outer-joined price index also has 06-29 and
+  07-01: (a) `W-FRI`, `D` and `B` trading with M-only scores, where the
+  score frame keeps an extra terminal date -> that row's `period_return`
+  is NaN; (b) `ME` trading with D-unit scores -> the assembled frame has no
+  2024-07-31 label. In both, the offensive frame's index equals the
+  screen-off index.
 - `TestIndicatorSelection` passes unchanged (LBP plus an unknown indicator
   raises; an unknown-only list yields empty frames).
 - Availability: an unavailable (date, ticker) cell is NaN in `period_return`
@@ -707,8 +807,9 @@ local to their test file. Use `np.allclose` for float comparisons.
 
 - Threshold unset: `offensive_ranking` and `offensive_period_returns` are
   `None`; `by_universe` frames identical to today.
-- Screen on vs off, on the outer-row fixture above and on a clean one: all
-  three `by_universe` frames are identical (values, index, columns).
+- Screen on vs off with IDENTICAL input `PriceData`, on the outer-row
+  fixture above and on a clean one: all three `by_universe` frames are
+  identical (values, index, columns).
 - Threshold set: `by_universe["offensive"]` is identical to the unset run;
   `offensive_ranking` lists every non-NaN-score ticker best-first for PERF
   and for RANK, excludes NaN-score tickers, and has K columns.
@@ -762,9 +863,10 @@ local to their test file. Use `np.allclose` for float comparisons.
 
 - One screened substitution on a small synthetic model, followed through
   the pipeline: the Allocation weights for the following period hold the
-  replacement; the terminal selection Analytics reports is the replacement;
-  and the Offensive hypothetical sleeve return for that period is the
-  replacement's return.
+  replacement; the terminal selection Analytics reports is the replacement
+  and its `SignalScoreRow.is_selected` is true (the workbook highlight's
+  input) while the screened-out leader's is false; and the Offensive
+  hypothetical sleeve return for that period is the replacement's return.
 - At `num_assets` 2, a same-set reorder (`Ax B` -> `B A`): model weights and
   the override count are unchanged while the Offensive hypothetical sleeve
   follows slot 1 (B).
@@ -785,16 +887,18 @@ local to their test file. Use `np.allclose` for float comparisons.
    Confirm `ind_offensive` carries `period_return` columns, the two new
    sheets exist, the Parameters row shows 5, and hand-check at least one row
    of `dec_offensive_screen` with a non-blank `screened_out` against
-   `ind_offensive` (the screened-out ticker's return is `<= -0.05`, the
-   replacement's is not). TDM's offensive universe is two tickers (SPY, VEU),
+   `ind_offensive`, using the D6 comparator (the screened-out ticker's
+   return is `<= -0.05 + 1e-9`, the replacement's is not). TDM's offensive universe is two tickers (SPY, VEU),
    so such rows are infrequent; if there is none at 5, lower the threshold
    for this check and say so in the report.
 4. Real CLI sweep:
    `tassall TDM --sweep 'period_loss_threshold={5,10,15}' --excel-summary`
    produces three variants.
 5. Failure messages from the CLI: `--set period_loss_threshold=10` on a
-   shipped PORTFOLIO model (for example `PV-Growth`), and
-   `--set period_loss_threshold=7.5` on TDM.
+   shipped PORTFOLIO model (for example `PV-Growth`),
+   `--set period_loss_threshold=7.5` on TDM, and
+   `--set period_loss_threshold=10 --set 'offensive_tickers=SPY SPY'` on
+   TDM.
 
 External acceptance, run by the maintainer after merge and not part of the
 implementer's bar: the research workspace reproduces its replay at threshold
@@ -810,9 +914,12 @@ implementer's bar: the research workspace reproduces its replay at threshold
   end-of-period values. Allocation remains the only shift.
 - The one-period return reads the signal frame only, never the execution
   tail.
-- `lbp.py` changes are additive only: `compute_lbp`, `_compute_period_perf`
-  and the frequency matrix keep their exact behaviour. The hard rules on
-  daily, monthly and weekly LBP calendar counting are untouched.
+- `src/tassall/indicators/lbp.py` is not changed. `compute_lbp`,
+  `_compute_period_perf` and the frequency matrix keep their exact
+  behaviour, including the legacy cases review #2 identified. The hard
+  rules on daily, monthly and weekly LBP calendar counting are untouched.
+- The one-period return counts `trading_calendar` rows, never the raw
+  outer-joined index.
 - Presentation does zero computation: the Parameters row prints a field.
 - Registry keys untouched. No other deferred override is implemented.
 - xenon complexity gate: max-absolute B, cyclomatic complexity <= 10. The
@@ -833,10 +940,12 @@ Update in the same change:
   drawdown-only; the asset drawdown threshold stays deferred).
 - `docs/layers/signals.md` - the two new `SignalData` frames and the
   single-ranking-pass rule.
-- `docs/layers/indicators.md` - the `period_return` column, its unit
-  mapping, and that it is not a `model.indicators` entry.
-- `docs/layers/model-store.md` - the field, `finalize_period_loss_threshold`
-  at both seams, the derived warmup.
+- `docs/layers/indicators.md` - the `period_return` column, its definition
+  (period, period close, no fill), why it does not reuse the LBP
+  period-performance code, and that it is not a `model.indicators` entry.
+- `docs/layers/model-store.md` - the field, `validate_period_loss_threshold`
+  at both seams (including distinct offensive names), the screened warmup
+  and its three override cases.
 - `docs/layers/market-data.md` - the generalized clean-calendar requirement
   and its place in the PriceData cache key (D11).
 - `docs/layers/presentation.md` - the Parameters row; note that workbook
@@ -861,19 +970,21 @@ Update in the same change:
 - `src/tassall/model_store/model_store.py`
 - `src/tassall/orchestrator.py`
 - `src/tassall/market_data/market_data.py`
-- `src/tassall/indicators/lbp.py` (one new function only)
+- `src/tassall/indicators/period_return.py` (new)
 - `src/tassall/indicators/indicators.py`
 - `src/tassall/signals/signals.py`
 - `src/tassall/decisions/decisions.py`
 - `src/tassall/presentation/excel.py`
 - `tests/model_store/`, `tests/test_orchestrator.py`, `tests/presentation/`,
   `tests/market_data/`, `tests/indicators/test_indicators.py`,
-  `tests/indicators/test_lbp.py`, `tests/signals/test_signals.py`,
+  `tests/indicators/test_period_return.py` (new),
+  `tests/signals/test_signals.py`,
   `tests/decisions/test_decisions.py`, `tests/test_contracts.py`,
   `tests/test_integration.py`
 - The docs listed above.
 
-Not expected to change: `src/tassall/allocation/`, `src/tassall/simulation/`,
+Not expected to change: `src/tassall/indicators/lbp.py`,
+`src/tassall/allocation/`, `src/tassall/simulation/`,
 `src/tassall/analytics/`, `src/tassall/presentation/cli.py`, any
 `configs/*.ini`.
 
@@ -886,5 +997,5 @@ Not expected to change: `src/tassall/allocation/`, `src/tassall/simulation/`,
 - Every other Decision override (Gate 2, drawdown thresholds, TIMEOUT,
   AUDIBLE / TURNOVER, decision flags, DecisionProfile).
 - Screening the defensive universe.
-- Rejecting repeated tickers within a role - #337 (prerequisite for merge,
-  not part of this change).
+- Rejecting repeated tickers on unscreened models and in other universes -
+  #337 (independent of this change; it will subsume D12's check).

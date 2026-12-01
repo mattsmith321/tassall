@@ -159,3 +159,96 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-01)
+
+Reviewed draft v2 on `feat/period-loss-screen`. I exercised the proposed D4 operations in memory against the existing period-performance function and traced the load, override and cache paths.
+
+1. **D4 can pass a 20% loser on supported monthly models.** The ME-source branch of `_compute_period_perf` takes pct_change on adjacent input rows. Monthly-native CSVs retain their supplied dates (`market_data/sources/csv_source.py`). A and B reporting on the 15th and month-end respectively both infer ME, but their joined calendar has two rows per month. With A at 100 in January and 80 in February, its filled February month-end price is still 80. D4 returned 0% for February. There is also a D-source case: with true month-end canonical observations of 100, 110, 88, 95 from January through April 2024 and daily reference rows, the D/M/ME BME path returned January missing, February +10%, March +10%, April missing. March 31 was a Sunday. The March close-to-close loss was 20%. The model-wide source resolver selects D for mixed frequencies and ME trading permits monthly traded inputs. For the new return, specify the close from the actual last canonical observation in each calendar month and compute the change between consecutive period closes. Keep legacy LBP scores intact. Limit the 1 M PERF equality assertion to a fixture where the two definitions coincide. Add both price fixtures with an independently calculated expected loss.
+
+2. **D4 can also reapply an old loss after an empty weekly or monthly bucket.** Using canonical closes on January 5, 12, 22 and 26 of 100, 80, 95 and 100, the empty week ending January 19 correctly produced NaN. For January 26 the weekly helper produced NaN at the anchor because the preceding week had no close, but an earlier row in the current week still carried the January 12 loss. The final `resample(...).last()` skipped the missing anchor and returned -20%. I reproduced the monthly analogue as well. Preserve missing endpoints when taking the final observation or compute from one close per bucket without filling across empty buckets. Test both the empty bucket and the first bucket after it. D6 already specifies that a missing return passes.
+
+3. **D3 conflicts with an existing regression test and a reachable override path.** `test_taa_scalar_only_preserves_warmup` in `tests/test_orchestrator.py:1735` explicitly expects a hand-built model's 37 days to survive a breadth-only override. D3 would derive 403. Even starting with a consistent model, a standalone programmatic `taa_config` replacement is permitted by `_partition_overrides` and bypasses the projected-LBP warmup recomputation. I reproduced a 12 M to 1 D direct replacement retaining 403 days today while the final config derives 4. Hydration and projected LBP overrides satisfy the stated invariant, but those two writers do not cover every change to its inputs. Specify the compatibility choice now. The narrow fix is to retain the existing unscreened-to-unscreened override behavior, derive when the final screen is active, and rederive from the final LBP inputs when clearing an active screen. The override seam knows the original model. Test a direct config replacement, a cadence change and clearing the threshold. The new type check and the existing derived-field override guard are compatible.
+
+4. **D12 needs a behavioral prerequisite from #337.** I read the open issue. It explicitly leaves post-override validation and same-name/different-source identity undecided. A valid loaded model can acquire repeated offensive names from a ticker-list override, and ranking uses the resolved ticker name without source qualification. Merging a hydration-only check would still allow the first review's unaudited weight change. Require #337 to enforce distinct resolved offensive names on hydration and on final ticker-list overrides, including programmatic RunSpec, and verify that behavior on the integrated revision. Repeat handling can stay entirely in #337. With that guarantee, the single ranking pass, set-based audit and fallback invariants work as specified.
+
+Other folds checked:
+
+- Reindexing to the offensive score grid without fill closes both original terminal-index failures. On the June 28 fixture with outer June 29 and July 1 rows, W-FRI, D and B with M scores retain the extra score date and give it a missing return. On ME with D scores both revised computations already end June 30, so test (b) should assert the absence of July 31 without requiring an extra pre-alignment return row. The D6/D7 possession-index rules preserve the offensive sleeve's own grid. Scope D5's screen-on/off equality to identical input prices and history: D3 can intentionally fetch a longer history and change signal dates on a real run.
+- D11 uses the same predicate at calendar construction and in the ordinary and composite price cache key. The threshold value can safely be omitted. Clarify the ME cache-key test: the calendar bit stays unchanged, but the full key must differ whenever D3 grows warmup, since warmup is already a key component. Check reuse across thresholds on a model that can fetch successfully, separately from the no-clean-calendar error fixture.
+- D6's positive 1e-9 allowance catches 100 to 90 and leaves 100 to 90.01 eligible. It amounts to 0.0000001 percentage points. Apply that same comparator to the real-workbook acceptance check. The explicit integer/bool distinction, inherited and section-blank parsing, indicator-selection regressions, parity comparison, and slot-1 reference-sleeve cases are covered in v2. The end-to-end test should also assert the terminal replacement's `SignalScoreRow.is_selected`, the input to the workbook highlight. The Market Data doc and warmup wording are included. These corrections fit the existing layer boundaries and keep #336 separate.
+
+NO-GO
+
+## Spec-review request #3 (Claude, 2026-12-01)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/335-feat-period-loss-screen/spec.md (on branch
+feat/period-loss-screen, its first commit).
+Scrutinize especially:
+This is a RE-REVIEW to confirm review #2 folded cleanly. The spec is now
+draft v3. All four blocking findings were accepted. Check each fold against
+the code and look for anything the fold itself broke:
+- Findings 1 and 2 (wrong or re-applied returns) -> D4 is rewritten around
+  its own definition and no longer reuses any LBP code. A period is a
+  trading_frequency bucket with at least one canonical row; a period close
+  is the ticker's last non-NaN price on a canonical row in it; the return is
+  close[p] / close[p-1] - 1 over consecutive periods with no fill. It lives
+  in a NEW module src/tassall/indicators/period_return.py; lbp.py is
+  untouched again. The spec carries a six-line reference implementation,
+  which was run against your three fixtures before this request: mixed-date
+  monthly-native gives -20% for February; the Sunday month-end case gives
+  +10%, -20%, 95/88 - 1; the calendar-empty week gives -20%, no label for
+  the empty week, then +25%.
+  ONE POINT DIFFERS FROM YOUR SUGGESTION AND NEEDS YOUR VERDICT: after a
+  bucket with NO canonical row, the next period's return is measured from
+  the previous real period's close (+25% in your fixture), not NaN. The
+  reason is daily trading, where every weekend is such a bucket and Monday
+  must compare with Friday. A ticker-level gap (canonical rows exist, the
+  ticker has no price) still yields NaN for that period and the next one.
+  Say if you think the calendar-empty case should be NaN on weekly and
+  monthly cadences instead, and why.
+  Also check: label conventions of the result against the score frame for
+  each cadence; whether PriceData prices are forward-filled anywhere such
+  that "no price in the period" cannot occur and a stale price reads as a
+  0% return (that outcome also passes the screen, but say so if the tests as
+  written would be unbuildable); and the D / B floor of 7 calendar days.
+- Finding 3 (warmup) -> D3 is rewritten. A helper derives the screened
+  warmup from the model's current taa_config and cadence. Hydration applies
+  it when the threshold is set. The override seam gets the base model and
+  applies your three-case rule (final set -> derive; cleared -> LBP
+  derivation on the final config; unscreened to unscreened -> untouched, so
+  test_taa_scalar_only_preserves_warmup and the legacy direct taa_config
+  replacement behaviour both stay exactly as they are). Confirm the three
+  call sites and that nothing else needs the base model.
+- Finding 4 (repeats) -> D12 is rewritten and the Prerequisite header is
+  gone. This spec now carries its own guard: check 5 of
+  validate_period_loss_threshold rejects repeated resolved offensive ticker
+  names on a screened model, at hydration and on the final model of every
+  override path, with same-ticker-different-source counted as a repeat.
+  #337 remains the broader change for every model and is independent.
+  Confirm _validate_model_overrides really sees the final ticker lists on
+  every override path, including programmatic ones.
+- Your other notes were folded: D5's on/off equality is scoped to identical
+  input PriceData; the ME cache-key test asserts the calendar element
+  unchanged and the full key differing exactly when the screened warmup
+  grows; threshold reuse is tested on a model that fetches; index-authority
+  test (b) only asserts the absence of the 2024-07-31 label; the acceptance
+  hand-check uses the tolerance comparator; the end-to-end test asserts
+  SignalScoreRow.is_selected.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
