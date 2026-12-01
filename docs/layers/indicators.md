@@ -29,6 +29,7 @@ src/tassall/indicators/
     __init__.py
     indicators.py     ← IndicatorLayer entry point; mask + MultiIndex assembly
     lbp.py            ← compute_lbp() + frequency matrix, scope, tie-breaking
+    period_return.py  ← compute_period_return() for the period-loss screen
     (drawdown.py)     ← reserved for DD-as-indicator; does not exist yet
 ```
 
@@ -259,7 +260,6 @@ and defensive assets. Membership-free models retain the legacy ffill
 projection verbatim on every column.
 
 - **DD as indicator** — asset-level drawdown as a ranking/threshold
-  indicator; `drawdown.py` reserved; the `"DD"` registry slot in
-  `_indicator_names_for()` is commented out. Do not implement without
-  explicit instruction.
+  indicator; `drawdown.py` reserved; `_validate_lbp_indicators()` accepts
+  only `"LBP"` today. Do not implement without explicit instruction.
 - **Drawdown rolling window** — arrives with DD-as-indicator.

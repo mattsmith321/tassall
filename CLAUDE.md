@@ -108,9 +108,10 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `docs/ARCHITECTURE.md` → "Deferred / Future" (DD indicator, discretionary
   Decision override logic, Web UI, rule-driven dynamic universes, plugins,
   ...). Point-in-time membership-file universes and the membership
-  empty-offensive fallback landed via #199. The one-period offensive loss
-  screen landed via #335. Other discretionary overrides stay
-  deferred. Do not implement any of them without explicit instruction.
+  empty-offensive fallback landed via #199, and the one-period offensive
+  loss screen landed via #335; everything beyond them stays deferred,
+  including every other discretionary Decision override. Do not implement
+  any of them without explicit instruction.
 
 ---
 

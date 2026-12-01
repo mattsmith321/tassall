@@ -477,7 +477,9 @@ an XDM or BAA strategy, a TAA config and distinct resolved offensive ticker
 names. Repeated names with different sources still collide in the ranking.
 
 For a screened model derive warmup from its final LBP configuration and impose
-a floor of 62 calendar days for ME, 16 for weekly, or 7 for D/B. Clearing
+a floor of 93 calendar days for ME, 24 for weekly, or 10 for D/B (three
+periods, so the close two periods before the first live label is fetched
+even when `start_date` is itself a period end). Clearing
 the screen restores the final LBP-derived warmup. Unscreened-to-unscreened
 overrides retain their usual warmup behavior.
 

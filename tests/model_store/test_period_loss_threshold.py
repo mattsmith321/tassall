@@ -12,7 +12,7 @@ from tassall.presentation.cli import _expand_sweeps, _parse_set_arg
 
 def section(tmp_path, fields="", defaults=""):
     path = tmp_path / "screen.ini"
-    template = Path("configs/TDM.ini").read_text().split("[TDM]")[0]
+    template = Path("configs/tdm.ini").read_text().split("[TDM]")[0]
     path.write_text(template + defaults + "\n[screen]\n" + fields)
     return ModelStore().load_section(path, "screen")
 
@@ -26,26 +26,26 @@ def test_inheritance_and_warmup(tmp_path):
     )
     model = section(tmp_path, "lbp_lengths: 1\nlbp_units: D", defaults)
     assert model.period_loss_threshold == 10
-    assert model.warmup_days == 62
+    assert model.warmup_days == 93
     store = ModelStore()
-    assert _apply_overrides(model, {"trading_frequency": "D"}, store).warmup_days == 7
+    assert _apply_overrides(model, {"trading_frequency": "D"}, store).warmup_days == 10
     assert (
         _apply_overrides(model, {"period_loss_threshold": None}, store).warmup_days == 4
     )
     short = section(tmp_path, "lbp_lengths: 20\nlbp_units: D")
     assert short.warmup_days == 42
     assert (
-        _apply_overrides(short, {"period_loss_threshold": 10}, store).warmup_days == 62
+        _apply_overrides(short, {"period_loss_threshold": 10}, store).warmup_days == 93
     )
     long = section(tmp_path, "", defaults)
     assert long.warmup_days == section(tmp_path).warmup_days
     taa = TaaConfig(default_lbp=LbpConfig([1], ["D"], [100]))
-    assert _apply_overrides(long, {"taa_config": taa}, store).warmup_days == 62
+    assert _apply_overrides(long, {"taa_config": taa}, store).warmup_days == 93
     assert (
         _apply_overrides(
             long, {"lbp_lengths": [1], "lbp_units": ["D"]}, store
         ).warmup_days
-        == 62
+        == 93
     )
     assert (
         _apply_overrides(section(tmp_path), {"taa_config": taa}, store).warmup_days

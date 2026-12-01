@@ -1090,3 +1090,22 @@ Not expected to change: `src/tassall/indicators/lbp.py`,
 - Screening the defensive universe.
 - Rejecting repeated tickers on unscreened models and in other universes -
   #337 (independent of this change; it will subsume D12's check).
+
+## Post-implementation amendments
+
+Changes made after GO v5, from the maintainer's `/code-review` of the branch
+(2026-12-01). Where this section differs from the text above, it governs.
+
+- **D3 floors widened to three periods: `ME` 93, weekly 24, `D` / `B` 10
+  calendar days** (was 62 / 16 / 7). The decision that drives the first live
+  period needs the closes of the two periods before it. When `start_date` is
+  itself a period end, the earlier close lies more than two periods back and
+  the two-period floor missed it, leaving the first live decision unscreened
+  (reproduced: daily lookback, `ME` trading, `start_date` 2024-05-31, the
+  2024-04-30 return was NaN). Pinned by a period-end-start case in
+  `test_monthly_floor_supplies_return_for_first_live_allocation`.
+- The per-run INFO line for offensive indicators counts the `lbp_score`
+  columns only, so a screened model no longer reports doubled columns.
+- The unscreened baseline of a screened section needs its own section:
+  `--set` cannot clear a configured threshold (documented in
+  `docs/MODEL-CONFIG.md`; a CLI way to clear it is not part of this change).

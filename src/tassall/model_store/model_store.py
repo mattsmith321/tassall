@@ -187,11 +187,16 @@ _VALID_LBP_UNITS = frozenset({"M", "D", "W"})
 _WEEKLY_TRADING_FREQUENCIES = frozenset({"W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"})
 
 _TAA_STRATEGIES = ("XDM", "BAA")
+# Calendar days of history a screened model needs before start_date. The
+# decision that drives the first live period needs the closes of the two
+# periods before it. When start_date is itself a period end, the earlier
+# of those closes lies more than two periods back, so each floor spans
+# three periods: 3 * 31 days, 3 * 8 days, and 10 days for daily cadences.
 _PERIOD_LOSS_FLOORS = {
-    "ME": 62,
-    "D": 7,
-    "B": 7,
-    **dict.fromkeys(_WEEKLY_TRADING_FREQUENCIES, 16),
+    "ME": 93,
+    "D": 10,
+    "B": 10,
+    **dict.fromkeys(_WEEKLY_TRADING_FREQUENCIES, 24),
 }
 
 

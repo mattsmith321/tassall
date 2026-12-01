@@ -826,10 +826,11 @@ class Orchestrator:
         )
         if indicators.by_universe:
             for universe, df in indicators.by_universe.items():
-                n_valid = df.dropna().shape[0] if not df.empty else 0
+                scores = _lbp_score_columns(df)
+                n_valid = scores.dropna().shape[0] if not scores.empty else 0
                 logger.info(
                     f"[{label}] Indicators [{universe}]: "
-                    f"{df.shape[1]} columns, {n_valid} non-warmup rows"
+                    f"{scores.shape[1]} columns, {n_valid} non-warmup rows"
                 )
         else:
             logger.info(f"[{label}] Indicators: N/A (buy-and-hold strategy)")
@@ -1397,6 +1398,13 @@ def _validate_weekly_unit_frequency_override(
             model.taa_config,
         )
     return model
+
+
+def _lbp_score_columns(frame: "pd.DataFrame") -> "pd.DataFrame":
+    """Return the lbp_score columns of an indicator frame for run logging."""
+    if frame.empty or frame.columns.nlevels < 2:
+        return frame
+    return frame.loc[:, frame.columns.get_level_values(-1) == "lbp_score"]
 
 
 def _finalize_screen_override(model: Model, base_model: Model) -> Model:

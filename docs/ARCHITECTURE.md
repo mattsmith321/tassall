@@ -394,7 +394,9 @@ batch as infrastructure errors.
   compose after any LBP rebuild and reuse the Model Store possession validators.
   The BREADTH+RANK check runs once against the fully composed `TaaConfig`, so it
   also covers weighting-only LBP overrides. Scalar-only changes do not rederive
-  `warmup_days`; only an LBP rebuild can change warmup.
+  `warmup_days`. Warmup changes on an LBP rebuild, and on a screened model
+  (`period_loss_threshold` set, or just cleared) it is rederived from the final
+  LBP configuration and cadence after every override.
 - `validate_frequency_compatibility` must stay immediately after the applicable
   Market Data fetch/assembly call — do not move or remove it.
 - Presentation receives `Model` (for the Parameters tab and tab gating) —

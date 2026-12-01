@@ -563,12 +563,13 @@ def test_friday_return_is_stable_through_indicator_with_weekend_data():
     assert np.allclose(before, after)
 
 
-def test_monthly_floor_supplies_return_for_first_live_allocation():
+@pytest.mark.parametrize("start_date", [date(2024, 5, 1), date(2024, 5, 31)])
+def test_monthly_floor_supplies_return_for_first_live_allocation(start_date):
     from tassall.model_store.model_store import period_loss_warmup_days
 
     model = make_model(lbp_lengths=[20], lbp_units=["D"], trading_frequency="ME")
     model.period_loss_threshold = 10
-    model.start_date = date(2024, 5, 1)
+    model.start_date = start_date
     start = pd.Timestamp(model.start_date) - pd.Timedelta(
         days=period_loss_warmup_days(model)
     )

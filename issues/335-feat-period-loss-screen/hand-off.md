@@ -477,3 +477,42 @@ check.
 Not run, on purpose: the research workspace's screened sleeve runs. The
 pre-registration reserves the first engine run with the screen on for the
 maintainer.
+
+## Code-review fixes (Claude, 2026-12-01)
+
+The maintainer ran `/code-review` on the branch: seven findings. Applied in
+this commit:
+
+1. `tests/model_store/test_period_loss_threshold.py` read `configs/TDM.ini`;
+   the tracked file is `configs/tdm.ini` and CI runs on Linux. Fixed. (The
+   implementation review above missed this: it passes on Windows.)
+2. Screened warmup floors were one period short for a period-end
+   `start_date`. Reproduced with a new parametrized test case (failed at 62,
+   passes at 93). Floors are now `ME` 93, weekly 24, `D` / `B` 10. Spec
+   amended in a "Post-implementation amendments" section; model-store doc
+   updated.
+5. The offensive-indicator INFO line counted `period_return` columns. It now
+   counts the `lbp_score` slice.
+6. Stale docs: `docs/ARCHITECTURE.md` (warmup can now change on a screened
+   model's overrides), `docs/layers/indicators.md` (Files tree, removed
+   function name).
+7. `CLAUDE.md`: the deferred-features hard rule keeps its general
+   "everything beyond them stays deferred" clause.
+
+Declined for this change:
+
+4. No CLI way to clear a configured threshold. Documented instead (a baseline
+   needs its own section). A blank-to-None coercion would touch the generic
+   `--set` path for every optional field.
+
+Open, awaiting the owner's decision:
+
+3. A score-grid label with no canonical trading row gets a NaN return, which
+   passes the screen. The spec chose this deliberately (three reviews), but
+   on such a row the scores are a repeat of the previous period, so the
+   screened-out leader can be picked again, including on a terminal
+   "current signal" row created by a foreign price row.
+
+After the fixes: full suite 2646 passed, 1 skipped; ruff format, ruff check,
+mypy and xenon clean. `pip-audit` still fails on the lockfile inherited from
+`main`.
