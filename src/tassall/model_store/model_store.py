@@ -28,6 +28,7 @@ from __future__ import annotations
 import configparser
 import dataclasses
 import re
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -184,6 +185,97 @@ _CHART_FORMULA_NAME = re.compile(r"^=?[^!]+!\$?[A-Z]+\$?\d+")
 _VALID_LBP_UNITS = frozenset({"M", "D", "W"})
 
 _WEEKLY_TRADING_FREQUENCIES = frozenset({"W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI"})
+
+_TAA_STRATEGIES = ("XDM", "BAA")
+_PERIOD_LOSS_FLOORS = {
+    "ME": 62,
+    "D": 7,
+    "B": 7,
+    **dict.fromkeys(_WEEKLY_TRADING_FREQUENCIES, 16),
+}
+
+
+def validate_period_loss_threshold(model: Model) -> None:
+    """Check screen eligibility on the resolved model at both input seams."""
+    threshold = model.period_loss_threshold
+    if threshold is None:
+        return
+    prefix = f"Model '{model.name}': period_loss_threshold"
+    if type(threshold) is not int:
+        raise ModelError(f"{prefix} must be a whole number (got {threshold!r})")
+    if not 1 <= threshold <= 99:
+        raise ModelError(
+            f"{prefix} must be a whole number from 1 to 99 (got {threshold})"
+        )
+    if model.strategy not in _TAA_STRATEGIES or model.taa_config is None:
+        raise ModelError(
+            f"{prefix} applies only to TAA strategies; set it on the constituent sections"
+        )
+    if model.trading_frequency not in _PERIOD_LOSS_FLOORS:
+        raise ModelError(
+            f"{prefix} supports trading_frequency ME, W-MON..W-FRI, D or B (got {model.trading_frequency})"
+        )
+    counts = Counter(config.ticker for config in model.offensive_tickers)
+    repeated = sorted(ticker for ticker, count in counts.items() if count > 1)
+    if repeated:
+        raise ModelError(
+            f"{prefix} requires distinct offensive tickers (repeated: {', '.join(repeated)})"
+        )
+
+
+def period_loss_warmup_days(model: Model) -> int:
+    """Compute the screened warmup from the final cadence and lookbacks."""
+    assert model.taa_config is not None
+    return max(
+        lbp_warmup_days(model.taa_config), _PERIOD_LOSS_FLOORS[model.trading_frequency]
+    )
+
+
+def lbp_warmup_days(taa_config: TaaConfig) -> int:
+    """Return the maximum unit-aware calendar-day LBP warmup span.
+
+    Each term's reach is the calendar history Market Data must fetch before
+    start_date for the term's first score to be computable. Conversions are
+    deliberately generous upper bounds — surplus leading history is inert to
+    results (Simulation truncates to start_date), while any under-fetch
+    reintroduces #220's warmup starvation:
+
+      - "M": (length + 1) * 31 days. 31 exceeds the ~30.44-day calendar
+        month, so this always spans at least length + 1 month-ends. The +1
+        covers pct_change needing N+1 points.
+      - "D": (length + 1) * 2 days. At ~0.69 trading-day density, 2x
+        calendar days yields ~1.38 * (length + 1) trading days — clears the
+        length + 1 the indicator needs, with margin that grows with length
+        and absorbs holiday clustering (verified against US market
+        calendars 1980-2040).
+      - "W": (length + 1) * 8 days. Weeks span 7 calendar days; the
+        eighth day adds margin for a leading holiday week or short first
+        bucket.
+
+    The max across all four universe configs is stored. Unit membership is
+    already enforced by _validate_lbp; the else-branch is a defensive
+    backstop.
+    """
+    spans: list[int] = []
+    for cfg in (
+        taa_config.default_lbp,
+        taa_config.possession_lbp,
+        taa_config.offensive_lbp,
+        taa_config.defensive_lbp,
+    ):
+        if cfg is None:
+            continue
+        for length, unit in zip(cfg.lengths, cfg.units, strict=True):
+            if unit == "M":
+                spans.append((length + 1) * 31)
+            elif unit == "D":
+                spans.append((length + 1) * 2)
+            elif unit == "W":
+                spans.append((length + 1) * 8)
+            else:
+                raise ModelError(f"Unsupported LBP unit {unit!r} for warmup")
+    return max(spans, default=0)
+
 
 _COMPOSITE_TRADING_FREQUENCIES = frozenset(
     {"D", "B", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI", "ME"}
@@ -607,7 +699,7 @@ class ModelStore:
                 model_name, raw, core["tickers"]
             )
             warmup_days = 0
-        elif strategy in ("XDM", "BAA"):
+        elif strategy in _TAA_STRATEGIES:
             if "LBP" not in indicators:
                 raise ModelError(
                     f"Model '{model_name}': TAA strategy '{strategy}' "
@@ -750,6 +842,16 @@ class ModelStore:
                 "reference such as 'GEM!A1' (Excel charts treat it as a formula)"
             )
 
+    def _parse_period_loss_threshold(
+        self, raw: configparser.SectionProxy, model_name: str
+    ) -> int | None:
+        value = raw.get("period_loss_threshold", "").strip()
+        return (
+            self._parse_int_value(model_name, "period_loss_threshold", value)
+            if value
+            else None
+        )
+
     def _parse_core(
         self, model_name: str, raw: configparser.SectionProxy, source: str
     ) -> dict[str, Any]:
@@ -772,6 +874,7 @@ class ModelStore:
         )
         return dict(
             source=source,
+            period_loss_threshold=self._parse_period_loss_threshold(raw, model_name),
             off_calendar_sources=self._parse_off_calendar_sources(raw, model_name),
             status=validate_model_status(model_name, status),
             notes=raw.get("notes", ""),
@@ -856,6 +959,11 @@ class ModelStore:
     ) -> Model:
         """Apply shared reference validation after ordinary hydration."""
         validate_universe_role_disjointness(model)
+        validate_period_loss_threshold(model)
+        if model.period_loss_threshold is not None:
+            model = dataclasses.replace(
+                model, warmup_days=period_loss_warmup_days(model)
+            )
         if validate_references:
             self.validate_model_references(model, config_dir=config_dir)
         return model
@@ -1279,49 +1387,7 @@ class ModelStore:
             )
 
     def _derive_warmup_days(self, taa_config: TaaConfig) -> int:
-        """Return the maximum unit-aware calendar-day LBP warmup span.
-
-        Each term's reach is the calendar history Market Data must fetch before
-        start_date for the term's first score to be computable. Conversions are
-        deliberately generous upper bounds — surplus leading history is inert to
-        results (Simulation truncates to start_date), while any under-fetch
-        reintroduces #220's warmup starvation:
-
-          - "M": (length + 1) * 31 days. 31 exceeds the ~30.44-day calendar
-            month, so this always spans at least length + 1 month-ends. The +1
-            covers pct_change needing N+1 points.
-          - "D": (length + 1) * 2 days. At ~0.69 trading-day density, 2x
-            calendar days yields ~1.38 * (length + 1) trading days — clears the
-            length + 1 the indicator needs, with margin that grows with length
-            and absorbs holiday clustering (verified against US market
-            calendars 1980-2040).
-          - "W": (length + 1) * 8 days. Weeks span 7 calendar days; the
-            eighth day adds margin for a leading holiday week or short first
-            bucket.
-
-        The max across all four universe configs is stored. Unit membership is
-        already enforced by _validate_lbp; the else-branch is a defensive
-        backstop.
-        """
-        spans: list[int] = []
-        for cfg in (
-            taa_config.default_lbp,
-            taa_config.possession_lbp,
-            taa_config.offensive_lbp,
-            taa_config.defensive_lbp,
-        ):
-            if cfg is None:
-                continue
-            for length, unit in zip(cfg.lengths, cfg.units, strict=True):
-                if unit == "M":
-                    spans.append((length + 1) * 31)
-                elif unit == "D":
-                    spans.append((length + 1) * 2)
-                elif unit == "W":
-                    spans.append((length + 1) * 8)
-                else:
-                    raise ModelError(f"Unsupported LBP unit {unit!r} for warmup")
-        return max(spans, default=0)
+        return lbp_warmup_days(taa_config)
 
     # ------------------------------------------------------------------
     # Field parsers

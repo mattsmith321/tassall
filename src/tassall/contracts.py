@@ -36,6 +36,7 @@ class Universe(Enum):
 
 POSSESSION_MODE_ABSOLUTE = "ABSOLUTE"
 POSSESSION_MODE_BREADTH = "BREADTH"
+PERIOD_RETURN_COL = "period_return"
 LBP_WEIGHTING_PERF = "PERF"
 LBP_WEIGHTING_RANK = "RANK"
 
@@ -473,7 +474,7 @@ class Model:
 
     warmup_days is the derived calendar-day span of price history required
     before start_date to warm up all indicators. It is internal, computed by
-    Model Store from the LBP configuration, never set from INI, and not
+    Model Store from the LBP configuration and optional period-loss screen, never set from INI, and not
     user-overridable.
 
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
@@ -509,7 +510,8 @@ class Model:
     trade_execution: str = TRADE_EXECUTION_SIGNAL_CLOSE
     num_assets: int = 1
     num_defensive_assets: int = 1
-    warmup_days: int = 0  # derived calendar-day span; not user-overridable
+    period_loss_threshold: int | None = None
+    warmup_days: int = 0  # LBP history and, when screened, two period closes
     start_date: date = field(default_factory=lambda: date(1998, 1, 1))
     end_date: date = field(default_factory=lambda: date(2026, 4, 30))
     open_run: bool = False  # derived: requested end_date reaches today or later

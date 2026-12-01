@@ -58,8 +58,11 @@ from tassall.model_store.model_store import (
     ModelStore,
     _finalize_open_run,
     _normalize_trading_frequency,
+    lbp_warmup_days,
+    period_loss_warmup_days,
     validate_asset_cardinalities,
     validate_model_status,
+    validate_period_loss_threshold,
     validate_portfolio_trade_execution,
     validate_trade_execution,
     validate_universe_role_disjointness,
@@ -1396,10 +1399,23 @@ def _validate_weekly_unit_frequency_override(
     return model
 
 
+def _finalize_screen_override(model: Model, base_model: Model) -> Model:
+    validate_period_loss_threshold(model)
+    if model.period_loss_threshold is not None:
+        return dataclasses.replace(model, warmup_days=period_loss_warmup_days(model))
+    if base_model.period_loss_threshold is not None:
+        warmup = (
+            lbp_warmup_days(model.taa_config) if model.taa_config is not None else 0
+        )
+        return dataclasses.replace(model, warmup_days=warmup)
+    return model
+
+
 def _validate_model_overrides(
     model: Model,
     model_store: ModelStore,
     *,
+    base_model: Model,
     config_dir: Path | None = None,
 ) -> Model:
     """Apply cross-field validators to one final override result."""
@@ -1420,7 +1436,7 @@ def _validate_model_overrides(
             validated.tickers,
             validated.portfolio_config,
         )
-    return validated
+    return _finalize_screen_override(validated, base_model)
 
 
 def _group_lbp_overrides(
@@ -1748,6 +1764,7 @@ def _apply_overrides(
             _validate_model_overrides(
                 dataclasses.replace(model, **resolved_flat_overrides),
                 model_store,
+                base_model=model,
                 config_dir=config_dir,
             ),
             model_store._today,
@@ -1783,6 +1800,7 @@ def _apply_overrides(
                     **resolved_flat_overrides,
                 ),
                 model_store,
+                base_model=model,
                 config_dir=config_dir,
             ),
             model_store._today,
@@ -1798,6 +1816,7 @@ def _apply_overrides(
                 **resolved_flat_overrides,
             ),
             model_store,
+            base_model=model,
             config_dir=config_dir,
         ),
         model_store._today,
