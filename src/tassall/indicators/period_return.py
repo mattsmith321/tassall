@@ -15,7 +15,7 @@ def compute_period_return(
     )
     if trading_frequency == "B":
         # Pandas otherwise includes weekend prices in the preceding Friday.
-        calendar = calendar[calendar.dayofweek < 5]
+        calendar = calendar[calendar.day_of_week < 5]
     columns = [ticker for ticker in tickers if ticker in prices.columns]
     canonical = prices.loc[:, columns].reindex(calendar)
     buckets = canonical.resample(trading_frequency)
