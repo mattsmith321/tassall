@@ -5852,3 +5852,13 @@ class TestSummaryDateHighlightScope:
             for col in (self._COL_START, self._COL_END):
                 assert self._fill(model, row, col).endswith(self._EXC), (row, col)
         wb.close()
+
+
+def test_period_loss_parameter_is_an_optional_integer():
+    plain = _make_model()
+    assert "Period Loss Threshold" not in [
+        k for k, _, _ in build_parameters_table(plain)
+    ]
+    rows = build_parameters_table(replace(plain, period_loss_threshold=5))
+    position = next(i for i, row in enumerate(rows) if row[0] == "Num Defensive Assets")
+    assert rows[position + 1] == ("Period Loss Threshold", 5, False)

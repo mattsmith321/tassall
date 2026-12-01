@@ -1133,14 +1133,14 @@ def build_summary_row(
     }
 
 
-def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
+def build_parameters_table(model: Model) -> list[tuple[str, str | int, bool]]:
     """
     Build the Parameters tab content.
 
     Returns list of (key, value, is_section_header) tuples.
     Section headers have is_section_header=True and get bold dark formatting.
     """
-    rows: list[tuple[str, str, bool]] = []
+    rows: list[tuple[str, str | int, bool]] = []
 
     def _sec(title: str) -> None:
         rows.append((title, "", True))
@@ -1198,6 +1198,8 @@ def build_parameters_table(model: Model) -> list[tuple[str, str, bool]]:
     _sec("Decision Parameters")
     _row("Num Assets", model.num_assets)
     _row("Num Defensive Assets", model.num_defensive_assets)
+    if model.period_loss_threshold is not None:
+        rows.append(("Period Loss Threshold", model.period_loss_threshold, False))
 
     _sec("Reference Tickers")
     bm = model.benchmark_ticker

@@ -2079,6 +2079,20 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
 # ---------------------------------------------------------------------------
 
 
+def _screen_debug_sheets(
+    signals: SignalData, decisions: DecisionData
+) -> dict[str, pd.DataFrame]:
+    import pandas as pd
+
+    frames = {
+        "sig_offensive_ranking": signals.offensive_ranking,
+        "dec_offensive_screen": decisions.offensive_screen,
+    }
+    return {
+        name: frame for name, frame in frames.items() if isinstance(frame, pd.DataFrame)
+    }
+
+
 def _collect_debug_sheets(
     prices: PriceData,
     indicators: IndicatorData,
@@ -2121,6 +2135,8 @@ def _collect_debug_sheets(
     sheets["dec_possession"] = decisions.final_possession.rename(
         "final_possession"
     ).to_frame()
+
+    sheets.update(_screen_debug_sheets(signals, decisions))
 
     # Allocation layer
     sheets["alloc_weights"] = allocation.weights
