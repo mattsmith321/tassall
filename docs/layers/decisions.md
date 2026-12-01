@@ -70,17 +70,39 @@ docstrings in `src/tassall/contracts.py`:
 
 ---
 
-## Decision pipeline
+## Decision Pipeline - `DecisionLayer.compute(signals, model)`
 
-1. Extract possession and evaluate the membership fallback on the original
-   offensive and defensive slots.
-2. When configured, screen the offensive ranking on every row, including
-   defensive-possession rows. Store both confirmed sleeves in `universe_assets`.
-3. Build `final_assets` from the confirmed possession and corresponding sleeve
-   on dates shared with that sleeve. Missing dates or stance leave empty slots.
-4. Record normal selections as `best_asset`, membership fallbacks as `punt`
-   and offensive holding changes caused by the screen as `substitution`.
-   Allocation shifts these end-of-period recommendations once.
+1. Extract the `next_possession` series from `SignalData`.
+2. Evaluate the membership fallback on the original offensive and defensive
+   slots: detect offensive rows with no offensive selection and an available
+   defensive selection, flip confirmed possession to defensive, and emit one
+   count/first/last warning.
+3. **Build the decisions audit frame** - warmup remains NaN; normal rows are
+   `best_asset`; fallback rows record `final_reason=punt`, `overridden=True`,
+   and `override_cause=no_eligible_offensive`.
+4. **Screen the offensive sleeve**, when `period_loss_threshold` is set, on
+   every row including defensive-possession rows (see "Period-loss screen"
+   below). Offensive-possession rows whose held names changed are rewritten in
+   the audit frame as `final_reason=substitution`, `overridden=True`,
+   `override_cause=period_loss_screen`, and one INFO line summarizes them.
+5. **Build `final_assets`** with vectorized, pd.NA-safe possession masks:
+   offensive stance copies the confirmed (screened, when configured) offensive
+   sleeve's leading `num_assets` slots, while defensive stance copies the
+   defensive universe into the leading `num_defensive_assets` slots. The
+   output is `max_asset_slots` wide and unused trailing slots remain `None`.
+   Only dates present in the matching source frame are assigned, preserving
+   source `None` / NaN cells verbatim; NaN stance or an absent source date
+   leaves actual `None` slots. An unrecognized possession value is treated as
+   NaN with an aggregated WARNING that retains each offending date and value
+   (defensive-in-depth; Signal shouldn't produce one).
+6. Store both confirmed sleeves in `universe_assets`: the screened offensive
+   frame (or a copy of the Signal frame when no screen is configured) and a
+   copy of the defensive frame. Both are retained regardless of the confirmed
+   possession because the reference sleeves are always invested.
+7. Carry the confirmed possession through as `final_possession`.
+
+No shifting here - outputs remain end-of-period recommendations for the
+next period; `shift(1)` is applied once, in Allocation.
 
 ## Deferred Override Logic
 

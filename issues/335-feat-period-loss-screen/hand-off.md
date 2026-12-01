@@ -414,3 +414,66 @@ Verification:
 - The real three-threshold sweep completed with default spawned workers and with one worker. Its summary contained the three scalar variants 5, 10 and 15. Verified the CLI errors for PV-Growth, a fractional TDM threshold, and a repeated offensive ticker. Invalid model runs follow the existing CLI convention of reporting ERROR in their summary; the fractional argument exits with parser status 2.
 - **Outstanding dependency gate.** The CI command `python -m pip_audit -r requirements.txt --desc` failed on the existing lockfile, which is identical to main. It reported six entries across two packages: certifi 2026.7.22 (PYSEC-2026-4320 reported twice) and soupsieve 2.9.2 (CVE-2026-126190 through CVE-2026-126193). Clearing the audit requires a dependency update, including a soupsieve major-version change. This is the only failed gate.
 - The post-merge research replay belongs to the maintainer. The owner's existing CHEATSHEET edit remains outside the implementation commits.
+
+## Implementation review (Claude, 2026-12-01)
+
+Independent verification of the implementation at `bec8787`. Verdict:
+all-clear, with one small documentation fix applied in this commit.
+
+Verified independently (not taken from the implementation report):
+
+- Full suite: 2645 passed, 1 skipped.
+- Gates: `ruff format --check`, `ruff check`, `mypy src/` (49 files) and
+  xenon (`--max-absolute B --max-modules B --max-average A`) all clean.
+- `pip-audit -r requirements.txt` FAILS on 6 advisories in certifi and
+  soupsieve. The lockfile is identical to `main`, so this is not caused by
+  the branch; dependabot PRs #332, #333 and #334 are open for it. It will
+  fail the CI audit gate until those land.
+- Parity with the screen off: TDM run with
+  `--set end_date=2025-12-31 --excel-dump --excel-results` from this branch
+  and from `main` source (extracted with `git archive`, loaded through
+  PYTHONPATH, confirmed by module path) on the same warm cache. Sheet lists
+  identical; 0 differences across 21,795 results cells and 127,654 debug
+  cells (values and formulas). A first comparison showed last-digit
+  differences including in the raw price sheet; the cache had refreshed
+  between the two runs. Rerunning the branch on the warm cache gave zero.
+- `warmup_days` identical between `main` and the branch for all 82 shipped
+  sections.
+- Screen on (`--set period_loss_threshold=5`, same closed window): one INFO
+  line reporting 5 substitutions; `ind_offensive` carries `period_return`;
+  `sig_offensive_ranking` and `dec_offensive_screen` present; Parameters row
+  is the integer 5. Every one of the 226 rows was recomputed independently
+  from the dump's `prices` sheet (own month-end returns, own eligible-first
+  walk): engine returns match to 9e-16, and the screened pick,
+  `screened_out` and `failed_held` match on every row (6 rows where the
+  screen fired, 5 of them offensive-possession substitutions with the
+  correct audit values, 18 all-failed rows).
+- Sweep `--sweep 'period_loss_threshold={5,10,15}' --excel-summary`: three
+  variants; the 5 variant equals the `--set` run.
+- CLI failures: PV-Growth with the threshold, `7.5`, and a repeated
+  offensive ticker on a screened TDM each fail with the specified message;
+  the same repeated list with the threshold unset still runs.
+- Membership path: `Universe-Demo` runs with and without the threshold
+  (3 substitutions with it).
+
+Diff review: the source follows the spec on every design point (D1-D12).
+Tests are compact but cover the worked examples, the invariants, the real-
+price boundary, the recovered-ticker substitution, the three warmup cases,
+the calendar requirement and cache key, and the causality property on all
+eight cadences.
+
+Fix applied here: `docs/layers/decisions.md` had its pipeline section
+condensed to four steps, dropping behaviour that is still true (the fallback
+warning, slot widths and `None` semantics, the unrecognized-possession
+warning, the no-shift note). Restored as a seven-step pipeline with the
+screen step added. `docs/MODEL-CONFIG.md`: the field row now states the rule
+plainly.
+
+Left for close-out: the decision-log entry is accurate but brief; extend it
+with the return definition (own computation, carried prices count), the
+clean-calendar requirement, no depth cap, and the screened-model repeat
+check.
+
+Not run, on purpose: the research workspace's screened sleeve runs. The
+pre-registration reserves the first engine run with the screen on for the
+maintainer.
