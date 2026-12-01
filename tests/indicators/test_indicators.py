@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -478,3 +479,43 @@ class TestNativeFrequencyResolution:
         prices = make_daily_price_data(tickers, source_frequencies={})
         result = IndicatorLayer._resolve_source_frequency(prices)
         assert result == "D"
+
+
+@pytest.mark.parametrize(
+    ("cadence", "unit"), [("W-FRI", "M"), ("D", "M"), ("B", "M"), ("ME", "D")]
+)
+def test_screen_preserves_score_grid_with_foreign_terminal_rows(cadence, unit):
+    prices = make_daily_price_data(
+        ["SPY", "EFA", "IEF", "CASH"], start="2024-05-01", n_days=44
+    )
+    calendar = prices.prices.index[prices.prices.index <= "2024-06-28"]
+    prices.trading_calendar = calendar
+    outer = calendar.union(pd.to_datetime(["2024-06-29", "2024-07-01"]))
+    prices.prices = prices.prices.reindex(outer).ffill()
+    prices.availability = prices.availability.reindex(outer).ffill()
+    model = make_model(lbp_lengths=[1], lbp_units=[unit], trading_frequency=cadence)
+    old = IndicatorLayer().compute(prices, model).by_universe
+    model.period_loss_threshold = 10
+    screened = IndicatorLayer().compute(prices, model).by_universe
+    for role in ["defensive", "possession"]:
+        pd.testing.assert_frame_equal(screened[role], old[role])
+    pd.testing.assert_frame_equal(
+        screened["offensive"].xs("lbp_score", axis=1, level=1),
+        old["offensive"].xs("lbp_score", axis=1, level=1),
+    )
+    if cadence == "ME":
+        assert pd.Timestamp("2024-07-31") not in screened["offensive"].index
+    else:
+        assert pd.isna(screened["offensive"][("SPY", "period_return")].iloc[-1])
+
+
+def test_screen_one_month_matches_clean_single_term_scores():
+    model = make_model(lbp_lengths=[1], lbp_units=["M"])
+    model.period_loss_threshold = 10
+    prices = make_daily_price_data(["SPY", "EFA", "IEF", "CASH"])
+    frame = IndicatorLayer().compute(prices, model).by_universe["offensive"]
+    assert np.allclose(
+        frame.xs("period_return", axis=1, level=1),
+        frame.xs("lbp_score", axis=1, level=1),
+        equal_nan=True,
+    )

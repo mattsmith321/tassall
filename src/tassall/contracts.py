@@ -581,6 +581,8 @@ class IndicatorData:
         columns: MultiIndex (ticker, indicator), e.g. ("SPY", "lbp_score")
     Access pattern: df.xs("lbp_score", axis=1, level="indicator").
 
+    Screened offensive frames also carry period_return per ticker.
+
     NaN score = ticker unavailable that period (availability mask applied);
     the Signal layer treats NaN as ineligible for ranking.
     """

@@ -53,8 +53,15 @@ import logging
 import numpy as np
 import pandas as pd
 
-from tassall.contracts import IndicatorData, Model, PriceData, Universe
+from tassall.contracts import (
+    PERIOD_RETURN_COL,
+    IndicatorData,
+    Model,
+    PriceData,
+    Universe,
+)
 from tassall.indicators.lbp import LBP_SCORE_COL, compute_lbp
+from tassall.indicators.period_return import compute_period_return
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +128,11 @@ class IndicatorLayer:
             for config in configs
         )
 
+        if "LBP" in model.indicators:
+            _validate_lbp_indicators(model.indicators)
+
         for universe in Universe:
-            frames: list[pd.DataFrame] = []
+            frames: dict[str, pd.DataFrame] = {}
 
             if "LBP" in model.indicators:
                 lbp_config = model.indicator_config(universe, "LBP")
@@ -152,10 +162,13 @@ class IndicatorLayer:
                     f"[{model.name}] lbp_scores [{universe.value}] (post-mask)",
                     lbp_scores,
                 )
-                frames.append(lbp_scores)
+                frames[LBP_SCORE_COL] = lbp_scores
+                self._add_screen_returns(
+                    frames, prices, universe, model, membership_model
+                )
 
             # Build MultiIndex columns: (ticker, indicator_name)
-            df = self._build_multiindex_df(frames, model, universe)
+            df = self._build_multiindex_df(frames)
             _debug_df(f"[{model.name}] IndicatorData [{universe.value}]", df)
             by_universe[universe.value] = df
 
@@ -233,35 +246,37 @@ class IndicatorLayer:
                 scores.loc[~avail, ticker] = float("nan")
         return scores
 
-    @staticmethod
-    def _build_multiindex_df(
-        frames: list[pd.DataFrame],
-        model: Model,
+    def _add_screen_returns(
+        self,
+        frames: dict[str, pd.DataFrame],
+        prices: PriceData,
         universe: Universe,
-    ) -> pd.DataFrame:
-        """
-        Combine per-indicator DataFrames into a single DataFrame with
-        (ticker, indicator_name) MultiIndex columns.
+        model: Model,
+        membership_model: bool,
+    ) -> None:
+        if universe != Universe.OFFENSIVE or model.period_loss_threshold is None:
+            return
+        returns = compute_period_return(
+            prices.prices,
+            [tc.ticker for tc in model.offensive_tickers],
+            model.trading_frequency,
+            prices.trading_calendar,
+        )
+        masked = self._apply_availability(
+            returns,
+            prices.availability,
+            trading_calendar=prices.trading_calendar,
+            canonical_projection=membership_model,
+        )
+        frames[PERIOD_RETURN_COL] = masked.reindex(frames[LBP_SCORE_COL].index)
 
-        Each frame in `frames` is a date × ticker DataFrame for one indicator.
-        The indicator name is inferred from the order indicators appear in
-        model.indicators (LBP → "lbp_score").
-
-        If no indicators are configured, returns an empty DataFrame indexed
-        at an empty DatetimeIndex.
-        """
+    @staticmethod
+    def _build_multiindex_df(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
+        """Combine named frames on the original universe score grid."""
         if not frames:
             return pd.DataFrame()
-
-        indicator_names = _indicator_names_for(model.indicators)
-        if len(frames) != len(indicator_names):
-            raise ValueError(
-                f"Mismatch: {len(frames)} indicator frames but "
-                f"{len(indicator_names)} indicator names"
-            )
-
         parts = []
-        for frame, ind_name in zip(frames, indicator_names):
+        for ind_name, frame in frames.items():
             # Add indicator level to columns: ticker → (ticker, indicator_name)
             frame = frame.copy()
             frame.columns = pd.MultiIndex.from_tuples(
@@ -273,17 +288,11 @@ class IndicatorLayer:
         return pd.concat(parts, axis=1).sort_index(axis=1)
 
 
-def _indicator_names_for(indicators: list[str]) -> list[str]:
-    """Map model.indicators entries to their column name strings."""
-    mapping = {
-        "LBP": LBP_SCORE_COL,
-        # "DD": "dd_score",  # deferred — see DECISIONS.md
-    }
-    result = []
-    for ind in indicators:
-        if ind not in mapping:
-            raise ValueError(
-                f"Unknown indicator '{ind}'. Supported: {list(mapping.keys())}"
-            )
-        result.append(mapping[ind])
-    return result
+def _validate_lbp_indicators(indicators: list[str]) -> None:
+    for indicator in indicators:
+        if indicator != "LBP":
+            raise ValueError(f"Unknown indicator '{indicator}'. Supported: ['LBP']")
+    if len(indicators) != 1:
+        raise ValueError(
+            f"Mismatch: 1 indicator frames but {len(indicators)} indicator names"
+        )
