@@ -82,8 +82,10 @@ def _role_key(configs: list[TickerConfig]) -> RoleKey:
     return tuple(_config_key(c) for c in configs)
 
 
-def _has_calendar_dependent_lbp(model: Model) -> bool:
-    """Return whether an effective LBP requires a clean daily calendar."""
+def _requires_clean_calendar(model: Model) -> bool:
+    """Require clean dates for daily/weekly LBP or a sub-monthly loss screen."""
+    if model.period_loss_threshold is not None and model.trading_frequency != "ME":
+        return True
     taa_config = model.taa_config
     return taa_config is not None and any(
         {"D", "W"} & set(taa_config.lbp(universe).units) for universe in Universe
@@ -116,7 +118,7 @@ def _pricedata_key(model: Model) -> PriceDataKey:
         model.trade_execution,
         tuple(model.off_calendar_sources),
         # Preserves calendar-dependent raise vs full-index fallback on cache hits.
-        _has_calendar_dependent_lbp(model),
+        _requires_clean_calendar(model),
     )
 
 
@@ -823,10 +825,10 @@ def _build_trading_calendar(
         if len(fallback):
             return fallback
 
-    if _has_calendar_dependent_lbp(model):
+    if _requires_clean_calendar(model):
         raise TradingCalendarError(
             f"Model '{model.name}': no clean trading calendar could be determined "
-            "for daily- or weekly-unit LBP; add a clean-calendar asset or adjust "
+            "for calendar-dependent indicators; add a clean-calendar asset or adjust "
             "off_calendar_sources"
         )
     return full_index
