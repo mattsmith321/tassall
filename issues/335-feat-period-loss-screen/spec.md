@@ -10,7 +10,7 @@ ended is ineligible; the model holds the highest-ranked eligible candidate(s)
 `src/tassall/signals/signals.py`, `src/tassall/decisions/decisions.py`,
 `src/tassall/presentation/excel.py`, tests, docs (see Docs)
 **Branch:** feat/period-loss-screen  (this PR closes #335)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -128,8 +128,16 @@ order:
    that coercion, so `7.5` or `True` can reach this seam.
 2. Value outside `1..99`: `ModelError`
    `"Model '<name>': period_loss_threshold must be a whole number from 1 to 99 (got <v>)"`.
-3. `model.taa_config is None` (ASSET, PORTFOLIO): `ModelError`
+3. The model is not a TAA model: `ModelError`
    `"Model '<name>': period_loss_threshold applies only to TAA strategies; set it on the constituent sections"`.
+   A TAA model is one whose `strategy` is a TAA strategy AND whose
+   `taa_config` is not `None`. Both must hold. Checking `taa_config` alone
+   is not enough (review #3): a programmatic override can attach a
+   `taa_config` to a PORTFOLIO model, which then still dispatches as
+   PORTFOLIO (`orchestrator.py:623`) and would ignore the screen. Decide
+   "TAA strategy" the way hydration does: factor the `("XDM", "BAA")`
+   tuple in `_parse_strategy_specific` (`model_store.py:610`) into one
+   module constant used by both.
    This is deliberate fail-fast. A PORTFOLIO of `MODEL|` sleeves that carried
    the parameter would otherwise run unscreened and read as "the screen made
    no difference".
@@ -240,12 +248,36 @@ closes in two consecutive trading periods, where:
 - A *period* is a `trading_frequency` bucket that contains at least one
   canonical trading-calendar row. A bucket with no canonical row is not a
   period (a weekend on daily trading; a week the market never opened).
+- **Causality.** A canonical row may only contribute to a period whose
+  label is on or after the row's own date. A later price must never change
+  an earlier label's return.
 - A ticker's *period close* is its last non-NaN price on a canonical row
-  inside that period, or NaN if it has none.
+  inside that period, in the price frame AS MARKET DATA DELIVERS IT, or NaN
+  if the frame has none.
 - `period_return[p] = close[p] / close[p-1] - 1` over consecutive periods.
-  It is NaN when either close is NaN. Nothing is forward-filled, so a ticker
-  with no price in a period has no return for that period AND none for the
-  next one.
+  It is NaN when either close is NaN. This computation itself fills
+  nothing.
+
+**Prices as delivered: a carried-forward price counts (owner decision,
+review #3).** `MarketData.fetch` builds the availability mask and then
+forward-fills prices (`market_data.py:296-321`), so `PriceData.prices` has
+no interior NaN: a ticker priced 100, then missing for a period, then 80
+arrives as 100, 100, 80. The screen uses those prices unchanged:
+
+- In the missing period the return is 0% from the carried price, and the
+  availability mask (step 2 below) makes the cell NaN, as it does the score.
+- In the period the ticker comes back, the return is -20%, measured from
+  the last known price. It COUNTS: the cell is available, and the candidate
+  fails a 10 threshold. This matches how every LBP score already treats
+  carried prices, and how the research replay computed its one-month
+  return.
+- Only leading history has genuine NaN closes (before a ticker's first
+  price): there the return is NaN and the candidate passes.
+- A price observed while the ticker was outside its membership window is a
+  real price and counts as history. Membership gates only the decision
+  date, through the existing availability mask.
+- No per-period availability is carried into the endpoint calculation. That
+  alternative was considered and rejected.
 
 This is a new, self-contained computation. Drafts v1 and v2 reused the LBP
 period-performance code; review #2 showed that is wrong for this purpose in
@@ -281,12 +313,28 @@ Reference implementation (the definition above, literally):
 
 ```python
 calendar = prices.index if trading_calendar is None else trading_calendar
+if trading_frequency == "B":
+    calendar = calendar[calendar.dayofweek < 5]          # see "B cadence" below
 canonical = prices[[t for t in tickers if t in prices.columns]].reindex(calendar)
 closes = canonical.resample(trading_frequency).last()   # last non-NaN per bucket
 rows = pd.Series(1, index=calendar).resample(trading_frequency).count()
 closes = closes.loc[rows.index[rows > 0]]                # keep real periods only
-returns = closes / closes.shift(1) - 1.0                 # no fill
+returns = closes.pct_change(fill_method=None)            # one-period lookback, no fill
 ```
+
+**B cadence (review #3).** pandas assigns a Saturday or Sunday row to the
+PRECEDING Friday's `B` bucket, and Market Data's clean-calendar builder does
+not require weekdays, so a canonical weekend row can exist. Without the
+filter, a Sunday price of 75 after Thursday 100 and Friday 100 turns Friday's
+0% into -25%: a later price retroactively disqualifying Friday's leader. On
+`B` trading the canonical weekend rows are therefore dropped before
+bucketing, so a business-day label's close is the last canonical weekday
+close on or before it. The other supported cadences (`ME`, `W-MON`..`W-FRI`,
+`D`) already label a row on or after its date. The legacy score grid's own
+`B` behaviour is not changed by this spec.
+
+The arithmetic is a price lookback (`pct_change`). It is unrelated to
+Allocation's decision `shift(1)`, which stays the only decision shift.
 
 The result is indexed by the resample labels of the real periods (the same
 label convention the score frame uses). It does not depend on
@@ -688,13 +736,18 @@ local to their test file. Use `np.allclose` for float comparisons.
 - `7.5` -> integer `ModelError`. `0`, `-5`, `100` -> range `ModelError`.
 - Set on an ASSET model and on a PORTFOLIO model -> the "applies only to TAA
   strategies" `ModelError`, at load.
+- Bypass pin (review #3): a programmatic override on a PORTFOLIO model that
+  supplies a `taa_config` AND a threshold together still raises that
+  `ModelError`.
 - Set on a TAA model with an unsupported `trading_frequency` -> the cadence
   `ModelError`.
 - Repeated offensive names (D12): a screened model listing a ticker twice
   fails at load; the same list with the threshold unset loads; two tokens
   with the same ticker and different sources count as a repeat; the same
-  ticker in the offensive and defensive universes is accepted; a
-  re-entering universe-file member is accepted.
+  ticker in the offensive and defensive universes is accepted (use inline
+  ticker lists for this case: the existing universe-file role-disjointness
+  rule still forbids it for universe-file symbols); a re-entering
+  universe-file member is accepted.
 - The same failures through the override seam: `--set` of the threshold on
   a model that loads clean, AND a ticker-list override that creates a
   repeat on a model that loaded screened and clean (both via the CLI path
@@ -720,10 +773,21 @@ local to their test file. Use `np.allclose` for float comparisons.
 - `test_taa_scalar_only_preserves_warmup` passes UNCHANGED (unscreened to
   unscreened keeps the hand-built 37).
 - Every shipped TAA model's `warmup_days` is unchanged by this branch.
-- First usable decision, on dated fixtures: with monthly trading and a
-  short daily lookback, and with daily trading starting the Tuesday after
-  a three-day weekend, the one-period return at the last warmup row (the
-  row that drives the first live period) is non-NaN when the screen is on.
+- The stored floor is asserted directly on `model.warmup_days`,
+  independently of the fetch window (Market Data already fetches at least
+  one month of pre-start history, `market_data.py:253`, so a fetch-based
+  check would not exercise the `D` / `B` / weekly floors).
+- First usable decision, monthly: on a dated fixture with monthly trading
+  and a short daily lookback, the one-period return at the last warmup row
+  (the row that drives the first live period) is non-NaN when the screen
+  is on.
+- Holiday start, `D` and `B` trading (review #3): start Tuesday 2024-05-28
+  after the Monday holiday. Assert that Friday 05-24 has a usable return
+  (from Thursday), that the Monday 05-27 score-grid label has a NaN return
+  after alignment (it is not a period), and that Tuesday's return is
+  measured from Friday's close. Do NOT assert that Friday's decision drives
+  Tuesday: under today's Allocation contract Tuesday's input is the Monday
+  row, and this spec does not change that.
 - A `MODEL|` constituent section that sets the threshold loads through
   `load_section` and carries the field.
 
@@ -775,11 +839,20 @@ computed independently from the fixture prices, never by calling LBP code.
   01-19 has no canonical row, so it is not a period and has no label. The
   week ending 01-26 returns 100/80 - 1 = +25% (the change since the
   previous period's close). It must never return -20%.
-- A ticker-level gap (canonical rows exist in the period but the ticker
-  has no price in it): that period's return is NaN AND the next period's
-  return is NaN. Weekly and monthly variants.
+- Raw NaN closes (the function's own contract, as in leading history): on a
+  frame where a ticker has no price in a period, that period's return is
+  NaN AND the next period's return is NaN. Weekly and monthly variants.
+- Leading history: a ticker's first priced period has a NaN return.
 - An incomplete terminal week and an incomplete terminal month give a
   period-to-date return.
+- Review #3 `B` fixture: canonical closes Thursday 2024-06-27 = 100 and
+  Friday 06-28 = 100 give Friday 0%. Appending canonical rows Sunday
+  06-30 = 75 and Monday 07-01 = 75 leaves Friday at 0% and gives Monday
+  -25%.
+- Causality property, every supported cadence (`ME`, `W-FRI`, `W-MON`, `D`,
+  `B`), on a fixture whose calendar includes weekend rows: for a series of
+  cut dates, the returns computed on the data truncated at the cut equal
+  the full-data returns on every completed label before the cut.
 
 **Indicator (`tests/indicators/test_indicators.py`)**
 
@@ -798,6 +871,19 @@ computed independently from the fixture prices, never by calling LBP code.
   is NaN; (b) `ME` trading with D-unit scores -> the assembled frame has no
   2024-07-31 label. In both, the offensive frame's index equals the
   screen-off index.
+- `B` look-ahead through the Indicator layer: with a score fixture whose
+  leader is stable, the Friday `period_return` is identical before and
+  after appending weekend rows to the price frame and calendar.
+- Recovered ticker with Market Data-shaped inputs (review #3): prices
+  forward-filled to 100, 100, 80 over three periods and availability False
+  in the middle period. Through the Indicator layer the middle
+  `period_return` is NaN (masked) and the final one is -20%. Carried through
+  Signal and Decision at threshold 10, the recovered ticker is screened out
+  in the final period. This pins the owner decision that carried prices
+  count.
+- A new universe-file member whose prior-period price was observed outside
+  its membership window gets a real (non-NaN) return in its first member
+  period.
 - `TestIndicatorSelection` passes unchanged (LBP plus an unknown indicator
   raises; an unknown-only list yields empty frames).
 - Availability: an unavailable (date, ticker) cell is NaN in `period_return`
@@ -941,8 +1027,9 @@ Update in the same change:
 - `docs/layers/signals.md` - the two new `SignalData` frames and the
   single-ranking-pass rule.
 - `docs/layers/indicators.md` - the `period_return` column, its definition
-  (period, period close, no fill), why it does not reuse the LBP
-  period-performance code, and that it is not a `model.indicators` entry.
+  (period, causal period close, prices as delivered so a carried-forward
+  price counts), why it does not reuse the LBP period-performance code, and
+  that it is not a `model.indicators` entry.
 - `docs/layers/model-store.md` - the field, `validate_period_loss_threshold`
   at both seams (including distinct offensive names), the screened warmup
   and its three override cases.

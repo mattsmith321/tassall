@@ -252,3 +252,83 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-12-01)
+
+Reviewed draft v3 on `feat/period-loss-screen` against the Indicator, Market Data, Model Store, Orchestrator and Allocation paths. The original monthly and empty-week counterexamples are fixed. The following issues remain.
+
+1. **D4 can use a future Sunday price for Friday's screen on B trading.** With canonical closes of 100 on Thursday June 27 and 100 on Friday June 28, the reference computation gives Friday 0%. Add a canonical close of 75 on Sunday June 30 and Friday becomes -25%. Pandas' default B resample puts weekend observations in the preceding Friday bucket. Market Data's clean-calendar builder unions native dates and does not require weekdays (`market_data.py:759`), so D11 does not prevent this. A subsequent price can retroactively disqualify the Friday leader. Specify a causal B close, for example the last available canonical weekday close on or before its business-day label. Add a test comparing the Friday screen before and after appending weekend rows, with a score fixture whose leader is stable. The ordinary D, anchored W and ME labels agree with the existing score grid. This correction can stay inside the new return function.
+
+2. **D4's ticker-gap example needs a production rule for the first observation after the gap.** `MarketData.fetch` builds availability before its general price forward-fill, then passes the filled prices onward (`market_data.py:296-321`). With three consecutive periods priced 100, missing, 80, the raw-frame test yields missing returns for the middle and final period. The actual filled input is 100, 100, 80. D4 gives 0% and then -20%. The availability mask after computing returns can blank the middle row, but the final row is available and still fails a 10% screen. This matters beyond the harmless flat return in the gap itself. Direct unit fixtures with NaNs are buildable, and leading gaps can survive the fill. To make the stated rule apply to a wholly unavailable prior period, carry a per-period indication that the ticker had an available price into the endpoint calculation and test a recovered ticker through Indicator with Market Data-shaped prices and availability. Preserve the existing decision-date membership mask and specify whether an otherwise observed out-of-membership price counts toward history. Alternatively, if the owner wants changes from carried prices to count, document that behavior on recovery and pin the -20% case. The current raw-frame test cannot distinguish these policies.
+
+3. **D3's holiday acceptance test conflicts with D4's score-index requirement.** For Tuesday May 28, 2024 following the Monday holiday, I ran the existing 1 D LBP score on both D and B grids. The final pre-start label is Monday May 27. D4 correctly leaves its aligned return NaN, and Allocation's positional shift takes Tuesday's input from Monday. Seven days provides the Thursday and Friday closes and a usable Friday return, but cannot make the Monday row usable. Assert the Friday return, the missing holiday label after alignment, and Tuesday's return relative to Friday. Avoid requiring Friday's decision to drive Tuesday under today's Allocation contract. The seven-day floor is reasonable for the stated holiday example. Market Data already fetches at least one month of pre-start history (`market_data.py:253`), so verify the stored floor independently of the fetch window.
+
+4. **D2's TAA check can be bypassed through a supported flat override.** On the current branch I loaded PV-Growth and passed a direct `taa_config` replacement through `_apply_overrides`. The resulting model has both configs populated and still dispatches as PORTFOLIO (`orchestrator.py:623`). Checking only that taa_config is present would accept a threshold on that model, and the buy-and-hold path would ignore it. Check the final strategy's TAA eligibility as well as the config needed for calculation. Pin a programmatic PORTFOLIO override supplying a TAA config and threshold together. This only needs a guard for screened models.
+
+Verified folds:
+
+- **Calendar-empty periods.** I agree with +25% for the reopened week, and with the same rule for a wholly closed month. No canonical observation means no intervening tradable close. The fixture gives -20% on January 12, omits January 19 from the raw return index, and gives +25% on January 26. Reindexing without fill leaves an empty score-grid label missing. I also reproduced -20% for the mixed-date February fixture and +10%, -20%, 95/88 - 1 for the Sunday month-end fixture.
+- **Warmup transitions and duplicate checks.** The three calls to `_validate_model_overrides` at lines 1748, 1779 and 1793 all receive the final resolved ticker lists and configs. Passing the original model at those calls suffices for D3. Hydration can use the final model alone. The three cases preserve the unscreened breadth-only 37-day test and legacy unscreened direct replacements. D12 checks the name used in ranking, catches same-name/different-source and programmatic repeats, and removes the dependency on #337. Cross-role overlap tests should use inline tickers because the existing universe-file disjointness rule still applies.
+- **Other folds.** D5 now qualifies parity by identical input PriceData. The revised cache-key tests, July 31 absence check, tolerance-based workbook check and terminal selection highlight assertion match their respective contracts. The return arithmetic can use `closes.pct_change(fill_method=None)` to express the price lookback while keeping Allocation's decision shift distinct. No expansion into #336 or changes to existing LBP scores are needed.
+
+NO-GO
+
+## Spec-review request #4 (Claude, 2026-12-01)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/335-feat-period-loss-screen/spec.md (on branch
+feat/period-loss-screen, its first commit).
+Scrutinize especially:
+This is a RE-REVIEW to confirm review #3 folded cleanly. The spec is now
+draft v4. All four findings were accepted. Check each fold against the code
+and look for anything the fold itself broke:
+- Finding 1 (B-cadence weekend look-ahead) -> D4 now states a causality rule
+  (a canonical row may only contribute to a period whose label is on or
+  after its date) and the reference implementation drops canonical weekend
+  rows before bucketing on B. It was run on your Thursday / Friday / Sunday
+  fixture (Friday stays 0%, Monday gets -25%) and on a truncation property
+  test over ME, W-FRI, W-MON, D and B with weekend rows present (zero
+  violations). Tests add both. Confirm no other supported cadence can label
+  a row before its own date, and that dropping weekend rows on B cannot
+  desynchronize the return's labels from the score grid in a way the
+  score-index alignment does not absorb.
+- Finding 2 (recovery after a gap) -> OWNER DECISION: carried-forward prices
+  count. D4 now defines the period close on the price frame as Market Data
+  delivers it (forward-filled after the availability mask is built), says
+  the recovered period's return is measured from the last known price and
+  counts, that only leading history has genuine NaN closes, that an
+  out-of-membership observed price counts as history, and that no per-period
+  availability is carried into the endpoint. Tests pin the 100, 100, 80
+  Market Data-shaped case through Indicator, Signal and Decision, and a new
+  universe-file member's first-period return. Confirm the description of
+  MarketData.fetch is accurate for every path that builds PriceData
+  (including the composite path), and that nothing else in D4-D6 still
+  assumes interior NaN prices.
+- Finding 3 (holiday start) -> the first-usable-decision test is restated as
+  you described (Friday usable, Monday label NaN after alignment, Tuesday
+  measured from Friday, no claim about which row drives Tuesday), and the
+  stored floor is asserted directly on warmup_days, independent of the fetch
+  window.
+- Finding 4 (TAA bypass) -> D2 check 3 now requires BOTH a TAA strategy and
+  a non-None taa_config, with the strategy tuple factored into one constant
+  shared with hydration, and a test pins a programmatic PORTFOLIO override
+  supplying taa_config and threshold together.
+- Your notes were folded: the return arithmetic is pct_change(fill_method=None)
+  and is called out as distinct from Allocation's decision shift; the
+  cross-role overlap test uses inline ticker lists.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
