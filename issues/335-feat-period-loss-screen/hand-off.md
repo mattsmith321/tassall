@@ -516,3 +516,26 @@ Open, awaiting the owner's decision:
 After the fixes: full suite 2646 passed, 1 skipped; ruff format, ruff check,
 mypy and xenon clean. `pip-audit` still fails on the lockfile inherited from
 `main`.
+
+## Code-review finding 3 resolved (Claude, 2026-12-01)
+
+Owner decision: a score-grid label with no trading period of its own repeats
+the last real period's return, instead of being NaN (which passed every
+candidate). Recorded in the spec's "Post-implementation amendments".
+
+- `src/tassall/indicators/indicators.py`: new `_align_returns_to_score_grid`.
+  Labels that are real trading periods keep their own return, NaN included;
+  other labels take the carried value. Availability is applied after the
+  alignment. `period_return.py` is unchanged.
+- Tests written first and confirmed failing before the change:
+  `test_screen_repeats_on_a_terminal_label_with_no_trading_period` (a foreign
+  2024-07-01 row creates a 2024-07-31 label; the leader screened out at
+  06-30 stays screened out at 07-31, through Indicator, Signal and Decision),
+  plus the two assertions that had pinned NaN on the holiday label and the
+  extra terminal label, now asserting the repeated return.
+- `docs/layers/indicators.md` updated.
+
+After the change: full suite 2647 passed, 1 skipped; ruff format, ruff
+check, mypy and xenon clean. Screen-off parity re-run against `main` on a
+warm cache: 0 differences in 21,795 results cells and 127,654 debug cells.
+Screen-on TDM at 5: all 226 rows still match the independent recomputation.

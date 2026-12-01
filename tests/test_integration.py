@@ -478,3 +478,82 @@ def test_period_loss_screen_from_prices_to_holdings(n, gate, recovered, first_sl
             "A": False,
             "B": True,
         }
+
+
+def test_screen_repeats_on_a_terminal_label_with_no_trading_period():
+    """A foreign price row past the calendar end creates a new-month label.
+
+    Its scores repeat the last real month, so its screen must too: the leader
+    screened out at the real month-end must not come back as the current pick.
+    """
+    calendar = pd.bdate_range("2024-01-02", "2024-06-28")
+    month = calendar.month.to_numpy()
+    leader = np.select(
+        [month <= 3, month == 4, month == 5], [100.0, 130.0, 160.0], default=140.0
+    )
+    frame = pd.DataFrame(
+        {
+            "A": leader,
+            "B": 100.0 + np.arange(len(calendar)) * 0.05,
+            "GATE": 100.0 + np.arange(len(calendar)) * 0.2,
+            "DEF": 100.0,
+            "RF": 100.0,
+            "CPI": 100.0,
+        },
+        index=calendar,
+    )
+    outer = calendar.union(pd.to_datetime(["2024-07-01"]))
+    frame = frame.reindex(outer).ffill()
+    model = Model(
+        name="SCREEN",
+        description="",
+        strategy="XDM",
+        start_date=date(2024, 5, 1),
+        end_date=date(2024, 7, 1),
+        period_loss_threshold=10,
+        indicators=["LBP"],
+        taa_config=TaaConfig(default_lbp=LbpConfig([3], ["M"], [100])),
+        offensive_tickers=[TickerConfig(ticker=t, source="CSV") for t in ["A", "B"]],
+        defensive_tickers=[TickerConfig(ticker="DEF", source="CSV")],
+        possession_tickers=[TickerConfig(ticker="GATE", source="CSV")],
+        risk_free_ticker=TickerConfig(ticker="RF", source="CSV"),
+        benchmark_ticker=TickerConfig(ticker="B", source="CSV"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CSV"),
+    )
+    prices = PriceData(
+        prices=frame,
+        returns=frame.pct_change(),
+        availability=frame.notna(),
+        date_range=(outer[0].date(), outer[-1].date()),
+        tickers=list(frame),
+        source_frequencies=dict.fromkeys(frame, "D"),
+        trading_calendar=calendar,
+    )
+    indicators = IndicatorLayer().compute(prices, model)
+    offensive = indicators.by_universe["offensive"]
+    june, july = pd.Timestamp("2024-06-30"), pd.Timestamp("2024-07-31")
+    assert list(offensive.index[-2:]) == [june, july]
+    # A still leads on its three-month score, but lost 12.5% in June.
+    assert (
+        offensive.loc[june, ("A", "lbp_score")]
+        > offensive.loc[june, ("B", "lbp_score")]
+    )
+    assert np.allclose(offensive.loc[june, ("A", "period_return")], 140.0 / 160.0 - 1)
+    assert np.allclose(
+        offensive.loc[july, ("A", "period_return")],
+        offensive.loc[june, ("A", "period_return")],
+    )
+    signals = SignalLayer().compute(indicators, model)
+    decisions = DecisionLayer().compute(signals, model)
+    assert signals.by_universe["offensive"].loc[
+        [june, july], "next_asset_1"
+    ].tolist() == [
+        "A",
+        "A",
+    ]
+    picks = decisions.universe_assets["offensive"]["next_asset_1"]
+    assert picks.loc[[june, july]].tolist() == ["B", "B"]
+    assert decisions.offensive_screen.loc[[june, july], "screened_out"].tolist() == [
+        "A",
+        "A",
+    ]

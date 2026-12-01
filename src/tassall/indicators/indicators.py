@@ -262,13 +262,13 @@ class IndicatorLayer:
             model.trading_frequency,
             prices.trading_calendar,
         )
-        masked = self._apply_availability(
-            returns,
+        aligned = _align_returns_to_score_grid(returns, frames[LBP_SCORE_COL].index)
+        frames[PERIOD_RETURN_COL] = self._apply_availability(
+            aligned,
             prices.availability,
             trading_calendar=prices.trading_calendar,
             canonical_projection=membership_model,
         )
-        frames[PERIOD_RETURN_COL] = masked.reindex(frames[LBP_SCORE_COL].index)
 
     @staticmethod
     def _build_multiindex_df(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -286,6 +286,26 @@ class IndicatorLayer:
             parts.append(frame)
 
         return pd.concat(parts, axis=1).sort_index(axis=1)
+
+
+def _align_returns_to_score_grid(
+    returns: pd.DataFrame, score_index: pd.Index
+) -> pd.DataFrame:
+    """Put period returns on the offensive score grid.
+
+    A score-grid label that is a real trading period keeps its own return,
+    NaN included. A label with no trading period of its own (a holiday or
+    weekend label, or a terminal label created by a foreign price row)
+    carries scores repeated from the last real period, so it repeats that
+    period's return too. Leaving it NaN would pass every candidate and let
+    a leader that was just screened out be picked again on that row.
+    """
+    aligned = returns.reindex(score_index)
+    no_period = ~score_index.isin(returns.index)
+    if no_period.any():
+        carried = returns.reindex(score_index, method="ffill")
+        aligned.loc[no_period] = carried.loc[no_period]
+    return aligned
 
 
 def _validate_lbp_indicators(indicators: list[str]) -> None:

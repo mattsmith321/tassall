@@ -506,7 +506,11 @@ def test_screen_preserves_score_grid_with_foreign_terminal_rows(cadence, unit):
     if cadence == "ME":
         assert pd.Timestamp("2024-07-31") not in screened["offensive"].index
     else:
-        assert pd.isna(screened["offensive"][("SPY", "period_return")].iloc[-1])
+        # The extra score-grid label has no trading period of its own, so it
+        # repeats the last real period's return, as its scores do.
+        returns = screened["offensive"][("SPY", "period_return")]
+        assert np.isfinite(returns.iloc[-1])
+        assert np.allclose(returns.iloc[-1], returns.loc["2024-06-28"])
 
 
 def test_screen_one_month_matches_clean_single_term_scores():
@@ -532,7 +536,8 @@ def test_first_postholiday_return_uses_friday(cadence):
     frame = IndicatorLayer().compute(prices, model).by_universe["offensive"]
     returns = frame[("SPY", "period_return")]
     assert np.allclose(returns.loc["2024-05-24"], 100.5 / 100 - 1)
-    assert pd.isna(returns.loc["2024-05-27"])
+    # The holiday label is not a trading period: it repeats Friday's return.
+    assert np.allclose(returns.loc["2024-05-27"], returns.loc["2024-05-24"])
     assert np.allclose(returns.loc["2024-05-28"], 101.5 / 100.5 - 1)
 
 

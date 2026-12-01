@@ -1109,3 +1109,15 @@ Changes made after GO v5, from the maintainer's `/code-review` of the branch
 - The unscreened baseline of a screened section needs its own section:
   `--set` cannot clear a configured threshold (documented in
   `docs/MODEL-CONFIG.md`; a CLI way to clear it is not part of this change).
+- **D4 step 3 changed (owner decision): a score-grid label with no trading
+  period of its own repeats the last real period's return** instead of
+  being NaN. On such a label (a holiday or weekend label, or a terminal
+  label created by a foreign price row) the scores are already a repeat of
+  the last real period, so a NaN return passed every candidate and let a
+  leader that had just been screened out be picked again, including on a
+  terminal "current signal" row. A label that IS a real trading period
+  keeps its own return, NaN included. Availability is applied after the
+  alignment. The return frame's own labels and values (D4's definition)
+  are unchanged. This supersedes the "A score-frame label the return frame
+  lacks is NaN" sentence in D4 and the two test bullets that pinned NaN on
+  the holiday label and the extra terminal label.

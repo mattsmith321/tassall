@@ -46,8 +46,13 @@ uses its latest close. On B trading, weekend observations are excluded before
 resampling so a Sunday price cannot revise Friday's return.
 
 Market Data's forward-filled prices count, including pre-membership price
-history. Apply availability at decision time and align to the offensive score
-index without filling missing labels. The calculation lives in
+history. Align to the offensive score index, then apply availability at
+decision time. A score-grid label that is a real trading period keeps its own
+return, NaN included. A label with no trading period of its own (a holiday or
+weekend label, or a terminal label created by a foreign price row) repeats the
+last real period's return, because its scores are a repeat of that period too;
+left blank it would pass every candidate and let a just-screened-out leader be
+picked again. The calculation lives in
 `period_return.py` because the LBP frequency and anchoring rules serve a
 different purpose. It reads only signal prices through the requested end date.
 
