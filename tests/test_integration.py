@@ -6,8 +6,10 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from tassall.allocation.allocation import AllocationLayer
+from tassall.analytics.analytics import _build_current_model_signal
 from tassall.contracts import (
     LbpConfig,
     Model,
@@ -393,3 +395,86 @@ def test_historical_next_close_strategy_clips_and_flags_terminal_period() -> Non
     assert result.end_shortfall is True
     assert format_effective_window(model, result)[1] == "2024-02-29*"
     assert result.period_returns.index[-1] == pd.Timestamp("2024-02-29")
+
+
+@pytest.mark.parametrize(
+    ("n", "gate", "recovered", "first_slot"),
+    [
+        (1, 110.0, 80.0, "B"),
+        (2, 110.0, 80.0, "B"),
+        (1, 90.0, 80.0, "B"),
+        (1, 110.0, 90.0, "B"),
+        (1, 110.0, 90.01, "A"),
+    ],
+)
+def test_period_loss_screen_from_prices_to_holdings(n, gate, recovered, first_slot):
+    index = pd.date_range("2023-01-31", periods=6, freq="ME")
+    frame = pd.DataFrame(
+        {
+            "A": [30, 35, 100, 100, recovered, 72],
+            "B": [100, 101, 102, 103, 104, 105],
+            "GATE": [100, 100, 100, 100, gate, gate],
+            "DEF": [100] * 6,
+            "RF": [100] * 6,
+            "CPI": [100] * 6,
+        },
+        index=index,
+    )
+    available = frame.notna()
+    available.loc["2023-04-30", "A"] = False
+    model = Model(
+        name="SCREEN",
+        description="",
+        strategy="XDM",
+        start_date=index[-1].date(),
+        end_date=index[-1].date(),
+        num_assets=n,
+        period_loss_threshold=10,
+        indicators=["LBP"],
+        taa_config=TaaConfig(default_lbp=LbpConfig([4], ["M"], [100])),
+        offensive_tickers=[TickerConfig(ticker=t, source="CSV") for t in ["A", "B"]],
+        defensive_tickers=[TickerConfig(ticker="DEF", source="CSV")],
+        possession_tickers=[TickerConfig(ticker="GATE", source="CSV")],
+        risk_free_ticker=TickerConfig(ticker="RF", source="CSV"),
+        benchmark_ticker=TickerConfig(ticker="B", source="CSV"),
+        inflation_ticker=TickerConfig(ticker="CPI", source="CSV"),
+    )
+    prices = PriceData(
+        prices=frame,
+        returns=frame.pct_change(),
+        availability=available,
+        date_range=(index[0].date(), index[-1].date()),
+        tickers=list(frame),
+        source_frequencies=dict.fromkeys(frame, "ME"),
+    )
+    result = _make_strategy().run(prices=prices, model=model)
+    dec = result.decision_data
+    signal_date = index[-2]
+    period = result.indicator_data.by_universe["offensive"][("A", "period_return")]
+    assert pd.isna(period.loc["2023-04-30"])
+    assert np.allclose(period.loc[signal_date], recovered / 100 - 1)
+    assert (
+        dec.universe_assets["offensive"].loc[signal_date, "next_asset_1"] == first_slot
+    )
+    assert bool(dec.decisions.loc[signal_date, "overridden"]) == (
+        first_slot == "B" and n == 1 and gate > 100
+    )
+    weights = result.allocations.weights.iloc[-1]
+    if gate < 100:
+        assert weights["DEF"] == 1
+    elif n == 2:
+        assert weights["A"] == weights["B"] == 0.5
+    else:
+        assert weights[first_slot] == 1
+    assert np.allclose(
+        result.period_returns_df["offensive"].iloc[-1],
+        frame[first_slot].iloc[-1] / frame[first_slot].iloc[-2] - 1,
+    )
+    if n == 1 and gate > 100:
+        signal = _build_current_model_signal(result, model)
+        assert signal.selected_assets == ("B",)
+        context = next(t for t in signal.context_tables if t.universe == "offensive")
+        assert {row.ticker: row.is_selected for row in context.rows} == {
+            "A": False,
+            "B": True,
+        }

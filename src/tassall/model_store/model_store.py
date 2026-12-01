@@ -215,6 +215,10 @@ def validate_period_loss_threshold(model: Model) -> None:
         raise ModelError(
             f"{prefix} supports trading_frequency ME, W-MON..W-FRI, D or B (got {model.trading_frequency})"
         )
+    _validate_distinct_offensive_tickers(model, prefix)
+
+
+def _validate_distinct_offensive_tickers(model: Model, prefix: str) -> None:
     counts = Counter(config.ticker for config in model.offensive_tickers)
     repeated = sorted(ticker for ticker, count in counts.items() if count > 1)
     if repeated:

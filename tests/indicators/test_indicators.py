@@ -519,3 +519,45 @@ def test_screen_one_month_matches_clean_single_term_scores():
         frame.xs("lbp_score", axis=1, level=1),
         equal_nan=True,
     )
+
+
+@pytest.mark.parametrize("cadence", ["D", "B"])
+def test_first_postholiday_return_uses_friday(cadence):
+    model = make_model(lbp_lengths=[1], lbp_units=["D"], trading_frequency=cadence)
+    model.period_loss_threshold = 10
+    prices = make_daily_price_data(
+        ["SPY", "EFA", "IEF", "CASH"], start="2024-05-23", n_days=5
+    )
+    prices.trading_calendar = prices.prices.index.drop(pd.Timestamp("2024-05-27"))
+    frame = IndicatorLayer().compute(prices, model).by_universe["offensive"]
+    returns = frame[("SPY", "period_return")]
+    assert np.allclose(returns.loc["2024-05-24"], 100.5 / 100 - 1)
+    assert pd.isna(returns.loc["2024-05-27"])
+    assert np.allclose(returns.loc["2024-05-28"], 101.5 / 100.5 - 1)
+
+
+def test_prior_nonmember_price_counts_on_first_eligible_period():
+    prices = make_monthly_price_data(["SPY", "EFA", "IEF", "CASH"], n_months=3)
+    model = make_model(lbp_lengths=[1])
+    model.period_loss_threshold = 10
+    model.offensive_tickers[0].membership = ((date(2015, 2, 1), None),)
+    prices.availability.loc["2015-01-31", "SPY"] = False
+    frame = IndicatorLayer().compute(prices, model).by_universe["offensive"]
+    assert np.allclose(frame.loc["2015-02-28", ("SPY", "period_return")], 0.01)
+
+
+def test_friday_return_is_stable_through_indicator_with_weekend_data():
+    model = make_model(lbp_lengths=[1], lbp_units=["D"], trading_frequency="B")
+    model.period_loss_threshold = 10
+    prices = make_daily_price_data(
+        ["SPY", "EFA", "IEF", "CASH"], start="2024-06-26", n_days=3
+    )
+    layer = IndicatorLayer()
+    friday = pd.Timestamp("2024-06-28")
+    col = ("SPY", "period_return")
+    before = layer.compute(prices, model).by_universe["offensive"].at[friday, col]
+    prices.prices.loc[pd.Timestamp("2024-06-30")] = prices.prices.loc[friday] * 0.75
+    prices.availability.loc[pd.Timestamp("2024-06-30")] = True
+    prices.trading_calendar = prices.prices.index
+    after = layer.compute(prices, model).by_universe["offensive"].at[friday, col]
+    assert np.allclose(before, after)

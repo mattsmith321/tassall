@@ -61,7 +61,7 @@ class DecisionReason(Enum):
     """
 
     BEST_ASSET = "best_asset"  # clean case, no fallback needed
-    SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
+    SUBSTITUTION = "substitution"  # eligibility screen selected a lower-ranked asset
     AUDIBLE = "audible"  # stayed with possession asset
     PUNT = "punt"  # fell to defensive/offensive cross
     TIMEOUT = "timeout"  # cash
@@ -648,7 +648,7 @@ class PeriodDecision:
     signal_reason: DecisionReason  # what Signal recommended
     final_reason: DecisionReason  # what Decision actually chose
     overridden: bool  # did Decision override Signal?
-    override_cause: str | None  # "model_dd_threshold", "asset_dd_threshold", etc.
+    override_cause: str | None  # e.g. "period_loss_screen" or "no_eligible_offensive"
 
 
 @dataclass
@@ -656,10 +656,9 @@ class DecisionData:
     """
     Confirmed decisions + audit trail — the Decision layer's output.
 
-    Produced by: DecisionLayer.compute() (normally a confirmed pass-through;
-                 on membership models only, an offensive row with no eligible
-                 offensive asset falls back to available defensive
-                 selections); buy-and-hold strategies construct stubs.
+    Produced by: DecisionLayer.compute(). Screened models store the offensive
+    slot comparison and failed names in offensive_screen. A membership model
+    can fall back to defense when its offensive selection is empty.
     Consumed by: Allocation; Presentation (Possession, Offensive, and
                  Defensive Signals worksheet columns).
 
@@ -680,6 +679,7 @@ class DecisionData:
     # confirmed possession stance after any overrides
     # normally mirrors SignalData; may carry the empty-offensive fallback
     trading_frequency: str
+    offensive_screen: pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------

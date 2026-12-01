@@ -5,18 +5,17 @@ The Decision layer is the "Sideline": it consumes SignalData and either
 confirms or overrides the Signal layer's mechanical recommendations based
 on real-world field conditions (drawdown thresholds, Gate 2 checks, etc.).
 
-## Current implementation — confirmed pass-through
+## Current implementation
 
-Signal recommendations normally pass through unchanged. The one implemented
-override falls back to available defensive selections when a membership
-model's possession is offensive but its offensive selection is empty;
-membership-free models are always pure pass-through.
+A configured period-loss screen selects the best eligible offensive assets
+and records substitutions. Membership models also fall back to available
+defensive selections when an offensive-possession row has no offensive pick.
 
 ## What is deferred
 
 The following are explicitly deferred pending a decision-flags design session:
   - Gate 2 check (individual offensive asset vs. risk-free lbp_score)
-  - Asset-level drawdown threshold (SUBSTITUTION)
+  - Asset-level drawdown threshold
   - Model-level drawdown threshold (TIMEOUT)
   - AUDIBLE and TURNOVER transition-period overrides
   - Other PUNT fallbacks (Gate 2 fail / all assets DD-disqualified)
@@ -47,9 +46,11 @@ DecisionData.trading_frequency — carried forward from SignalData.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import NDArray
 
 from tassall.contracts import DecisionData, DecisionReason, Model, SignalData
 
@@ -64,6 +65,7 @@ _COL_OVERRIDE_CAUSE = "override_cause"
 # Possession string values — mirror Signal layer constants
 _POSSESSION_OFFENSIVE = "offensive"
 _POSSESSION_DEFENSIVE = "defensive"
+_PERIOD_LOSS_TOLERANCE = 1e-9
 _NO_ELIGIBLE_OFFENSIVE = "no_eligible_offensive"
 
 
@@ -79,8 +81,7 @@ class DecisionLayer:
     Consumes: SignalData, Model
     Produces: DecisionData
 
-    Normally a confirmed pass-through, with one empty-offensive fallback
-    that applies to membership models only.
+    Applies the configured offensive screen and membership fallback.
     """
 
     def compute(self, signals: SignalData, model: Model) -> DecisionData:
@@ -116,16 +117,29 @@ class DecisionLayer:
         decisions_df = _build_decisions_df(possession_series, fallback)
         logger.debug("Decisions DataFrame head:\n%s", decisions_df.head())
 
-        final_assets_df = _build_final_assets(signals, possession_series, model)
+        offensive = signals.by_universe[_POSSESSION_OFFENSIVE].copy()
+        screen = None
+        if model.period_loss_threshold is not None:
+            offensive, screen = _screen_offensive(
+                signals, offensive, model.period_loss_threshold
+            )
+            screen = _align_screen(screen, possession_series.index)
+            _audit_substitutions(
+                decisions_df, possession_series, screen, model.period_loss_threshold
+            )
+        final_assets_df = _build_final_assets(
+            signals, possession_series, model, offensive
+        )
         logger.debug("Final assets head:\n%s", final_assets_df.head())
 
         universe_assets = {
-            _POSSESSION_OFFENSIVE: signals.by_universe[_POSSESSION_OFFENSIVE].copy(),
+            _POSSESSION_OFFENSIVE: offensive,
             _POSSESSION_DEFENSIVE: signals.by_universe[_POSSESSION_DEFENSIVE].copy(),
         }
 
         result = DecisionData(
             decisions=decisions_df,
+            offensive_screen=screen,
             final_assets=final_assets_df,
             universe_assets=universe_assets,
             final_possession=possession_series,
@@ -271,10 +285,97 @@ def _apply_empty_offensive_fallback(
     return result, fallback
 
 
+def _ranked_failures(
+    names: NDArray[Any], returns: pd.DataFrame, threshold: int
+) -> NDArray[np.bool_]:
+    # Missing names get a dedicated NaN column, including when returns is empty.
+    positions = returns.columns.get_indexer(names.ravel()).reshape(names.shape)
+    values = np.column_stack(
+        (returns.to_numpy(dtype=float), np.full(len(returns), np.nan))
+    )
+    ranked = np.take_along_axis(values, positions, axis=1)
+    return ranked <= -(threshold / 100.0) + _PERIOD_LOSS_TOLERANCE
+
+
+def _joined_names(names: NDArray[Any], mask: NDArray[np.bool_]) -> list[str]:
+    return [" ".join(row[selected]) for row, selected in zip(names, mask, strict=True)]
+
+
+def _screen_offensive(
+    signals: SignalData, original: pd.DataFrame, threshold: int
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    ranking = signals.offensive_ranking
+    returns = signals.offensive_period_returns
+    if ranking is None or returns is None:
+        raise ValueError("Offensive screen requires rankings and period returns")
+
+    names = ranking.to_numpy(dtype=object)
+    valid = ranking.notna().to_numpy(dtype=bool)
+    failed = _ranked_failures(names, returns.reindex(ranking.index), threshold)
+    # Stable order within each class: eligible, failed, empty.
+    classes = np.where(valid, failed.astype(int), 2)
+    order = np.argsort(classes, axis=1, kind="stable")[:, : original.shape[1]]
+    picked = np.take_along_axis(names, order, axis=1)
+    slots = np.full(original.shape, None, dtype=object)
+    slots[:, : order.shape[1]] = picked
+    screened = pd.DataFrame(
+        slots, index=original.index, columns=original.columns, dtype=object
+    )
+
+    held = np.zeros(names.shape, dtype=bool)
+    np.put_along_axis(held, order, True, axis=1)
+    eligible_held = held & valid & ~failed
+    precedes_eligible = np.logical_or.accumulate(eligible_held[:, ::-1], axis=1)[
+        :, ::-1
+    ]
+    audit = pd.concat(
+        [
+            original.set_axis(
+                [f"signal_asset_{i + 1}" for i in range(original.shape[1])], axis=1
+            ),
+            screened.set_axis(
+                [f"screened_asset_{i + 1}" for i in range(original.shape[1])], axis=1
+            ),
+        ],
+        axis=1,
+    )
+    audit["screened_out"] = _joined_names(names, failed & ~held & precedes_eligible)
+    audit["failed_held"] = _joined_names(names, failed & held & valid)
+    return screened, audit.astype(object)
+
+
+def _align_screen(screen: pd.DataFrame, index: pd.Index) -> pd.DataFrame:
+    aligned = screen.reindex(index).astype(object)
+    aligned = aligned.where(aligned.notna(), None)
+    for column in ("screened_out", "failed_held"):
+        aligned[column] = aligned[column].fillna("").astype(object)
+    return aligned
+
+
+def _audit_substitutions(
+    decisions: pd.DataFrame, possession: pd.Series, screen: pd.DataFrame, threshold: int
+) -> None:
+    changed = possession.eq(_POSSESSION_OFFENSIVE) & screen["screened_out"].ne("")
+    dates = decisions.index[changed]
+    if len(dates):
+        decisions.loc[changed, _COL_FINAL_REASON] = DecisionReason.SUBSTITUTION.value
+        decisions.loc[changed, _COL_OVERRIDDEN] = True
+        decisions.loc[changed, _COL_OVERRIDE_CAUSE] = "period_loss_screen"
+        logger.info(
+            "Decision substitution: %d period(s) held a lower-ranked offensive asset "
+            "(period_loss_threshold=%d), %s to %s.",
+            len(dates),
+            threshold,
+            dates[0].date(),
+            dates[-1].date(),
+        )
+
+
 def _build_final_assets(
     signals: SignalData,
     possession_series: pd.Series,
     model: Model,
+    offensive: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """
     Build the final_assets DataFrame by mirroring Signal selections.
@@ -302,7 +403,7 @@ def _build_final_assets(
     ]
     output_cols = [f"final_asset_{i + 1}" for i in range(model.max_asset_slots)]
 
-    off_df = signals.by_universe["offensive"]
+    off_df = signals.by_universe["offensive"] if offensive is None else offensive
     def_df = signals.by_universe["defensive"]
 
     index = possession_series.index
