@@ -25,6 +25,7 @@ from time import perf_counter
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from tassall.contracts import (
     DecisionData,
@@ -818,3 +819,81 @@ class TestReasonsReexport:
         from tassall.decisions import reasons
 
         assert "DecisionReason" in reasons.__all__
+
+
+@pytest.mark.parametrize(
+    ("ranks", "fails", "n", "held", "out", "kept"),
+    [
+        ("ABC", "", 1, "A", "", ""),
+        ("ABCD", "AB", 1, "C", "A B", ""),
+        ("ABC", "ABC", 1, "A", "", "A"),
+        ("ABC", "A", 2, "BC", "A", ""),
+        ("ABCD", "ABD", 2, "CA", "B", "A"),
+        ("AB", "A", 2, "BA", "", "A"),
+        ("AB", "A", 3, "BA", "", "A"),
+    ],
+)
+def test_screen_selections_and_audit(ranks, fails, n, held, out, kept, caplog):
+    signals = _make_signal_data(
+        ["offensive", "defensive"], [list(ranks[:n])] * 2, ["DEF"] * 2, n
+    )
+    index = signals.by_universe["offensive"].index
+    signals.offensive_ranking = pd.DataFrame([list(ranks)] * 2, index=index)
+    signals.offensive_period_returns = pd.DataFrame(
+        {c: [-0.1 if c in fails else 0.1] * 2 for c in ranks}, index=index
+    )
+    model = _make_model(n)
+    plain = DecisionLayer().compute(signals, model)
+    assert plain.offensive_screen is None
+    model.period_loss_threshold = 10
+    with caplog.at_level("INFO", logger="tassall.decisions"):
+        result = DecisionLayer().compute(signals, model)
+    for row in result.universe_assets["offensive"].itertuples(index=False, name=None):
+        assert [c for c in row if pd.notna(c)] == list(held)
+    screen = result.offensive_screen
+    assert screen["screened_out"].tolist() == [out, out]
+    assert screen["failed_held"].tolist() == [kept, kept]
+    assert result.final_assets.iloc[0].dropna().tolist() == list(held)
+    assert result.final_assets.iloc[1].dropna().tolist() == ["DEF"]
+    pd.testing.assert_series_equal(result.final_possession, plain.final_possession)
+    assert (set(held) != set(ranks[:n])) == bool(out)
+    assert len(held) == min(n, len(ranks))
+    assert result.decisions.iloc[0].tolist() == [
+        "best_asset",
+        "substitution" if out else "best_asset",
+        bool(out),
+        "period_loss_screen" if out else None,
+    ]
+    assert result.decisions.iloc[1].tolist() == [
+        "best_asset",
+        "best_asset",
+        False,
+        None,
+    ]
+    assert sum("Decision substitution:" in r.message for r in caplog.records) == int(
+        bool(out)
+    )
+
+
+def test_screen_missing_returns_padding_and_membership_fallback():
+    model = _make_model(3)
+    model.period_loss_threshold = 10
+    model.offensive_tickers[0].membership = ((model.start_date, None),)
+    signals = _make_signal_data(
+        ["offensive"] * 3, [["A", "B"], None, None], ["DEF"] * 3, 3
+    )
+    off = signals.by_universe["offensive"].iloc[:2]
+    signals.by_universe["offensive"] = off
+    signals.offensive_ranking = off.copy()
+    signals.offensive_period_returns = pd.DataFrame(
+        {"A": [np.nan, np.nan]}, index=off.index
+    )
+    result = DecisionLayer().compute(signals, model)
+    assert result.final_assets.iloc[0].dropna().tolist() == ["A", "B"]
+    assert result.final_possession.tolist() == ["offensive", "defensive", "defensive"]
+    assert result.decisions.final_reason.tolist() == ["best_asset", "punt", "punt"]
+    screen = result.offensive_screen
+    assert screen["screened_out"].tolist() == ["", "", ""]
+    assert screen["failed_held"].tolist() == ["", "", ""]
+    assert screen.index.equals(result.final_possession.index)
+    assert screen.iloc[-1, :6].tolist() == [None] * 6

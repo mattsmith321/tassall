@@ -127,3 +127,7 @@ this index.
 - 2026-09-16 [Per-asset results tabs are opt-in (#314)](decisions/2026-09.md#2026-09-16-per-asset-results-tabs-are-opt-in-314)
 - 2026-09-17 [Membership-explained data gaps summarize, unexplained gaps stay loud (#310)](decisions/2026-09.md#2026-09-17-membership-explained-data-gaps-summarize-unexplained-gaps-stay-loud-310)
 - 2026-09-22 [Active-return series on MetricsResult and PV-style bar charts (#321)](decisions/2026-09.md#2026-09-22-active-return-series-on-metricsresult-and-pv-style-bar-charts-321)
+
+## 2026-12 - [decisions/2026-12.md](decisions/2026-12.md)
+
+- 2026-12-01 [One-period offensive loss screen (#335)](decisions/2026-12.md#2026-12-01-one-period-offensive-loss-screen-335)

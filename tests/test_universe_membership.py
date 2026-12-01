@@ -946,3 +946,20 @@ def test_absent_membership_score_column_stays_unexplained():
     )
 
     assert actual == [AssetLeadingShortfall("MISSING", "offensive", 4)]
+
+
+def test_screened_universe_member_can_leave_and_reenter(tmp_path):
+    store = _write_universe_model(
+        tmp_path,
+        "strategy: XDM\nuniverse_file: universe.csv\ndefensive_tickers: DEF\n"
+        "indicators: LBP\nlbp_lengths: 1\nlbp_units: M\nlbp_weights: 100\n"
+        "period_loss_threshold: 10\n",
+        "2020-12-31,A\n2021-01-31,B\n2021-02-28,A\n",
+    )
+    model = store.load("MODEL")
+    members = {tc.ticker: tc.membership for tc in model.offensive_tickers}
+    assert model.period_loss_threshold == 10
+    assert members["A"] == (
+        (date(2021, 1, 1), date(2021, 1, 31)),
+        (date(2021, 3, 1), None),
+    )

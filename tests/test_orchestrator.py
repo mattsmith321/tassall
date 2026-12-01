@@ -4212,3 +4212,31 @@ class TestExtractedRunBody:
         assert failure.failed
         assert failure.error_msg == "load failed"
         assert failure_paths == []
+
+
+def test_screen_frames_extend_debug_workbook_only_when_present():
+    inputs = _debug_excel_inputs()
+    _, _, signals, decisions, _, _ = inputs
+    signals.offensive_ranking = None
+    decisions.offensive_screen = None
+    names = [
+        "prices",
+        "returns",
+        "availability",
+        "dec_decisions",
+        "dec_assets",
+        "dec_possession",
+        "alloc_weights",
+        "alloc_possession",
+        "alloc_assets",
+        "alloc_signal_period",
+        "sim_portfolio",
+        "sim_returns",
+    ]
+    assert list(_collect_debug_sheets(*inputs)) == names
+    signals.offensive_ranking = pd.DataFrame({"rank_1": ["A"]})
+    decisions.offensive_screen = pd.DataFrame({"screened_out": ["A"]})
+    sheets = _collect_debug_sheets(*inputs)
+    assert set(sheets) == {*names, "sig_offensive_ranking", "dec_offensive_screen"}
+    assert sheets["sig_offensive_ranking"] is signals.offensive_ranking
+    assert sheets["dec_offensive_screen"] is decisions.offensive_screen

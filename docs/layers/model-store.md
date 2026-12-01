@@ -467,6 +467,22 @@ without building (and potentially failing to build) an unrelated model.
 
 ---
 
+## Period-loss threshold
+
+A blank or absent `period_loss_threshold` disables the screen. A section
+can explicitly blank an inherited value. Hydration and the final override
+seam both run `validate_period_loss_threshold` on the resolved model.
+The value must be a whole percent from 1 through 99. Screened models require
+an XDM or BAA strategy, a TAA config and distinct resolved offensive ticker
+names. Repeated names with different sources still collide in the ranking.
+
+For a screened model derive warmup from its final LBP configuration and impose
+a floor of 93 calendar days for ME, 24 for weekly, or 10 for D/B (three
+periods, so the close two periods before the first live label is fetched
+even when `start_date` is itself a period end). Clearing
+the screen restores the final LBP-derived warmup. Unscreened-to-unscreened
+overrides retain their usual warmup behavior.
+
 ## Layer Decisions
 
 Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions that

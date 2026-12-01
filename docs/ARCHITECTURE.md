@@ -244,6 +244,11 @@ contracts and their owners:
 | `BacktestResult`   | Simulation                           | Analytics, Presentation              |
 | `MetricsResult`    | Analytics                            | Presentation                         |
 
+For screened TAA models Indicator computes one-period offensive returns.
+Signal carries those returns and the full ranking. Decision publishes the
+screened sleeve, final picks and substitution audit before Allocation shifts
+holdings into the following period.
+
 Supporting types (same file): `TickerConfig`, `LbpConfig`, `TaaConfig`,
 `PortfolioConfig` (components of `Model`); `Universe`, `DecisionReason`,
 `PeriodDecision` (enums / row schemas); `CoverageGap` (Market Data trailing
@@ -389,7 +394,9 @@ batch as infrastructure errors.
   compose after any LBP rebuild and reuse the Model Store possession validators.
   The BREADTH+RANK check runs once against the fully composed `TaaConfig`, so it
   also covers weighting-only LBP overrides. Scalar-only changes do not rederive
-  `warmup_days`; only an LBP rebuild can change warmup.
+  `warmup_days`. Warmup changes on an LBP rebuild, and on a screened model
+  (`period_loss_threshold` set, or just cleared) it is rederived from the final
+  LBP configuration and cadence after every override.
 - `validate_frequency_compatibility` must stay immediately after the applicable
   Market Data fetch/assembly call — do not move or remove it.
 - Presentation receives `Model` (for the Parameters tab and tab gating) —
@@ -423,7 +430,7 @@ each layer doc's Deferred section.
   indicator; `indicators/drawdown.py` is reserved for it.
 - **Decision layer discretionary override logic** - Gate 2, drawdown
   thresholds, AUDIBLE/TURNOVER/TIMEOUT. The membership empty-offensive PUNT
-  fallback is implemented; other overrides remain deferred
+  fallback and offensive period-loss substitution are implemented. Other overrides remain deferred
   (`docs/layers/decisions.md`).
 - **DecisionProfile** — decision switches/levers defined separately from
   model definitions, so one model can run multiple ways without multiple

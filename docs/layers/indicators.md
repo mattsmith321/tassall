@@ -29,10 +29,32 @@ src/tassall/indicators/
     __init__.py
     indicators.py     ← IndicatorLayer entry point; mask + MultiIndex assembly
     lbp.py            ← compute_lbp() + frequency matrix, scope, tie-breaking
+    period_return.py  ← compute_period_return() for the period-loss screen
     (drawdown.py)     ← reserved for DD-as-indicator; does not exist yet
 ```
 
 ---
+
+## Offensive period return
+
+A configured period-loss screen adds `(ticker, period_return)` to the offensive
+frame. This derived field is independent of the user-selectable LBP indicator.
+It samples the last delivered price in each occupied trading-frequency bucket
+on the canonical calendar and compares consecutive closes with no additional
+fill. An empty bucket has no close. A partially completed terminal bucket
+uses its latest close. On B trading, weekend observations are excluded before
+resampling so a Sunday price cannot revise Friday's return.
+
+Market Data's forward-filled prices count, including pre-membership price
+history. Align to the offensive score index, then apply availability at
+decision time. A score-grid label that is a real trading period keeps its own
+return, NaN included. A label with no trading period of its own (a holiday or
+weekend label, or a terminal label created by a foreign price row) repeats the
+last real period's return, because its scores are a repeat of that period too;
+left blank it would pass every candidate and let a just-screened-out leader be
+picked again. The calculation lives in
+`period_return.py` because the LBP frequency and anchoring rules serve a
+different purpose. It reads only signal prices through the requested end date.
 
 ## Contracts
 
@@ -243,7 +265,6 @@ and defensive assets. Membership-free models retain the legacy ffill
 projection verbatim on every column.
 
 - **DD as indicator** — asset-level drawdown as a ranking/threshold
-  indicator; `drawdown.py` reserved; the `"DD"` registry slot in
-  `_indicator_names_for()` is commented out. Do not implement without
-  explicit instruction.
+  indicator; `drawdown.py` reserved; `_validate_lbp_indicators()` accepts
+  only `"LBP"` today. Do not implement without explicit instruction.
 - **Drawdown rolling window** — arrives with DD-as-indicator.

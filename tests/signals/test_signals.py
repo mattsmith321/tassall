@@ -1405,3 +1405,35 @@ class TestGapWarningSummarization:
         assert len(warns) == 1
         msg = warns[0].getMessage()
         assert "3 live-period" in msg and " to " in msg
+
+
+@pytest.mark.parametrize(("weighting", "first"), [("PERF", "B"), ("RANK", "A")])
+def test_full_offensive_ranking_preserves_slots_and_logs_once(weighting, first, caplog):
+    model = _make_model(num_assets=3, lbp_weighting=weighting)
+    ind = _make_indicator_data(
+        offensive_scores={"A": [1.0, np.nan, 1.0], "B": [2.0, np.nan, np.nan]},
+        dates=_ME_DATES[:3],
+    )
+    off = ind.by_universe["offensive"]
+    plain = SignalLayer().compute(ind, model)
+    assert plain.offensive_ranking is None and plain.offensive_period_returns is None
+    model.period_loss_threshold = 10
+    with pytest.raises(ValueError, match="period_return"):
+        SignalLayer().compute(ind, model)
+    returns = off.rename(columns={"lbp_score": "period_return"}, level="indicator")
+    ind.by_universe["offensive"] = pd.concat([off, returns], axis=1)
+    caplog.clear()
+    signals = SignalLayer().compute(ind, model)
+    for role in plain.by_universe:
+        pd.testing.assert_frame_equal(
+            signals.by_universe[role], plain.by_universe[role]
+        )
+    assert signals.offensive_ranking.shape == (3, 2)
+    assert signals.offensive_ranking.iloc[0, 0] == first
+    assert signals.offensive_ranking.iloc[1].isna().all()
+    assert signals.offensive_ranking.iloc[2, 0] == "A"
+    assert pd.isna(signals.offensive_ranking.iloc[2, 1])
+    assert sum("offensive signal:" in record.message for record in caplog.records) == 1
+    pd.testing.assert_frame_equal(
+        signals.offensive_period_returns, returns.xs("period_return", axis=1, level=1)
+    )

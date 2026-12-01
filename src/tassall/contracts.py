@@ -36,6 +36,7 @@ class Universe(Enum):
 
 POSSESSION_MODE_ABSOLUTE = "ABSOLUTE"
 POSSESSION_MODE_BREADTH = "BREADTH"
+PERIOD_RETURN_COL = "period_return"
 LBP_WEIGHTING_PERF = "PERF"
 LBP_WEIGHTING_RANK = "RANK"
 
@@ -60,7 +61,7 @@ class DecisionReason(Enum):
     """
 
     BEST_ASSET = "best_asset"  # clean case, no fallback needed
-    SUBSTITUTION = "substitution"  # asset DD threshold triggered, used 2nd asset
+    SUBSTITUTION = "substitution"  # eligibility screen selected a lower-ranked asset
     AUDIBLE = "audible"  # stayed with possession asset
     PUNT = "punt"  # fell to defensive/offensive cross
     TIMEOUT = "timeout"  # cash
@@ -473,8 +474,8 @@ class Model:
 
     warmup_days is the derived calendar-day span of price history required
     before start_date to warm up all indicators. It is internal, computed by
-    Model Store from the LBP configuration, never set from INI, and not
-    user-overridable.
+    Model Store from the LBP configuration and optional period-loss screen.
+    Users cannot override the derived span.
 
     Ticker fields: `tickers` is the traded list for ASSET/PORTFOLIO
     strategies; the three universe lists drive TAA strategies. Both groups
@@ -509,7 +510,8 @@ class Model:
     trade_execution: str = TRADE_EXECUTION_SIGNAL_CLOSE
     num_assets: int = 1
     num_defensive_assets: int = 1
-    warmup_days: int = 0  # derived calendar-day span; not user-overridable
+    period_loss_threshold: int | None = None
+    warmup_days: int = 0  # LBP history and, when screened, two period closes
     start_date: date = field(default_factory=lambda: date(1998, 1, 1))
     end_date: date = field(default_factory=lambda: date(2026, 4, 30))
     open_run: bool = False  # derived: requested end_date reaches today or later
@@ -579,6 +581,8 @@ class IndicatorData:
         columns: MultiIndex (ticker, indicator), e.g. ("SPY", "lbp_score")
     Access pattern: df.xs("lbp_score", axis=1, level="indicator").
 
+    Screened offensive frames also carry period_return per ticker.
+
     NaN score = ticker unavailable that period (availability mask applied);
     the Signal layer treats NaN as ineligible for ranking.
     """
@@ -617,13 +621,15 @@ class SignalData:
     False. Buy-and-hold stubs leave this field as None.
 
     All values are END-of-period recommendations for the NEXT period —
-    no shift applied here (Allocation's job). Selections only: scores stay
-    in IndicatorData; DecisionReason is entirely a Decision layer concern.
+    no shift applied here (Allocation's job). Screened models also carry the full offensive
+    ranking and period returns for Decision. Scores remain in IndicatorData.
     """
 
     by_universe: dict[str, pd.DataFrame]
     trading_frequency: str  # carried forward
     possession_winners: pd.DataFrame | None = None
+    offensive_ranking: pd.DataFrame | None = None
+    offensive_period_returns: pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -642,7 +648,7 @@ class PeriodDecision:
     signal_reason: DecisionReason  # what Signal recommended
     final_reason: DecisionReason  # what Decision actually chose
     overridden: bool  # did Decision override Signal?
-    override_cause: str | None  # "model_dd_threshold", "asset_dd_threshold", etc.
+    override_cause: str | None  # e.g. "period_loss_screen" or "no_eligible_offensive"
 
 
 @dataclass
@@ -650,10 +656,9 @@ class DecisionData:
     """
     Confirmed decisions + audit trail — the Decision layer's output.
 
-    Produced by: DecisionLayer.compute() (normally a confirmed pass-through;
-                 on membership models only, an offensive row with no eligible
-                 offensive asset falls back to available defensive
-                 selections); buy-and-hold strategies construct stubs.
+    Produced by: DecisionLayer.compute(). Screened models store the offensive
+    slot comparison and failed names in offensive_screen. A membership model
+    can fall back to defense when its offensive selection is empty.
     Consumed by: Allocation; Presentation (Possession, Offensive, and
                  Defensive Signals worksheet columns).
 
@@ -674,6 +679,7 @@ class DecisionData:
     # confirmed possession stance after any overrides
     # normally mirrors SignalData; may carry the empty-offensive fallback
     trading_frequency: str
+    offensive_screen: pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------

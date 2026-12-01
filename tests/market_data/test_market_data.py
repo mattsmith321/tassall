@@ -2169,3 +2169,33 @@ class TestCanonicalTradingCalendar:
 
         assert monthly_result is not None
         assert monthly_result.trading_calendar.equals(monthly_result.prices.index)
+
+
+@pytest.mark.parametrize("cadence", ["D", "B", "W-TUE"])
+def test_period_loss_screen_cannot_reuse_unsafe_calendar(cadence):
+    model = replace(
+        _calendar_test_model(unit="M"),
+        trading_frequency=cadence,
+        off_calendar_sources=["YF|ASSET", "CSV|BM"],
+    )
+    market = make_market_data(_calendar_price_map())
+    market.fetch(model)
+    with pytest.raises(TradingCalendarError, match="no clean trading calendar"):
+        market.fetch(replace(model, period_loss_threshold=10))
+
+
+def test_calendar_cache_shared_across_threshold_values():
+    model = replace(
+        _calendar_test_model(unit="M"),
+        trading_frequency="W-FRI",
+        period_loss_threshold=5,
+    )
+    market = make_market_data(_calendar_price_map())
+    assert market.fetch(model) is market.fetch(replace(model, period_loss_threshold=10))
+    monthly = replace(model, trading_frequency="ME")
+    assert _pricedata_key(monthly) == _pricedata_key(
+        replace(monthly, period_loss_threshold=None)
+    )
+    assert _pricedata_key(monthly) != _pricedata_key(
+        replace(monthly, period_loss_threshold=None, warmup_days=4)
+    )

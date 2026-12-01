@@ -93,6 +93,14 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `prices` past `end_date` leaks future data into signals). Execution-price
   sampling lives in the Simulation layer; `signal_close` runs the verbatim
   legacy path.
+- **Period-loss screen (#335)** - the one-period return lives in
+  `indicators/period_return.py` and counts `trading_calendar` rows; it
+  deliberately does NOT reuse the LBP period-performance code (three review
+  rounds showed that gives wrong returns), and a later price must never change
+  an earlier period's return. The Decision layer screens from `SignalData`
+  only (Signal carries the full offensive ranking and the returns), never from
+  `IndicatorData` or prices. With `period_loss_threshold` unset every output
+  must stay identical.
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
@@ -108,8 +116,10 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `docs/ARCHITECTURE.md` → "Deferred / Future" (DD indicator, discretionary
   Decision override logic, Web UI, rule-driven dynamic universes, plugins,
   ...). Point-in-time membership-file universes and the membership
-  empty-offensive fallback landed via #199; everything beyond them stays
-  deferred. Do not implement any of them without explicit instruction.
+  empty-offensive fallback landed via #199, and the one-period offensive
+  loss screen landed via #335; everything beyond them stays deferred,
+  including every other discretionary Decision override. Do not implement
+  any of them without explicit instruction.
 
 ---
 

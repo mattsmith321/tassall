@@ -172,12 +172,16 @@ windowed pre-join native index and emits `PriceData.trading_calendar`.
   native index. This is the normal clean-calendar path for ASSET and PORTFOLIO,
   which have no ranked TAA roles.
 - If the benchmark is also excluded or has no native dates, a model with any
-  effective daily- or weekly-unit LBP raises `TradingCalendarError` without
-  aborting its batch. A model containing neither unit instead receives the full
+  effective daily- or weekly-unit LBP, or an active daily/business-day/weekly
+  period-loss screen, raises `TradingCalendarError` without
+  aborting its batch. A model without a clean-calendar requirement receives the full
   `prices.index`, preserving its prior effective behavior when no safe calendar
   can be determined.
 
-Both the resolved calendar-dependent-unit gate and `off_calendar_sources` are members of the
+Threshold values with equal warmup and the same clean-calendar requirement
+share assembled prices. An ME screen only affects the key if warmup grows.
+
+Both the resolved clean-calendar requirement and `off_calendar_sources` are members of the
 assembled-`PriceData` cache key. The gate remains behavior-determining because
 it selects failure versus full-index fallback when no safe calendar exists;
 retaining it prevents a cached M-only fallback from bypassing a D/W error.
