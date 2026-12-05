@@ -6,7 +6,7 @@ model becomes a hard `ModelError`, at load and after CLI overrides
 `src/tassall/orchestrator.py`, `src/tassall/allocation/allocation.py`
 (docstring only), tests, docs (see Docs)
 **Branch:** mod/distinct-role-tickers  (this PR closes #337)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -111,11 +111,11 @@ A model with at least one repeat in at least one role fails with `ModelError`.
 Why name-only: price columns are keyed by the exact ticker spelling, with no
 source in the key. For two entries with identical spelling:
 
-- same source: `MarketDataLayer._collect_configs` keeps the first config for
+- same source: `MarketData._collect_configs` keeps the first config for
   the `(ticker, source)` pair, so a second entry with different date bounds
   or a different backfill chain is ignored. It does not implement a
   hand-over.
-- different sources: `MarketDataLayer.fetch` writes both into the same
+- different sources: `MarketData.fetch` writes both into the same
   `raw_by_ticker[config.ticker]` key, so they collide.
 
 So identically spelled repeats never give two usable series.
@@ -388,7 +388,9 @@ belongs beside an existing test named below.
   specs; running them gives two successful records and one failed record
   (the pair variant) whose `error_msg` contains
   `'offensive_tickers' repeats SPY`, and
-  `orch._execute_loaded_run.call_count == 2`.
+  `orch._execute_loaded_run.call_count == 2`. Both batch-isolation tests use
+  a model with `period_loss_threshold` unset and assert the D2 text, so they
+  exercise this rule and cannot pass on any screen-specific check.
 - `tests/presentation/test_cli_sweep.py::...::test_pool_is_deduped_in_input_order`
   stays as is and still passes: the EV expansion and its exact-token
   de-duplication are unchanged (D1).

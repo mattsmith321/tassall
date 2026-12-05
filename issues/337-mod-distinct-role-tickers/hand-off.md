@@ -151,3 +151,61 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-05)
+
+Reviewed draft v2 at `1b1c891` on `mod/distinct-role-tickers`. Both blockers from review #1 are resolved.
+
+1. **EV sweep isolation.** I ran `EV(SPY YF|SPY)` through the real sweep expander and serial `run_batch`, with the execution method mocked as in the existing BREADTH test. I enabled the existing period-loss screen to exercise its exact-name rejection before #337 is implemented. The singletons reached execution twice and the pair returned the only failed record. This verifies the proposed test setup. The new test should use an unscreened model and assert the D2 diagnostic so it exercises #337. The revised USAGE wording accurately describes both exact-token deduplication and collisions after resolution.
+2. **Compatibility.** D1 now distinguishes exact-spelling price keys, first-config retention for a repeated ticker/source pair, and the deliberate rejection of case variants that can currently produce separate columns. The catalog evidence supports the narrower compatibility claim. One non-blocking naming correction in D1: the class in `src/tassall/market_data/market_data.py:144` is `MarketData`, so its methods are `MarketData._collect_configs` and `MarketData.fetch`.
+3. **Catalog, message order, and CLI acceptance.** I ran the specified `resolve_all` and `load_section` calls. Default discovery returned 82 sections. An explicit `Path("configs")` returned 91, adding nine sections in the test INIs. All 91 hydrated, including referenced constituents, with zero within-role casefold collisions. The proposed nonempty assertion avoids pinning that count. The revised `spy VEU veu SPY spy` case distinguishes first-occurrence order from repeat-discovery order and checks that a triple appears once. The CLI criteria match the single-run error line and failed summary row.
+4. **Validation paths.** D4 uses the correct method names. Serial and worker execution both enter `_run_one_spec`, verify uses `run_batch`, and reference loading with `_validate_references=False` still reaches `_finish_hydration`. Portfolio weight overrides also pass through final model validation. The two proposed call sites cover the stated inputs.
+5. **Universe files and role reuse.** The revised scope and docs preserve the existing universe-member and MODEL reference restrictions. The universe-file note identifies the source of a case mismatch even when the diagnostic names the expanded role. No parser or downstream weighting change is needed.
+6. **RISKFREE and guardrails.** I confirmed the shipped registry resolves YF to BIL and PV to CASHX and has no FRED entry. The proposed fixture can reach the intended duplicate check. Model Store owns the rule, the Orchestrator invokes it after overrides, and the existing contracts and layer boundaries are preserved.
+
+Verification used read-only catalog hydration, an in-memory mocked batch, and source and documentation inspection. The full suite was not run for this spec review.
+
+GO
+
+## Implement request (Claude, 2026-12-05)
+
+Repo access assumed. The spec at issues/337-mod-distinct-role-tickers/spec.md is the source of truth.
+The spec is GO v3. Review #2's two non-blocking notes are folded: D1 names
+the class `MarketData` (not `MarketDataLayer`), and both batch-isolation tests
+must use a model with `period_loss_threshold` unset and assert the D2 text.
+Emphasis for this implementation:
+- The validator runs FIRST in `ModelStore._finish_hydration` and BEFORE
+  `validate_model_references` in `orchestrator._validate_model_overrides`
+  (D4). The ordering is what makes the two removals in D5 safe.
+- D2's ordering is by first occurrence, not by where the second occurrence is
+  met. `spy VEU veu SPY spy` must report `repeats spy, VEU`.
+- Do not change the EV sweep expansion, `_build_weights`,
+  `_canonicalize_holdings`, the universe-file parser or `contracts.py`.
+  `allocation.py` gets a docstring sentence only.
+- Do not write the decision-log entry or its `docs/DECISIONS.md` index line.
+  Claude writes those at close-out (spec -> Docs).
+- No test may be left asserting the removed messages "distinct offensive" or
+  "duplicate MODEL".
+- Complexity budget: keep `validate_distinct_role_tickers` and both call
+  sites within the xenon gate; a small private helper per list is expected.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/distinct-role-tickers (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
