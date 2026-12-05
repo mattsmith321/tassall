@@ -3173,7 +3173,7 @@ class TestModelConstituentValidation:
         "reference, other, match",
         [
             ("Metrics", "AGG", "reserved output"),
-            ("spy", "SPY", "reserved output"),
+            ("spy", "AGG", "reserved output"),
             ("'Core", "AGG", "safe Excel"),
             ("Bad/Name", "AGG", "safe Excel"),
             ("History", "AGG", "safe Excel"),
@@ -3231,7 +3231,7 @@ class TestModelConstituentValidation:
             "tickers: MODEL|Core MODEL|core\nportfolio_weights: 50 50\n",
         )
 
-        with pytest.raises(ModelError, match="duplicate MODEL"):
+        with pytest.raises(ModelError, match="'tickers' repeats Core"):
             store.load("BLEND")
 
     @pytest.mark.parametrize(

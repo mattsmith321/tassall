@@ -61,7 +61,7 @@ def test_inheritance_and_warmup(tmp_path):
         ("period_loss_threshold: -5", "1 to 99"),
         ("period_loss_threshold: 100", "1 to 99"),
         ("trading_frequency: QS", "supports trading_frequency"),
-        ("offensive_tickers: YF|SPY PV|SPY", "distinct offensive"),
+        ("offensive_tickers: YF|SPY PV|SPY", "'offensive_tickers' repeats SPY"),
         ("strategy: ASSET\ntickers: SPY", "only to TAA"),
         ("strategy: PORTFOLIO\ntickers: SPY\nportfolio_weights: 100", "only to TAA"),
     ],
@@ -79,7 +79,7 @@ def test_invalid_section(tmp_path, fields, reason):
     ]
     + [
         ({"trading_frequency": "QS"}, "supports trading_frequency"),
-        ({"offensive_tickers": ["SPY", "SPY"]}, "distinct offensive"),
+        ({"offensive_tickers": ["SPY", "SPY"]}, "'offensive_tickers' repeats SPY"),
     ],
 )
 def test_invalid_final_overrides(tmp_path, overrides, reason):
@@ -99,8 +99,7 @@ def test_portfolio_cannot_bypass_strategy_check():
         )
 
 
-def test_only_screened_within_role_repeats_fail(tmp_path):
-    assert section(tmp_path, "offensive_tickers: SPY SPY").period_loss_threshold is None
+def test_screened_model_allows_cross_role_reuse(tmp_path):
     assert (
         section(
             tmp_path, "defensive_tickers: SPY", "period_loss_threshold: 10"

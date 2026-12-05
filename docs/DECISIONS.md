@@ -131,3 +131,4 @@ this index.
 ## 2026-12 - [decisions/2026-12.md](decisions/2026-12.md)
 
 - 2026-12-01 [One-period offensive loss screen (#335)](decisions/2026-12.md#2026-12-01-one-period-offensive-loss-screen-335)
+- 2026-12-05 [A ticker may appear only once per model role (#337)](decisions/2026-12.md#2026-12-05-a-ticker-may-appear-only-once-per-model-role-337)

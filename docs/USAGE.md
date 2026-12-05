@@ -562,8 +562,11 @@ exactly one ticker and none may be blank. Bare ticker sweep values are no longer
 accepted; use `--set` for one value.
 
 `EV(SPY VEU VTI)` on a ticker-list field enumerates all `2^n - 1` non-empty,
-unordered subsets of its explicit, whitespace-separated pool. Duplicate pool
-members are removed in first-seen order. Comma-separated pools, reversal, empty
+unordered subsets of its explicit, whitespace-separated pool. Identical tokens are
+deduplicated in first-seen order. If a brace element or EV subset contains
+a repeated resolved ticker name, that variant fails and its siblings still
+run. For example, `EV(SPY YF|SPY)` produces two valid singletons and a pair
+that fails because both tokens resolve to SPY. Comma-separated pools, reversal, empty
 pools, and ticker EV on a single-ticker field are rejected. Ticker EV expands
 immediately and may be combined with `lbp_lengths` overrides; it has no model
 arity dependency and no variant-count cap.

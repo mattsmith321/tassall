@@ -12,7 +12,11 @@ universe_file: universes/example-top5.csv
 
 Rows use `YYYY-MM-DD,TICKER[,TICKER...]`; the snapshot becomes active the day
 after its date and stays active through the next snapshot date. The final row
-is open-ended. `universe_file` is not a CLI override or sweep field.
+is open-ended. Use consistent symbol spelling across snapshots. A member can
+leave and re-enter with the same spelling. Case variants such as `aapl` and
+`AAPL` produce a repeat error naming the role populated by the CSV
+(`offensive_tickers` on XDM/BAA or `tickers` on PORTFOLIO).
+`universe_file` is not a CLI override or sweep field.
 
 Author's-eye reference for the `configs/*.ini` fields that define a **model**
 (a parameterized instance of a strategy). It answers "what do I set, what are
@@ -95,7 +99,7 @@ parameter: `--set name=...` is rejected, so rename the INI section instead.
 | `off_calendar_sources` | space-separated `SOURCE\|SYMBOL` tokens | `FRED\|DTB3 YF\|GC=F` | Source-qualified chain segments that cannot define the canonical calendar used by daily- and weekly-unit LBP. Each token must contain exactly one `\|` with non-empty sides; bare symbols and globs are rejected. The setting has no effect when the model has neither unit. |
 | `num_assets` | int ≥ 1 | 1 | Top-T offensive assets held each period. With fewer than T eligible tickers, remaining slots stay empty (not an error). Most Dual-Momentum models are `1`. |
 | `num_defensive_assets` | int ≥ 1 | 1 | Top-TD defensive assets held each defensive period, independent of `num_assets`. TD=1 matches GEM/VAA and is the PV-validated default; Keller-style BAA may use TD=3 even when T=1. This flat integer is sweepable. |
-| `period_loss_threshold` | whole percent, 1-99 | unset (off) | XDM/BAA offensive screen on ME, W-MON through W-FRI, D or B. An offensive candidate whose return over the trading period just ended is minus this percent or worse is ineligible; the model holds the highest-ranked eligible candidate, or the original pick when none passes. Possession and the defensive universe are never changed. Requires distinct offensive ticker names. Set on constituent sections. A shared default must be blanked for any ASSET or PORTFOLIO section that inherits it. `--set` cannot switch a configured screen off, so the unscreened baseline of a screened section needs its own section with the value blank or absent. |
+| `period_loss_threshold` | whole percent, 1-99 | unset (off) | XDM/BAA offensive screen on ME, W-MON through W-FRI, D or B. An offensive candidate whose return over the trading period just ended is minus this percent or worse is ineligible; the model holds the highest-ranked eligible candidate, or the original pick when none passes. Possession and the defensive universe are never changed. Set on constituent sections. A shared default must be blanked for any ASSET or PORTFOLIO section that inherits it. `--set` cannot switch a configured screen off, so the unscreened baseline of a screened section needs its own section with the value blank or absent. |
 | `start_date` | `YYYY-MM-DD` | `1998-01-01` | Simulation start. Rows before it are warmup (indicators still compute; see Simulation warmup truncation). Requesting earlier than the data supports flags an effective-window shortfall (asterisk in summary), it does not error. |
 | `end_date` | `YYYY-MM-DD` or blank | blank | Simulation end. Blank (the shipped default) runs open-ended to the latest available data (see `docs/USAGE.md`); pin a date for reproducible windows. |
 | `start_balance` | number | `1000` | Starting portfolio value. Cosmetic for ratio metrics (CAGR/UPI); only affects Final Balance scale. |
@@ -112,11 +116,18 @@ Reference tickers (used for math, never held):
 backfill chains) is documented once, authoritatively, in
 `docs/layers/model-store.md` → "Ticker Token Grammar." Not restated here.
 
+**One ticker, once per list.** Each ticker list, including `tickers`, accepts
+a resolved name only once, ignoring case, source, date bounds and backfill.
+For example, `YF|SPY CSV|spy` repeats the same name and the model fails to
+load. A ticker can serve in different roles, subject to the universe-file and
+MODEL reference rules.
+
 ---
 
 ## Ticker roles — TAA strategies (XDM / BAA)
 
-These three lists are distinct roles, not interchangeable universes:
+These three lists are distinct roles, not interchangeable universes. A ticker
+may appear only once within any one of them (it may appear in more than one):
 
 | Field | Role | Impact / gotcha |
 |---|---|---|

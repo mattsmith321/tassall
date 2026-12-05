@@ -85,6 +85,8 @@ shift-vs-no-shift producer distinction live in the class docstring in
      actually selected. A ticker occupying k slots accumulates `k / n_filled`
      (slots add rather than overwrite — 2026-07-18 fix; previously a
      duplicate would have silently produced a row summing below 1.0).
+     Since #337, loaded and overridden models select distinct tickers per
+     sleeve. The k/n rule still applies to directly supplied slots.
    - A chosen ticker missing from the column set logs a WARNING and its
      weight is deliberately dropped (the row will not sum to 1.0) —
      surfacing the upstream model/decision inconsistency instead of

@@ -272,6 +272,9 @@ def _build_weights(
         do not overwrite) — the sums-to-1.0 invariant holds even if a
         future Decision override produces duplicate slots.
 
+    Loaded and overridden models have distinct tickers per role (#337).
+    The k/n rule also covers directly constructed slots.
+
     Analytics' `_canonicalize_holdings` (analytics.py) mirrors this k/n rule
     for the Trades surface; a change to the weighting here must change there
     too, or the trade log reports weights the simulation did not hold.
