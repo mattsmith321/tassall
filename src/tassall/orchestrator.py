@@ -61,6 +61,7 @@ from tassall.model_store.model_store import (
     lbp_warmup_days,
     period_loss_warmup_days,
     validate_asset_cardinalities,
+    validate_distinct_role_tickers,
     validate_model_status,
     validate_period_loss_threshold,
     validate_portfolio_trade_execution,
@@ -1436,6 +1437,7 @@ def _validate_model_overrides(
         _validate_trade_execution_override(model),
         model_store,
     )
+    validate_distinct_role_tickers(validated)
     model_store.validate_model_references(validated, config_dir=config_dir)
     validate_universe_role_disjointness(validated)
     if validated.portfolio_config is not None:

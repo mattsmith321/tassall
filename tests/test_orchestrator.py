@@ -67,7 +67,7 @@ from tassall.orchestrator import (
     parse_verify_baseline,
 )
 from tests.conftest import make_daily_prices
-from tests.fixtures import PARALLEL_TEST
+from tests.fixtures import PARALLEL_TEST, TDM_TEST
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1827,6 +1827,40 @@ class TestApplyOverrides:
             for result in results
             if result.taa_config is not None
         ] == ["ABSOLUTE", "BREADTH"]
+
+    @pytest.mark.parametrize(
+        ("pool", "successful_count"),
+        [("{SPY VEU,SPY SPY VEU}", 1), ("EV(SPY YF|SPY)", 2)],
+    )
+    def test_repeated_ticker_fails_only_its_sweep_variant(
+        self, tmp_path, pool, successful_count
+    ):
+        from tassall.presentation.cli import _expand_sweeps
+
+        config_dir = Path("configs/test")
+        assert TDM_TEST.period_loss_threshold is None
+        specs = _expand_sweeps(TDM_TEST.name, [f"offensive_tickers={pool}"])
+        with (
+            patch("tassall.orchestrator.build_registry", return_value={}),
+            patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
+        ):
+            orch = Orchestrator()
+            successful = _make_summary_records()[0]
+            orch._execute_loaded_run = MagicMock(
+                side_effect=lambda spec, config, _label, variant, *_args: replace(
+                    successful, model_name=config.name, variant=variant
+                )
+            )
+            records = orch.run_batch(specs, config_dir=config_dir, output_dir=tmp_path)
+
+        assert [record.failed for record in records] == [False] * successful_count + [
+            True
+        ]
+        assert records[-1].error_msg == (
+            "Model 'TDM-Test': a ticker may appear only once in a list - "
+            "'offensive_tickers' repeats SPY"
+        )
+        assert orch._execute_loaded_run.call_count == successful_count
 
     def test_weighting_sweep_rank_failure_isolated_by_run_batch(self, tmp_path):
         from tassall.presentation.cli import _expand_sweeps

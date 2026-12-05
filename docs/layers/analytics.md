@@ -121,7 +121,9 @@ Producer behavior for `trades_report`:
   configured risk-free holding symbol remain valid;
 - `ModelTrade.assets` records distinct tickers in first-appearance slot order,
   with parallel aggregate `weights` (`k / n_filled` for a ticker occupying `k`
-  slots). This keeps the public contract aligned with Allocation's weighting;
+  slots). Since #337, loaded and overridden models select distinct tickers
+  per sleeve. Trades still aggregate directly supplied slots using the same
+  k/n rule as Allocation;
 - model and benchmark returns compound over the complete episode. Any missing
   benchmark period makes both benchmark and excess return NaN;
 - terminal partialness preserves the period-relative

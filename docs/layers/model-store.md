@@ -182,7 +182,9 @@ in Windows filenames).
      `W`. The weekly margin covers a leading holiday week or short first
      bucket. Unknown units raise `ModelError`.
    - Anything else → `ModelError`, fail fast.
-5. Return the frozen-shape `Model`.
+5. Once the `Model` is built, check each ticker list for repeated resolved
+   names. This check runs before universe-role disjointness, period-loss
+   validation and MODEL reference validation, including on constituents.
 
 ### Per-universe INI LBP seeding
 
@@ -357,9 +359,10 @@ MODEL token fail hydration. A host carrying any MODEL reference must use
 `trade_execution: signal_close`; other execution modes fail hydration rather
 than late in composite assembly. Composite and constituent cadences are
 limited to `D`, `B`, matching `W-MON`..`W-FRI`, and `ME`; the composite must
-be no finer than its referenced models. Section names are casefold-checked against real
-tickers, unified output keys, the fixed result-sheet names in `contracts.py`,
-duplicates within the `tickers` role, and Excel worksheet-name rules. A MODEL
+be no finer than its referenced models. The general per-role check rejects
+repeats within `tickers` before reference validation. Section names are then
+casefold-checked against real tickers, unified output keys and the fixed
+result-sheet names in `contracts.py`, and checked for Excel worksheet safety. A MODEL
 benchmark may match a MODEL constituent only with identical spelling, allowing
 one column to serve both roles. The same validator runs after CLI overrides.
 
@@ -416,6 +419,14 @@ configs/
 
 Configuration and ticker failures raise `ModelError` with actionable context:
 
+- A resolved ticker name may appear once in each of `tickers`,
+  `offensive_tickers`, `defensive_tickers` and `possession_tickers`. At load
+  and after CLI overrides, names are compared using `casefold()` regardless
+  of source, date bounds, backfill or membership. Ordinary cross-role reuse
+  is legal subject to universe-member disjointness and MODEL reference rules.
+  For example, repeats in two roles produce
+  `Model 'TDM': a ticker may appear only once in a list - 'offensive_tickers' repeats SPY, VEU; 'defensive_tickers' repeats BND`.
+  Each repeated name appears in order of first occurrence with its first spelling.
 - unresolvable / ambiguous target (with pointer to explicit forms)
 - missing `description` / `strategy` / dates; malformed dates
 - unknown strategy key (supported: `ASSET`, `PORTFOLIO`, `XDM`, `BAA`)
@@ -473,8 +484,8 @@ A blank or absent `period_loss_threshold` disables the screen. A section
 can explicitly blank an inherited value. Hydration and the final override
 seam both run `validate_period_loss_threshold` on the resolved model.
 The value must be a whole percent from 1 through 99. Screened models require
-an XDM or BAA strategy, a TAA config and distinct resolved offensive ticker
-names. Repeated names with different sources still collide in the ranking.
+an XDM or BAA strategy and a TAA config. The general per-role ticker rule
+applies to screened models as well.
 
 For a screened model derive warmup from its final LBP configuration and impose
 a floor of 93 calendar days for ME, 24 for weekly, or 10 for D/B (three
@@ -488,6 +499,9 @@ overrides retain their usual warmup behavior.
 Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions that
 so far live only in code/spec docs:
 
+- **Distinct tickers per role (2026-12, #337).** Repeated names within a list
+  can concentrate holdings in one asset. Model Store rejects them after
+  resolving ticker tokens, including in CLI overrides.
 - **Scan-and-index resolution (2026-07)** — supersedes the strict
   one-file-per-model mapping for committed model files; purpose-scoped
   multi-section files reduce file sprawl. "One giant INI with all models"

@@ -28,7 +28,6 @@ from __future__ import annotations
 import configparser
 import dataclasses
 import re
-from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -86,6 +85,38 @@ def validate_asset_cardinalities(
             raise ModelError(
                 f"Model '{model_name}': {field_name} must be >= 1 (got {value})"
             )
+
+
+def _repeated_ticker_names(configs: list[TickerConfig]) -> list[str]:
+    first_spelling: dict[str, str] = {}
+    repeated: set[str] = set()
+    for config in configs:
+        name = config.ticker.casefold()
+        if name in first_spelling:
+            repeated.add(name)
+        else:
+            first_spelling[name] = config.ticker
+    return [spelling for name, spelling in first_spelling.items() if name in repeated]
+
+
+def validate_distinct_role_tickers(model: Model) -> None:
+    """Reject a ticker repeated within any one ticker-list role."""
+    roles = (
+        ("tickers", model.tickers),
+        ("offensive_tickers", model.offensive_tickers),
+        ("defensive_tickers", model.defensive_tickers),
+        ("possession_tickers", model.possession_tickers),
+    )
+    violations = []
+    for role, configs in roles:
+        repeated = _repeated_ticker_names(configs)
+        if repeated:
+            violations.append(f"'{role}' repeats {', '.join(repeated)}")
+    if violations:
+        raise ModelError(
+            f"Model '{model.name}': a ticker may appear only once in a list - "
+            + "; ".join(violations)
+        )
 
 
 def validate_universe_role_disjointness(model: Model) -> None:
@@ -219,16 +250,6 @@ def validate_period_loss_threshold(model: Model) -> None:
     if model.trading_frequency not in _PERIOD_LOSS_FLOORS:
         raise ModelError(
             f"{prefix} supports trading_frequency ME, W-MON..W-FRI, D or B (got {model.trading_frequency})"
-        )
-    _validate_distinct_offensive_tickers(model, prefix)
-
-
-def _validate_distinct_offensive_tickers(model: Model, prefix: str) -> None:
-    counts = Counter(config.ticker for config in model.offensive_tickers)
-    repeated = sorted(ticker for ticker, count in counts.items() if count > 1)
-    if repeated:
-        raise ModelError(
-            f"{prefix} requires distinct offensive tickers (repeated: {', '.join(repeated)})"
         )
 
 
@@ -967,6 +988,7 @@ class ModelStore:
         validate_references: bool,
     ) -> Model:
         """Apply shared reference validation after ordinary hydration."""
+        validate_distinct_role_tickers(model)
         validate_universe_role_disjointness(model)
         validate_period_loss_threshold(model)
         if model.period_loss_threshold is not None:
@@ -1876,13 +1898,6 @@ class ModelStore:
             for reference in model.tickers
             if reference.source == "MODEL"
         ]
-        duplicates = self._duplicate_folded_names(ticker_names)
-        if duplicates:
-            raise ModelError(
-                f"Model '{model.name}': duplicate MODEL constituent name(s): "
-                f"{duplicates}"
-            )
-
         self._validate_benchmark_reference_spelling(model, ticker_names)
 
         reserved = self._reserved_reference_names(model)
@@ -1917,11 +1932,6 @@ class ModelStore:
                 "matches a MODEL constituent with different spelling; use the "
                 "exact same spelling in 'tickers' and 'benchmark_ticker'"
             )
-
-    @staticmethod
-    def _duplicate_folded_names(names: list[str]) -> list[str]:
-        folded = [name.casefold() for name in names]
-        return sorted({name for name in folded if folded.count(name) > 1})
 
     @staticmethod
     def _reserved_reference_names(model: Model) -> set[str]:

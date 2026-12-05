@@ -209,3 +209,17 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-12-05)
+
+Implemented GO v3 on `mod/distinct-role-tickers`. Model Store compares resolved names using `casefold()` within each of the four lists. A single ModelError reports every repeated name with its first spelling, in first-occurrence and role order. The check runs first in `_finish_hydration` and before reference validation on the final override result. It replaces the offensive-screen and duplicate MODEL constituent checks.
+
+Added coverage for load, all three override paths, MODEL references, RISKFREE, membership windows, the entire shipped catalog, and isolated brace and EV sweep failures. Updated the author and layer docs and the Allocation docstring.
+
+Verification on this branch:
+
+- Full suite: 2,673 passed, one skipped, six pandas deprecation warnings. Utility suite: 28 passed. The catalog regression hydrated all 91 shipped sections.
+- Ruff format and lint passed. Strict mypy passed for all 49 source files. Xenon passed at B/B/A. Radon measured complexity 5 for the per-list helper, 4 for the validator, 3 for hydration finalization and 2 for override validation. The locked dependency audit reported no known vulnerabilities.
+- Real `tassall TDM` and `tassall TDM --excel-results` matched the entire pre-change summary row (the baseline source and configs matched main). Final balance 4,738 and CAGR 8.69%.
+- Real CLI repeats in the offensive, defensive, possession and portfolio lists produced the expected model, role and name in both the error line and failed summary row. The two-slot offensive case also reported the same error with `--excel-dump`.
+- The brace sweep completed its valid variant and rejected its repeated pair of SPY entries. In `EV(SPY YF|SPY)`, both singleton runs completed and only the combined variant failed. The batch regression tests confirmed that failed variants never enter execution.
