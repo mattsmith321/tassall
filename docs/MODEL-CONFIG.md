@@ -114,16 +114,20 @@ Reference tickers (used for math, never held):
 
 **Ticker token grammar** (source prefix `SOURCE|TICKER`, date bounds, `>`
 backfill chains) is documented once, authoritatively, in
-`docs/layers/model-store.md` → "Ticker Token Grammar." Each ticker list, including `tickers`, accepts a
-resolved name only once, ignoring case, source, date bounds and backfill.
-For example, `YF|SPY CSV|spy` repeats the same name. A ticker can serve in
-different roles, subject to the universe-file and MODEL reference rules.
+`docs/layers/model-store.md` → "Ticker Token Grammar." Not restated here.
+
+**One ticker, once per list.** Each ticker list, including `tickers`, accepts
+a resolved name only once, ignoring case, source, date bounds and backfill.
+For example, `YF|SPY CSV|spy` repeats the same name and the model fails to
+load. A ticker can serve in different roles, subject to the universe-file and
+MODEL reference rules.
 
 ---
 
 ## Ticker roles — TAA strategies (XDM / BAA)
 
-Each TAA role below has its own list of distinct tickers.
+These three lists are distinct roles, not interchangeable universes. A ticker
+may appear only once within any one of them (it may appear in more than one):
 
 | Field | Role | Impact / gotcha |
 |---|---|---|

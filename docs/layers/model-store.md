@@ -185,6 +185,7 @@ in Windows filenames).
 5. Once the `Model` is built, check each ticker list for repeated resolved
    names. This check runs before universe-role disjointness, period-loss
    validation and MODEL reference validation, including on constituents.
+6. Return the frozen-shape `Model`.
 
 ### Per-universe INI LBP seeding
 
@@ -422,7 +423,10 @@ Configuration and ticker failures raise `ModelError` with actionable context:
 - A resolved ticker name may appear once in each of `tickers`,
   `offensive_tickers`, `defensive_tickers` and `possession_tickers`. At load
   and after CLI overrides, names are compared using `casefold()` regardless
-  of source, date bounds, backfill or membership. Ordinary cross-role reuse
+  of source, date bounds, backfill or membership. Ignoring case is a
+  deliberate input restriction: Market Data keys price columns by exact
+  spelling, so `YF|spy CSV|SPY` could otherwise load as two columns.
+  Ordinary cross-role reuse
   is legal subject to universe-member disjointness and MODEL reference rules.
   For example, repeats in two roles produce
   `Model 'TDM': a ticker may appear only once in a list - 'offensive_tickers' repeats SPY, VEU; 'defensive_tickers' repeats BND`.

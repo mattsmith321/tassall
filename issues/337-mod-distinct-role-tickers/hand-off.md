@@ -223,3 +223,42 @@ Verification on this branch:
 - Real `tassall TDM` and `tassall TDM --excel-results` matched the entire pre-change summary row (the baseline source and configs matched main). Final balance 4,738 and CAGR 8.69%.
 - Real CLI repeats in the offensive, defensive, possession and portfolio lists produced the expected model, role and name in both the error line and failed summary row. The two-slot offensive case also reported the same error with `--excel-dump`.
 - The brace sweep completed its valid variant and rejected its repeated pair of SPY entries. In `EV(SPY YF|SPY)`, both singleton runs completed and only the combined variant failed. The batch regression tests confirmed that failed variants never enter execution.
+
+## Implementation review (Claude, 2026-12-05)
+
+Reviewed f042703 against spec GO v3. Outcome: all-clear on code and tests,
+with three small doc fixes applied directly.
+
+Independent verification on the branch:
+
+- Full suite: 2,673 passed, 1 skipped. Utility suite: 28 passed.
+- `ruff format --check`, `ruff check`, `mypy src/` (49 files), xenon
+  (B/B/A) and `pip-audit` clean.
+- Clean runs match `main`'s source on the same cache: the `TDM` and
+  `PV-Growth` summary rows are identical field for field.
+- The five single-run repeat cases from the spec's Goal table (offensive at
+  one and two slots, defensive, possession, PORTFOLIO `tickers`) each print
+  the D2 message on the `ERROR [<model>]` line and the failed summary row.
+- `--sweep "offensive_tickers={SPY VEU,SPY SPY VEU}"` runs the clean variant
+  and fails the repeated one. `--sweep "offensive_tickers=EV(SPY YF|SPY)"`
+  runs both singletons and fails only the pair.
+
+Diff review: the validator and its helper match D1-D3 (first-occurrence
+order, first spelling, four roles in order, one error). Both call sites are
+placed as D4 requires. Both superseded checks and the now-unused `Counter`
+import are removed (D5). `allocation.py` changes its docstring only (D6). No
+contract, layer-boundary or sweep-expansion change. The new tests cover every
+item in the spec's Tests section, and the five listed existing tests were
+changed as specified.
+
+Doc fixes applied in this review:
+
+- `docs/layers/model-store.md`: the hydration list lost its final "Return the
+  frozen-shape `Model`" step when step 5 was reused for the new check;
+  restored as step 6. The Validation bullet now says ignoring case is a
+  deliberate input restriction, as the spec's Docs section required.
+- `docs/MODEL-CONFIG.md`: restored "Not restated here" and the "distinct
+  roles, not interchangeable universes" sentence, both of which had been
+  overwritten, and set the per-list rule off as its own short paragraph.
+
+The decision-log entry and its index line are written at close-out.
