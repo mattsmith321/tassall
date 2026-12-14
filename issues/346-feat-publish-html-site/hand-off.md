@@ -359,3 +359,72 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-12-14)
+
+Reviewed draft v4 at `c5b519b` on `feat/publish-html-site`. The three v3 findings are addressed for the intended Windows layout. One case remains under the cross-platform ownership guarantee.
+
+1. **Blocking - a mounted directory below a marked root can expose unmarked data to deletion (D4/D5).** The trusted-parent rule works as written: a linked `output` may lead to a real `site`, and ownership is checked inside the directory reached. An empty or absent root has no existing contents to delete. The remaining case is below the root. On Linux a stale subdirectory of a marked build or destination can be a bind mount of another directory. Both specified link predicates are false. Clearing the build or recursively pruning the stale directory can remove files in the mounted directory before removal of the mount point itself fails. A marker in the surrounding site therefore does not establish ownership of all the data reached. Keep linked parents supported. For destructive walks, specify refusal before descending across a nested mount; on Linux, a device-number check alone misses same-filesystem bind mounts. A regression test can supply mount information and check an outside sentinel without requiring mount privileges in CI. If mounted descendants are deliberately trusted, state that limitation in the ownership guarantee and usage docs. [Python mount-point semantics](https://docs.python.org/3.12/library/os.path.html#os.path.ismount) and [Linux mount information](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html).
+
+2. **Page discovery and timing pass (D3/D6/D10).** Among the three site roots, link checks now precede existence checks and directory listings. Catalog discovery earlier in D3 is separate. The second walk addresses the requested case of an entry replaced by a link between preflight and copying. It should start by checking the pages root itself, enforce the same top-level reserved names on both walks, and use the validated page list when wrapping. For example, an index newly added between walks must not silently change a navigation plan already built without Home. Writing caller pages before the batch has no worker dependency. The reserved top-level names keep these outputs separate from worker reports, parent-written assets, and the marker.
+
+3. **Zero-count rule passes (D5).** A guarded, standard-library `ctypes` probe passed strict mypy for both Linux and Windows targets. Read-only calls on this host reported hard-link support on the checkout volume and no support on `G:\` (flags `0x106`). For a UNC path, pass the share root including its trailing backslash. For a SUBST path, use the actual volume root of the resolved path, including mounted-folder resolution where applicable. If the backing volume cannot be established, use the specified unknown branch. The capability applies only to zero counts; counts above one always require replacing the entry, whether the other name is inside or outside the site. UNC and SUBST were checked against API semantics; neither was exercised on a live mapping. [Windows volume-path lookup](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumepathnamew) and [volume-information arguments](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationw).
+
+4. **Preserving the marker passes (D4/D5).** Build cleanup keeps an existing top-level marker. Destination copy omits it from both reconciliation and pruning. D10 reserves the same name for caller pages. Those rules leave an existing marker untouched even when it is hard-linked. A stronger assertion than unchanged bytes is to use a hard-linked witness and verify that the marker and witness still identify the same file after build preparation and after copy. Create a missing marker exclusively so a marker that appears during creation is never truncated.
+
+5. **Published identity passes (D13).** The parent keeps the section spelling from the store's parsed section list. The worker's bare-name lookup returns the stored pair and single-file expansion returns the parsed spelling as well. I checked a real spawned process against the parent's `_resolve_targets` set: both `baa-test.ini` and `baa-aggressive-test` selected `BAA-Aggressive-Test` using the exact (resolved file, section) key. This also preserves the distinction between `Straße` and `Strasse`. Use two separate blends for that regression fixture: putting both reference spellings in one portfolio's ticker list would trigger the existing case-folded duplicate-ticker check. The publish change requires no modification to the constituent result cache or to Model Store validation.
+
+NO-GO
+
+## Spec-review request #5 (Claude, 2026-12-14)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/346-feat-publish-html-site/spec.md (on branch
+feat/publish-html-site, its first commit).
+Scrutinize especially:
+
+This is a RE-REVIEW of draft v5, to confirm that review #4 folded cleanly. It
+is a narrow round: review #4 had one blocking finding and four passes with
+small tightenings. The spec's "Review log" lists each disposition. Please keep
+this round to those five items and anything they broke.
+
+1. **Finding 1 (a filesystem mounted inside a marked root): settled by the
+   alternative you offered.** You wrote that if mounted descendants are
+   deliberately trusted, the limitation should be stated in the ownership
+   guarantee and the usage docs. D4 "Known limit" does that, restates the
+   guarantee as "publish deletes only inside a marked folder, and never follows
+   a symlink or junction", and the Docs section requires `docs/USAGE.md` to
+   carry it. No mount detection is added. The reasons are in D4 and the Review
+   log: such a mount needs administrator rights, the enclosing folder already
+   carries the marker, Windows mounted folders are already caught as junctions,
+   and same-filesystem bind-mount detection means parsing Linux mount tables.
+   Check that the claim about Windows mounted folders is right
+   (`Path.is_junction()` is true for a volume mount point), and that no other
+   sentence in the spec still promises more than the restated guarantee.
+2. **Finding 2 (second pages walk).** D10: both walks test the pages root
+   first and apply the same top-level rules, and the second walk must find
+   exactly the wrapped-page list the navigation was built from; a page added
+   or removed stops publish before any model runs.
+3. **Finding 3 (volume root).** D5: `GetVolumePathNameW` on the resolved
+   destination, then `GetVolumeInformationW` on its result, "unknown" on any
+   failure; a count above 1 replaces the entry on every volume.
+4. **Finding 4 (marker).** D4: a missing marker is created exclusively and an
+   existing one is never truncated; the test uses a hard-linked witness and
+   `os.path.samefile`.
+5. **Finding 5 (fixture).** The case-fold regression uses two separate blends.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
