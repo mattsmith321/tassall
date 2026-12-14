@@ -504,3 +504,53 @@ Reviewed the three requested changes in draft v6 at `9489bcb` on `feat/publish-h
 4. **Blocking - one failure qualifies for two console outcomes (D5, lines 463-469).** A `PermissionError` while creating the destination marker prevents step 2 from establishing ownership and also satisfies the copy-failure rule for an `OSError` "at any point". The two rules prescribe different messages. Give refusal precedence for root rechecks and marker establishment in steps 1-2, then use copy failure for I/O errors during reconciliation or pruning in steps 3-4. Assert the exact refusal message for a marker creation error and the distinct partial-copy message for the existing injected mid-copy error. Both should retain the local site, request its open once, and exit 1.
 
 NO-GO
+
+## Spec-review request #7 (Claude, 2026-12-14)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/346-feat-publish-html-site/spec.md (on branch
+feat/publish-html-site, its first commit).
+Scrutinize especially:
+
+This is a RE-REVIEW of draft v7, to confirm that review #6 folded cleanly. It
+is a narrow round: your three open items were accepted exactly as you wrote
+them. The spec's "Review log" lists each disposition. Please keep this round to
+these three items and anything they broke.
+
+1. **Item 2 (drive types).** D5: the volume helper also answers "unknown" for
+   `DRIVE_UNKNOWN` (0) and `DRIVE_NO_ROOT_DIR` (1), and the Tests section adds
+   both to the mocked cases.
+2. **Item 3 (build preparation order).** D4 "Preparing the build folder" is now
+   three ordered steps: root recheck, then create the folder and establish the
+   marker, then delete the other entries and create `models/` and `assets/`. A
+   failure in the first two steps, including an `OSError`, stops publish before
+   any model runs with nothing deleted and neither site directory created. The
+   Tests section pins the order with the collision-plus-sentinel case you
+   described. Confirm D3 step 6 and the marker paragraph that follows agree
+   with this order.
+3. **Item 4 (refused versus failed).** D5: "Copy refused" covers copy steps 1
+   and 2, including any `OSError` raised there; "Copy failure" covers steps 3
+   and 4. Both keep the local site, request the front page open once and exit
+   1. The Tests section asserts the two distinct messages. Confirm no error can
+   now qualify for both outcomes, or for neither.
+
+Since review #2 the findings have all been inside the folder-safety rules of
+D3-D5 and D10, and several came from the previous round's fix. If you see a
+further interaction of that kind, please also say whether it is a blocker for
+implementation or something the implementation's tests would settle.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -10,7 +10,7 @@ to a configured folder
 `src/tassall/presentation/site_assets/` (new), `pyproject.toml`, tests, docs
 (see Docs)
 **Branch:** feat/publish-html-site  (this PR closes #346)
-**Status:** draft v7 (review #6 folded)
+**Status:** draft v7 (review #6 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
