@@ -490,3 +490,17 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #6 (Codex, 2026-12-14)
+
+Reviewed the three requested changes in draft v6 at `9489bcb` on `feat/publish-html-site` against the current CLI batch entry point and Presentation guardrails.
+
+1. **The mount wording passes (D4).** The guarantee starts at the checked root, consistent with trusting its parents. D4 explains what happens to content on a mounted descendant regardless of who created the mount, and the Docs section carries that limitation into the usage guide.
+
+2. **The UNC and mapped-drive cases pass (D5, lines 425-441).** The tests cover successful lookups that report no hard-link support for both remote forms. A read-only query on this machine also confirmed that `G:\` reports drive type 3 and lacks the hard-link flag, preserving the intended in-place overwrite there. Tighten the new drive-type check to return "unknown" for `DRIVE_UNKNOWN` (0) and `DRIVE_NO_ROOT_DIR` (1) as well. Those results establish no local drive type, even if the separate flag query succeeds. Include them in the mocked failure cases. [Microsoft drive-type return values](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew#return-value).
+
+3. **Blocking - build cleanup precedes marker validation (D4, lines 358-372).** D3 puts build preparation before `run_batch`, so the requested stop before model execution is clear. D4 still directs the implementation to clear the build and create `models/` and `assets/` before attempting exclusive marker creation. An initially empty build can gain an invalid marker and a sibling file after the recheck. Following that order can delete the sibling before detecting the collision. Create the root if needed, establish the valid marker first, then clear other entries and create the site directories. Pin that order by introducing the collision and a sentinel after the recheck and asserting both survive, neither site directory is created, and `run_batch` is never called.
+
+4. **Blocking - one failure qualifies for two console outcomes (D5, lines 463-469).** A `PermissionError` while creating the destination marker prevents step 2 from establishing ownership and also satisfies the copy-failure rule for an `OSError` "at any point". The two rules prescribe different messages. Give refusal precedence for root rechecks and marker establishment in steps 1-2, then use copy failure for I/O errors during reconciliation or pruning in steps 3-4. Assert the exact refusal message for a marker creation error and the distinct partial-copy message for the existing injected mid-copy error. Both should retain the local site, request its open once, and exit 1.
+
+NO-GO
