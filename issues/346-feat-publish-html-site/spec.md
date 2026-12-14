@@ -10,7 +10,7 @@ to a configured folder
 `src/tassall/presentation/site_assets/` (new), `pyproject.toml`, tests, docs
 (see Docs)
 **Branch:** feat/publish-html-site  (this PR closes #346)
-**Status:** draft v5 (review #4 folded; awaiting re-review)
+**Status:** draft v6 (review #5 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -335,12 +335,12 @@ symlinks and junctions, which on Windows includes a volume mounted on a folder
 mounted on a subfolder by other means, such as a Linux bind mount, which looks
 like an ordinary directory. If someone mounts another directory inside the
 build folder or the destination, publish treats it as part of the site and can
-delete what it holds. This is a deliberate limit, not a check to add: making
-such a mount needs administrator rights, the folder already carries a marker
-that says everything in it is replaced, and detecting bind mounts means parsing
-Linux mount tables for a tool that runs on the owner's Windows machine. The
-ownership guarantee is therefore: **publish deletes only inside a marked
-folder, and never follows a symlink or junction.** `docs/USAGE.md` states the
+delete what it holds, whoever made the mount. This is a deliberate limit, not a
+check to add: the folder already carries a marker that says everything in it
+is replaced, and detecting bind mounts means parsing Linux mount tables for a
+tool that runs on the owner's Windows machine. The ownership guarantee is
+therefore: **publish deletes only inside a marked folder, and never follows a
+symlink or junction at or below a checked root.** `docs/USAGE.md` states the
 limit in the same words.
 
 **Owned folder.** A folder is owned when it does not exist, or is empty, or has
@@ -360,9 +360,16 @@ root checks again (D3). Then delete its contents except an existing marker,
 recreate it with `models/` and `assets/`, and write the marker if it is absent.
 
 **Writing a missing marker,** here and in the copy (D5), uses exclusive
-creation (open mode `"x"`). If a marker appeared in the meantime the call
-fails with `FileExistsError`, which is ignored: the marker that is there is
-left as it is and is never truncated.
+creation (open mode `"x"`), so an entry that appeared in the meantime is never
+truncated. If the call fails with `FileExistsError`, the entry that is there is
+left untouched and tested with the marker rule above (a regular file, not a
+link):
+
+- It passes: carry on. Someone else wrote a valid marker.
+- It fails (a directory or a link named `.tassall-site`): the folder is not
+  owned. Publish stops before deleting, copying or pruning anything. For the
+  build folder that is before any model runs; for the destination it is a
+  refused copy (D5).
 
 **Links are never followed.**
 
@@ -419,10 +426,17 @@ yes, no or unknown, asked once per copy:
 
 - On Windows it finds the volume root of the resolved destination with
   `GetVolumePathNameW` (which returns the real backing volume for a SUBST
-  drive or a mounted folder, and the share root with its trailing backslash
-  for a UNC path), then calls `GetVolumeInformationW` on that root and tests
-  `FILE_SUPPORTS_HARD_LINKS` (`0x00400000`). Both through `ctypes`. If either
-  call fails, the answer is "unknown".
+  drive or a locally mounted folder), then calls `GetVolumeInformationW` on
+  that root and tests `FILE_SUPPORTS_HARD_LINKS` (`0x00400000`). All through
+  `ctypes`. If either call fails, the answer is "unknown".
+- **A remote destination is always "unknown".** For a network path,
+  `GetVolumePathNameW` reports the share root and ignores junctions and mounted
+  folders on the server, so two successful calls can describe a different
+  filesystem from the one that holds the destination. The helper answers
+  "unknown" when the resolved destination is a UNC path, or when
+  `GetDriveTypeW` on the volume root returns `DRIVE_REMOTE` (4, a mapped
+  network drive), whatever the flags say. The owner's Drive volume is a local
+  fixed drive (`G:\`, type 3) and is not affected.
 - On every other platform it is "unknown" (a count of 0 does not occur there).
 - Only "no" permits overwriting a zero-count file in place.
 
@@ -446,12 +460,17 @@ console names the failed models and says the destination was not updated. A run
 that completes with a start shortfall, a coverage warning or a flagged date is
 a success.
 
+**Copy refused.** If the root checks in step 1 fail, or step 2 cannot
+establish a valid marker (D4), publish copies and prunes nothing. It prints
+`Site NOT published: <reason>`, keeps the completed local site, and exits 1.
+
 **Copy failure.** If the copy raises `OSError` at any point, publish stops
 copying, reports it, and keeps the completed local site. The destination may be
 partly updated; it is not described as untouched.
 
 **Exit status.** 0 when every model ran and the copy, if one was due,
-completed. 1 when any model failed or the copy failed. The status is set with
+completed. 1 when any model failed, or the copy was refused or failed. The
+status is set with
 `sys.exit(1)`, as verify mode does, after the site is built, the result is
 reported and the open has been requested.
 
@@ -1135,8 +1154,13 @@ can be made. They all run on local `tmp_path` folders; none needs a Drive.
   marker written first; an unowned destination refused.
 - Marker: a marker hard-linked to a witness file outside the folder is still
   the same file as its witness (`os.path.samefile`) and has the same bytes
-  after preparing the build folder and after a copy. A marker that appears
-  while a missing one is being written is left untouched.
+  after preparing the build folder and after a copy.
+- Marker collision (an entry named `.tassall-site` appears after the ownership
+  check, while a missing marker is being written): a valid marker file is left
+  untouched and publish carries on; a directory or a link of that name stops
+  publish before anything is copied or pruned, a sentinel file in the
+  destination is still present, and the exit status is 1. The same for the
+  build folder, where publish stops before `run_batch` is called.
 - Pages changed after the check: a page added (including a new `index.html`)
   or removed between the two walks stops publish before `run_batch` is called.
 - Hard link: a destination file hard-linked to a sibling outside the site
@@ -1146,6 +1170,10 @@ can be made. They all run on local `tmp_path` folders; none needs a Drive.
   new one); on a volume answering "yes" and on one answering "unknown", a
   destination file that really is hard-linked to an outside sibling gets the
   new content and the sibling keeps its original bytes.
+- Volume helper, with the Windows calls replaced: a local volume without the
+  hard-link flag answers "no"; a UNC destination and a `DRIVE_REMOTE` volume
+  answer "unknown" even when both lookups succeed and report no hard-link
+  support; a failed lookup answers "unknown".
 - A destination that does not exist is not created by the pre-run checks, by a
   dry run, or by a publish with a failed model.
 - Links: a link in the destination is removed itself and its target is
@@ -1392,8 +1420,20 @@ One blocking finding; the other four items were passes with small tightenings.
 | 4 | Marker | Accepted: exclusive creation of a missing marker; the test uses a hard-linked witness (D4, Tests). |
 | 5 | Case-fold fixture | Accepted: two separate blends (Tests). |
 
-Why finding 1 is a stated limit and not a check: making such a mount needs
-administrator rights; the folder it would sit in already carries a marker
-saying everything in it is replaced; Windows mounted folders are already caught
-as junctions; and detecting a same-filesystem bind mount means parsing Linux
-mount tables, in a tool whose one publishing machine is the owner's Windows PC.
+Why finding 1 is a stated limit and not a check: the folder the mount would sit
+in already carries a marker saying everything in it is replaced; Windows
+mounted folders are already caught as junctions; and detecting a
+same-filesystem bind mount means parsing Linux mount tables, in a tool whose
+one publishing machine is the owner's Windows PC. (v5 also argued that such a
+mount needs administrator rights. Review #5 corrected that: a user namespace
+can allow it. The argument was removed in v6.)
+
+### Review #5 (Codex, 2026-12-14): NO-GO, folded in v6
+
+| # | Finding | Disposition |
+|---|---------|-------------|
+| 1 | Guarantee wording; the administrator-rights rationale is wrong | Accepted: "at or below a checked root"; the rationale is removed (D4). |
+| 3 | A successful lookup on a network path can describe the wrong volume | Accepted: a UNC destination or a `DRIVE_REMOTE` volume is always "unknown" (D5). |
+| 4 | Ignoring an exclusive-create collision lets an invalid `.tassall-site` entry stand in for a marker | Accepted: on collision the entry is tested with the marker rule; an invalid one stops publish before anything is deleted, copied or pruned. A "copy refused" outcome is defined (D4, D5). |
+
+Items 2 and 5 were passes.

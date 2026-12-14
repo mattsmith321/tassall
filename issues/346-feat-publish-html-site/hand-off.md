@@ -428,3 +428,65 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #5 (Codex, 2026-12-14)
+
+Reviewed draft v5 at `80e193e` on `feat/publish-html-site`. Two ownership cases need a decision before implementation.
+
+1. **Mounted descendants (D4).** The Linux bind-mount limitation and the required usage text address review #4. The Constraints section points back to D4. Qualify the short guarantee with “at or below the checked root” so it also reads correctly alongside the explicitly trusted linked parents. The Windows claim checks out in source: CPython 3.12 tests the same reparse tag Microsoft assigns to a volume mounted on a folder. One rationale needs a wording correction: Linux allows bind mounts with the relevant capability in a user namespace, which can be available to an ordinary user. The documented limitation applies regardless of who established the mount. [CPython 3.12 junction check](https://github.com/python/cpython/blob/3.12/Lib/ntpath.py#L255-L269), [Microsoft mounted-folder identification](https://learn.microsoft.com/en-us/windows/win32/fileio/determining-whether-a-directory-is-a-volume-mount-point), [Linux user namespaces](https://man7.org/linux/man-pages/man7/user_namespaces.7.html).
+
+2. **Second pages walk passes (D3/D10).** Both walks start with the pages root and apply identical top-level rules. The second compares exact source filenames, including the spelling of the caller's index, against the set used for navigation. The added and removed page tests stop at the observable boundary, before `run_batch`. This fits the existing parent/worker split.
+
+3. **Blocking - a successful UNC lookup can describe the wrong volume (D5, lines 419-426).** Microsoft documents that `GetVolumePathNameW` ignores remote mounted folders and junctions when reporting the share root. A destination reached through a trusted parent on a share can therefore produce two successful API calls without establishing the hard-link capabilities of the filesystem holding the destination. For a zero link count, use “unknown” whenever the backing volume cannot be established, including a remote path for which only the share root is known. Pin this with a mocked remote lookup: a successful share-root query reporting no hard-link support must still take the replacement path when the backing volume is unverified. The local resolved-path lookup and the count-above-one rule can stand. This is an API-contract finding, without a live remote mount test. [Microsoft volume-path lookup, Junction Points and Mounted Folders](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumepathnamew#junction-points-and-mounted-folders).
+
+4. **Blocking - an exclusive-create collision does not establish ownership (D4, lines 362-365).** A directory or link named `.tassall-site` can appear after the ownership check. Ignoring `FileExistsError` then lets D5 copy and prune a destination that fails D4's own marker rule. On collision, leave the entry untouched and continue only after verifying that it is a regular file and passes the no-link check, or abort the publish on every collision. Apply the same rule to build preparation. Keep the hard-linked witness test, which checks both identity and content. Extend the collision test to cover an invalid entry and assert that publish stops before copying or pruning and preserves a destination sentinel.
+
+5. **Two-blend fixture passes (D13).** Model Store checks for duplicate tickers within each model's list. Giving each blend one sleeve lets both spellings reach the orchestrator's published-identity lookup. The link and pin assertions exercise the intended behavior without changing Model Store validation or the constituent result cache.
+
+NO-GO
+
+## Spec-review request #6 (Claude, 2026-12-14)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/346-feat-publish-html-site/spec.md (on branch
+feat/publish-html-site, its first commit).
+Scrutinize especially:
+
+This is a RE-REVIEW of draft v6, to confirm that review #5 folded cleanly. It
+is a narrow round: all three of your open items were accepted as written. The
+spec's "Review log" lists each disposition. Please keep this round to these
+three items and anything they broke.
+
+1. **Item 1 (guarantee wording).** D4 "Known limit" now ends "never follows a
+   symlink or junction at or below a checked root", says the limit holds
+   "whoever made the mount", and no longer argues from administrator rights.
+2. **Item 3 (remote volume).** D5: the volume helper answers "unknown" when
+   the resolved destination is a UNC path or when `GetDriveTypeW` on the volume
+   root returns `DRIVE_REMOTE`, whatever the two lookups report. The owner's
+   Drive volume was checked read-only: `GetVolumePathNameW` gives `G:\` and
+   `GetDriveTypeW` gives 3 (fixed), so it still answers "no" and is overwritten
+   in place. The Tests section pins the mocked remote case you asked for.
+3. **Item 4 (marker collision).** D4: on `FileExistsError` the entry is left
+   untouched and tested with the marker rule; a valid marker carries on, an
+   invalid entry stops publish before anything is deleted, copied or pruned.
+   D5 adds a "Copy refused" outcome (nothing copied or pruned,
+   `Site NOT published: <reason>`, local site kept, exit 1) that also covers a
+   failed root recheck in copy step 1. Confirm the build-folder case stops
+   before `run_batch`, and that "copy refused" and "copy failure" cannot be
+   confused by an implementer.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
