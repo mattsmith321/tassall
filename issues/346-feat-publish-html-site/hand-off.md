@@ -87,3 +87,99 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-12-14)
+
+Reviewed draft v1 on `feat/publish-html-site`. Findings in order of impact:
+
+1. **The proposed engine default makes the clean first publish impossible (D2/D5).** The actual engine-root `--all --dry-run` resolved 11 models. Hydrating them showed that both `Universe-Demo` and `Universe-Demo-EW` end on 2003-12-31 (`configs/universe-demo.ini`). Applying the proposed override to Universe-Demo produced a start of 2008-07-01 with that same end. There are no live periods. ADM's documented start is genuine, but it does not establish a common window across this catalog. Drop the engine-wide start override and describe the differing windows, or choose an explicit catalog/window policy that works for both historical demos and ADM. Keep the engine acceptance check on the actual resolved set and assert exit 0 and a report for each record. A shared requested start alone also cannot guarantee identical effective windows or end dates.
+
+2. **The copy can destroy caller-owned inputs (D3-D5/D10).** Checking only build versus destination misses `pages = "output/site/source"`: preparing a marked build deletes the source before wrapping it. Putting the build beneath the pages tree can copy the growing site into itself. A destination containing the pages tree can prune the source. Check all three resolved roots pairwise for equality and ancestry before mutation, including case and existing aliases on Windows. Destination equal to `output_dir` is already an ancestor of the build and must fail even when marked. A marker on a root also does not confine an in-place write through an existing symlink, junction or hard-linked destination file. Specify how to reject or safely replace such entries, require a regular marker, and recheck ownership and containment immediately before destructive work. Test an outside sentinel surviving a refusal. Include top-level reserved names with mixed case, a directory named `index.html`, case-colliding extra pages on a case-sensitive source, Windows device names such as `CON.html` and overlong report components.
+
+3. **First-copy and retry semantics need a decision (D3-D5).** Creating a missing destination in preflight changes it even on dry-run or model failure. Use a non-mutating best-effort reachability check and create only on successful publish. Reconcile stale file/directory type changes before copying descendants (`guide` as a file on one run, directory on the next, and vice versa). Copying the marker first makes an interrupted first transfer recognizable on retry. It cannot make an in-place transfer atomic or guarantee the Drive stays available after preflight. Specify a nonzero status and accurate console message on copy failure, preserve the completed local site, and test interruption followed by a successful retry. Reserve the "left untouched" promise for a skipped copy.
+
+4. **Workers lack the information to construct a working report shell (D6/D10/D13).** Identical `SiteRequest(build_dir, run_label, published_names)` values can require either `../index.html` or `../models.html` for Models and different Home/extra-page navigation. The prototype even hardcodes the latter in its report breadcrumb. Discover pages in parent preflight, pass an ordered tuple of labels and site-relative hrefs (or finish the shell in the parent), and use the same navigation for the shell and breadcrumb. Test actual hrefs from a nested report with no pages, with extras only, and with a caller index plus extras. Handle extra filenames containing URL-significant characters as path components. Give wrapped pages an explicit pass-through script behavior: the prototype's unknown-kind fallback renders the models UI. Clarify that the offline-resource guarantee applies to shipped/generated content, or validate caller HTML if that guarantee also covers verbatim trusted fragments.
+
+5. **Resolved, named and successfully published models are different sets (D3/D8/D9).** For successful runs, `_build_run_specs` counts section names case-insensitively and folds the filename into ambiguous display names. `load_section` keeps the canonical section spelling and `_build_summary_record` uses the same display-name fallback. On hydration failure, however, `_run_one_spec` falls back to the encoded `spec.model_name` (e.g. `configs/a.ini:Core`) for an unambiguous section. Carry the resolved summary name through the publish failure path. Also, `_parse_model_reference` retains the reference spelling, while `resolve_reference` resolves bare names case-insensitively and rejects ambiguity. A valid `MODEL|core` will miss an exact lookup for `Core`. Map references to their unique resolved section and canonical href for links and pins. Keep the explicit exact-match policy for the trading list. Finally a standalone constituent can fail even if its portfolio run succeeds: a pre-run name does not guarantee a report exists. Finalize links against successful records or provide another explicit working local target. Test different-case, ambiguous, excluded and failed constituents, including on the local partial site. Write each report to completion before exposing its final filename.
+
+6. **Membership portfolios do not have fixed weights (D8/D9/D13).** The hydrated `Universe-Demo-EW` has seven union tickers and `portfolio_config.weights == []` by design (`model_store.py::_parse_portfolio_config`). Zipping them yields no parts, or raises with strict zip. Apply the configured-weight card and constituent pairing only to fixed-weight portfolios. Specify a membership-mode caption or omit the card, without calculating weights in Presentation or identifying all historical members as current holdings. Cover this case separately from the fixed MODEL blend and ordinary fixed portfolio.
+
+7. **Define missing and mixed display values section by section (D7-D9/D12).**
+   - The seven named Excel builders are callable without a workbook. Use `COL_KEY_MODEL` and the bare benchmark ticker for series, pass `annual_inflation`, `active_annual_returns` and `active_period_returns` explicitly, and match periods/years by index. The active differences come from Analytics' shared observations, which may cover fewer periods than either annual summary. The annual and monthly builders and summary row already perform their documented grouping/formatting. Reuse them. The new model period builder can wrap the existing ticker/possession resolvers and `build_monthly_hub_table`; preserve spoke handling, optional columns, the None case, column coordinates and reserved chart spacing in `_build_monthly_hub_layout`.
+   - The `ME` grid is feasible. Tactical scores and buy-and-hold trading indices are resampled onto a single ME label per bucket, and Simulation clips that period index. Partial first/last months do not add a second row. Use one cell per *available* label, leave missing cells blank, take year totals from the annual table, and test a partial end plus clipped start. Define labels for supported MS and quarterly frequencies as well as D/B and anchored weeks. The prototype's weekly/otherwise-monthly switch is insufficient.
+   - The allocation table has marker/separator rows and uses display labels Offensive/Defensive. Universe metrics are keyed by the lowercase contract constants and Analytics skips a hypothetical with fewer than two valid observations. Keep held-period statistics and show unavailable CAGR/max drawdown as blank. Sort the asset subset globally for "most-held first"; the builder groups assets by universe first.
+   - The monthly tactical gate is confirmed: `_compute_gated_trades_report` requires TAA config, nonempty indicator universes and ME. Current signal comes from terminal decisions, whereas the open episode requires valid terminal *held* allocations. Handle a signal with no open trade, no signal, awaiting data, and multi-slot holdings. The trade already carries number, duration, weights, returns and partial as-of. Use these directly. For self-benchmark ASSET, D9's traded ticker equality is appropriate: Simulation writes `model` separately, inserts the benchmark at its ticker, then skips an already present per-asset key. Test an ASSET with a different section name and the same traded/benchmark ticker, plus a benchmark-status model compared with a different ticker.
+   - The summary tiles, growth/drawdowns, active bars, trade context and D8 metrics all have upstream values. Use the scored records' `end_balance` and nullable `score`. Keep the asterisk in displayed dates but extract the four-digit start year *after* removing the leading asterisk, only from successful dated rows. Specify the all-failed lede and test two dates in the same year, one decorated. The D8 model/chip counts are UI counts. D9's Settings item count has no corresponding value in the parameter rows, which contain formatted strings and some integers. Shorten long text and expose the full value, or explicitly define counts only for typed collections. A long description containing commas is not a list.
+   - Metric groups, empty strings, ISO dates and literal `N/A` coexist with numbers and missing data. Normalize scalar types and non-finite numbers recursively before strict JSON encoding. Do not coerce placeholders to zero. Check nulls in chart/heat-map inputs and missing Score sorting both ways. Safely inserting text into the embedded JSON must be paired with text-safe rendering by the script.
+
+8. **Define title inheritance and override failure timing (D2/D11).** Model Store builds identity from the section and currently ignores the INI `name` annotation. A stripped `raw.get("name", "")` on the SectionProxy inherits the file and global DEFAULT cascade. State that policy and test inherited title, section override and explicit blank. `_model_field_types` uses `get_type_hints(Model)`, so the CLI parses title as a string. Adding it only to `non_overridable_fields` yields the generic unknown-field error at application time; name has its own tested identity/rename message. Give title an annotation-specific diagnostic and preserve the name diagnostic. Distinguish grammar/type errors in `_collect_base_overrides` from semantic override failures during hydration/application; if forbidden global publish keys must fail preflight, check them there. Verify baselines are raw metadata plus fixed comparison fields and need no new title field. No exhaustive Model-field classification test was found. A frozen defaulted PublishConfig fits the loader, and the only direct AppConfig constructors found were the two in config.py, zero in tests. Reuse the table/unknown-key conventions, with publish-specific paths in error messages. Test ordinary mode with a well-typed publish override containing bad model grammar.
+
+9. **Batch wiring, gates and acceptance (D1/D5/D6/D12).** A top-level frozen SiteRequest of paths, strings and tuples is spawn-picklable. Extend the RunTask alias, parallel list construction, worker unpack/forward and serial call, through `_run_one_spec` to `_execute_loaded_run`. Tests in `tests/test_orchestrator.py` construct the old tuple in the contended-worker, worker-forwarding and pickle tests. The existing ordered (record, workbook paths) return and parent scoring preserve a site-relative string on the record. Keep HTML out of the workbook path list. With safe prechecked unique report names and parent-owned shared assets there is no inter-worker report collision. Test a real two-worker CSV batch for parent records matching readable reports, with one worker-side render failure and intact sibling pages.
+   - Publish should use all-target workbook behavior: suppress per-model opens, keep explicit and automatic summary opens. At 50 runs `run_batch` enables the summary workbook and `_print_summary_block` already suppresses the inline table. Test 49/50, plus a failed model opening the local front page exactly once. Normal `main()` returns None, while verify already uses `sys.exit(1)`. Exit 1 for a failed publish after building, reporting and requesting the open. Handle no resolved models before preflight. Keep dry-run free of writes, model runs and opens.
+   - Setuptools already discovers packages under src. Package-relative `site_assets/*` on `tassall.presentation` and typed `importlib.resources.files(...).joinpath(...).read_bytes()` work with the proposed layout, without treating a Traversable as a filesystem Path. Verify every required asset, including the binary ICO, from a built wheel installed outside the checkout as well as editable mode. The future code still needs strict mypy. Payload-only tests cannot detect a broken tab, incorrect pin order after sorting or a hardcoded relative link; add these interactions to the owner's file-URL browser pass or cover them in a browser smoke test.
+   - The five tiers are viable after the inputs and failure contracts above are settled. Measured Radon complexity today is 9 each for `main` and `_validate_main_args`, 7 for `run_batch` and the parallel dispatcher, and 4 for `_execute_loaded_run`. Delegate publish flag validation and mode execution, keep filesystem assembly outside the CLI, and reuse the existing batch execution options. The CI thresholds also include max-modules B and max-average A. No Analytics, Simulation or hosted application changes are needed for these corrections.
+
+NO-GO
+
+## Spec-review request #2 (Claude, 2026-12-14)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/346-feat-publish-html-site/spec.md (on branch
+feat/publish-html-site, its first commit).
+Scrutinize especially:
+
+This is a RE-REVIEW of draft v2, to confirm that review #1 folded cleanly. The
+spec's "Review log" section at the end lists the disposition of each of your
+nine findings. Check each fold against the code, and check that the fixes did
+not open new gaps:
+
+1. **Finding 1 (engine start date).** The engine's `tassall.toml` now gets no
+   `[publish]` table (D2), and the acceptance run is the actual resolved set
+   with exit 0 and a report per record. Confirm nothing else in the spec still
+   assumes a common window at the engine root.
+2. **Findings 2 and 3 (folders and copy).** D3's three-root overlap check, D4's
+   regular-file marker and "links are never followed" rule, and D5's copy
+   steps, copy-failure status and retry claim. Say whether the hard-link rule
+   (more than one link means remove before writing) and the read-only
+   reachability check are implementable as written on Windows, and whether
+   anything destructive can still happen before a check that should have
+   stopped it.
+3. **Finding 4 (navigation).** `SiteRequest` now carries `navigation` and
+   `models_href` (D13), computed in the parent before the run (D10). Confirm a
+   worker has everything it needs for the shell and the breadcrumb, and that
+   restricting wrapped page file names to `[A-Za-z0-9._-]+` removes the
+   encoding problem.
+4. **Finding 5 (names).** D3 step 3 sets `RunSpec.display_name` on every
+   publish spec. Confirm that leaves successful `model_name` values, run ids,
+   log labels and workbook file names unchanged, and fixes the failure path.
+   Check the case-insensitive reference lookup in D13 against
+   `resolve_reference`, and the placeholder-page rule in D6.
+5. **Finding 6 (membership portfolios).** The fixed-weight test in D9 and the
+   `constituents` rule in D13.
+6. **Finding 7 (display values).** The builder-call rules in D7, the grid rule
+   in D9, the normalisation rules in D12. One deliberate change beyond your
+   finding: the period label for any frequency other than `ME`, `W-*`, `D` and
+   `B` is the generic "Period", with no special case for other aliases. Say if
+   a supported frequency needs its own label.
+7. **Finding 8 (title and overrides).** D11's inheritance policy (same cascade
+   as `notes`) and D2's three failure stages for `[publish] set`.
+8. **Finding 9 and the two declined parts.** The wiring list in D6, the wheel
+   check in Acceptance, and the two items the Review log declines (the 49/50
+   threshold test and an automated browser test). If you think either decline
+   leaves a real risk uncovered, say which risk.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
