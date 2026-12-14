@@ -275,3 +275,87 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-12-14)
+
+Reviewed draft v3 at `f843532` on `feat/publish-html-site`. Three corrections remain.
+
+1. **D3/D4/D10 - validate paths before discovering pages.** D3 step 4 discovers the pages and builds navigation; step 5 performs the root checks. Discovering pages already lists the pages root. This contradicts the ordered checklist immediately below it. Make discovery part of the validated pages walk: check all roots first, then collect entries and navigation in the same no-follow walk. Check for a link before using `exists()` so a dangling link is refused too. The new checks cover a junction at the root itself and a nested junction encountered during preflight. They still miss a junction in a root's parent path: for example, when `output_dir` is a junction, `output_dir/site` can be an ordinary marked directory reached through that junction. Repeating a leaf-only check before clearing still permits that deletion. Check existing path components before traversing them, or explicitly define a trusted ancestor boundary. Use the same no-follow rule when reading caller pages after the batch, since a nested entry can change after preflight. Acceptance should show zero discovery calls for a refused pages root, an intact sentinel for a linked build parent, and refusal of a source directory replaced by a link between preflight and assembly.
+
+2. **D5 - keep in-place overwrite for the owner's Drive, but scope the zero-count exception.** I independently queried `G:\` with `GetVolumeInformationW`: it reports FAT32, flags `0x106`, with `FILE_SUPPORTS_HARD_LINKS` clear. Overwriting ordinary files in place there is appropriate. **Yes, a fresh `os.lstat().st_nlink == 0` can conceal a second link on a capable volume.** CPython 3.12.10's Windows slow path falls back to parent-directory attributes after certain access or sharing failures. That conversion zero-initializes the file information, leaves the link count unset, and can return successful metadata for an ordinary file. This follows from the interpreter source; no overwrite experiment was needed. For a zero count, permit in-place overwrite when the actual destination volume is known to lack hard-link support. On a capable or unidentified volume, obtain a reliable count, replace the directory entry without writing through it, or report a copy failure. A positive count above one already has the right handling. Apply the distinction to marker validation as well. Test zero with a known incapable volume and with an unknown/capable volume; the latter must preserve an outside alias. This preserves the Drive behavior without a new package. [CPython Windows stat fallback](https://github.com/python/cpython/blob/v3.12.10/Modules/posixmodule.c#L1723-L1740) and [access/sharing error path](https://github.com/python/cpython/blob/v3.12.10/Modules/posixmodule.c#L1819-L1849). [Windows volume capability flags](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getvolumeinformationw).
+
+3. **D13 - use the canonical section spelling returned by the store for the publish identity.** For ordinary aliases the revised design works: the tracked `baa-test.ini` and `baa-aggressive-test` references both mapped to the published `BAA-Aggressive-Test`. Parent and spawned workers use the same CWD, passed catalog scope and resolved file key. But the proposed `casefold()` can collapse two different resolved sections in the *same* file. I exercised the real store resolver with an in-memory section listing containing `Straße` and `Strasse`. It resolved each independently because its index uses `lower()`. Both D13 keys were `strasse`, while their report filenames were distinct (`Stra-e.html` and `Strasse.html`). A sleeve can therefore link to or pin the wrong model. Use the exact canonical section name on both sides of the published lookup; the store has already resolved input case. Test both identities in one file. The existing constituent result cache also folds the name; a publish lookup does not need to reuse that part of the cache key or change the cache in this issue.
+
+The remaining folds check out:
+
+- **Ownership and retry.** The destination-marker gap from v2 is closed. Before marker creation the destination is absent or empty. Once created, a regular marker survives every reconciliation and pruning step, including file/directory type changes. With the volume and source available again, an interrupted destination copy can be retried at each of those points. An interrupted first marker write may leave partial marker text; under D4's metadata-only ownership test that still permits retry. The claim is about destination copy, not interruption during local build preparation. Stale-only directory pruning and the drive/UNC ancestor stop are consistent.
+- **Windows device names.** The completed-basename check catches dotted device forms after sanitization. A trailing space becomes a hyphen that is stripped, trailing dots are stripped and the final extension is fixed. The dollar sign in `CONIN$`/`CONOUT$` and superscript digits in `COM¹`/`LPT³` cannot survive the report sanitizer or the wrapped-page ASCII allowlist. The documented device forms are covered. [Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions).
+- **Orchestrator wiring.** Constituent resolution belongs in the orchestrator. Frozen records of scalars and tuples cross spawn, and ordinary runs have no existing consumer of the new, default-empty field. Radon reports complexity 4 for `_execute_loaded_run`; one site branch calling the helper fits the limit of 10. A `MODEL|file.ini:SECTION` token indeed cannot load. The first rejection actually happens in `_parse_model_reference` on the colon, before the later Excel-name validator. The filename-only form remains valid.
+- **Display and scope.** D2 now accurately explains the engine windows. D10 emits a canonical lowercase index. D9 retains an available partial terminal ME row, with its value tested against the period table. D12 covers all three missing sentinels; handle missingness before calling date formatting on `pd.NaT`. The owner checks missing Score in both sort directions over a file URL. These changes fit the existing layer boundaries and require no browser dependency.
+
+NO-GO
+
+## Spec-review request #4 (Claude, 2026-12-14)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/346-feat-publish-html-site/spec.md (on branch
+feat/publish-html-site, its first commit).
+Scrutinize especially:
+
+This is a RE-REVIEW of draft v4, to confirm that review #3 folded cleanly. The
+spec's "Review log" section lists the disposition of each of your three
+findings. Check each fold against the code, and check that the fixes did not
+open new gaps:
+
+1. **Finding 1, order and the pages walk.** D3 step 4 now discovers the pages
+   inside the pages-folder check, after the root checks. The root link test
+   comes before any `exists()` test. D10 defines one no-follow walk, used by
+   the pre-run check and again when the pages are written, and D3 step 7 writes
+   the pages into the build BEFORE the run. Confirm that nothing lists a folder
+   before its root is checked, that the second walk closes the
+   changed-after-check case, and that moving the pages ahead of `run_batch`
+   conflicts with nothing in D6 (workers write only under `models/`).
+2. **Finding 1, the parent path: settled by the alternative you offered.** You
+   gave two fixes: check each existing path component, or define a trusted
+   ancestor boundary. D4 "Where link checking starts" takes the second: the
+   folders above a root are trusted, and link checking applies to the root and
+   everything beneath it. The reason is that the marker inside the folder
+   actually reached is what permits deleting, the overlap check compares
+   resolved paths, and refusing a linked parent would break ordinary setups (an
+   output folder junctioned to another disk). So your requested test (an intact
+   sentinel under a linked build parent) is replaced by one that pins the
+   intended behaviour: a marked `site` folder under a linked `output` is owned
+   and is cleared. Say whether the boundary as written leaves any case where
+   publish deletes from a folder that carries no marker.
+3. **Finding 2, the zero link count.** D5 now has a four-row table. A count of
+   0 is overwritten in place only when a volume helper answers "no" to "does
+   this volume support hard links" (`GetVolumeInformationW` through `ctypes`,
+   `FILE_SUPPORTS_HARD_LINKS`); "yes" and "unknown" remove the entry and write
+   a new file. Confirm the helper is implementable with the standard library
+   under mypy strict on any host, and that the volume root of a UNC or
+   subst-mapped destination is handled.
+4. **Finding 2, the marker.** The marker's link-count condition from v3 is
+   REMOVED rather than refined: D4 says a marker is a regular file that is not
+   a link, and D4/D5 say publish never writes to, replaces or removes an
+   existing marker (the build folder now keeps its marker when it is cleared).
+   Confirm no path writes through an existing marker.
+5. **Finding 3, the section key.** D13 uses the section name exactly as the
+   store returned it, on both sides. Confirm `_resolve_targets` in the parent
+   and `resolve_reference` in a worker return the same spelling for the same
+   section.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -10,7 +10,7 @@ to a configured folder
 `src/tassall/presentation/site_assets/` (new), `pyproject.toml`, tests, docs
 (see Docs)
 **Branch:** feat/publish-html-site  (this PR closes #346)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -212,18 +212,26 @@ way `_run_verify_mode` is) does, in order:
    request (D13): the resolved config file path, the section name and the
    summary name, taken from the `(file_path, section_name)` pair that
    `_resolve_targets` returned.
-4. Discover the extra pages and compute the site navigation (D10).
-5. Run every pre-run check below. Any failure is a `parser.error` before a
-   single model runs. **Every check is read-only:** none creates, deletes or
-   modifies anything.
-6. With `--dry-run`: print the existing dry-run list, then the publish plan
+4. Run every pre-run check below, in the order listed. The extra pages are
+   discovered and the site navigation is computed (D10) inside the pages-folder
+   check, which comes after the root checks: nothing lists a folder before its
+   root has been checked. Any failure is a `parser.error` before a single model
+   runs. **Every check is read-only:** none creates, deletes or modifies
+   anything.
+5. With `--dry-run`: print the existing dry-run list, then the publish plan
    (build folder, destination or "none configured", overrides, pages folder
    with its page count or "none", trading list or "none"), and return. A dry
    run writes nothing, runs nothing and opens nothing.
-7. Prepare the build folder (D4).
+6. Prepare the build folder (D4).
+7. Write the caller's pages into the build folder (D10): wrap the pages and
+   copy the other entries. This happens **before** the run, straight after the
+   checks, so minutes do not pass between checking the pages folder and reading
+   it. It needs nothing from the run. A failure here (D10) stops publish before
+   any model runs.
 8. `orchestrator.run_batch(...)` with the site request (D6), then
    `_print_summary_block(records)` as today.
-9. Assemble the rest of the site in the build folder (D6).
+9. Assemble the rest of the site in the build folder (D6): the assets, the
+   models page and the placeholder pages.
 10. If no record failed and a destination is configured, copy (D5).
 11. Open the local front page, then set the exit status (D5).
 
@@ -236,10 +244,12 @@ Pre-run checks, in this order (the root checks come before anything lists a
 folder's contents):
 
 - **No root is a link.** The build folder, the destination (when configured)
-  and the pages folder (when configured) are the three roots. A root that
-  exists and is itself a link (D4) stops publish and names the root. Without
-  this, a build folder that is a junction to some other marked folder would
-  pass the ownership check and that other folder would be cleared.
+  and the pages folder (when configured) are the three roots. A root that is
+  itself a link (D4) stops publish and names the root. The link test comes
+  before any `exists()` test, because `exists()` follows a link and reports a
+  dangling one as missing. Without this check, a build folder that is a
+  junction to some other marked folder would pass the ownership check and that
+  other folder would be cleared.
 - **The three roots do not overlap.** Resolve each root (`Path.resolve()`), and
   compare with `os.path.normcase` so Windows case and existing aliases do not
   hide an overlap. No two may be equal, and none may be an ancestor of another.
@@ -310,10 +320,20 @@ an entry for which `Path.is_symlink()` or `Path.is_junction()` is true. Both
 calls inspect the entry itself and do not follow it. (Cloud-storage placeholder
 files are neither, and are ordinary files here.)
 
+**Where link checking starts.** The folders above a root are the user's own
+choice of location and are trusted: a root may be reached through a parent
+that is a link (an `output` folder junctioned to another disk, a Drive folder
+mounted through one). Link checking applies to the root itself and to
+everything beneath it. This is safe because what permits deleting is the
+marker inside the folder that is actually reached, and the overlap check
+compares fully resolved paths. A marked `site` folder under a linked `output`
+folder is therefore owned and is cleared.
+
 **Owned folder.** A folder is owned when it does not exist, or is empty, or has
-a top-level entry named `.tassall-site` that is a valid marker. A valid marker
-is a regular file that is not a link and does not have more than one hard link
-(the link-count rule in D5). A folder that is itself a link is never owned.
+a top-level entry named `.tassall-site` that is a regular file and not a link.
+A folder that is itself a link is never owned. The marker's hard-link count
+does not matter: publish only tests that the marker is there, and never writes
+to, replaces or removes one that exists (D5).
 Publish never deletes anything in a folder that is not owned. The marker is a
 one-line text file:
 
@@ -322,8 +342,8 @@ Generated by tassall --publish. Everything in this folder is replaced on every p
 ```
 
 **Preparing the build folder.** Immediately before clearing it, run the three
-root checks again (D3). Then delete its contents, recreate it with `models/`
-and `assets/`, and write the marker.
+root checks again (D3). Then delete its contents except an existing marker,
+recreate it with `models/` and `assets/`, and write the marker if it is absent.
 
 **Links are never followed.**
 
@@ -331,7 +351,8 @@ and `assets/`, and write the marker.
   link is an entry to be removed itself. Publish never descends into one and
   never writes through one.
 - Where publish reads caller content (the pages folder), a link at any depth is
-  refused before the run (D10). Publish never copies through one.
+  refused, both when the folder is checked and again when it is read (D10).
+  Publish never copies through one.
 
 ### D5. Copy, failure rule, exit status, auto-open
 
@@ -347,8 +368,9 @@ passed only so the root checks can be repeated):
 3. For each other entry in the build, reconcile the destination entry first.
    Remove the destination entry when it has a different type at that path (a
    file where the build has a directory, or the reverse), when it is a link, or
-   when it is a regular file with more than one hard link. Then create the
-   directory or copy the file. Any other regular file is overwritten in place.
+   when it is a regular file whose hard-link count calls for it (the table
+   below). Then create the directory or copy the file. Any other regular file
+   is overwritten in place.
 4. Remove every destination entry that is not in the build, except the marker.
    A stale directory is removed with its contents (a link inside it is removed
    itself, not followed). A directory that is in the build is kept even when it
@@ -357,12 +379,35 @@ passed only so the root checks can be repeated):
 **The hard-link count** is read with a fresh `os.lstat(path).st_nlink` on the
 destination path. It is never read from an `os.scandir` entry: on Windows,
 `DirEntry.stat(follow_symlinks=False).st_nlink` is 0 for a file whose real
-count is 1. Only a count **greater than 1** means the file is shared with a
-path outside the site and must be removed before writing. A count of 0 or 1 is
-overwritten in place. The Google Drive volume is FAT32, cannot hold hard links
-and reports 0 for every file (checked on the owner's machine), so demanding a
-count of exactly 1 would force delete-then-recreate on the one destination this
-feature is built for.
+count is 1. What the count means:
+
+| Count | Action |
+|-------|--------|
+| 1 | Overwrite in place. |
+| Greater than 1 | The file is shared with a path outside the site. Remove the entry, then write a new file. |
+| 0, on a volume known not to support hard links | Overwrite in place. |
+| 0, on any other volume | The count is not trustworthy. Remove the entry, then write a new file. |
+
+A count of 0 has two causes. The Google Drive volume is FAT32, cannot hold hard
+links and reports 0 for every file (checked on the owner's machine with
+`GetVolumeInformationW`): there, overwriting in place is right and is the whole
+point of this design. But on a volume that does support hard links, CPython's
+Windows `lstat` can also return 0 when it falls back to directory attributes
+after an access or sharing failure, and that 0 can hide a second link.
+
+So one helper answers "does the destination's volume support hard links?" with
+yes, no or unknown, asked once per copy:
+
+- On Windows it calls `GetVolumeInformationW` through `ctypes` on the volume
+  root of the resolved destination and tests `FILE_SUPPORTS_HARD_LINKS`
+  (`0x00400000`). A failed call is "unknown".
+- On every other platform it is "unknown" (a count of 0 does not occur there).
+- Only "no" permits overwriting a zero-count file in place.
+
+The `ctypes.windll` use sits behind a `sys.platform == "win32"` test so mypy
+passes on any host. The link-count read and the volume helper are two small
+functions, so tests can replace either. Removing an entry and writing a new
+file never writes through the old file, so the outside path keeps its content.
 
 Overwriting in place, not delete-then-recreate, is deliberate: Google Drive for
 desktop treats an overwritten file as the same file, which avoids duplicate
@@ -431,9 +476,10 @@ Batches may run in spawned worker processes that return only a
   record as `report_file`.
 - **HTML paths stay out of the workbook path list.** `written_paths` and the
   "N workbook(s) written" line keep counting workbooks only.
-- **Everything else is assembled in the parent by the CLI** after `run_batch`
-  returns, from the scored records: copy the assets, write the models page,
-  wrap the extra pages, and write a placeholder page for each failed model.
+- **Everything else is assembled in the parent by the CLI.** The caller's
+  pages go in before the run (D3 step 7, D10). After `run_batch` returns, from
+  the scored records: copy the assets, write the models page, and write a
+  placeholder page for each failed model.
 
 `run_batch` gains one keyword argument, `site: SiteRequest | None = None`. It
 travels through every seam that carries a run: the `RunTask` alias (one more
@@ -721,11 +767,24 @@ Pre-run errors for the pages folder (D3): the folder is missing or not a
 directory; two top-level entries have names that differ only by case; a
 top-level entry is named `assets`, `models`, `models.html` or `.tassall-site`
 (case-insensitive); an entry named `index.html` (case-insensitive) is not a
-regular file; **any entry at any depth is a link** (D4). The check walks the
-folder without descending into a link, and names the first one it finds. A
-subfolder that is a junction into the build folder or the destination would
-otherwise pass the root overlap check and be copied back into the site being
-built.
+regular file; **any entry at any depth is a link** (D4). A subfolder that is a
+junction into the build folder or the destination would otherwise pass the
+root overlap check and be copied back into the site being built.
+
+**One walk, used twice.** A single function walks the pages folder without
+ever descending into a link, testing each entry for a link before anything
+else is done with it, and raises on the first link it finds, naming it.
+
+- The pre-run check uses it to validate the folder and to collect the page
+  list for the navigation. It reads no file content.
+- Writing the pages into the build (D3 step 7) uses the same walk again, so
+  every entry is tested for a link immediately before it is read or copied.
+  The copy does not use a library call that walks the tree on its own.
+
+If the second walk finds a link, or a page that was in the checked list is
+gone, the pages folder changed after it was checked: publish stops with an
+error naming the entry, before any model runs, and nothing is copied through
+the link.
 
 **Navigation is computed once, in the parent, before the run.** It is an
 ordered tuple of `(label, site-relative href)`: Home (if a caller index
@@ -811,7 +870,8 @@ files are not fetches and are fine.
 - Before encoding, the payload is normalised recursively: numpy and pandas
   scalars become plain Python values, dates and timestamps become ISO strings,
   and every missing value becomes `null`: non-finite floats (`NaN`, `inf`),
-  `None`, `pd.NA` and `pd.NaT`.
+  `None`, `pd.NA` and `pd.NaT`. Missing values are tested first, before any
+  date formatting, because `pd.NaT` is also a timestamp.
 - Strings pass through unchanged. A placeholder such as `N/A` or an empty
   string stays that string; nothing is coerced to zero.
 - Encoding uses `allow_nan=False`, so a non-finite value that escaped
@@ -851,9 +911,14 @@ class Constituent:
 Both hold only paths, strings, integers and tuples, so they pickle under spawn.
 
 `published` has one entry per publish spec. The **file key** is
-`str(file_path.resolve())` and the **section key** is `section_name.casefold()`,
-the same two values the orchestrator already uses to key its constituent cache
-(`ConstituentResultKey`).
+`str(file_path.resolve())`. The **section key** is the section name exactly as
+the model store returned it, with no case folding. The store has already
+turned whatever case the user typed into the section's own spelling, on both
+sides of the lookup, so an exact comparison is correct. Folding would be
+wrong: `casefold()` maps `Straße` and `Strasse` to the same key, and the store
+treats those as two different sections of one file. (The orchestrator's
+constituent cache folds its key; that cache is not reused here and is not
+changed by this issue.)
 
 `RunSummaryRecord` gains three defaulted fields, so existing constructions are
 unaffected:
@@ -871,8 +936,8 @@ given; `_build_failure_record` fills `title` when a model was loaded.
 A `MODEL|` reference is not always a section name. The store resolves it with
 the full target grammar, so `MODEL|core` (another letter case) and
 `MODEL|blend.ini` (a file with one section) both load today. (The
-`file.ini:SECTION` form cannot: a reference must be a safe Excel sheet name,
-which forbids the colon.) Comparing the reference text with published names
+`file.ini:SECTION` form cannot: `_parse_model_reference` rejects the colon.)
+Comparing the reference text with published names
 would miss the file-name form. So:
 
 - One orchestrator helper, called from `_execute_loaded_run` only when a site
@@ -880,8 +945,9 @@ would miss the file-name form. So:
   model (the D9 test). For each `model.tickers` entry whose source is `MODEL`,
   in configured order, it calls
   `self.model_store.resolve_reference(reference, config_dir=config_dir)` - the
-  same call that ran the constituent - forms the file key and section key from
-  the result, and looks them up in `site.published`. A hit gives
+  same call that ran the constituent - takes the file key and section key from
+  the `(file_path, section_name)` it returns, and looks them up in
+  `site.published`. A hit gives
   `published_name`; a miss (an excluded model, or one outside the scan) leaves
   it empty.
 - Every other model, including a `PORTFOLIO` without fixed weights, has no
@@ -988,6 +1054,9 @@ Models page:
   referenced in another letter case and one referenced by file name both
   pinned, a sleeve outside the published set not pinned, no double pin.
 - An ordinary (non-publish) run of a blend leaves `constituents` empty.
+- Two sections in one file whose names differ but case-fold alike (`Straße`
+  and `Strasse`), each a sleeve of a blend: each sleeve links to and pins its
+  own model.
 - Failed records are listed with their message, have no row, and link to a
   placeholder page that exists.
 - The page is `index.html` without a caller index and `models.html` with one.
@@ -1003,17 +1072,25 @@ can be made. They all run on local `tmp_path` folders; none needs a Drive.
   mixed case; `CONSOLE.notes` accepted.
 - Owned-folder rule: missing, empty and marked folders are accepted; a
   non-empty unmarked folder is refused; a directory named `.tassall-site` does
-  not count as a marker; a marker file with a second hard link does not count
-  (and nothing in the folder is changed).
+  not count as a marker.
 - Root overlap: every refused pairing (build and destination, build and pages,
   destination and pages; equal, parent, child), a pair differing only by case
   on Windows, and the destination equal to the output folder. In each case a
   sentinel file outside the site is still present afterwards.
 - A root that is a link: a build folder that is a link to a marked folder
   elsewhere is refused before the run, and a sentinel inside that other folder
-  is still present. The same for the destination.
+  is still present. The same for the destination. A root that is a dangling
+  link is refused too, not treated as a missing folder.
+- A pages root that is a link is refused by the root check, and the pages walk
+  is never called for it (assert on a patched walk function).
+- A build folder reached through a linked parent (`output` is a link, `site`
+  inside it is a real marked folder) is owned: publish proceeds and clears it.
+  This pins the trusted-parent rule of D4.
 - A link inside the pages folder, nested two levels down and pointing into the
   build folder, is refused before the run and names the entry.
+- A pages subfolder swapped for a link after the pre-run check and before the
+  pages are written: publish stops before `run_batch` is called, and nothing
+  from the link's target appears in the build.
 - The root checks run again before the build is cleared and before the copy: a
   root swapped for a link after the pre-run checks is refused at that point and
   its target is untouched.
@@ -1025,9 +1102,14 @@ can be made. They all run on local `tmp_path` folders; none needs a Drive.
   kept; a path that was a file and is now a directory, and the reverse; the
   marker written first; an unowned destination refused.
 - Marker: a copy into a folder that already has a marker leaves that file's
-  bytes exactly as they were.
+  bytes exactly as they were; so does preparing the build folder.
 - Hard link: a destination file hard-linked to a sibling outside the site
   receives the new content, and the outside sibling keeps its original bytes.
+- Zero link count, with the count read and the volume helper replaced: on a
+  volume answering "no" the file is overwritten in place (the same file, not a
+  new one); on a volume answering "yes" and on one answering "unknown", a
+  destination file that really is hard-linked to an outside sibling gets the
+  new content and the sibling keeps its original bytes.
 - A destination that does not exist is not created by the pre-run checks, by a
   dry run, or by a publish with a failed model.
 - Links: a link in the destination is removed itself and its target is
@@ -1096,8 +1178,8 @@ Acceptance:
 ## Constraints
 
 - **No new runtime or development dependency.** `web.py` uses the standard
-  library only (`json`, `html`, `shutil`, `os`, `importlib.resources`,
-  `pathlib`). No template engine, no chart library, no Markdown library, no
+  library only (`json`, `html`, `shutil`, `os`, `sys`, `ctypes`,
+  `importlib.resources`, `pathlib`). No template engine, no chart library, no Markdown library, no
   browser-test tooling. `requirements.txt` is unchanged.
 - **xenon:** `--max-absolute B --max-modules B --max-average A` on `src/`
   (cyclomatic complexity <= 10 per function). Today `main` and
@@ -1217,7 +1299,7 @@ Declined:
 | # | Finding | Disposition |
 |---|---------|-------------|
 | 1 | Roots and the pages source can be links | Accepted: a root that is a link is refused; a link at any depth in the pages folder is refused; the three root checks run before the run, before the build is cleared and before the copy; `publish_site` receives the pages folder (D3, D4, D5, D10). |
-| 2 | Windows ownership and retry rules | Accepted, with one part declined (below): reachability stops at the drive or UNC anchor; the link count comes from a fresh `os.lstat`; an existing marker is never touched and a multiply linked marker is not a marker; only stale directories are removed (D3, D4, D5). |
+| 2 | Windows ownership and retry rules | Accepted, with one part declined (below): reachability stops at the drive or UNC anchor; the link count comes from a fresh `os.lstat`; an existing marker is never touched; only stale directories are removed (D3, D4, D5). The v3 rule that a multiply linked marker is not a marker was dropped in v4 as unnecessary. |
 | 3 | Device names with further dots (`CON.notes.html`) | Accepted: the rule tests the part before the first dot of the completed file name, on every host, for report files and wrapped pages (D4, D10). |
 | 4 | A `MODEL|` reference is not always a section name | Accepted: the orchestrator resolves each constituent through the model store and carries the published name on a `Constituent`; `web.py` does no matching (D8, D9, D13). |
 
@@ -1234,4 +1316,30 @@ Declined:
   would either refuse the real destination or delete and recreate every file
   there, which is exactly what overwriting in place exists to avoid. The spec
   removes before writing only when the count is greater than 1, which is the
-  one case where another path shares the file (D5).
+  one case where another path shares the file (D5). (Review #3 refined this:
+  see below.)
+
+### Review #3 (Codex, 2026-12-14): NO-GO, folded in v4
+
+| # | Finding | Disposition |
+|---|---------|-------------|
+| 1 | Pages were discovered before the roots were checked; dangling links; a link in a root's parent path; the pages folder can change after the check | Accepted, with the parent-path part settled by the alternative the review offered (below): discovery moved inside the pages check after the root checks; link test before `exists()`; one no-follow walk used for the check and again for the copy; the pages are written before the run (D3, D4, D10). |
+| 2 | A zero link count can hide a second link on a volume that supports hard links | Accepted: zero is overwritten in place only on a volume known not to support hard links; otherwise the entry is removed and rewritten (D5). |
+| 3 | `casefold()` on the section key can merge two sections of one file | Accepted: the section key is the store's exact spelling (D13). |
+
+Smaller points accepted: `_parse_model_reference` is what rejects the colon
+form (D13); missing values are tested before date formatting (D12).
+
+Settled differently from the review's first suggestion:
+
+- **Checking every existing parent of a root for links.** The review offered
+  two fixes: check each path component, or define where trust starts. The spec
+  takes the second (D4, "Where link checking starts"). Parents are the user's
+  choice of location, and refusing a linked parent would break ordinary setups
+  such as an output folder junctioned to another disk. The marker inside the
+  folder actually reached is what permits deleting. The test the review asked
+  for (an intact sentinel under a linked build parent) is therefore replaced by
+  one that pins the opposite, intended behaviour.
+- **Applying the link-count distinction to the marker.** Not needed: the marker
+  no longer has a link-count condition at all, because publish never writes to,
+  replaces or removes an existing marker (D4, D5).
