@@ -183,3 +183,95 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-14)
+
+Reviewed draft v2 at `a32b88d` on `feat/publish-html-site`. The engine-window, worker navigation, failure-placeholder and membership-portfolio changes address their original cases. Four corrections remain before implementation.
+
+1. **Blocker - enforce the no-follow rule at the roots and at the extra-page source (D3-D5, D10).** The three-way resolved-path check handles ordinary equal, parent and child layouts. It does not establish that a path is safe to traverse. For example, if `output/site` itself is a junction to a different marked directory, resolving it and testing ownership accepts the target. Deleting its children then cleans that other directory. Likewise, an ordinary pages root can contain a subdirectory junction into the build or destination: the roots pass every overlap check, but the recursive extra-entry copy can read back into the site it is building. Specify non-following inspection of configured roots and their traversal paths before enumerating or clearing them, and a policy for source-side links at every depth (simplest: reject them in read-only preflight). Repeat the relevant root/overlap checks before clearing the build as well as before copying. D5's proposed two-argument `publish_site(build_dir, destination)` cannot recheck the pages root without receiving it or a validated plan. Test a root junction and a nested source junction with outside sentinels. These checks can use local paths and need no Drive fixture.
+
+2. **Blocker - make the Windows ownership and retry rules executable (D4/D5).** The read-only nearest-existing-ancestor check is feasible; stop at the drive/UNC anchor if none exists. It establishes directory reachability only. Write access, free space and later Drive availability are properly left to copy-time error handling. The hard-link rule is also feasible, but obtain the count from a fresh path-level `lstat` of a regular file. On this Windows Python 3.12 checkout, `Path("pyproject.toml").lstat().st_nlink` was 1 and `DirEntry.stat(follow_symlinks=False).st_nlink` was 0 for the same file. Allow in-place writes only for a confirmed single link; replace the entry safely or fail when the count cannot be established. Add a hard-linked destination file with an outside sibling as a test: the sibling must retain its original bytes. Treat the ownership marker specially. V2 accepts a regular hard-linked marker, then step 3 removes a multiply linked entry before recreating it. An interruption in that gap leaves a nonempty unmarked destination, which the promised retry must refuse. Preserve an existing valid marker throughout the copy (skip it in the ordinary copy loop), reject a multiply linked marker before mutation, or replace it atomically. Exercise the chosen rule. Also prune only *stale* empty directories so an empty caller-supplied directory present in the build survives the copy.
+
+3. **Blocker - validate the complete Windows filename (D3/D4).** The sanitizer preserves internal dots. A section named `CON.notes` survives the specified whole-stem device test and produces `CON.notes.html`, which Windows reserves. The same happens with `LPT1.returns.html`. I verified both using the target interpreter's `PureWindowsPath.is_reserved()` without opening either path. Check the completed basename using Windows device rules on every host, including the portion before its first dot. Test both names and a valid dotted neighbor. This belongs in preflight: a worker render failure would send the parent back to the same unusable path to write its placeholder.
+
+4. **Blocker - resolve constituent links by the store's identity (D8/D9/D13).** Exact and different-case bare section references work with the revised rule, and ambiguous bare references fail hydration. But `resolve_reference` delegates to the full target grammar. With the tracked fixtures, `MODEL|baa-test.ini` passed `ModelStore.validate_model_references` on a portfolio and resolved to `configs/test/baa-test.ini`, section `BAA-Aggressive-Test`. That section is in the non-excluded set. A comparison between the literal ticker `baa-test.ini` and the published summary names misses both its report link and its trading pin. Preserve the original spelling for display. Have the CLI/orchestrator supply the published identity or href from the resolved (file, section) pair for links and pins. Keep resolution out of Presentation. Add the single-section filename case alongside different-case, excluded and failed sleeves. The placeholder scheme itself works once a link identifies the right model.
+
+Other folds checked:
+
+- **Engine window (finding 1).** D2, the file list, and Acceptance all leave the engine TOML alone. No live requirement assumes a common engine window. The two demos end in 2003 and ADM's July 2008 start is documented as the earliest fully clean window. Tighten the explanatory claim that *any* common start gives some model no periods: the evidence establishes that the proposed 2008 start is after the demos end and that an earlier start need not give all models clean, comparable coverage. The acceptance run over the actual resolved set is appropriate.
+- **Navigation and run names (findings 4/5).** The ordered navigation tuple, `models_href`, and known report depth give workers the shell and breadcrumb; the allowed ASCII characters are URL-unreserved. Specify that a caller's `INDEX.HTML` is emitted as canonical `index.html` when treated as Home so the front-page open also works on a case-sensitive filesystem. Publish-only assignment of the canonical or already-folded `display_name` preserves success summaries. Loaded-run logs and run IDs use `config.name`; workbook filenames use the run ID. Load-failure records now receive the intended name, and the pre-hydration failure debug label changes accordingly. Same-directory temporary writes, parent-written placeholders and empty failed-record `report_file` fit the existing error path.
+- **Membership and display (findings 6/7).** Nonempty configured weights with matching arity select fixed portfolios; membership portfolios correctly omit the card and have empty constituents. The D7 builder inputs, index joins, optional active series, open-holding handling and universe-stat fallbacks fit the current contracts. The generic "Period Returns" label is accurate for MS and quarterly aliases. Bare W is normalized to W-FRI; no additional label is required. Preserve the actual terminal ME label whenever it exists, even if it represents a partial month. A mid-year fixture alone does not exercise that case. Recursive normalization plus strict JSON and text-safe rendering cover numeric and textual values; include explicit nulls for pandas missing sentinels if encountered.
+- **Title and overrides (finding 8).** SectionProxy supplies the stated defaults cascade and explicit blank override, as it does for notes. The dedicated title rejection preserves the existing name diagnostic and verify fields. Loader type checks, publish-time grammar/non-overridable checks, and per-model semantic failures are compatible with the existing parser and orchestrator. For strict typing, adapt the config tuple to the list accepted by `_collect_base_overrides`, or widen that helper to a read-only sequence.
+- **Batch and acceptance (finding 9).** D6 covers serial and spawn wiring, ordered parent records and the existing tuple fixtures. The scratch wheel install and resource read exercise the non-editable distribution. The declined threshold test is covered by existing tests at and immediately below `BIG_SWEEP_THRESHOLD`, plus the new publish open-flag checks. The owner's file-URL browser pass covers the interaction risk; explicitly include missing Score sorting last in both directions there, since JSON alone cannot exercise the JavaScript comparator. Neither declined test requires a new dependency or blocks this feature.
+
+NO-GO
+
+## Spec-review request #3 (Claude, 2026-12-14)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/346-feat-publish-html-site/spec.md (on branch
+feat/publish-html-site, its first commit).
+Scrutinize especially:
+
+This is a RE-REVIEW of draft v3, to confirm that review #2 folded cleanly. The
+spec's "Review log" section lists the disposition of each of your four
+blockers and the smaller points. Check each fold against the code, and check
+that the fixes did not open new gaps:
+
+1. **Blocker 1 (links at the roots and in the pages source).** D4 now defines
+   a link (`Path.is_symlink()` or `Path.is_junction()`). D3 refuses a root that
+   is itself a link, D10 refuses a link at any depth in the pages folder, and
+   the three root checks are one function that runs before the run, before the
+   build folder is cleared (D4) and before the copy (D5, which now receives the
+   pages folder). Confirm this closes the root-junction and nested-junction
+   cases, and that the order of the pre-run checks never lists or reads a
+   folder before its root has been checked.
+2. **Blocker 2 (ownership and retry).** D5: the link count is a fresh
+   `os.lstat(path).st_nlink`; an existing marker is never rewritten, replaced
+   or removed; a marker with more than one hard link is not a valid marker
+   (D4); only stale directories are removed; reachability stops at the drive or
+   UNC anchor (D3). Confirm the retry claim now holds for an interruption at
+   any point.
+3. **One part of blocker 2 is declined, with evidence: please check the
+   reasoning.** You asked for in-place overwrite only on a confirmed single
+   link, failing when the count cannot be established. On the owner's Google
+   Drive volume (`G:`, reported by `GetVolumeInformationW` as FAT32 without
+   hard-link support) `os.lstat(path).st_nlink` is 0 for every file. Your rule
+   would refuse that destination or delete and recreate every file on it. The
+   spec removes before writing only when the count is greater than 1. Say
+   whether a count of 0 can ever hide a second link on a filesystem that
+   supports hard links.
+4. **Blocker 3 (device names).** D4 tests the part of the completed file name
+   before its first dot, on every host, and D10 applies the same rule to a
+   wrapped page's file name. Confirm no reserved name survives the sanitiser
+   (trailing dots and spaces, `CONIN$`, superscript digits).
+5. **Blocker 4 (constituent identity).** D13: `SiteRequest.published` carries
+   (file key, section key, summary name) per spec; a new `Constituent`
+   contract carries the reference as spelled, the weight and the published
+   summary name; one orchestrator helper resolves each `MODEL` reference with
+   `resolve_reference` and looks it up; `web.py` does no matching. Confirm the
+   file key and section key match in a spawned worker and the parent, that
+   `constituents` being empty outside a publish breaks nothing, and that the
+   helper fits in `_execute_loaded_run` within the complexity limit. Note the
+   spec says `MODEL|file.ini:SECTION` cannot load because
+   `_is_safe_excel_name` forbids the colon; say if that is wrong.
+6. **Smaller points.** The reworded engine-window paragraph (D2), `INDEX.HTML`
+   written as `index.html` (D10), the partial last month in the grid (D9),
+   `None` / `pd.NA` / `pd.NaT` to `null` (D12), and the missing-Score sort
+   moved from the payload tests to the owner's browser pass.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

@@ -10,7 +10,7 @@ to a configured folder
 `src/tassall/presentation/site_assets/` (new), `pyproject.toml`, tests, docs
 (see Docs)
 **Branch:** feat/publish-html-site  (this PR closes #346)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -76,7 +76,8 @@ In scope:
   for failed models, extra-page wrapping, and the shipped style / script / brand
   assets (D6, D8-D10, D12).
 - `Model.title`, read from the INI `name:` key (D11).
-- Three defaulted `RunSummaryRecord` fields and a `SiteRequest` contract (D13).
+- Three defaulted `RunSummaryRecord` fields and the `SiteRequest` and
+  `Constituent` contracts (D13).
 - Docs (see Docs).
 
 Out of scope (see Deferred): a hosted web application; worst-drawdown tables,
@@ -169,7 +170,8 @@ How `set` entries fail at publish time:
 
 - **Grammar, unknown field or uncoercible value:** caught before any model runs
   by `_collect_base_overrides` (which reports `_parse_set_arg`'s `ValueError`
-  through `parser.error`).
+  through `parser.error`). That helper takes a `list[str]`; pass
+  `list(app_config.publish.set_overrides)`.
 - **A field that can never be overridden** (`name`, `title`, `open_run`,
   `warmup_days`): also rejected before any model runs, with a message naming the
   key and `[publish] set`.
@@ -178,11 +180,12 @@ How `set` entries fail at publish time:
   overrides are applied, as an ordinary failed run under the failure rule (D5).
 
 **The engine's own `tassall.toml` gets no `[publish]` table.** No single start
-date fits the example catalog: the universe demos run from 2000-01-01 to
-2003-12-31 and `ADM` / `TDM` are pinned to 2008 starts, so any common start
-leaves some model with no periods. At the engine root each example model
-publishes over its own window, and the models page says the start dates differ
-(D8).
+date suits the example catalog. The universe demos run from 2000-01-01 to
+2003-12-31, so the 2008 start considered earlier falls after they end and would
+leave them with no periods; an earlier common start would override the 2008
+starts that `ADM` and `TDM` pin on purpose. At the engine root each example
+model publishes over its own window, and the models page says the start dates
+differ (D8).
 
 ### D3. The publish flow and its pre-run checks
 
@@ -204,6 +207,11 @@ way `_run_verify_mode` is) does, in order:
    because the resolved section name is the canonical spelling `Model.name`
    carries. The `RunSpec.display_name` docstring is updated to say publish sets
    it on every spec.
+
+   In the same pass, record each spec's **published identity** for the site
+   request (D13): the resolved config file path, the section name and the
+   summary name, taken from the `(file_path, section_name)` pair that
+   `_resolve_targets` returned.
 4. Discover the extra pages and compute the site navigation (D10).
 5. Run every pre-run check below. Any failure is a `parser.error` before a
    single model runs. **Every check is read-only:** none creates, deletes or
@@ -224,8 +232,30 @@ big-batch mode at 50 or more runs (rolling progress, automatic summary
 workbook, inline summary suppressed). Publish adds nothing to and removes
 nothing from that behaviour.
 
-Pre-run checks:
+Pre-run checks, in this order (the root checks come before anything lists a
+folder's contents):
 
+- **No root is a link.** The build folder, the destination (when configured)
+  and the pages folder (when configured) are the three roots. A root that
+  exists and is itself a link (D4) stops publish and names the root. Without
+  this, a build folder that is a junction to some other marked folder would
+  pass the ownership check and that other folder would be cleared.
+- **The three roots do not overlap.** Resolve each root (`Path.resolve()`), and
+  compare with `os.path.normcase` so Windows case and existing aliases do not
+  hide an overlap. No two may be equal, and none may be an ancestor of another.
+  Because the build folder is `<output_dir>/site`, a destination equal to
+  `output_dir` or to the run root fails this check even when it carries a
+  marker.
+- **The build folder is owned** (D4).
+- **The destination is owned and reachable,** when configured. If it exists it
+  must be owned (D4). If it does not exist, walk up its parents to the nearest
+  one that exists: that ancestor must be a directory. If nothing exists all the
+  way up to and including the drive or UNC anchor, the destination is not
+  reachable (an unmounted drive). The check never creates the destination. It
+  establishes that the location is there and nothing more: write access, free
+  space and the drive staying available are left to the copy's own error
+  handling (D5).
+- **The pages folder is usable and holds no links** (D10), when configured.
 - **Report file names are valid and unique.** `report_file_name(summary_name)`
   (D4) is computed for every spec. An invalid name stops publish and names the
   model. Two specs with the same file name, compared case-insensitively, stop
@@ -233,19 +263,11 @@ Pre-run checks:
 - **Trading names exist.** Every name in `trading` must equal a spec's summary
   name exactly (case-sensitive). Otherwise publish stops and names the missing
   model.
-- **The pages folder is usable** (D10), when configured.
-- **The three roots do not overlap.** Take the build folder, the destination
-  (when configured) and the pages folder (when configured). Resolve each
-  (`Path.resolve()`), and compare with `os.path.normcase` so Windows case and
-  existing aliases do not hide an overlap. No two may be equal, and none may be
-  an ancestor of another. Because the build folder is `<output_dir>/site`, a
-  destination equal to `output_dir` or to the run root fails this check even
-  when it carries a marker.
-- **The build folder is owned** (D4).
-- **The destination is owned and reachable,** when configured. If it exists it
-  must be owned (D4). If it does not exist, its nearest existing ancestor must
-  be a directory, which catches an unmounted drive. The check never creates the
-  destination.
+
+The three root checks (no root is a link, no overlap, ownership) are written as
+one function over the three paths, because they run three times: here, again
+immediately before the build folder is cleared (D4), and again immediately
+before the copy (D5).
 
 ### D4. Site layout, file names and owned folders
 
@@ -267,52 +289,89 @@ site/
 **Report file name.** `report_file_name(summary_name)` returns the summary name
 with every run of characters outside `[A-Za-z0-9._-]` replaced by one hyphen,
 leading and trailing hyphens and dots stripped, plus `.html`. Example:
-`LifeStrategy Growth (80/20)` gives `LifeStrategy-Growth-80-20.html`. The name
-is invalid, and a pre-run error, when the stem is empty, is longer than 100
-characters, or is a Windows device name compared case-insensitively (`CON`,
-`PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`).
+`LifeStrategy Growth (80/20)` gives `LifeStrategy-Growth-80-20.html`.
 
-**Owned folder.** A folder is owned when it does not exist, is empty, or has a
-top-level entry named `.tassall-site` that is a regular file (not a directory,
-symlink or junction). Publish never deletes anything in a folder that is not
-owned. The marker is a one-line text file:
+The name is invalid, and a pre-run error, when:
+
+- the stem (the name without `.html`) is empty or longer than 100 characters;
+  or
+- the part of the completed file name before its **first** dot is a Windows
+  device name, compared case-insensitively: `CON`, `PRN`, `AUX`, `NUL`,
+  `COM1`-`COM9`, `LPT1`-`LPT9`. Windows reserves a device name whatever
+  follows the first dot, so `CON.html`, `CON.notes.html` and
+  `LPT1.returns.html` are all invalid, while `CONSOLE.notes.html` is fine.
+
+The rule is written out here and applied on every host, not delegated to a
+platform call, so a site built on another system still opens on Windows. The
+same device-name rule applies to the file name of a wrapped extra page (D10).
+
+**Link.** Throughout this spec a link means a symlink or a directory junction:
+an entry for which `Path.is_symlink()` or `Path.is_junction()` is true. Both
+calls inspect the entry itself and do not follow it. (Cloud-storage placeholder
+files are neither, and are ordinary files here.)
+
+**Owned folder.** A folder is owned when it does not exist, or is empty, or has
+a top-level entry named `.tassall-site` that is a valid marker. A valid marker
+is a regular file that is not a link and does not have more than one hard link
+(the link-count rule in D5). A folder that is itself a link is never owned.
+Publish never deletes anything in a folder that is not owned. The marker is a
+one-line text file:
 
 ```
 Generated by tassall --publish. Everything in this folder is replaced on every publish.
 ```
 
-**Preparing the build folder.** Recheck that it is owned, then delete its
-contents, recreate it with `models/` and `assets/`, and write the marker.
+**Preparing the build folder.** Immediately before clearing it, run the three
+root checks again (D3). Then delete its contents, recreate it with `models/`
+and `assets/`, and write the marker.
 
-**Links are never followed.** Wherever publish deletes or overwrites (the build
-folder and the destination), a symlink or junction is treated as an entry to be
-removed itself. Publish never descends into one and never writes through one.
+**Links are never followed.**
+
+- Where publish deletes or overwrites (the build folder and the destination), a
+  link is an entry to be removed itself. Publish never descends into one and
+  never writes through one.
+- Where publish reads caller content (the pages folder), a link at any depth is
+  refused before the run (D10). Publish never copies through one.
 
 ### D5. Copy, failure rule, exit status, auto-open
 
-**Copy** (`publish_site(build_dir, destination)`):
+**Copy** (`publish_site(build_dir, destination, pages_dir)`; `pages_dir` is
+passed only so the root checks can be repeated):
 
-1. Immediately before any change, recheck that the destination is owned and
-   that the three roots still do not overlap (a run can take minutes).
+1. Immediately before any change, run the three root checks again (D3). A run
+   can take minutes, and the folders may have changed.
 2. Create the destination if it does not exist, and write the marker if it is
-   absent, before anything else.
-3. For each entry in the build, reconcile the destination entry first. If the
-   destination has an entry of a different type at that path (a file where the
-   build has a directory, or the reverse), or the entry is a symlink or
-   junction, or it is a regular file with more than one hard link, remove that
-   entry. Then create the directory or copy the file. A plain regular file is
-   overwritten in place.
-4. Remove every destination entry that is not in the build, except the marker,
-   then remove directories left empty.
+   absent, before anything else. **A marker that already exists is never
+   rewritten, replaced or removed.** The build's own marker is left out of
+   steps 3 and 4.
+3. For each other entry in the build, reconcile the destination entry first.
+   Remove the destination entry when it has a different type at that path (a
+   file where the build has a directory, or the reverse), when it is a link, or
+   when it is a regular file with more than one hard link. Then create the
+   directory or copy the file. Any other regular file is overwritten in place.
+4. Remove every destination entry that is not in the build, except the marker.
+   A stale directory is removed with its contents (a link inside it is removed
+   itself, not followed). A directory that is in the build is kept even when it
+   is empty, so an empty folder the caller supplied survives.
+
+**The hard-link count** is read with a fresh `os.lstat(path).st_nlink` on the
+destination path. It is never read from an `os.scandir` entry: on Windows,
+`DirEntry.stat(follow_symlinks=False).st_nlink` is 0 for a file whose real
+count is 1. Only a count **greater than 1** means the file is shared with a
+path outside the site and must be removed before writing. A count of 0 or 1 is
+overwritten in place. The Google Drive volume is FAT32, cannot hold hard links
+and reports 0 for every file (checked on the owner's machine), so demanding a
+count of exactly 1 would force delete-then-recreate on the one destination this
+feature is built for.
 
 Overwriting in place, not delete-then-recreate, is deliberate: Google Drive for
 desktop treats an overwritten file as the same file, which avoids duplicate
 "(1)" copies.
 
 The copy is not atomic and cannot be made so over a synced folder. What this
-design guarantees instead is a clean retry: because the marker exists before
-the first file lands, an interrupted first copy leaves an owned folder, and the
-next publish completes it.
+design guarantees instead is a clean retry: the marker exists before the first
+file lands and is never touched again, so a copy interrupted at any point
+leaves an owned folder, and the next publish completes it.
 
 **Failure rule.** The local build always completes. If any record has
 `failed=True`, the copy is skipped, the destination is left untouched, and the
@@ -364,7 +423,8 @@ Batches may run in spawned worker processes that return only a
 - **Report pages are rendered per run, inside `_execute_loaded_run`,** next to
   the existing `excel_presenter.render(...)` call, when a site request is
   present. `WebPresenter.render_report(result, metrics, model, site,
-  summary_name)` writes the page to a temporary name in `site.build_dir /
+  summary_name, constituents)` (the constituents are resolved by the
+  orchestrator, D13) writes the page to a temporary name in `site.build_dir /
   "models"` and moves it to `report_file_name(summary_name)` with `os.replace`
   only when it is complete, so a final file name never holds a partial page.
   The orchestrator stores the site-relative path (`models/<file>.html`) on the
@@ -499,8 +559,10 @@ Final balance is the record's `end_balance`; Score is its nullable `score`.
 - **Trading pins.** For each name in `trading`, in list order: that model's row
   with a "Trading" tag, then the rows of its `constituents` that are in the
   published set, heaviest weight first (ties in configured order), each tagged
-  `Sleeve of <title>, <weight>%`. A constituent is matched to a published model
-  by the lookup in D13. A model already pinned is not pinned again. Pinned rows
+  `Sleeve of <title>, <weight>%`. A constituent's row is the record whose
+  `model_name` equals the constituent's `published_name` (D13); a constituent
+  with an empty `published_name` has no row to pin. A model already pinned is
+  not pinned again. Pinned rows
   always sit at the top in pin order, whatever the sort; the remaining rows
   sort beneath them. Filters and search apply to pinned rows too. With an empty
   `trading` list nothing is pinned. Trading and sleeve tags appear on the
@@ -545,8 +607,10 @@ the models page link from the site navigation (D10), not a fixed file name.
   non-empty and as long as `model.tickers`): a "What it holds" card with a
   weights bar. Parts are `model.tickers` paired with those weights; the caption
   states the rebalance frequency (`portfolio_config.rebalance_frequency`). A
-  part whose source is `MODEL` links to that model's report when the lookup in
-  D13 finds it in the published set.
+  part whose source is `MODEL` is shown with the reference as the INI spells
+  it, and links to `report_file_name(published_name)` when its constituent
+  (D13) has a `published_name`. A part is matched to its constituent by the
+  reference text; a ticker cannot repeat within a model.
 - A `PORTFOLIO` model **without fixed weights** (a point-in-time membership
   universe, where `weights` is empty by design) gets no card. Presentation does
   not work out weights and does not present every historical member as a
@@ -594,8 +658,10 @@ difference), from `build_annual_hub_table` for the model and the benchmark.
 **Period returns** (tab labelled "<Period label> Returns")
 
 - For a monthly model: a year-by-month heat grid with one cell per available
-  period label, placed by the label's year and month. A month with no period
-  (a clipped start, a partial end) is blank. The year column is `Return` from
+  period label, placed by the label's year and month. Every label the period
+  table has gets its cell, including a last label that stands for a partial
+  month. A month with no label at all (before a clipped start, after the end)
+  is blank. The year column is `Return` from
   the annual table. Colours scale to the grid's own values (display scaling).
 - For every model: the period table, collapsed, newest first: period end,
   stance, held, return, balance, drawdown, and when compared the benchmark
@@ -637,21 +703,29 @@ When `pages` is configured:
   (UTF-8) inside the page shell's `<main>`. The file is caller-owned and
   trusted: it is not escaped or sanitised.
 - A wrapped page's file name must match `[A-Za-z0-9._-]+`, so it is safe as a
-  link without encoding. Any other name is a pre-run error naming the file.
+  link without encoding, and must pass the device-name rule of D4. Any other
+  name is a pre-run error naming the file.
 - The navigation label is the file stem with hyphens and underscores turned
   into spaces and each word capitalised (`questions.html` gives "Questions").
   `index.html` is labelled "Home".
 - `index.html`, if present, is the front page, and the models page moves to
-  `models.html`. Otherwise the models page is `index.html`.
+  `models.html`. Otherwise the models page is `index.html`. A caller index
+  spelled in another case (`INDEX.HTML`) is written to the site as lowercase
+  `index.html`, so the front page opens on a case-sensitive filesystem too.
+  Every other wrapped page keeps its file name as spelled.
 - Every other top-level entry in the folder (files that are not `.html`, and
   subfolders with all their contents) is copied into the site as it is.
-- Links inside extra pages are not checked.
+- Hyperlinks written inside extra pages are not checked.
 
 Pre-run errors for the pages folder (D3): the folder is missing or not a
 directory; two top-level entries have names that differ only by case; a
 top-level entry is named `assets`, `models`, `models.html` or `.tassall-site`
 (case-insensitive); an entry named `index.html` (case-insensitive) is not a
-regular file.
+regular file; **any entry at any depth is a link** (D4). The check walks the
+folder without descending into a link, and names the first one it finds. A
+subfolder that is a junction into the build folder or the destination would
+otherwise pass the root overlap check and be copied back into the site being
+built.
 
 **Navigation is computed once, in the parent, before the run.** It is an
 ordered tuple of `(label, site-relative href)`: Home (if a caller index
@@ -736,7 +810,8 @@ files are not fetches and are fine.
 
 - Before encoding, the payload is normalised recursively: numpy and pandas
   scalars become plain Python values, dates and timestamps become ISO strings,
-  and non-finite floats (`NaN`, `inf`) become `null`.
+  and every missing value becomes `null`: non-finite floats (`NaN`, `inf`),
+  `None`, `pd.NA` and `pd.NaT`.
 - Strings pass through unchanged. A placeholder such as `N/A` or an empty
   string stays that string; nothing is coerced to zero.
 - Encoding uses `allow_nan=False`, so a non-finite value that escaped
@@ -760,37 +835,65 @@ class SiteRequest:
     """Picklable per-batch inputs for rendering report pages."""
     build_dir: Path
     run_label: str
-    published_names: tuple[str, ...]
-    navigation: tuple[tuple[str, str], ...]   # (label, site-relative href)
-    models_href: str                          # "index.html" or "models.html"
+    published: tuple[tuple[str, str, str], ...]   # (file key, section key, summary name)
+    navigation: tuple[tuple[str, str], ...]       # (label, site-relative href)
+    models_href: str                              # "index.html" or "models.html"
+
+
+@dataclass(frozen=True)
+class Constituent:
+    """One MODEL-sourced part of a fixed-weight portfolio, for the site."""
+    reference: str             # the reference as the INI spells it
+    weight: int
+    published_name: str = ""   # summary name of the published model, or ""
 ```
 
-It holds only paths, strings and tuples, so it pickles under spawn.
+Both hold only paths, strings, integers and tuples, so they pickle under spawn.
+
+`published` has one entry per publish spec. The **file key** is
+`str(file_path.resolve())` and the **section key** is `section_name.casefold()`,
+the same two values the orchestrator already uses to key its constituent cache
+(`ConstituentResultKey`).
 
 `RunSummaryRecord` gains three defaulted fields, so existing constructions are
 unaffected:
 
 - `title: str = ""` - `Model.title`.
-- `constituents: tuple[tuple[str, int], ...] = ()` - for a fixed-weight
-  `PORTFOLIO` model, the `(ticker, weight)` of each `model.tickers` entry whose
-  source is `MODEL`, in configured order, with the reference spelled as the INI
-  spells it. Empty for every other model, including a `PORTFOLIO` without fixed
-  weights.
+- `constituents: tuple[Constituent, ...] = ()` - filled only in a publish (see
+  below). Empty in every ordinary run.
 - `report_file: str = ""` - the site-relative path of the report page written
   for this run, empty when none was written.
 
-`_build_summary_record` fills `title` and `constituents`;
-`_build_failure_record` fills `title` when a model was loaded.
+`_build_summary_record` fills `title`, and `constituents` from what it is
+given; `_build_failure_record` fills `title` when a model was loaded.
 
-**Matching a `MODEL|` reference to a published model.** The model store
-resolves a reference case-insensitively and rejects an ambiguous one, so a
-reference that loads names exactly one section, possibly in a different letter
-case from the INI spelling (`MODEL|core` for `[Core]`). One helper in `web.py`
-does the lookup for both the report's weights bar and the models page pins: it
-compares the reference with the published summary names case-insensitively and
-returns the published name, or nothing. A reference to an excluded model, or to
-a section whose summary name was folded with its file name, finds nothing and
-is shown unlinked and unpinned.
+**Resolving constituents is the orchestrator's job, through the model store.**
+A `MODEL|` reference is not always a section name. The store resolves it with
+the full target grammar, so `MODEL|core` (another letter case) and
+`MODEL|blend.ini` (a file with one section) both load today. (The
+`file.ini:SECTION` form cannot: a reference must be a safe Excel sheet name,
+which forbids the colon.) Comparing the reference text with published names
+would miss the file-name form. So:
+
+- One orchestrator helper, called from `_execute_loaded_run` only when a site
+  request is present, builds the constituents of a fixed-weight `PORTFOLIO`
+  model (the D9 test). For each `model.tickers` entry whose source is `MODEL`,
+  in configured order, it calls
+  `self.model_store.resolve_reference(reference, config_dir=config_dir)` - the
+  same call that ran the constituent - forms the file key and section key from
+  the result, and looks them up in `site.published`. A hit gives
+  `published_name`; a miss (an excluded model, or one outside the scan) leaves
+  it empty.
+- Every other model, including a `PORTFOLIO` without fixed weights, has no
+  constituents.
+- The same tuple goes to `render_report` (the weights bar) and to
+  `_build_summary_record` (the models page pins and the Blend type).
+
+`web.py` does no reference matching of its own. It shows `reference` as text
+and uses `published_name` for the link and the pin. Because the link is built
+from the summary name, it reaches the placeholder page when the constituent
+failed, and it works for a constituent whose summary name carries its file
+name.
 
 `WebPresenter` replaces the stub in `web.py`. Its docstring's "Never receives:
 Model" line is removed; like `ExcelPresenter` it receives the hydrated `Model`
@@ -843,9 +946,12 @@ Report page (using existing fixtures such as `TDM_TEST`):
   file has exactly one data script element and its JSON round-trips the note.
 - Fixed-weight `PORTFOLIO` of plain assets: parts with weights and rebalance
   frequency, no links.
-- Fixed-weight blend: a `MODEL` part links when its name is published, links
-  when the reference differs from the section only by case, and does not link
-  when the constituent is excluded.
+- Fixed-weight blend, one case per way a reference can be spelled: the section
+  name, the section name in another letter case, and a single-section file
+  name (`MODEL|file.ini`). Each part shows the reference as spelled and links
+  to the published model's report. A part whose
+  constituent is excluded has no link. A part whose constituent failed links to
+  its placeholder page.
 - A `PORTFOLIO` without fixed weights (a membership universe) has no parts and
   renders.
 - An `ASSET` model whose section name differs from its ticker but whose ticker
@@ -854,6 +960,9 @@ Report page (using existing fixtures such as `TDM_TEST`):
 - A monthly model whose window starts mid-year and ends mid-year: the grid has
   one cell per available period, blanks elsewhere, and year totals equal the
   annual table.
+- A monthly model whose window ends mid-month: the last period label keeps its
+  cell and its value equals the period table's last row.
+- Payload normalisation: `None`, `pd.NA` and `pd.NaT` each become `null`.
 - A non-monthly model has no grid and no trades, the tab is labelled for its
   period, and the page renders.
 - Current signal cases: no signal, a signal with no open trade, awaiting data,
@@ -870,41 +979,66 @@ Report page (using existing fixtures such as `TDM_TEST`):
 Models page:
 
 - Rows, Score and the type derivation for each of the five types.
-- Missing Score: the row sorts last ascending and descending and has no heat
-  colour.
+- Missing Score: the row's score is `null` in the payload. Sorting it last and
+  leaving it uncoloured happen in the page script, so they are checked on the
+  owner's browser pass.
 - Lede: two rows in the same start year, one with a decorated date, read as one
   year; two different years are both listed; the all-failed case.
-- Pins: listed model first, sleeves beneath in weight order, a reference that
-  differs by case still pinned, a sleeve outside the published set not pinned,
-  no double pin.
+- Pins: listed model first, sleeves beneath in weight order, a sleeve
+  referenced in another letter case and one referenced by file name both
+  pinned, a sleeve outside the published set not pinned, no double pin.
+- An ordinary (non-publish) run of a blend leaves `constituents` empty.
 - Failed records are listed with their message, have no row, and link to a
   placeholder page that exists.
 - The page is `index.html` without a caller index and `models.html` with one.
 
 Site assembly and copy (all on `tmp_path`):
 
+Link tests make a directory junction on Windows (`_winapi.CreateJunction`,
+which needs no privilege) and a symlink elsewhere, and skip only where neither
+can be made. They all run on local `tmp_path` folders; none needs a Drive.
+
 - `report_file_name`: the slash-and-parentheses example, an all-punctuation
-  name, a device name (`CON`), an over-long name.
+  name, an over-long name; `CON`, `CON.notes` and `LPT1.returns` refused in
+  mixed case; `CONSOLE.notes` accepted.
 - Owned-folder rule: missing, empty and marked folders are accepted; a
   non-empty unmarked folder is refused; a directory named `.tassall-site` does
-  not count as a marker.
+  not count as a marker; a marker file with a second hard link does not count
+  (and nothing in the folder is changed).
 - Root overlap: every refused pairing (build and destination, build and pages,
   destination and pages; equal, parent, child), a pair differing only by case
   on Windows, and the destination equal to the output folder. In each case a
   sentinel file outside the site is still present afterwards.
+- A root that is a link: a build folder that is a link to a marked folder
+  elsewhere is refused before the run, and a sentinel inside that other folder
+  is still present. The same for the destination.
+- A link inside the pages folder, nested two levels down and pointing into the
+  build folder, is refused before the run and names the entry.
+- The root checks run again before the build is cleared and before the copy: a
+  root swapped for a link after the pre-run checks is refused at that point and
+  its target is untouched.
+- Reachability: a missing destination under an existing folder is accepted and
+  not created; one whose nearest existing ancestor is a file is refused.
 - Preparing the build folder removes a stale report from a previous build.
-- Copy: files overwritten in place; a stale destination file removed; a path
-  that was a file and is now a directory, and the reverse; the marker written
-  first; an unowned destination refused.
+- Copy: files overwritten in place; a stale destination file removed; a stale
+  directory removed with its contents; an empty directory that is in the build
+  kept; a path that was a file and is now a directory, and the reverse; the
+  marker written first; an unowned destination refused.
+- Marker: a copy into a folder that already has a marker leaves that file's
+  bytes exactly as they were.
+- Hard link: a destination file hard-linked to a sibling outside the site
+  receives the new content, and the outside sibling keeps its original bytes.
 - A destination that does not exist is not created by the pre-run checks, by a
   dry run, or by a publish with a failed model.
-- Links: a symlink in the destination (skipped on platforms or accounts that
-  cannot create one) is removed itself and its target is untouched.
+- Links: a link in the destination is removed itself and its target is
+  untouched, both at the top level and inside a stale directory.
 - An interrupted copy (an injected `OSError` partway) reports the copy failure,
   exits 1 and keeps the local site; the next publish completes the copy.
 - Extra pages: wrapping, labels, order, the index rule, verbatim copy of other
-  entries; each reserved name in mixed case, a case-only duplicate, an unsafe
-  page file name and a directory named `index.html` are each refused.
+  entries; a caller `INDEX.HTML` is written as `index.html`; each reserved name
+  in mixed case, a case-only duplicate, an unsafe page file name, a device-name
+  page (`aux.html`, checked on the name alone) and a directory named
+  `index.html` are each refused.
 - A wrapped page's embedded data is `{"kind": "page"}`.
 - No file the engine generates or ships references `http://` or `https://` in
   a `src` or `href` attribute.
@@ -954,7 +1088,8 @@ Acceptance:
   folder over `file://`, in light and dark mode. It covers what payload tests
   cannot: every tab opens and a tab link (`#metrics`) lands on its tab; the
   models table sorts on each column with the pinned rows staying on top in pin
-  order; filters and search work; links from a report back to the models page
+  order; a row with no Score sorts last in both directions and has no heat
+  colour; filters and search work; links from a report back to the models page
   and to a sleeve's report work; and one monthly tactical model, one blend and
   one asset agree with their workbooks.
 
@@ -1076,3 +1211,27 @@ Declined:
   development dependency, for one feature. The interactions it would cover are
   listed explicitly on the owner's browser pass, and the logic they depend on
   (pin order, links, navigation) is asserted in the embedded data.
+
+### Review #2 (Codex, 2026-12-14): NO-GO, folded in v3
+
+| # | Finding | Disposition |
+|---|---------|-------------|
+| 1 | Roots and the pages source can be links | Accepted: a root that is a link is refused; a link at any depth in the pages folder is refused; the three root checks run before the run, before the build is cleared and before the copy; `publish_site` receives the pages folder (D3, D4, D5, D10). |
+| 2 | Windows ownership and retry rules | Accepted, with one part declined (below): reachability stops at the drive or UNC anchor; the link count comes from a fresh `os.lstat`; an existing marker is never touched and a multiply linked marker is not a marker; only stale directories are removed (D3, D4, D5). |
+| 3 | Device names with further dots (`CON.notes.html`) | Accepted: the rule tests the part before the first dot of the completed file name, on every host, for report files and wrapped pages (D4, D10). |
+| 4 | A `MODEL|` reference is not always a section name | Accepted: the orchestrator resolves each constituent through the model store and carries the published name on a `Constituent`; `web.py` does no matching (D8, D9, D13). |
+
+Smaller points accepted: the engine-window wording (D2); a caller `INDEX.HTML`
+is written as `index.html` (D10); a partial last month keeps its grid cell
+(D9); `None`, `pd.NA` and `pd.NaT` become `null` (D12); the override tuple is
+passed as a list (D2); a missing Score's sort order is on the browser pass.
+
+Declined:
+
+- **In-place overwrite only for a confirmed single hard link, failing when the
+  count cannot be established.** On the owner's Google Drive volume (FAT32, no
+  hard-link support) `os.lstat(path).st_nlink` is 0 for every file. That rule
+  would either refuse the real destination or delete and recreate every file
+  there, which is exactly what overwriting in place exists to avoid. The spec
+  removes before writing only when the count is greater than 1, which is the
+  one case where another path shares the file (D5).
