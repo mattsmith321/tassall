@@ -132,8 +132,9 @@
       var old = plot.querySelector('svg'); if (old) plot.removeChild(old);
       var W = Math.max(320, plot.clientWidth), H = cfg.height || 300, m = { l: 58, r: 16, t: 10, b: 26 };
       var svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': cfg.label || 'chart' });
+      function plottable(v) { return isNum(v) && (!cfg.log || v > 0); }
       var n = cfg.dates.length, all = [];
-      cfg.series.forEach(function (sr) { sr.values.forEach(function (v) { if (isNum(v) && (!cfg.log || v > 0)) all.push(v); }); });
+      cfg.series.forEach(function (sr) { sr.values.forEach(function (v) { if (plottable(v)) all.push(v); }); });
       if (!all.length) return;
       var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all), ticks, Y;
       if (cfg.log) {
@@ -145,6 +146,8 @@
         if (cfg.zeroTop) hi = 0;
         if (cfg.fromZero) lo = Math.min(lo, 0);
         ticks = niceTicks(lo, hi, 5);
+        // A constant, off-grid value can have no rounded tick inside its range.
+        if (!ticks.length) ticks = [lo];
         var step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
         lo = Math.min(lo, ticks[0]); if (lo < ticks[0] - step * 0.02) { ticks.unshift(ticks[0] - step); lo = ticks[0]; }
         hi = Math.max(hi, ticks[ticks.length - 1]); if (hi > ticks[ticks.length - 1] + step * 0.02) { ticks.push(ticks[ticks.length - 1] + step); hi = ticks[ticks.length - 1]; }
@@ -168,7 +171,7 @@
       cfg.series.forEach(function (sr, k) {
         var d = '', pen = false;
         sr.values.forEach(function (v, i) {
-          if (!isNum(v) || (cfg.log && v <= 0)) { pen = false; return; }
+          if (!plottable(v)) { pen = false; return; }
           d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true;
         });
         if (cfg.area && k === 0 && d) {
@@ -177,6 +180,11 @@
           svg.appendChild(s('path', { d: d + 'L' + X(last).toFixed(1) + ' ' + base + 'L' + X(first).toFixed(1) + ' ' + base + 'Z', fill: cssVar('--wash'), stroke: 'none' }));
         }
         svg.appendChild(s('path', { d: d, fill: 'none', stroke: sr.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+        sr.values.forEach(function (value, i) {
+          if (plottable(value) && !plottable(sr.values[i - 1]) && !plottable(sr.values[i + 1])) {
+            svg.appendChild(s('circle', { cx: X(i), cy: Y(value), r: 3, fill: sr.color }));
+          }
+        });
       });
       var cross = s('line', { y1: m.t, y2: H - m.b, stroke: cssVar('--axis'), 'stroke-width': 1, visibility: 'hidden' }); svg.appendChild(cross);
       var dots = cfg.series.map(function (sr) {
@@ -190,7 +198,7 @@
         var rows = [];
         cfg.series.forEach(function (sr, k) {
           var v = sr.values[i];
-          if (isNum(v) && (!cfg.log || v > 0)) { dots[k].setAttribute('cx', X(i)); dots[k].setAttribute('cy', Y(v)); dots[k].setAttribute('visibility', 'visible'); rows.push({ name: sr.name, color: sr.color, value: (cfg.tipFmt || cfg.fmt)(v) }); }
+          if (plottable(v)) { dots[k].setAttribute('cx', X(i)); dots[k].setAttribute('cy', Y(v)); dots[k].setAttribute('visibility', 'visible'); rows.push({ name: sr.name, color: sr.color, value: (cfg.tipFmt || cfg.fmt)(v) }); }
           else dots[k].setAttribute('visibility', 'hidden');
         });
         tip.show(monthLabel(cfg.dates[i]), rows, X(i) * (r.width / W), 8);
@@ -476,6 +484,18 @@
       var act = chartCard('Annual active return', M.name + ' minus ' + bname + ', year by year');
       barChart(act, { cats: A.map(function (a) { return a.Year; }), series: [{ name: 'Active return', color: C1, values: A.map(function (a) { return a['Active Return']; }) }], fmt: function (v) { return pct(v, 0); }, fmt2: pct, label: 'Annual active return' });
       el.appendChild(act);
+      if (R.updown) {
+        var units = unit + 's';
+        el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Up and down markets' }),
+          h('p', { class: 'sub', text: 'How the model did in ' + units + ' when ' + bname + ' rose and when it fell.' }),
+          table([
+            { label: 'Market', left: true, get: r => r.market === 'all' ? 'All' : bname + ' ' + r.market },
+            { label: units[0].toUpperCase() + units.slice(1), get: r => int(r.periods) },
+            { label: 'Model ahead', get: r => int(r.periods_ahead) },
+            { label: 'Share ahead', get: r => pct(r.share_ahead, 0) },
+            { label: 'Average active return', get: r => pct(r.average_active_return, 2) }
+          ], R.updown)));
+      }
       el.appendChild(table([
         {label:'Year', left:true, get:a=>a.Year},
         {label:M.name, get:a=>pct(a.Return)},
@@ -552,13 +572,66 @@
       })));
     } });
 
+    function quantity(count, noun) {
+      return count + ' ' + noun + (count === 1 ? '' : 's');
+    }
+    function duration(count) {
+      if (count == null) return '';
+      if (unit !== 'month' || count < 12) return quantity(count, unit);
+      var years = quantity(Math.floor(count / 12), 'year'), months = count % 12;
+      return months ? years + ' ' + quantity(months, 'month') : years;
+    }
+    function drawdown_table(el, name, episodes) {
+      if (!episodes || !episodes.length) return;
+      var date_label = unit === 'month' ? monthLabel : String;
+      el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Worst drawdowns for ' + name }),
+        table([
+          { label: 'Rank', get: e => e.rank },
+          { label: 'Start', get: e => date_label(e.start) },
+          { label: 'Low point', get: e => date_label(e.trough) },
+          { label: 'Length', get: e => duration(e.length) },
+          { label: 'Recovered by', get: e => e.recovery ? date_label(e.recovery) : 'not yet' },
+          { label: 'Recovery time', get: e => duration(e.recovery_periods) },
+          { label: 'Underwater', get: e => duration(e.underwater) },
+          { label: 'Drawdown', get: e => pct(e.depth, 2) }
+        ], episodes)));
+    }
     if (P.length) TABS.push({ id: 'drawdowns', label: 'Drawdowns', build: function (el) {
       var dd = chartCard('Drawdown', 'Fall from the highest value reached so far');
       var ser = pair({ name: M.name, color: C1, values: P.map(function (p) { return p.dd; }) }, { name: bname, color: C2, values: dates.map(function (d) { return bmap[d] ? bmap[d].dd : null; }) });
       dd.appendChild(legend(ser));
       lineChart(dd, { dates: dates, fmt: function (v) { return pct(v, 0); }, tipFmt: pct, series: ser, zeroTop: true, area: true, height: 340, label: 'Drawdown' });
       el.appendChild(dd);
+      drawdown_table(el, M.name, R.drawdowns?.model);
+      drawdown_table(el, bname, R.drawdowns?.bench);
 
+    } });
+
+    if (R.rolling) TABS.push({ id: 'rolling', label: 'Rolling Returns', build: function (el) {
+      var columns = [{ label: 'Roll period', left: true, get: r => quantity(r.years, 'year') }];
+      function summary_columns(name, key) {
+        ['average', 'high', 'low'].forEach(function (stat) {
+          columns.push({ label: name + ' ' + stat, get: r => pct(r[key]?.[stat], 2) });
+        });
+      }
+      summary_columns(M.name, 'model');
+      if (!self) summary_columns(bname, 'bench');
+      el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Rolling returns summary' }),
+        h('p', { class: 'sub', text: 'Annualized return over every stretch of the given length.' }),
+        table(columns, R.rolling.windows)));
+
+      function dated_series(name, color, pairs) {
+        var by_date = new Map(pairs);
+        return { name: name, color: color, values: dates.map(d => by_date.get(d) ?? null) };
+      }
+      R.rolling.charts.forEach(function (window) {
+        var title = 'Annualized rolling return - ' + quantity(window.years, 'year');
+        var card = chartCard(title), series = [dated_series(M.name, C1, window.model)];
+        if (window.bench) series.push(dated_series(bname, C2, window.bench));
+        card.appendChild(legend(series));
+        lineChart(card, { dates: dates, fmt: v => pct(v, 0), tipFmt: v => pct(v, 2), series: series, label: title });
+        el.appendChild(card);
+      });
     } });
 
     var assets = R.holdings.filter(function (x) { return x.asset; });

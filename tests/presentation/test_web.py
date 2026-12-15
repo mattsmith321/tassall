@@ -2,7 +2,7 @@
 
 import json
 import re
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import numpy as np
 import pandas as pd
@@ -11,9 +11,12 @@ import pytest
 from tassall.contracts import (
     COL_KEY_MODEL,
     Constituent,
+    DrawdownEpisode,
     PortfolioConfig,
+    RollingReturnWindow,
     SiteRequest,
     TickerConfig,
+    UpDownMarketRow,
 )
 from tassall.presentation import excel, web
 from tests.presentation.test_excel import (
@@ -611,3 +614,108 @@ def test_hard_link_detected_by_real_lstat(tmp_path):
     (build / "report").write_text("next")
     web.publish_site(build, dest, None)
     assert witness.read_text() == "new" and (dest / "report").read_text() == "next"
+
+
+def _written_results(tmp_path, result, metrics, model):
+    site = SiteRequest(tmp_path, "Today", (), (("Models", "index.html"),), "index.html")
+    (tmp_path / "models").mkdir()
+    path = web.WebPresenter().render_report(
+        result, metrics, model, site, model.name, ()
+    )
+    return read_page(tmp_path / path)["results"]
+
+
+@pytest.mark.parametrize("compared", [True, False])
+def test_written_report_figures(tmp_path, compared):
+    result = _make_backtest_result(n=61)
+    metrics = _make_metrics(n=61)
+    model = _make_model()
+    if not compared:
+        model.strategy = "ASSET"
+        model.tickers = [model.benchmark_ticker]
+    idx = result.period_returns.index
+    dates = idx.date
+    first = DrawdownEpisode(1, dates[1], dates[3], dates[5], -0.3, 3, 2, 5)
+    last = DrawdownEpisode(2, dates[-1], dates[-1], None, -0.1, 1, None, 1)
+    metrics.drawdown_episodes = (first, last)
+    bm = metrics.benchmark_metrics
+    bm.drawdown_episodes = (last,)
+    metrics.up_down_markets = (
+        UpDownMarketRow("up", 4, 2, 0.5, 0.03),
+        UpDownMarketRow("down", 0, 0, None, None),
+        UpDownMarketRow("all", 4, 2, 0.5, 0.03),
+    )
+
+    def window(years, index, offset):
+        series = pd.Series(np.arange(len(index)) / 100 + offset, index=index)
+        return RollingReturnWindow(
+            years, 0.12 + offset, 0.23 + offset, -0.01 + offset, series
+        )
+
+    metrics.rolling_returns = tuple(
+        window(y, idx[12 * y - 1 :], 0.0) for y in (1, 3, 5)
+    )
+    bm.rolling_returns = tuple(window(y, idx[8 + 12 * y - 1 :], 0.01) for y in (1, 3))
+    report = _written_results(tmp_path, result, metrics, model)
+    episodes = [
+        dict(
+            rank=1,
+            start=dates[1].isoformat(),
+            trough=dates[3].isoformat(),
+            recovery=dates[5].isoformat(),
+            depth=-0.3,
+            length=3,
+            recovery_periods=2,
+            underwater=5,
+        ),
+        dict(
+            rank=2,
+            start=dates[-1].isoformat(),
+            trough=dates[-1].isoformat(),
+            recovery=None,
+            depth=-0.1,
+            length=1,
+            recovery_periods=None,
+            underwater=1,
+        ),
+    ]
+    assert report["drawdowns"] == dict(
+        model=episodes, bench=[episodes[1]] if compared else None
+    )
+    assert report["updown"] == (
+        [asdict(r) for r in metrics.up_down_markets] if compared else None
+    )
+    rolling = report["rolling"]
+    assert [w["years"] for w in rolling["windows"]] == [1, 3, 5]
+    for summary in rolling["windows"]:
+        assert summary["model"] == dict(average=0.12, high=0.23, low=-0.01)
+        expected = None
+        if compared and summary["years"] < 5:
+            expected = dict(average=0.12 + 0.01, high=0.23 + 0.01, low=-0.01 + 0.01)
+        assert summary["bench"] == expected
+    assert [c["years"] for c in rolling["charts"]] == [3, 5]
+    axis = [row["d"] for row in report["model"]["periods"]]
+    for chart in rolling["charts"]:
+        y = chart["years"]
+        for side, windows in (
+            ("model", metrics.rolling_returns),
+            ("bench", bm.rolling_returns),
+        ):
+            w = next((w for w in windows if w.years == y), None)
+            if w is None or (side == "bench" and not compared):
+                assert chart[side] is None
+            else:
+                expected = [
+                    [d.date().isoformat(), value] for d, value in w.series.items()
+                ]
+                assert chart[side] == expected
+                start = 12 * y - 1 + (8 if side == "bench" else 0)
+                assert [day for day, value in chart[side]] == axis[start:]
+
+
+@pytest.mark.parametrize("frequency", ["ME", "W-FRI"])
+def test_written_report_unset_figures(tmp_path, frequency):
+    model = replace(_make_model(), trading_frequency=frequency)
+    report = _written_results(tmp_path, _make_backtest_result(), _make_metrics(), model)
+    assert report["drawdowns"] == {"model": [], "bench": []}
+    assert report["rolling"] is None and report["updown"] is None
