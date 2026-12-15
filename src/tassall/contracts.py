@@ -225,7 +225,8 @@ class RunSpec:
         Optional display override for the summary output's Model column.
         Set by the CLI when a bare model name resolved ambiguously across
         files, folding the source file into the name (e.g.
-        "VFINX (assets.ini)"). Empty string = use the hydrated Model.name.
+        "VFINX (assets.ini)"). Publish sets this on every spec. Empty string
+        means use the hydrated Model.name.
     """
 
     model_name: str

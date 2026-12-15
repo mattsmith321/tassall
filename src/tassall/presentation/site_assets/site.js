@@ -134,6 +134,7 @@
       var svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': cfg.label || 'chart' });
       var n = cfg.dates.length, all = [];
       cfg.series.forEach(function (sr) { sr.values.forEach(function (v) { if (isNum(v) && (!cfg.log || v > 0)) all.push(v); }); });
+      if (!all.length) return;
       var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all), ticks, Y;
       if (cfg.log) {
         var a = Math.floor(Math.log10(lo)), b = Math.ceil(Math.log10(hi));
@@ -170,7 +171,7 @@
           if (!isNum(v) || (cfg.log && v <= 0)) { pen = false; return; }
           d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true;
         });
-        if (cfg.area && k === 0) {
+        if (cfg.area && k === 0 && d) {
           var base = cfg.zeroTop ? Y(0) : H - m.b;
           var first = sr.values.findIndex(isNum), last = sr.values.length - 1;
           svg.appendChild(s('path', { d: d + 'L' + X(last).toFixed(1) + ' ' + base + 'L' + X(first).toFixed(1) + ' ' + base + 'Z', fill: cssVar('--wash'), stroke: 'none' }));
@@ -216,7 +217,7 @@
       var t0 = niceTicks(vmin, vmax, 5), step = t0.length > 1 ? t0[1] - t0[0] : 0.1;
       var lo = Math.floor(vmin / step + 1e-9) * step, hi = Math.ceil(vmax / step - 1e-9) * step, ticks = [];
       for (var q = Math.round(lo / step); q <= Math.round(hi / step); q++) ticks.push(q * step);
-      var Y = function (v) { return m.t + (H - m.t - m.b) * (1 - (v - lo) / (hi - lo)); };
+      var Y = function (v) { return m.t + (H - m.t - m.b) * (1 - (v - lo) / (hi - lo || 1)); };
       var n = cfg.cats.length, band = (W - m.l - m.r) / n, k = cfg.series.length;
       var bw = Math.max(2, Math.min(24, (band - 6) / k - 2));
       ticks.forEach(function (v) {
@@ -268,7 +269,7 @@
     { key: 'stdev', label: 'Std dev', fmt: pct, better: -1 },
     { key: 'best', label: 'Best year', fmt: pct, better: 1 },
     { key: 'worst', label: 'Worst year', fmt: pct, better: 1 },
-    { key: 'sharpe', label: 'Sharpe', fmt: dec },
+    { key: 'sharpe', label: 'Sharpe', fmt: dec, better: 1 },
     { key: 'corr', label: 'Market correlation', fmt: dec },
     { key: 'final', label: 'Final balance', fmt: money, better: 1 }
   ];
@@ -428,7 +429,7 @@
       if (!R.signal) return null;
       var open = R.trades.filter(function (t) { return t.is_open; })[0];
       var sc = h('div', { class: 'card' }, h('h2', { text: 'Where it stands now' }),
-        h('p', { class: 'sub', text: R.signal.title.replace('Current Model Signal - ', '') + '. ' + (R.trade_note ? R.trade_note.charAt(0).toUpperCase() + R.trade_note.slice(1) + '.' : '') }));
+        h('p', { class: 'sub', text: R.signal.title.replace('Current Model Signal - ', '') }));
       if (open) sc.appendChild(h('div', { class: 'signal', text: 'Holding ' + open.asset + ' (' + open.poss + ') since ' + monthLabel(open.start) }));
       if (R.signal.next) sc.appendChild(h('div', { class: 'sub', text: 'Signal for next ' + unit + ': ' + R.signal.next }));
       sc.appendChild(details('Show the scores behind the signal', function () {
@@ -475,17 +476,18 @@
       var act = chartCard('Annual active return', M.name + ' minus ' + bname + ', year by year');
       barChart(act, { cats: A.map(function (a) { return a.Year; }), series: [{ name: 'Active return', color: C1, values: A.map(function (a) { return a['Active Return']; }) }], fmt: function (v) { return pct(v, 0); }, fmt2: pct, label: 'Annual active return' });
       el.appendChild(act);
-      el.appendChild(annualTable());
+      el.appendChild(table([
+        {label:'Year', left:true, get:a=>a.Year},
+        {label:M.name, get:a=>pct(a.Return)},
+        {label:bname, get:a=>pct(BA[a.Year]?.Return)},
+        {label:'Difference', get:a=>pct(a['Active Return'])}
+      ], A.slice().reverse()));
 
     } });
     TABS.push({ id: 'metrics', label: 'Metrics', build: function (el) {
-      function fmtMetric(name, v) {
-        if (!isNum(v)) return v === null || v === undefined ? '' : String(v);
-        if (/Balance/.test(name)) return money(v);
-        if (/^(Best|Worst) Year$/.test(name)) return String(Math.round(v));
-        if (/Count|Number|Periods|Duration/.test(name)) return int(v);
-        if (/Ratio|Beta|R Squared|Correlation|Performance Index|Turnover/.test(name)) return dec(v, 2);
-        return pct(v, Math.abs(v) < 0.1 ? 2 : 1);
+      function fmtMetric(row, value) {
+        if (!isNum(value)) return value ?? '';
+        return {money: money, integer: int, year: String, percent: pct, ratio: dec}[row.format](value);
       }
       var mrows = [], g = null;
       R.metrics.forEach(function (x) { if (x.group !== g) { g = x.group; mrows.push({ __group: g }); } mrows.push(x); });
@@ -505,8 +507,8 @@
       }
       el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Risk and return metrics' }), table([
         { label: 'Metric', left: true, get: function (x) { return x.name; } },
-        { label: M.name, get: function (x) { return fmtMetric(x.name, x.model); } }].concat(self ? [] : [
-        { label: bname, get: function (x) { return fmtMetric(x.name, x.bench); } }]), mrows)));
+        { label: M.name, get: function (x) { return fmtMetric(x, x.model); } }].concat(self ? [] : [
+        { label: bname, get: function (x) { return fmtMetric(x, x.bench); } }]), mrows)));
     } });
     if (A.length) TABS.push({ id: 'annual', label: 'Annual Returns', build: function (el) {
       el.appendChild(annualCard());
@@ -576,7 +578,7 @@
         if (assets.length > 12) hc.appendChild(details('Show all ' + assets.length + ' assets', function () { return table(hcols, assets.slice(12)); }));
         el.appendChild(hc);
       }
-      if (R.trades.length) el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Model trades' }), h('p', { class: 'sub', text: R.trades.length + ' holdings, newest first.' + (R.trade_note ? ' The open one is ' + R.trade_note + '.' : '') }), table([
+      if (R.trades.length) el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Model trades' }), h('p', { class: 'sub', text: 'Newest first.' }), table([
         { label: '#', left: true, get: function (t) { return t.n; } },
         { label: 'Start', left: true, get: function (t) { return t.start; } },
         { label: 'End', left: true, get: function (t) { return t.end === 'open' ? 'open (partial - includes returns through ' + t.as_of + ')' : t.end; } },
@@ -608,7 +610,7 @@
       var t = TABS.filter(function (x) { return x.id === id; })[0] || TABS[0];
       TABS.forEach(function (x) { var on = x === t; x.button.setAttribute('aria-selected', String(on)); x.button.tabIndex = on ? 0 : -1; if (on) panels[x.id].removeAttribute('hidden'); else panels[x.id].setAttribute('hidden', ''); });
       if (!t.built) { t.built = true; t.build(panels[t.id]); }
-      if (push && location.hash !== '#' + t.id) history.replaceState(null, '', '#' + t.id);
+      if (push && location.hash !== '#' + t.id) location.hash = t.id;
     }
     strip.addEventListener('keydown', function (ev) {
       if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
