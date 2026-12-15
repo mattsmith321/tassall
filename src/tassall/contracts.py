@@ -1061,6 +1061,42 @@ class ModelTradesReport:
     current_signal: CurrentModelSignal | None
 
 
+@dataclass(frozen=True)
+class DrawdownEpisode:
+    """A ranked fall below a period-end high, measured in trading periods."""
+
+    rank: int
+    start: date
+    trough: date
+    recovery: date | None
+    depth: float
+    length: int
+    recovery_periods: int | None
+    underwater: int
+
+
+@dataclass(frozen=True, eq=False)
+class RollingReturnWindow:
+    """Annualized rolling returns indexed by the end of each full window."""
+
+    years: int
+    average: float
+    high: float
+    low: float
+    series: pd.Series
+
+
+@dataclass(frozen=True)
+class UpDownMarketRow:
+    """Model performance relative to its benchmark over shared periods."""
+
+    market: str
+    periods: int
+    periods_ahead: int
+    share_ahead: float | None
+    average_active_return: float | None
+
+
 @dataclass
 class MetricsResult:
     """
@@ -1176,3 +1212,10 @@ class MetricsResult:
 
     # Recursive benchmark (set by AnalyticsLayer.compute() after both MetricsResult are built)
     benchmark_metrics: MetricsResult | None = None
+
+    # Deepest ten episodes on model and benchmark. Empty when no balance fell.
+    drawdown_episodes: tuple[DrawdownEpisode, ...] | None = None
+    # Full rolling windows on month-end model and benchmark results only.
+    rolling_returns: tuple[RollingReturnWindow, ...] | None = None
+    # Up, down and all shared periods on the top-level model result only.
+    up_down_markets: tuple[UpDownMarketRow, ...] | None = None
