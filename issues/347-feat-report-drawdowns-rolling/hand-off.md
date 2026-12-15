@@ -240,3 +240,53 @@ The ordinary `tassall TDM` CSV summary matched the pre-implementation run exactl
 **Timing.** For the complete report-figure attachment, including both model and benchmark, the monthly fixture (372 periods) took 1.491 ms per call and the daily fixture (7,812 business days) took 1.552 ms. These are medians of seven batches of 30 calls, after warmup, on seeded synthetic returns.
 
 The PortfolioVisualizer comparison, the two rendered-chart checks (one point and a later-starting benchmark), and the owner's light/dark browser review remain assigned to implementation review.
+
+## Implementation review (Claude, 2026-12-15)
+
+Verified independently on `feat/report-drawdowns-rolling`. The branch is ready
+to merge.
+
+**Suite and gates.** 2,833 passed, 1 skipped. Ruff format, Ruff lint, strict
+mypy, Xenon (B/B/A) and pip-audit are clean. `AnalyticsLayer.compute` stays at
+complexity 9 and `_report_results` at 10.
+
+**Real runs.** From the engine root, `tassall --publish` exited 0 with 11
+reports, and `tassall TDM` printed the same figures as before. The page data
+carries the three sections as specced for a compared monthly model, the weekly
+`TDM-W` (no rolling returns) and `SPY` (its own benchmark).
+
+**Rendered checks (headless Edge, no script errors).**
+
+- A scratch publish over exactly 36 monthly periods: the 3-year chart shows a
+  visible dot for its single value, for model and benchmark.
+- A report whose benchmark rolling series starts eight periods after the
+  model's: the benchmark line starts at its own date on the axis and the
+  earlier model dates are gaps.
+
+**Review fix.** `8a77128` renames the new page-script helpers to the file's
+camelCase style. Names only.
+
+**Beyond the spec, kept.** A one-line guard in the line chart supplies an axis
+tick when a chart has a single value; the single-point chart needs it.
+
+**PortfolioVisualizer comparison** (owner's tables, 2026-12-15). `VFINX`
+against `SPY`, monthly, January 1998 through November 2026, 347 periods.
+
+- *Drawdowns:* all ten episodes agree on rank, start, low point, length,
+  recovery date, recovery time and underwater period. Depths agree to within
+  0.03 percentage points on nine rows. Row 10 (September to October 2020)
+  reads -6.57% here and -6.38% there: the engine's data source puts about 0.2
+  points more of the fund's return in August 2020 and less in September, so
+  the high before the fall is higher. The two-month growth is the same in
+  both. This is a data difference, not a definition difference.
+- *Rolling returns:* all 36 figures (six windows, average, high and low, model
+  and benchmark) agree to within 0.02 percentage points.
+- *Up and down markets:* period counts agree exactly (220 up, 127 down, 347 in
+  all) and so does the total ahead (165, 48%). The split of ahead differs by
+  one period each way (103 and 62 here, 104 and 61 there). The fund tracks its
+  benchmark so closely that 26 of the 347 months have an active return under
+  0.01 percentage points, where a small data difference flips the sign.
+
+No definition was changed as a result. Still open: the owner's look at the
+three sections in a browser, in light and dark mode.
+
