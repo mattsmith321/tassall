@@ -72,8 +72,11 @@ trading = ["Core"]
 `dir` names a dedicated destination. `pages` names the folder of caller HTML
 and supporting files. `set` accepts the same override strings as `--set` and
 applies them to every published model. `trading` contains unique, exact
-summary names in pin order. Where two files share a section name, use the
-displayed `Section (file.ini)` spelling.
+summary names. On the models page each named model is tagged "Trading" and
+its published sleeves are tagged with their weight. Tagged rows sort with
+every other row. When a model qualifies for two tags, the name listed first
+decides. Where two files share a section name, use the displayed
+`Section (file.ini)` spelling.
 
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and

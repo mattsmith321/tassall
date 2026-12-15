@@ -322,8 +322,16 @@ def test_csv_blends_link_and_pin_distinct_sections(tmp_path, monkeypatch):
     cli.main()
     site = app.output_dir / "site"
     rows = read_page(site / "index.html")["models"]
-    ordered = [r["name"] for r in sorted(rows, key=lambda r: r["pin"])]
-    assert ordered == ["Left", "Straße", "Right", "Strasse", "File", "Solo", "Unlisted"]
+    assert {r["name"]: r["tag"] for r in rows} == {
+        "Left": "Trading",
+        "Straße": "Sleeve of Left, 100%",
+        "Right": "Trading",
+        "Strasse": "Sleeve of Right, 100%",
+        "File": "Trading",
+        "Solo": "Sleeve of File, 100%",
+        "Unlisted": "Trading",
+    }
+    assert all("pin" not in r for r in rows)
     for name, expected in zip(
         catalog, ["Stra-e.html", "Strasse.html", "Solo.html", None], strict=True
     ):

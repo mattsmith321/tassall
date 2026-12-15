@@ -78,7 +78,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   (`taa_config.possession_mode`, ticker-list membership).
 - **`SiteRequest`** carries the build folder, navigation and published model identities
   to batch workers. `Constituent` carries a sleeve reference, weight and resolved
-  published name for links and trading pins.
+  published name for links and trading tags.
 - **`list[RunSummaryRecord]`** (batch summary and static models page) - produced by
   `Orchestrator.run_batch()`; one row per run, including failed runs. Model
   `status` and `notes` remain attached even when a hydrated model fails later
@@ -435,8 +435,11 @@ resolves each model sleeve through Model Store and supplies its report link.
 
 The parent wraps any caller pages before starting the batch. After scoring,
 it writes the sortable models page, failed-model placeholders and packaged
-assets. The models page pins traded models and their published sleeves in
-configured trading order. Each page embeds its own JSON payload and works
+assets. The models page tags traded models and their published sleeves
+("Trading", "Sleeve of <title>, <weight>%"); a model keeps the first tag it
+earns in configured trading order. Tagged rows sort with every other row on
+the active column (#349 removed the pinned block). Score is shown as a whole
+number, because it is a sum of ranks. Each page embeds its own JSON payload and works
 when opened directly from disk. Caller HTML is trusted content.
 
 The Drawdowns tab lists each side's ranked episodes below the chart, with

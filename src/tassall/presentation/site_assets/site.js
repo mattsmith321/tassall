@@ -269,7 +269,7 @@
   // ------------------------------------------------------------------ all models
   var COLS = [
     { key: 'category', label: 'Type', left: true, fmt: function (v) { return v; } },
-    { key: 'score', label: 'Score', fmt: dec, better: -1 },
+    { key: 'score', label: 'Score', fmt: int, better: -1 },
     { key: 'cagr', label: 'CAGR', fmt: pct, better: 1 },
     { key: 'maxdd', label: 'Max drawdown', fmt: pct, better: 1 },
     { key: 'sortino', label: 'Sortino', fmt: dec, better: 1 },
@@ -339,7 +339,6 @@
       Array.prototype.forEach.call(hr.children, function (e) { e._arrow.textContent = e._key === state.sort ? (state.dir > 0 ? '▲' : '▼') : ''; e.setAttribute('aria-sort', e._key === state.sort ? (state.dir > 0 ? 'ascending' : 'descending') : 'none'); });
       var rows = models.filter(function (m) { return (state.cat === 'All' || m.category === state.cat) && (!state.q || (m.title + ' ' + m.name + ' ' + m.notes).toLowerCase().indexOf(state.q) >= 0); });
       rows.sort(function (a, b) {
-        if (a.pin !== b.pin) return (a.pin ?? Infinity) - (b.pin ?? Infinity);
         var x = state.sort === 'name' ? a.title : a[state.sort];
         var y = state.sort === 'name' ? b.title : b[state.sort];
         if (x === y) return 0;

@@ -713,9 +713,10 @@ def publish_site(build_dir: Path, destination: Path, pages_dir: Path | None) -> 
     _prune(build_dir, destination)
 
 
-def _pins(
+def _trading_tags(
     records: dict[str, RunSummaryRecord], trading: tuple[str, ...]
 ) -> dict[str, str]:
+    """Tag each traded model and its published sleeves; the first tag wins."""
     tags: dict[str, str] = {}
     for name in trading:
         if name not in records:
@@ -773,12 +774,8 @@ def assemble_site(
     for asset in resources.iterdir():
         (site.build_dir / "assets" / asset.name).write_bytes(asset.read_bytes())
     successful = {r.model_name: r for r in records if not r.failed}
-    tags = _pins(successful, trading)
-    order = {name: i for i, name in enumerate(tags)}
-    rows = [
-        dict(_models_row(r), pin=order.get(name), tag=tags.get(name))
-        for name, r in successful.items()
-    ]
+    tags = _trading_tags(successful, trading)
+    rows = [dict(_models_row(r), tag=tags.get(name)) for name, r in successful.items()]
     errors = []
     for r in records:
         if r.failed:
