@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Iterator
+from dataclasses import asdict
 from datetime import date
 from importlib.resources import files
 from itertools import combinations
@@ -28,6 +29,7 @@ from tassall.contracts import (
     MetricsResult,
     Model,
     ModelTrade,
+    RollingReturnWindow,
     RunSummaryRecord,
     SiteRequest,
 )
@@ -287,6 +289,64 @@ def _monthly_grid(
     return grid
 
 
+def _rolling_summary(window: RollingReturnWindow) -> dict[str, float]:
+    return dict(average=window.average, high=window.high, low=window.low)
+
+
+def _rolling_pairs(window: RollingReturnWindow) -> list[list[Any]]:
+    return [
+        [pd.Timestamp(label).date(), value] for label, value in window.series.items()
+    ]
+
+
+def _rolling_payload(
+    windows: tuple[RollingReturnWindow, ...] | None,
+    benchmark_windows: tuple[RollingReturnWindow, ...] | None,
+) -> dict[str, Any] | None:
+    if not windows:
+        return None
+    by_years = {w.years: w for w in benchmark_windows or ()}
+    summaries, charts = [], []
+    for window in windows:
+        bench = by_years.get(window.years)
+        summaries.append(
+            dict(
+                years=window.years,
+                model=_rolling_summary(window),
+                bench=_rolling_summary(bench) if bench else None,
+            )
+        )
+        if window.years in (3, 5):
+            charts.append(
+                dict(
+                    years=window.years,
+                    model=_rolling_pairs(window),
+                    bench=_rolling_pairs(bench) if bench else None,
+                )
+            )
+    return dict(windows=summaries, charts=charts)
+
+
+def _episode_rows(metrics: MetricsResult) -> list[dict[str, Any]]:
+    return [asdict(episode) for episode in metrics.drawdown_episodes or ()]
+
+
+def _report_figures(metrics: MetricsResult, compared: bool) -> dict[str, Any]:
+    bench = metrics.benchmark_metrics if compared else None
+    return dict(
+        drawdowns=dict(
+            model=_episode_rows(metrics),
+            bench=_episode_rows(bench) if bench else None,
+        ),
+        rolling=_rolling_payload(
+            metrics.rolling_returns, bench.rolling_returns if bench else None
+        ),
+        updown=[asdict(row) for row in metrics.up_down_markets]
+        if compared and metrics.up_down_markets
+        else None,
+    )
+
+
 def _report_results(
     result: BacktestResult, metrics: MetricsResult, model: Model, title: str
 ) -> dict[str, Any]:
@@ -341,6 +401,7 @@ def _report_results(
         bench=bench,
         benchmark=benchmark,
         metrics=_metric_rows(metrics, model, compared),
+        **_report_figures(metrics, compared),
         holdings=_holdings(metrics, model),
         params=_parameters(model),
         trades=[_trade(t) for t in trades.trades] if trades else [],

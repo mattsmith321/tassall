@@ -38,6 +38,7 @@ import pytest
 
 from tassall.analytics.analytics import (
     AnalyticsLayer,
+    _align_benchmark_frame,
     _calendar_window,
     _classify_inflation_coverage,
     _compute_active_series,
@@ -48,6 +49,7 @@ from tassall.analytics.analytics import (
     _compute_asset_metrics,
     _compute_cagr,
     _compute_calmar,
+    _compute_drawdown_episodes,
     _compute_drawdown_series,
     _compute_max_drawdown,
     _compute_max_drawdown_duration,
@@ -57,6 +59,7 @@ from tassall.analytics.analytics import (
     _compute_monthly_inflation,
     _compute_r_squared,
     _compute_real_metrics,
+    _compute_rolling_returns,
     _compute_sharpe,
     _compute_single_allocation_stats,
     _compute_sortino,
@@ -64,6 +67,7 @@ from tassall.analytics.analytics import (
     _compute_trades_report,
     _compute_ulcer_index,
     _compute_universe_metrics,
+    _compute_up_down_markets,
     _compute_yearly_returns,
     _get_periods_per_year,
     _InflationCoverage,
@@ -76,6 +80,7 @@ from tassall.contracts import (
     BacktestResult,
     CoverageGap,
     DecisionData,
+    DrawdownEpisode,
     IndicatorData,
     LbpConfig,
     MetricsResult,
@@ -85,6 +90,7 @@ from tassall.contracts import (
     SignalData,
     TaaConfig,
     TickerConfig,
+    UpDownMarketRow,
 )
 
 # ===========================================================================
@@ -4647,3 +4653,208 @@ class TestAllocationStatsMultiSlot:
         # Held returns are rows 1 and 2: [0.03, 0.04]
         assert np.isclose(stats["AGG"].average_gain, 0.035, rtol=1e-10)
         assert stats["SPY"].periods_held == 4
+
+
+class TestDrawdownEpisodes:
+    def test_rank_dates_and_ties(self):
+        idx = _monthly_index(10)
+        dates = idx.date
+        balances = pd.Series([100, 90, 100, 80, 85, 80, 100, 90, 90, 105], index=idx)
+        assert _compute_drawdown_episodes(balances) == (
+            DrawdownEpisode(1, dates[3], dates[3], dates[6], -0.2, 1, 3, 4),
+            DrawdownEpisode(2, dates[1], dates[1], dates[2], -0.1, 1, 1, 2),
+            DrawdownEpisode(3, dates[7], dates[7], dates[9], -0.1, 1, 2, 3),
+        )
+
+    @pytest.mark.parametrize("last, trough, length", [(82, 2, 2), (70, 4, 4)])
+    def test_unrecovered_with_nested_dip(self, last, trough, length):
+        idx = _monthly_index(5)
+        balances = pd.Series([100, 95, 75, 85, last], index=idx)
+        assert _compute_drawdown_episodes(balances) == (
+            DrawdownEpisode(
+                1,
+                idx[1].date(),
+                idx[trough].date(),
+                None,
+                (balances.iloc[trough] - 100) / 100,
+                length,
+                None,
+                4,
+            ),
+        )
+
+    def test_first_period_end_sets_first_high(self):
+        # The starting balance was 100.
+        assert (
+            _compute_drawdown_episodes(pd.Series([80, 85, 91], index=_monthly_index(3)))
+            == ()
+        )
+
+    def test_deepest_ten(self):
+        values = [100]
+        for loss in range(1, 13):
+            values.extend((100 - loss, 100))
+        episodes = _compute_drawdown_episodes(
+            pd.Series(values, index=_monthly_index(len(values)))
+        )
+        assert [e.rank for e in episodes] == list(range(1, 11))
+        assert np.allclose([e.depth for e in episodes], -np.arange(12, 2, -1) / 100)
+
+    @pytest.mark.parametrize(
+        "values, legacy_duration, start, recovery",
+        [
+            ([100, 100, 80, 120], 3, 3, 4),
+            ([100, 90, 100, 80, 120], 4, 4, 5),
+            ([100, 80, 100, 101], 3, 2, 3),
+            ([100, 80, 100], 2, 2, 3),
+        ],
+    )
+    def test_exact_high_exceptions(self, values, legacy_duration, start, recovery):
+        idx = _monthly_index(len(values))
+        balances = pd.Series(values, index=idx)
+        assert _compute_max_drawdown_start(balances) == idx[1].date()
+        assert _compute_max_drawdown_duration(balances) == legacy_duration
+        episode = _compute_drawdown_episodes(balances)[0]
+        assert episode == DrawdownEpisode(
+            1,
+            idx[start - 1].date(),
+            idx[start - 1].date(),
+            idx[recovery - 1].date(),
+            -0.2,
+            1,
+            1,
+            2,
+        )
+        assert episode.trough == _compute_max_drawdown_end(balances)
+        assert episode.depth == _compute_max_drawdown(balances)
+
+
+class TestRollingReturnWindows:
+    def test_constant(self):
+        returns = pd.Series(0.01, index=_monthly_index(40))
+        windows = _compute_rolling_returns(returns)
+        assert [w.years for w in windows] == [1, 3]
+        for w in windows:
+            assert w.series.index.equals(returns.index[12 * w.years - 1 :])
+            assert np.allclose(w.series, 1.01**12 - 1)
+            assert np.allclose([w.average, w.high, w.low], 1.01**12 - 1)
+        assert np.isclose(windows[1].series.iloc[0], np.cbrt(1.01**36) - 1)
+
+    def test_distinct_windows(self):
+        returns = pd.Series(np.arange(14) / 100, index=_monthly_index(14))
+        (w,) = _compute_rolling_returns(returns)
+        expected = np.array(
+            [(1 + returns.iloc[i : i + 12]).prod() - 1 for i in range(3)]
+        )
+        assert len(set(expected)) == 3
+        assert np.allclose(w.series, expected)
+        balances = 1000 * (1 + returns).cumprod()
+        assert np.isclose(w.series.iloc[0], balances.iloc[11] / 1000 - 1)
+        assert np.allclose(
+            [w.average, w.high, w.low],
+            [expected.mean(), expected.max(), expected.min()],
+        )
+
+    def test_window_boundaries(self):
+        returns = pd.Series(0.005, index=_monthly_index(182))
+        windows = _compute_rolling_returns(returns)
+        assert [w.years for w in windows] == [1, 3, 5, 7, 10, 15]
+        for w in windows:
+            assert w.series.index.equals(returns.index[12 * w.years - 1 :])
+        assert len(_compute_rolling_returns(returns.iloc[:12])[0].series) == 1
+        assert _compute_rolling_returns(returns.iloc[:11]) == ()
+
+
+class TestUpDownMarkets:
+    def test_shared_groups(self):
+        bench = pd.Series([0.0, 0.02, -0.01, -0.04])
+        model = pd.Series([0.01, 0.02, -0.02, -0.01])
+        up, down, all_periods = _compute_up_down_markets(
+            pd.DataFrame(dict(portfolio=model, benchmark=bench))
+        )
+        assert (up.market, up.periods, up.periods_ahead, up.share_ahead) == (
+            "up",
+            2,
+            1,
+            0.5,
+        )
+        assert (down.market, down.periods, down.periods_ahead, down.share_ahead) == (
+            "down",
+            2,
+            1,
+            0.5,
+        )
+        assert (
+            all_periods.market,
+            all_periods.periods,
+            all_periods.periods_ahead,
+            all_periods.share_ahead,
+        ) == ("all", 4, 2, 0.5)
+        assert np.allclose(
+            [
+                up.average_active_return,
+                down.average_active_return,
+                all_periods.average_active_return,
+            ],
+            [0.005, 0.01, 0.0075],
+        )
+
+    def test_missing_group_and_empty_frame(self):
+        idx = _monthly_index(2)
+        model = pd.Series([0.01, 0.03], index=idx)
+        bench = pd.Series(0.0, index=idx)
+        up, down, total = _compute_up_down_markets(
+            _align_benchmark_frame(model, bench, bench)
+        )
+        assert down == UpDownMarketRow("down", 0, 0, None, None)
+        assert up == UpDownMarketRow("up", 2, 2, 1.0, 0.02)
+        assert total == UpDownMarketRow("all", 2, 2, 1.0, 0.02)
+        missing = bench.iloc[:0]
+        frame = _align_benchmark_frame(model, missing, bench)
+        assert frame.empty
+        assert _compute_up_down_markets(frame) is None
+        assert _compute_active_series(False, model, missing, bench) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "freq, valid", [("ME", 33), ("ME", 1), ("W-FRI", 40), ("D", 40), ("MS", 40)]
+)
+def test_top_level_report_figures(freq, valid):
+    idx = pd.date_range("2001-01-01", periods=40, freq=freq)
+    values = pd.Series([100, 95, 80, 97] + list(range(101, 137)), index=idx)
+    returns = values.pct_change().fillna(0.0)
+    result = _make_stub_backtest_result(values, returns, trading_frequency=freq)
+    result.rf_period_returns = pd.Series(0.0, index=idx)
+    bench = "VFINX"
+    for frame in (result.period_returns_df, result.portfolio_values_df):
+        frame.loc[idx[: 40 - valid], bench] = np.nan
+    metrics = AnalyticsLayer().compute(result, _make_model(trading_frequency=freq))
+    bm = metrics.benchmark_metrics
+    top = metrics.drawdown_episodes[0]
+    assert top.start == metrics.max_drawdown_start == idx[1].date()
+    assert top.trough == metrics.max_drawdown_end == idx[2].date()
+    assert top.depth == metrics.max_drawdown == -0.2
+    assert top.underwater == metrics.max_drawdown_duration == 4
+    assert top.length == 2
+    assert bm.drawdown_episodes is not None and bm.up_down_markets is None
+    if freq == "ME":
+        assert [w.years for w in metrics.rolling_returns] == [1, 3]
+        assert [w.years for w in bm.rolling_returns] == ([1] if valid >= 12 else [])
+        if valid >= 12:
+            assert bm.rolling_returns[0].series.index.equals(idx[-valid:][11:])
+    else:
+        assert metrics.rolling_returns is None and bm.rolling_returns is None
+    total = metrics.up_down_markets[2]
+    active = metrics.active_period_returns
+    assert total.periods == len(active) == valid
+    assert total.periods_ahead == (active > 0).sum()
+    assert np.isclose(total.average_active_return, active.mean())
+    assert metrics.universe_metrics
+    assert bool(metrics.asset_metrics) == (valid >= 2)
+    for spoke in (*metrics.universe_metrics.values(), *metrics.asset_metrics.values()):
+        assert (
+            spoke.drawdown_episodes
+            is spoke.rolling_returns
+            is spoke.up_down_markets
+            is None
+        )

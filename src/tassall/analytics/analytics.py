@@ -69,15 +69,18 @@ from tassall.contracts import (
     AllocationStats,
     BacktestResult,
     CurrentModelSignal,
+    DrawdownEpisode,
     MetricsResult,
     Model,
     ModelTrade,
     ModelTradesReport,
     PriceData,
+    RollingReturnWindow,
     RunContext,
     SignalContextTable,
     SignalScoreRow,
     Universe,
+    UpDownMarketRow,
 )
 
 logger = logging.getLogger("tassall.analytics")
@@ -262,6 +265,16 @@ class AnalyticsLayer:
         )
 
         metrics.benchmark_metrics = bm_metrics
+        _attach_report_figures(
+            metrics,
+            bm_metrics,
+            result,
+            bm_portfolio_value,
+            bm_period_returns,
+            bm_valid_returns,
+            rf_returns,
+            model.trading_frequency,
+        )
         metrics.annual_inflation = _compute_annual_inflation(
             monthly_inflation, inflation_coverage
         )
@@ -1017,6 +1030,109 @@ def _compute_drawdown_series(portfolio_value: pd.Series) -> pd.Series:
     """
     running_max = portfolio_value.cummax()
     return (portfolio_value - running_max) / running_max
+
+
+_ROLLING_YEARS = (1, 3, 5, 7, 10, 15)
+
+
+def _compute_drawdown_episodes(
+    portfolio_value: pd.Series,
+) -> tuple[DrawdownEpisode, ...]:
+    """Find negative runs in the existing drawdown series, deepest first."""
+    depths = _compute_drawdown_series(portfolio_value).to_numpy(dtype=float)
+    below_high = depths < 0
+    # Padding supplies both boundaries even when the last fall is still open.
+    boundaries = np.flatnonzero(np.diff(below_high, prepend=False, append=False))
+    runs = []
+    for start, stop in boundaries.reshape(-1, 2):
+        trough = start + depths[start:stop].argmin()
+        runs.append((float(depths[trough]), int(start), int(trough), int(stop)))
+
+    dates = portfolio_value.index
+    episodes = []
+    for rank, (depth, start, trough, stop) in enumerate(sorted(runs)[:10], 1):
+        recovered = stop < len(dates)
+        episodes.append(
+            DrawdownEpisode(
+                rank=rank,
+                depth=depth,
+                start=pd.Timestamp(dates[start]).date(),
+                trough=pd.Timestamp(dates[trough]).date(),
+                recovery=pd.Timestamp(dates[stop]).date() if recovered else None,
+                length=trough - start + 1,
+                recovery_periods=stop - trough if recovered else None,
+                underwater=stop - start + int(recovered),
+            )
+        )
+    return tuple(episodes)
+
+
+def _compute_rolling_returns(
+    period_returns: pd.Series,
+) -> tuple[RollingReturnWindow, ...]:
+    factors = 1 + period_returns.to_numpy(dtype=float)
+    windows = []
+    for years in _ROLLING_YEARS:
+        periods = 12 * years
+        if len(factors) < periods:
+            break
+        stretches = np.lib.stride_tricks.sliding_window_view(factors, periods)
+        values = stretches.prod(axis=1) ** (1 / years) - 1
+        series = pd.Series(values, index=period_returns.index[periods - 1 :])
+        windows.append(
+            RollingReturnWindow(
+                years,
+                float(series.mean()),
+                float(series.max()),
+                float(series.min()),
+                series,
+            )
+        )
+    return tuple(windows)
+
+
+def _compute_up_down_markets(
+    common: pd.DataFrame,
+) -> tuple[UpDownMarketRow, ...] | None:
+    if common.empty:
+        return None
+    active = common["portfolio"] - common["benchmark"]
+    up = common["benchmark"] >= 0
+    rows = []
+    for market, returns in (("up", active[up]), ("down", active[~up]), ("all", active)):
+        periods = len(returns)
+        ahead = int((returns > 0).sum())
+        rows.append(
+            UpDownMarketRow(
+                market,
+                periods,
+                ahead,
+                ahead / periods if periods else None,
+                float(returns.mean()) if periods else None,
+            )
+        )
+    return tuple(rows)
+
+
+def _attach_report_figures(
+    metrics: MetricsResult,
+    benchmark: MetricsResult,
+    result: BacktestResult,
+    bm_portfolio_value: pd.Series,
+    bm_period_returns: pd.Series,
+    bm_valid_returns: pd.Series,
+    rf_returns: pd.Series,
+    frequency: str,
+) -> None:
+    metrics.drawdown_episodes = _compute_drawdown_episodes(result.portfolio_value)
+    benchmark.drawdown_episodes = _compute_drawdown_episodes(bm_portfolio_value)
+    if frequency == "ME":
+        metrics.rolling_returns = _compute_rolling_returns(result.period_returns)
+        benchmark.rolling_returns = _compute_rolling_returns(bm_valid_returns)
+    common = _align_benchmark_frame(
+        result.period_returns, bm_period_returns, rf_returns
+    )
+    metrics.up_down_markets = _compute_up_down_markets(common)
 
 
 def _compute_max_drawdown(portfolio_value: pd.Series) -> float:
