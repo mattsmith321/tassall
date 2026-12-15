@@ -581,16 +581,16 @@
       var years = quantity(Math.floor(count / 12), 'year'), months = count % 12;
       return months ? years + ' ' + quantity(months, 'month') : years;
     }
-    function drawdown_table(el, name, episodes) {
+    function drawdownTable(el, name, episodes) {
       if (!episodes || !episodes.length) return;
-      var date_label = unit === 'month' ? monthLabel : String;
+      var dateLabel = unit === 'month' ? monthLabel : String;
       el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Worst drawdowns for ' + name }),
         table([
           { label: 'Rank', get: e => e.rank },
-          { label: 'Start', get: e => date_label(e.start) },
-          { label: 'Low point', get: e => date_label(e.trough) },
+          { label: 'Start', get: e => dateLabel(e.start) },
+          { label: 'Low point', get: e => dateLabel(e.trough) },
           { label: 'Length', get: e => duration(e.length) },
-          { label: 'Recovered by', get: e => e.recovery ? date_label(e.recovery) : 'not yet' },
+          { label: 'Recovered by', get: e => e.recovery ? dateLabel(e.recovery) : 'not yet' },
           { label: 'Recovery time', get: e => duration(e.recovery_periods) },
           { label: 'Underwater', get: e => duration(e.underwater) },
           { label: 'Drawdown', get: e => pct(e.depth, 2) }
@@ -602,32 +602,32 @@
       dd.appendChild(legend(ser));
       lineChart(dd, { dates: dates, fmt: function (v) { return pct(v, 0); }, tipFmt: pct, series: ser, zeroTop: true, area: true, height: 340, label: 'Drawdown' });
       el.appendChild(dd);
-      drawdown_table(el, M.name, R.drawdowns?.model);
-      drawdown_table(el, bname, R.drawdowns?.bench);
+      drawdownTable(el, M.name, R.drawdowns?.model);
+      drawdownTable(el, bname, R.drawdowns?.bench);
 
     } });
 
     if (R.rolling) TABS.push({ id: 'rolling', label: 'Rolling Returns', build: function (el) {
       var columns = [{ label: 'Roll period', left: true, get: r => quantity(r.years, 'year') }];
-      function summary_columns(name, key) {
+      function summaryColumns(name, key) {
         ['average', 'high', 'low'].forEach(function (stat) {
           columns.push({ label: name + ' ' + stat, get: r => pct(r[key]?.[stat], 2) });
         });
       }
-      summary_columns(M.name, 'model');
-      if (!self) summary_columns(bname, 'bench');
+      summaryColumns(M.name, 'model');
+      if (!self) summaryColumns(bname, 'bench');
       el.appendChild(h('div', { class: 'card' }, h('h2', { text: 'Rolling returns summary' }),
         h('p', { class: 'sub', text: 'Annualized return over every stretch of the given length.' }),
         table(columns, R.rolling.windows)));
 
-      function dated_series(name, color, pairs) {
-        var by_date = new Map(pairs);
-        return { name: name, color: color, values: dates.map(d => by_date.get(d) ?? null) };
+      function datedSeries(name, color, pairs) {
+        var byDate = new Map(pairs);
+        return { name: name, color: color, values: dates.map(d => byDate.get(d) ?? null) };
       }
       R.rolling.charts.forEach(function (window) {
         var title = 'Annualized rolling return - ' + quantity(window.years, 'year');
-        var card = chartCard(title), series = [dated_series(M.name, C1, window.model)];
-        if (window.bench) series.push(dated_series(bname, C2, window.bench));
+        var card = chartCard(title), series = [datedSeries(M.name, C1, window.model)];
+        if (window.bench) series.push(datedSeries(bname, C2, window.bench));
         card.appendChild(legend(series));
         lineChart(card, { dates: dates, fmt: v => pct(v, 0), tipFmt: v => pct(v, 2), series: series, label: title });
         el.appendChild(card);
