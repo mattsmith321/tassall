@@ -532,7 +532,9 @@ def navigation(names: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     )
     for name in sorted(names, key=str.lower):
         if name.lower() != "index.html":
-            label = re.sub("[-_]", " ", Path(name).stem).title()
+            # Capitalise each word but keep its other letters, so FAQ stays FAQ.
+            words = re.split("[-_]", Path(name).stem)
+            label = " ".join(word[:1].upper() + word[1:] for word in words)
             links.append((label, name))
     return tuple(links)
 
@@ -699,7 +701,8 @@ def _lede(rows: list[dict[str, Any]]) -> str:
         if len(years) == 1
         else f"Start dates differ ({', '.join(years)}). Compare rows with care."
     )
-    return f"{len(rows)} models. {basis}"
+    count = "1 model" if len(rows) == 1 else f"{len(rows)} models"
+    return f"{count}. {basis}"
 
 
 def assemble_site(

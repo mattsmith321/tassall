@@ -489,6 +489,15 @@ def test_pages_rechecked_on_copy(tmp_path, change):
     assert not (build / "outer" / "inner" / web._MARKER).exists()
 
 
+def test_navigation_labels_keep_acronym_case():
+    assert web.navigation(("how-it_works.html", "FAQ.html", "questions.html")) == (
+        ("Models", "index.html"),
+        ("FAQ", "FAQ.html"),
+        ("How It Works", "how-it_works.html"),
+        ("Questions", "questions.html"),
+    )
+
+
 @pytest.mark.parametrize("home", [False, True])
 def test_pages_assets_models_and_failures(tmp_path, home):
     from importlib.resources import files
@@ -557,6 +566,9 @@ def test_pages_assets_models_and_failures(tmp_path, home):
         [{"start": "*2003-01-01"}, {"start": "2004-01-01"}]
     )
     assert web._lede([]) == "No model ran."
+    assert web._lede([{"start": "2004-01-01"}]) == (
+        "1 model. Every model starts in 2004."
+    )
     (err,) = data["errors"]
     assert read_page(build / err["href"])["error"] == "boom"
     for asset in files("tassall.presentation").joinpath("site_assets").iterdir():
