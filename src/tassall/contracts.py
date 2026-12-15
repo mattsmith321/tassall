@@ -74,6 +74,16 @@ class DecisionReason(Enum):
 
 
 @dataclass(frozen=True)
+class PublishConfig:
+    """Run-root settings for the static site."""
+
+    destination: Path | None = None
+    set_overrides: tuple[str, ...] = ()
+    pages_dir: Path | None = None
+    trading: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """
     Immutable application-level operational configuration.
@@ -93,6 +103,7 @@ class AppConfig:
     default_log_level: str
     timestamp_format: str
     batch_workers: int | None
+    publish: PublishConfig
 
 
 @dataclass(frozen=True)
@@ -248,6 +259,26 @@ class VerifyResult:
     error_msg: str = ""
 
 
+@dataclass(frozen=True)
+class SiteRequest:
+    """Picklable per-batch inputs for rendering report pages."""
+
+    build_dir: Path
+    run_label: str
+    published: tuple[tuple[str, str, str], ...]
+    navigation: tuple[tuple[str, str], ...]
+    models_href: str
+
+
+@dataclass(frozen=True)
+class Constituent:
+    """One MODEL-sourced part of a fixed-weight portfolio."""
+
+    reference: str
+    weight: int
+    published_name: str = ""
+
+
 @dataclass
 class RunSummaryRecord:
     """
@@ -301,6 +332,9 @@ class RunSummaryRecord:
     notes: str = ""  # freeform model annotation; Excel summary only
     failed: bool = False
     error_msg: str = ""
+    title: str = ""
+    constituents: tuple[Constituent, ...] = ()
+    report_file: str = ""
 
 
 @dataclass
@@ -541,6 +575,7 @@ class Model:
     # both are None for ASSET
     taa_config: TaaConfig | None = None
     portfolio_config: PortfolioConfig | None = None
+    title: str = ""  # display annotation from the INI name key
 
     @property
     def max_asset_slots(self) -> int:

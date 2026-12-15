@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tassall.contracts import AppConfig
+from tassall.contracts import AppConfig, PublishConfig
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ _DEFAULTS = AppConfig(
     default_log_level="quiet",
     timestamp_format="%Y%m%dT%H%M%S",
     batch_workers=None,
+    publish=PublishConfig(),
 )
 
 _KNOWN_KEYS: dict[str, frozenset[str]] = {
@@ -41,6 +42,7 @@ _KNOWN_KEYS: dict[str, frozenset[str]] = {
     "logging": frozenset({"default_level"}),
     "output": frozenset({"timestamp_format"}),
     "batch": frozenset({"workers"}),
+    "publish": frozenset({"dir", "pages", "set", "trading"}),
 }
 
 _TIMESTAMP_PROBE = datetime(2001, 12, 31, 23, 59, 59)
@@ -83,6 +85,35 @@ def _warn_unknown(data: dict[str, Any], config_path: Path) -> None:
                     section,
                     key,
                 )
+
+
+def _publish_config(data: dict[str, Any], path: Path) -> PublishConfig:
+    table = _table(data, "publish", path)
+
+    def optional_path(key: str) -> Path | None:
+        if key not in table:
+            return None
+        value = table[key]
+        if not isinstance(value, str) or not value.strip():
+            raise AppConfigError(f"{path}: publish.{key} must be a non-empty string")
+        return Path(value)
+
+    def strings(key: str) -> tuple[str, ...]:
+        value = table.get(key, [])
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) and item.strip() for item in value
+        ):
+            raise AppConfigError(
+                f"{path}: publish.{key} must be a list of non-empty strings"
+            )
+        return tuple(value)
+
+    trading = strings("trading")
+    if len(set(trading)) != len(trading):
+        raise AppConfigError(f"{path}: publish.trading contains a duplicate name")
+    return PublishConfig(
+        optional_path("dir"), strings("set"), optional_path("pages"), trading
+    )
 
 
 def _batch_workers(table: dict[str, Any], config_path: Path) -> int | None:
@@ -198,4 +229,5 @@ def load_app_config(path: Path | None = None) -> AppConfig:
         default_log_level=default_level,
         timestamp_format=_timestamp_format(output, config_path),
         batch_workers=_batch_workers(batch, config_path),
+        publish=_publish_config(data, config_path),
     )

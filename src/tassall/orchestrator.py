@@ -1609,7 +1609,7 @@ def _partition_overrides(
     overrides: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Partition flat/LBP/TAA overrides and run pre-resolution guards."""
-    non_overridable_fields = {"name", "open_run", "warmup_days"}
+    non_overridable_fields = {"name", "title", "open_run", "warmup_days"}
     valid_fields = {f.name for f in dataclasses.fields(model)} - non_overridable_fields
     flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides = (
         _split_override_groups(overrides)
@@ -1624,6 +1624,10 @@ def _partition_overrides(
         raise ValueError(
             "Derived Model field 'warmup_days' cannot be overridden; "
             "it is computed from the effective LBP configuration."
+        )
+    if "title" in flat_overrides:
+        raise ValueError(
+            "Model field 'title' is display annotation read from the INI 'name' key and cannot be overridden; edit the INI instead."
         )
     if "name" in flat_overrides:
         raise ValueError(

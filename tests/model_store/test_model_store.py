@@ -3265,3 +3265,17 @@ class TestModelConstituentValidation:
         else:
             with pytest.raises(ModelError, match="frequency|domain"):
                 store.load("BLEND")
+
+
+@pytest.mark.parametrize(
+    ("extra", "title"),
+    [("", "Inherited"), ("name:   Section title   ", "Section title"), ("name:", "")],
+)
+def test_title_inheritance(tmp_path, extra, title):
+    ini = _write_status_model(tmp_path, extra)
+    ini.write_text(
+        "[DEFAULT]\nname: Inherited\n" + ini.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    model = make_model_store().load("STATUS-TEST", tmp_path)
+    assert (model.name, model.title) == ("STATUS-TEST", title)

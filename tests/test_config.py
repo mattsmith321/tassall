@@ -330,3 +330,41 @@ def test_committed_toml_has_exact_app_config_defaults():
         "logging": {"default_level": "quiet"},
         "output": {"timestamp_format": "%Y%m%dT%H%M%S"},
     }
+
+
+def test_publish_table(tmp_path, caplog):
+    from tassall.contracts import PublishConfig
+
+    assert load_app_config(tmp_path / "absent").publish == PublishConfig()
+    path = _write_toml(
+        tmp_path / "config.toml",
+        """
+[publish]
+dir = "site-copy"
+pages = "pages"
+set = ["bad override"]
+trading = ["Core"]
+future = true
+""",
+    )
+    assert load_app_config(path).publish == PublishConfig(
+        Path("site-copy"), ("bad override",), Path("pages"), ("Core",)
+    )
+    assert "unknown key publish.future" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("dir", "42"),
+        ("pages", '""'),
+        ("trading", '"Core"'),
+        ("set", "[1]"),
+        ("trading", '["A", "A"]'),
+        ("set", '[" "]'),
+    ],
+)
+def test_invalid_publish_value(tmp_path, key, value):
+    path = _write_toml(tmp_path / "config.toml", f"[publish]\n{key} = {value}")
+    with pytest.raises(AppConfigError, match=f"publish[.]{key}"):
+        load_app_config(path)
