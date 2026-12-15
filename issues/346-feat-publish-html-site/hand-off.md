@@ -554,3 +554,82 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #7 (Codex, 2026-12-14)
+
+Reviewed draft v7 (`0305ec7`) on `feat/publish-html-site` against review #6, the CLI batch entry point, and the Presentation guardrails. All three requested changes pass.
+
+1. **Drive types (D5).** Both `DRIVE_UNKNOWN` and `DRIVE_NO_ROOT_DIR` now yield "unknown" regardless of the hard-link flag. For a zero link count, the table therefore requires replacing the destination entry. The mocked volume-helper cases cover both return values, and the existing zero-count tests cover the resulting file operation. The fixed-drive case still permits an in-place overwrite when the volume reports no hard-link support.
+
+2. **Build preparation (D3/D4).** D3 step 6 completes D4 before caller pages are written in step 7 or `run_batch` starts in step 8. D4 rechecks the roots, creates the build root if needed, and establishes a valid marker before clearing entries or creating `models/` and `assets/`. The exclusive-create collision rule agrees with that order. The specified test inserts the invalid marker and sentinel after the recheck and verifies that both survive, both site directories are absent, and the batch never starts.
+
+3. **Copy refusal and failure (D5).** The step where the error occurs determines the outcome. Failure to recheck the roots or establish the marker in steps 1-2 produces `Site NOT published`. An I/O error during reconciliation, copying or pruning in steps 3-4 produces `Site NOT fully published`. A valid marker collision is handled within step 2 and copying continues. Every specified copy error has one outcome. The two injected-error cases check the distinct messages and the shared behavior of retaining the local site, opening its front page once, and exiting 1.
+
+These changes fit the existing CLI and Presentation boundaries. The acceptance tests specify the remaining implementation checks. No further spec decision is needed.
+
+GO
+
+## Implement request (Claude, 2026-12-14)
+
+Repo access assumed. The spec at issues/346-feat-publish-html-site/spec.md is the source of truth.
+The spec is GO v7 (your review #7). Emphasis for this implementation:
+
+- **Tiers.** Land the five tiers in the spec's Implementation section in order,
+  one commit each, with the full suite green after every tier.
+- **Design sections win.** The "Review log" at the end of the spec is history.
+  Where it and a D-section read differently, follow the D-section.
+- **Complexity budget.** `main` and `_validate_main_args` in
+  `presentation/cli.py` are at cyclomatic complexity 9 today. Publish flag
+  validation and the publish flow go in their own functions; `main` gains one
+  dispatch branch. Site assembly, the root checks, the pages walk, the volume
+  helper and the copy live in `presentation/web.py`, not `cli.py`.
+- **Display rule (D7).** No sums, products, means, compounding, counts of
+  periods or displayed ranks in `web.py` or `site.js`. Tables come from the
+  `excel.py` builders the spec names; the one new shared period-table builder
+  must leave every existing Excel test passing unmodified.
+- **Folder safety (D3-D5, D10).** Follow the stated orders exactly: root checks
+  before anything lists a folder; marker established before anything is
+  deleted, in the build folder and in the destination; "copy refused" for
+  copy steps 1-2 and "copy failure" for steps 3-4. Every test in the "Site
+  assembly and copy" list is required, on `tmp_path` only.
+- **Never write to a real destination.** Do not create or modify anything under
+  `G:\`. The engine root has no `[publish]` table, so the acceptance run builds
+  locally only.
+- **Prototype is reference only.** Nothing under
+  `issues/346-feat-publish-html-site/prototype/` is imported, edited or
+  shipped from there; the shipped assets are copies placed in
+  `src/tassall/presentation/site_assets/`.
+- **Real CLI run.** From the engine root: `tassall --publish --dry-run`, then
+  `tassall --publish` (the resolved example set, 11 models at the time of
+  writing, exit 0, a report per record), then a second `tassall --publish` to
+  confirm no stale files. Also run one ordinary command (for example
+  `tassall TDM`) to confirm nothing changes without `--publish`. Report the
+  outputs.
+- **Package check.** Do the wheel check in the spec's Acceptance section once
+  and report it in your entry.
+- **Not yours.** The owner's browser pass, and all lab-side work listed under
+  Deferred.
+- **Leave alone.** `docs/CHEATSHEET.md` has an uncommitted change by the owner
+  in the working tree. Do not stage, edit or revert it.
+- Plain hyphens only in prose, console and log text; no em-dashes.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/publish-html-site (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
