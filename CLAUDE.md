@@ -101,6 +101,15 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   only (Signal carries the full offensive ranking and the returns), never from
   `IndicatorData` or prices. With `period_loss_threshold` unset every output
   must stay identical.
+- **Publish folder safety (#346)** - `tassall --publish` deletes only inside a
+  folder that is missing, empty or carries the `.tassall-site` marker, never
+  follows a symlink or junction at or below a checked root, and establishes
+  the marker before it removes or copies anything. The root checks run before
+  the run, before the build folder is cleared and before the copy. Do not
+  reorder or drop these steps; the full list is in
+  `docs/layers/presentation.md` -> "Folder safety". The site pages obey the
+  zero-computation rule too: `web.py` and `site.js` only arrange, format,
+  colour and scale.
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An

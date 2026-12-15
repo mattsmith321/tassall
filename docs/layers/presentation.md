@@ -439,6 +439,35 @@ assets. The models page pins traded models and their published sleeves in
 configured trading order. Each page embeds its own JSON payload and works
 when opened directly from disk. Caller HTML is trusted content.
 
+### Folder safety (guardrail)
+
+Publish deletes and overwrites files, so these orders are invariants, not
+style. Do not reorder them (#346, seven spec-review rounds):
+
+- **Three roots:** the build folder (`<output_dir>/site`), the destination and
+  the pages folder. `check_roots` refuses a root that is a symlink or junction
+  (tested before any `exists()`), roots that overlap after `Path.resolve()`,
+  and a build folder or destination that is not owned. It runs three times:
+  before the run, before the build folder is cleared, and before the copy.
+  Nothing lists a folder before its root has been checked.
+- **Owned folder:** missing, empty, or holding a top-level regular file
+  `.tassall-site`. Publish deletes only inside an owned folder.
+- **Marker before deletion:** `prepare_build` and `publish_site` establish the
+  marker (exclusive creation, an existing marker is never rewritten) before
+  they remove or copy anything.
+- **Links are never followed:** a link in the build folder or destination is
+  removed itself; a link at any depth in the pages folder stops publish. The
+  pages folder is walked twice (check, then write) by the same function, and
+  the second walk must find the same wrapped pages.
+- **Overwrite in place:** destination files are rewritten, not recreated, so a
+  synced folder keeps one file. A file is removed first only when its link
+  count from a fresh `os.lstat` calls for it (see `_replace_file`).
+- **Refused versus failed:** a failure in the root checks or the marker step
+  is "copy refused" (nothing copied or pruned); an `OSError` while copying or
+  pruning is "copy failure" (destination may be partly updated). Both exit 1.
+- **Known limit:** a filesystem mounted inside a site folder by other means
+  than a symlink or junction (a Linux bind mount) is treated as site content.
+
 ## CLI (`cli.py` — the `tassall` entry point)
 
 Target grammar (resolution by `ModelStore.resolve()` — canonical grammar in
