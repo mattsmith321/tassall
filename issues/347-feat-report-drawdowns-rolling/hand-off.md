@@ -215,3 +215,28 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+
+## Implementation result (Codex, 2026-12-15)
+
+Implemented the approved spec on `feat/report-drawdowns-rolling` in the requested order.
+
+1. `05fcfef` adds the typed contracts, Analytics calculations and fixtures. The model and benchmark carry ranked episodes and eligible monthly rolling windows. Model up/down rows use the shared observations used by active returns. The first-tier suite passed with 2,801 tests and one skip.
+2. `9fc8225` adds the report payload, drawdown tables, Rolling Returns tab, up/down table, and written-page tests. Chart points join on the period row's date-only key. The line helper marks isolated plottable points and supplies a tick when a constant off-grid value has no rounded tick in its range. The second-tier suite passed with 2,805 tests and one skip.
+3. The final tier documents the fields, formulas, presentation behavior and decision. The full suite passed again with 2,805 tests, one skip and six pandas deprecation warnings. The separate utility suite passed all 28 tests.
+
+**Local gates.** Ruff format checked 97 files, Ruff lint passed, strict mypy passed for 49 source files, and Xenon passed with maximum absolute B, module B and average A. The locked-requirements pip-audit found no known vulnerabilities. The report JavaScript passed a Node syntax check.
+
+**Real CLI checks.** From the engine root, `tassall --publish` exited 0 and wrote 11 reports to `output/site`. The embedded results in three written pages were:
+
+| Model | Drawdowns (model / benchmark episodes) | Rolling windows in years | Up/down rows |
+| --- | --- | --- | --- |
+| TDM | 10 / 10 | 1, 3, 5, 7, 10, 15 | up, down, all |
+| TDM-W | 10 / 10 | null | up, down, all |
+| SPY | 10 / null | 1, 3, 5, 7, 10, 15, model only | null |
+
+The ordinary `tassall TDM` CSV summary matched the pre-implementation run exactly. At baseline the branch's source and example configs matched main at `caeddab`. Both runs ended 2026-12-15 with final balance 4599, CAGR 0.0852 and maximum drawdown -0.1945.
+
+**Timing.** For the complete report-figure attachment, including both model and benchmark, the monthly fixture (372 periods) took 1.491 ms per call and the daily fixture (7,812 business days) took 1.552 ms. These are medians of seven batches of 30 calls, after warmup, on seeded synthetic returns.
+
+The PortfolioVisualizer comparison, the two rendered-chart checks (one point and a later-starting benchmark), and the owner's light/dark browser review remain assigned to implementation review.

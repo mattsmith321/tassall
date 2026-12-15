@@ -439,6 +439,16 @@ assets. The models page pins traded models and their published sleeves in
 configured trading order. Each page embeds its own JSON payload and works
 when opened directly from disk. Caller HTML is trusted content.
 
+The Drawdowns tab lists each side's ranked episodes below the chart, with
+period counts worded in the model's units. Monthly durations use years and
+months. The Rolling Returns tab follows Drawdowns when a monthly model has a
+full window. It shows the window summaries, then charts the available 3-year
+and 5-year series. Each rolling point joins the period axis by its date-only
+key. Missing dates leave gaps and an isolated point has a visible marker.
+The Active Returns tab shows up, down and all shared periods between its chart
+and annual table. A self-benchmark asset shows only its own drawdowns and
+rolling returns. Analytics supplies every figure in these sections.
+
 ### Folder safety (guardrail)
 
 Publish deletes and overwrites files, so these orders are invariants, not

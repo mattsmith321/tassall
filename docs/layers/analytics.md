@@ -91,6 +91,11 @@ definitions, full field lists, and semantics live in their docstrings in
   tab-versus-benchmark series used by Presentation. Both are `None` for the
   benchmark result, the benchmark ticker's asset entry, and any tab with no
   shared benchmark periods.
+  Both the model and benchmark carry up to ten ranked drawdown episodes and,
+  for month-end models, one rolling-return series and summary per full window
+  (an empty tuple when none fits). Other frequencies have no rolling field
+  value. Only the model carries the three up/down market rows. Universe and
+  asset results retain the default `None` for all three fields.
 - **`AllocationStats`** — held-period selection statistics.
 - **Batch Scores** — a list aligned with the input records. Each finite Score
   is the sum of descending competition ranks for CAGR, Sortino, and UPI.
@@ -191,6 +196,9 @@ Producer behavior for trading activity:
    The same helper computes `real_cagr` and `real_end_balance` from the endpoint
    ratio `nominal_growth / cpi_growth`. This telescopes to period-by-period Fisher
    deflation for monthly models without coupling CPI to trading frequency.
+   After attaching the benchmark, compute the report figures from each side's
+   own balances and returns. Build the model's up/down rows from the same
+   shared portfolio, benchmark and risk-free observations as active returns.
 6. **Annual inflation** — compound the monthly CPI series by calendar year. FULL
    and one-month-LAG coverage drops only the trailing unavailable month, yielding
    a covered partial current year. STALE/BROKEN years containing a gap are `NaN`.
@@ -230,6 +238,23 @@ choices verified against real PortfolioVisualizer output.
 | Treynor | `mean_period_excess / beta × ppy` | |
 | Calmar | CAGR(36m) / \|max_dd(36m)\| | trailing window |
 
+- A drawdown episode starts at the first period-end balance below its running
+  high and ends on the first return to or above that high. The first period-end
+  balance establishes the first high. The starting balance is excluded. Rank
+  by depth, then earliest start, and take the earliest tied trough. Length
+  counts start through trough. Recovery time counts periods after the trough
+  through recovery. Underwater time includes the recovery period, or ends at
+  the final observation for an open episode. An exact repeat of a peak can
+  make the legacy Max Drawdown start or duration differ from the episode.
+- Month-end (`ME`) rolling windows cover 1, 3, 5, 7, 10 and 15 years. For a
+  window of Y years, compound its 12Y returns and take the Y-th root of the
+  growth factor minus one. A partial final month counts as one observation.
+  Each side uses its own valid periods. Average, high and low summarize the
+  full windows ending on their input dates.
+- Up/down rows split shared periods by benchmark return. Zero counts as up.
+  A period is ahead only when model return exceeds benchmark return. Each row
+  carries the number of periods, number ahead, share ahead and mean active
+  return. An empty group has zero counts and absent share and average.
 - `market_correlation` is Pearson correlation vs the **model benchmark** —
   it will not match PV's "Stock Market Correlation" when the benchmark
   isn't a broad market index (known, accepted).
