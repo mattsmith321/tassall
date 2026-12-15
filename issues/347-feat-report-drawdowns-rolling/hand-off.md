@@ -130,3 +130,88 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-15)
+
+Reviewed draft v2 at `44a9513` on `feat/report-drawdowns-rolling`. All six items from review #1 are addressed. Findings follow.
+
+1. **D3.** The four fixtures agree with the existing helpers. The table uses 1-based period numbers. Each top episode has depth -20%, length 1 and one recovery period.
+
+   | Balances | Existing start | Existing trough | Existing duration | Episode start and trough | Episode recovery | Episode underwater |
+   | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+   | 100, 100, 80, 120 | 2 | 3 | 3 | 3 | 4 | 2 |
+   | 100, 90, 100, 80, 120 | 2 | 4 | 4 | 4 | 5 | 2 |
+   | 100, 80, 100, 101 | 2 | 2 | 3 | 2 | 3 | 2 |
+   | 100, 80, 100 | 2 | 2 | 2 | 2 | 3 | 2 |
+
+   For a non-empty episode list, the first occurrence of the global minimum drawdown is the earliest trough of the earliest equally deep episode. This justifies the depth and trough guarantee. An earlier occurrence of the peak can shift the existing start and lengthen the existing duration. Exact recovery after the trough can independently lengthen the existing duration.
+2. **D1 and D5.** Simulation supplies model returns and the benchmark column on the same period index. Analytics checks risk-free coverage on that index. With the existing Analytics fixture, one valid benchmark observation produced one active return. Removing the last benchmark observation raised `IndexError` at the first benchmark balance. The three-row rule holds for successful engine runs. The empty helper test and the one-observation integration test exercise the appropriate boundaries. Appending the three defaulted fields after `benchmark_metrics` preserves its positional slot.
+3. **D4.** The six windows, first full window, sample count and monthly eligibility agree across the design and tests. For the non-constant 14-period fixture, choose returns giving three distinct 12-period products so a swapped high and low would fail. The long fixture reaches the 180-period boundary, and the explicit `MS` case distinguishes eligibility from annualization.
+4. **D6.** I verified that the same label passed through `_periods` and through the proposed rolling conversion serializes to the identical date-only string. The two written-page checks pin both payload keys and the later benchmark's first window date. They do not execute the JavaScript join. At the planned browser review, check the first benchmark point against its own date and confirm the preceding model dates are gaps. An index-based chart join could otherwise pass both JSON checks.
+5. **D6 and D7.** The payload rules distinguish an unset episode field on a compared benchmark (empty list) from a hidden benchmark (null). Include the compared benchmark's empty list in the unset-field assertion. The isolated-dot rule is narrow enough for growth and drawdown charts too. Use the line helper's existing plottability predicate, including the positive-value check on a logarithmic axis, for both the point and its neighbours. Continuous lines then retain their existing rendering, and isolated values appear at their existing coordinates. The 36-period browser check covers the endpoint case.
+6. **Scope and guardrails.** The review log, design and tests give compatible instructions. Analytics owns the calculations, contracts carry the values, and Presentation handles date alignment, formatting and drawing. The proposed call sites respect the existing complexity limits. The additional checks above fit the planned implementation and browser review.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-12-15)
+
+Repo access assumed. The spec at issues/347-feat-report-drawdowns-rolling/spec.md is the source of truth.
+The spec is GO v3 (your review #2, with its four small additions folded).
+Emphasis for this implementation:
+
+- **Tiers.** Land the three tiers in the spec's Implementation section in
+  order, one commit each, with the full suite green after every tier.
+- **Design sections win.** The "Review log" at the end of the spec is history.
+  Where it and a D-section read differently, follow the D-section.
+- **Complexity budget.** `AnalyticsLayer.compute` is at cyclomatic complexity 9
+  and `_report_results` in `web.py` is at 10. Each gains plain calls only; all
+  new logic lives in new functions.
+- **Leave the existing figures alone.** `_compute_metrics`,
+  `_compute_drawdown_series`, the three `_compute_max_drawdown_*` helpers and
+  `excel.py` are not modified. The three new fields stay `None` on universe and
+  asset results. The four D3 fixtures pin both the unchanged helper values and
+  the episode values.
+- **Display rule.** `web.py` and `site.js` add no sum, mean, maximum, minimum,
+  rank, count of periods or compounding. The only allowances are the two named
+  in D7 (wording a period count; placing a rolling point by date) and matching
+  a benchmark window to a model window by `years`.
+- **One date key (D6).** Every rolling pair's date goes through the same
+  `pd.Timestamp(label).date()` conversion as the period rows. The page joins a
+  point to a period by that date string, never by position.
+- **Isolated point (D7).** Use the line helper's existing plottability test,
+  including the positive-value check on a logarithmic axis, for the point and
+  both neighbours, so continuous lines draw exactly as they do today.
+- **Real CLI run.** From the engine root: `tassall --publish` (the resolved
+  example set, 11 models at the time of writing, exit 0), then report for one
+  compared monthly model, the weekly model `TDM-W` and the asset `SPY` which of
+  `drawdowns`, `rolling` and `updown` are present in the page data. Also run
+  one ordinary command (for example `tassall TDM`) and confirm its summary row
+  is unchanged from main. Never create or change anything under `G:\`.
+- **Timing.** Report the measured time of the new calculations for one monthly
+  and one daily fixture run, as the Acceptance section asks.
+- **Not yours.** The PortfolioVisualizer comparison, the two headless-browser
+  checks and the owner's browser look, all listed under Acceptance.
+- **Leave alone.** `docs/CHEATSHEET.md` has an uncommitted change by the owner
+  in the working tree. Do not stage, edit or revert it.
+- Plain hyphens only in prose, console and log text; no em-dashes.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/report-drawdowns-rolling (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

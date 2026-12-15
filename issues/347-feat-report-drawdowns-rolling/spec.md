@@ -7,7 +7,7 @@ shows them
 `src/tassall/presentation/site_assets/site.js`, tests, docs (see Docs)
 **Prerequisite:** #346 (merged, PR #348, main `caeddab`)
 **Branch:** feat/report-drawdowns-rolling  (this PR closes #347)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -379,8 +379,12 @@ come from the payload. Two things are explicitly formatting and allowed:
 has no neighbour (a series with one value, or a value between two gaps) as a
 move-only path, which shows nothing until the pointer is over it. A rolling
 series with exactly one full window is such a case. The helper is changed so
-an isolated point is drawn as a visible dot in the series colour. This applies
-to every line chart that uses the helper.
+an isolated point is drawn as a visible dot in the series colour. "Plottable"
+means what the helper already means by it: a finite number, and above zero on
+a logarithmic axis. The same test is used for the point and for its two
+neighbours, so a continuous line draws exactly as it does today and an
+isolated value appears at the coordinates it already has. This applies to
+every line chart that uses the helper.
 
 **Drawdowns tab** (exists today with the chart only): after the chart, a card
 "Worst drawdowns for <model title>", then a card "Worst drawdowns for
@@ -491,7 +495,8 @@ Rolling returns:
 - A constant monthly return `r` over 40 periods: the 1-year and 3-year windows
   exist, the 5-year window does not, and every value equals
   `(1 + r) ** 12 - 1`; average, high and low all equal it.
-- A hand-made 14-period series with returns that are not all equal: the
+- A hand-made 14-period series whose returns give three **distinct** 12-period
+  products (so a swapped high and low would fail): the
   1-year series has three values, each checked against the product of its
   twelve growth factors; the first value equals the balance at period 12 over
   the starting balance, minus one; and `average`, `high` and `low` equal the
@@ -554,7 +559,8 @@ Report page:
   for the earlier period dates.
 - A report rendered from a `MetricsResult` whose three new fields are unset
   (the existing fixtures) has `drawdowns.model == []`, `rolling: null` and
-  `updown: null`, and renders.
+  `updown: null`, and renders. For a compared model in the same state,
+  `drawdowns.bench == []` (an empty list, not `null`).
 - A weekly model's payload has `rolling: null` and non-null `drawdowns`.
 - `updown` equals the contract rows when compared and is `null` when not.
 - An `ASSET` model that is its own benchmark has `updown: null` and
@@ -589,6 +595,11 @@ Acceptance:
 - **A lone rolling point, checked by Claude at `/review-implementation`:** a
   scratch publish of a monthly model over exactly 36 periods, rendered in a
   headless browser; the 3-year chart shows a visible dot for its single value.
+- **The date join in the page, checked by Claude at `/review-implementation`:**
+  for a report whose benchmark starts later than the model, the rendered
+  rolling chart places the benchmark's first point at its own date and leaves
+  the earlier model dates as gaps. The payload tests cannot catch a chart that
+  joins by position.
 - **The owner's browser look** at the three sections, in light and dark mode.
 
 ## Constraints
@@ -684,3 +695,11 @@ rule that no existing class provides; say so in the implementation entry).
 6. *Unset fields and a lone chart point.* Accepted. An unset episode field
    gives an empty list; the line helper draws an isolated point as a visible
    dot (D7), checked at `/review-implementation`.
+
+**Review #2 (Codex, 2026-12-15): GO.** All six review #1 items confirmed. Four
+small additions folded as v3, none material: the 14-period fixture must give
+three distinct products; the unset-field test also asserts the compared
+benchmark's empty list; the isolated-dot rule uses the line helper's existing
+plottability test, including the positive-value check on a logarithmic axis;
+and the browser review checks the benchmark's first rolling point against its
+own date.
