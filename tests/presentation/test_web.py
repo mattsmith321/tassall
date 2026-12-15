@@ -557,12 +557,17 @@ def test_pages_assets_models_and_failures(tmp_path, home):
         "Portfolio",
         "Benchmark",
     ]
-    assert [r["name"] for r in sorted(rows[:3], key=lambda r: r["pin"])] == [
-        "Core",
-        "Beta",
-        "Alpha",
+    # Rows keep record order and carry no pin: tagged rows sort with the rest.
+    assert [r["name"] for r in rows] == ["Core", "Alpha", "Beta", "Plain", "Ref"]
+    assert all("pin" not in r for r in rows)
+    # Alpha is also in the trading list, but its earlier sleeve tag wins.
+    assert [r["tag"] for r in rows] == [
+        "Trading",
+        "Sleeve of Core blend, 10%",
+        "Sleeve of Core blend, 85%",
+        None,
+        None,
     ]
-    assert rows[2]["tag"] == "Sleeve of Core blend, 85%"
     assert rows[1]["score"] is None
     assert "Every model starts in 2003" in data["lede"]
     assert "2003, 2004" in web._lede(
