@@ -357,7 +357,11 @@
         });
         tbody.appendChild(tr);
       });
+      fit();
     }
+    // The header pins to the window only while the wrapper is not a scroll area (#352).
+    function fit() { wrap.classList.toggle('fits', tbl.offsetWidth <= wrap.clientWidth); }
+    window.addEventListener('resize', fit);
     paint();
   }
 

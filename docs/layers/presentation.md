@@ -439,7 +439,12 @@ assets. The models page tags traded models and their published sleeves
 ("Trading", "Sleeve of <title>, <weight>%"); a model keeps the first tag it
 earns in configured trading order. Tagged rows sort with every other row on
 the active column (#349 removed the pinned block). Score is shown as a whole
-number, because it is a sum of ranks. Each page embeds its own JSON payload and works
+number, because it is a sum of ranks. The table header stays at the top of the
+window while the page scrolls, as long as the window is wide enough to show
+the table without sideways scrolling; `site.js` drops the wrapper's sideways
+scroll in that case, because a scroll area stops a sticky header reaching
+the window (#352). In a narrower window the table scrolls sideways and the
+header scrolls away with the page. Each page embeds its own JSON payload and works
 when opened directly from disk. Caller HTML is trusted content.
 
 The Drawdowns tab lists each side's ranked episodes below the chart, with
