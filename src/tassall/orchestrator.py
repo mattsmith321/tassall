@@ -24,6 +24,7 @@ from tassall.contracts import (
     TRADE_EXECUTION_NEXT_CLOSE,
     AllocationSeries,
     BacktestResult,
+    Constituent,
     DecisionData,
     IndicatorData,
     LbpConfig,
@@ -35,6 +36,7 @@ from tassall.contracts import (
     RunSpec,
     RunSummaryRecord,
     SignalData,
+    SiteRequest,
     TaaConfig,
     Universe,
     VerifyBaseline,
@@ -73,6 +75,7 @@ from tassall.presentation.excel import (
     format_effective_window,
     write_batch_summary,
 )
+from tassall.presentation.web import WebPresenter
 from tassall.signals.signals import SignalLayer
 from tassall.simulation.simulation import SimulationLayer
 from tassall.strategies import STRATEGY_REGISTRY
@@ -86,7 +89,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-RunTask = tuple[RunSpec, Path | None, bool, bool, bool, Path, int, int]
+RunTask = tuple[
+    RunSpec, Path | None, bool, bool, bool, Path, int, int, SiteRequest | None
+]
 RunResult = tuple[RunSummaryRecord, list[Path]]
 ConstituentResultKey = tuple[str, str, date, date, str]
 ConstituentResult = tuple[Model, BacktestResult]
@@ -240,6 +245,7 @@ class Orchestrator:
         open_per_model: bool = False,
         open_summary: bool = False,
         workers: int = 1,
+        site: SiteRequest | None = None,
     ) -> list[RunSummaryRecord]:
         """
         Run a batch of model runs described by RunSpec objects.
@@ -300,6 +306,7 @@ class Orchestrator:
                     excel_assets,
                     output_dir,
                     progress,
+                    site,
                 )
             else:
                 summary_records, written_paths = self._run_batch_parallel(
@@ -311,6 +318,7 @@ class Orchestrator:
                     output_dir,
                     effective_workers,
                     progress,
+                    site,
                 )
         finally:
             if progress is not None:
@@ -343,6 +351,7 @@ class Orchestrator:
         output_dir: Path,
         run_index: int,
         total_runs: int,
+        site: SiteRequest | None = None,
     ) -> tuple[RunSummaryRecord, list[Path]]:
         """Execute one batch spec and isolate ordinary failures into a record."""
         variant = spec.variant
@@ -384,6 +393,7 @@ class Orchestrator:
                 output_dir,
                 written_paths,
                 config_dir,
+                site,
             )
             return record, written_paths
         except BatchInfrastructureError:
@@ -404,6 +414,7 @@ class Orchestrator:
         excel_assets: bool,
         output_dir: Path,
         progress: "_BatchProgress | None" = None,
+        site: SiteRequest | None = None,
     ) -> tuple[list[RunSummaryRecord], list[Path]]:
         """Execute batch specs serially and render their ordered results."""
         records: list[RunSummaryRecord] = []
@@ -419,6 +430,7 @@ class Orchestrator:
                 output_dir,
                 run_index,
                 total_runs,
+                site,
             )
             records.append(record)
             written_paths.extend(paths)
@@ -435,6 +447,7 @@ class Orchestrator:
         output_dir: Path,
         workers: int,
         progress: "_BatchProgress | None" = None,
+        site: SiteRequest | None = None,
     ) -> tuple[list[RunSummaryRecord], list[Path]]:
         """Execute batch specs in spawned workers and reassemble in order."""
         mp_context = multiprocessing.get_context("spawn")
@@ -448,6 +461,7 @@ class Orchestrator:
                 output_dir,
                 run_index,
                 len(runs),
+                site,
             )
             for run_index, spec in enumerate(runs, 1)
         ]
@@ -571,6 +585,7 @@ class Orchestrator:
         output_dir: Path,
         written_paths: list[Path],
         config_dir: Path | None = None,
+        site: SiteRequest | None = None,
     ) -> RunSummaryRecord:
         """Execute one loaded, overridden model and build its success record."""
         prices, result = self._run_loaded_model(config, label, config_dir)
@@ -616,13 +631,48 @@ class Orchestrator:
             )
             written_paths.append(results_path)
 
+        constituents: tuple[Constituent, ...] = ()
+        report_file = ""
+        if site is not None:
+            constituents = self._published_constituents(config, config_dir, site)
+            report_file = WebPresenter().render_report(
+                result,
+                metrics,
+                config,
+                site,
+                spec.display_name or config.name,
+                constituents,
+            )
         return _build_summary_record(
             config,
             result,
             metrics,
             variant,
             display_name=spec.display_name,
+            constituents=constituents,
+            report_file=report_file,
         )
+
+    def _published_constituents(
+        self, model: Model, config_dir: Path | None, site: SiteRequest
+    ) -> tuple[Constituent, ...]:
+        portfolio = model.portfolio_config
+        if (
+            portfolio is None
+            or not portfolio.weights
+            or len(portfolio.weights) != len(model.tickers)
+        ):
+            return ()
+        published = {(path, section): name for path, section, name in site.published}
+        parts = []
+        for ticker, weight in zip(model.tickers, portfolio.weights, strict=True):
+            if ticker.source == "MODEL":
+                path, section = self.model_store.resolve_reference(
+                    ticker.ticker, config_dir=config_dir
+                )
+                name = published.get((str(path.resolve()), section), "")
+                parts.append(Constituent(ticker.ticker, weight, name))
+        return tuple(parts)
 
     def _run_loaded_model(
         self,
@@ -1001,6 +1051,7 @@ def _run_spec_in_worker(task: RunTask) -> RunResult:
         output_dir,
         run_index,
         total,
+        site,
     ) = task
     return _WORKER_ORCHESTRATOR._run_one_spec(
         spec,
@@ -1011,6 +1062,7 @@ def _run_spec_in_worker(task: RunTask) -> RunResult:
         output_dir,
         run_index,
         total,
+        site,
     )
 
 
@@ -1328,6 +1380,7 @@ def _build_failure_record(
         status=config.status if config is not None else "",
         data_source="",
         notes=config.notes if config is not None else "",
+        title=config.title if config is not None else "",
         failed=True,
         error_msg=error_msg,
     )
@@ -1843,6 +1896,8 @@ def _build_summary_record(
     metrics: "Any",  # MetricsResult
     variant: str,
     display_name: str = "",
+    constituents: tuple[Constituent, ...] = (),
+    report_file: str = "",
 ) -> "RunSummaryRecord":
     """
     Build a RunSummaryRecord from a successful model run.
@@ -1879,6 +1934,9 @@ def _build_summary_record(
         status=config.status,
         data_source=config.source,
         notes=config.notes,
+        title=config.title,
+        constituents=constituents,
+        report_file=report_file,
         start_date=start_str,
         end_date=end_str,
         start_balance=config.start_balance,
