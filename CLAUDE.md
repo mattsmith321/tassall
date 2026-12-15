@@ -33,7 +33,7 @@ Model is the constructor arguments.* `Model.strategy` holds a registry key
 `src/tassall/strategies/__init__.py` maps keys to classes.
 
 **App config** = non-secret operational settings in root `tassall.toml`
-(paths, cache policy, default logging). It is distinct from `configs/*.ini`,
+(paths, cache policy, default logging, and the optional `[publish]` table). It is distinct from `configs/*.ini`,
 which define models. The CLI loads app config once and injects values inward.
 
 ---
@@ -114,8 +114,8 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   use lowercase kebab-case (see `docs/AGENTS.md` → "Type Vocabulary & Naming").
 - **Deferred features stay deferred** — the list lives in
   `docs/ARCHITECTURE.md` → "Deferred / Future" (DD indicator, discretionary
-  Decision override logic, Web UI, rule-driven dynamic universes, plugins,
-  ...). Point-in-time membership-file universes and the membership
+  Decision override logic, hosted Web UI, rule-driven dynamic universes, plugins,
+  ...). Static HTML publishing landed via #346. Point-in-time membership-file universes and the membership
   empty-offensive fallback landed via #199, and the one-period offensive
   loss screen landed via #335; everything beyond them stays deferred,
   including every other discretionary Decision override. Do not implement

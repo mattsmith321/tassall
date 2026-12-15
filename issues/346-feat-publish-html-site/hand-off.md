@@ -633,3 +633,33 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-12-14)
+
+Implemented GO v7 on `feat/publish-html-site`. Run `tassall --publish` from the engine root to rebuild and open `output/site/index.html`.
+
+| Tier | Delivery | Full application suite |
+|---|---|---|
+| 1 | `2f7e740` - publish contracts, config validation and inherited INI titles | 2,683 passed |
+| 2 | `187f48a` - shared workbook period table, static report renderer, packaged assets | 2,695 passed |
+| 3 | `0da89ce` - serial and spawned worker rendering, exact published sleeve identity | 2,700 passed |
+| 4 | `02534cb` - CLI mode, caller pages, scored catalog, placeholders, owned-folder copy and recovery | 2,781 passed |
+| 5 | This commit - usage, layer and architecture docs, decision log and hand-off | 2,781 passed |
+
+One POSIX file-mode test skipped on Windows in every tier. The final utility suite passed all 28 tests. The application suite emitted six pandas deprecation warnings.
+
+**CLI acceptance**
+
+- `tassall --publish --dry-run` exited 0, listed 11 models and printed the build folder as `output\site`. Destination, overrides, pages and trading were unconfigured.
+- `tassall --publish` exited 0 and printed `Site built: output\site (11 reports)`. The second run also exited 0 and removed a stale file planted in the marked local build. A final verification parsed every linked report and confirmed exact agreement between the catalog and the 11 report files. The lede lists 1998, 2000 and 2008. The runs reported terminal signal-data and historical BAA coverage warnings.
+- Ordinary `tassall TDM` exited 0 with its single console summary row. The start was 2008-05-01, the end was 2026-12-14, the final balance was 4599 and CAGR was 0.0852.
+- Destination-copy, marker, link and retry checks ran under pytest temporary folders. A real CSV-backed publish also exercised both case-fold-equivalent sections, different-case and filename references, an excluded sleeve and ordered trading pins.
+
+**Local gates and wheel**
+
+- Ruff format and lint passed, strict mypy passed on 49 source files, and Xenon passed the B/B/A limits. The locked requirements audit reported no known vulnerabilities.
+- Built `tassall-0.1.0-py3-none-any.whl`, checked all nine packaged assets against the source bytes, installed it in a fresh virtual environment outside the checkout, and verified all nine resource hashes through the installed package.
+- The generated JavaScript passed a syntax check. The owner's light/dark browser pass over the Drive copy remains pending.
+- A separate `git diff --check` flags one trailing space in the copied font licence. Its SHA-256 matches the prototype licence byte for byte. The rest of the issue diff passed that check.
+
+Ready for implementation review.

@@ -210,8 +210,8 @@ rather than a contract-transforming stage.
 │  "Scoreboard"         All computation Presentation needs    │
 │                       → MetricsResult + batch Score          │
 ├─────────────────────────────────────────────────────────────┤
-│  PRESENTATION         Render for humans: Excel + CLI        │
-│                       (Web UI deferred). Zero computation   │
+│  PRESENTATION         Excel, static HTML and CLI output     │
+│                       Zero computation                      │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -435,9 +435,9 @@ each layer doc's Deferred section.
 - **DecisionProfile** — decision switches/levers defined separately from
   model definitions, so one model can run multiple ways without multiple
   INI sections.
-- **Presentation Phase 2 — Web UI** — REST API + browser client;
-  `presentation/web.py` is a stub. Will treat TASSALL as a library and may
-  live in a separate repo. **Design principle when we get there: build a
+- **Hosted Web UI** - A REST API and browser client for model management may
+  live in a separate repo. Static report browsing is available locally with
+  `tassall --publish` (#346). **Design principle when we get there: build a
   model browser + tuner, not a strategy builder.** The strategy graph
   (signals, allocations, if/else routing) lives in `STRATEGY_REGISTRY`,
   written once in code; the UI must expose only the small parameterization

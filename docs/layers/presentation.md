@@ -1,11 +1,13 @@
 # Presentation Layer
 
 **Pipeline position:** Final — consumes `BacktestResult` + `MetricsResult` + `Model`, produces output
-**Status:** Excel + CLI Built ✓ | Web UI — deferred stub
+**Status:** Excel workbooks, static HTML reports, and CLI built
 **Entry points:**
 - `src/tassall/presentation/excel.py` — `ExcelPresenter.render()` (per-run workbook) and `write_batch_summary()` (batch workbook)
 - `src/tassall/presentation/cli.py` — `main()` (the `tassall` console entry point)
-**Last synced with code:** 2026-09-22
+- `src/tassall/presentation/web.py` - `WebPresenter.render_report()` and static site assembly
+
+**Last synced with code:** 2026-12-14
 
 ---
 
@@ -16,6 +18,11 @@ values come from `MetricsResult` / `BacktestResult`; if something must be
 calculated to render it, it belongs in Analytics. One sanctioned exception:
 resampling period returns to annual rows for a table is presentational
 grouping, not business logic.
+
+Every figure displayed on the static site comes from a run result or a shared
+workbook table. The site arranges, formats, colours and scales those values.
+Analytics supplies the batch Score. Filtering and sorting change the display
+order, and heat ranks affect colour only.
 
 `excel.py` has no import dependency on `cli.py` — the CLI and any future
 web API call the same renderers.
@@ -39,7 +46,8 @@ src/tassall/presentation/
     excel.py         ← ExcelPresenter (hub-and-spoke workbook),
                         write_batch_summary (batch summary workbook),
                         styles / CF / table helpers
-    web.py           ← WebPresenter stub (NotImplementedError) — deferred
+    web.py           - report payloads, page shell, navigation, site assembly and copy
+    site_assets/     - packaged stylesheet, script, brand images and font licence
 ```
 
 `xlsxwriter` only — never `openpyxl` in src (tests use openpyxl solely for
@@ -68,7 +76,10 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
 - **`Model`** (hydration behavior: `model-store.md`). Read for the
   Parameters tab, `benchmark_ticker`, and risk-free tab gating
   (`taa_config.possession_mode`, ticker-list membership).
-- **`list[RunSummaryRecord]`** (batch summary only) — produced by
+- **`SiteRequest`** carries the build folder, navigation and published model identities
+  to batch workers. `Constituent` carries a sleeve reference, weight and resolved
+  published name for links and trading pins.
+- **`list[RunSummaryRecord]`** (batch summary and static models page) - produced by
   `Orchestrator.run_batch()`; one row per run, including failed runs. Model
   `status` and `notes` remain attached even when a hydrated model fails later
   in the pipeline.
@@ -412,6 +423,22 @@ color scales aren't polluted.
 
 ---
 
+## Product 3 - Static site
+
+Each worker renders its hydrated model, backtest and metrics to a temporary
+report in the site's `models/` folder, then installs the completed file with
+`os.replace`. Report tabs use the workbook's summary, allocation, metrics,
+annual, period and settings builders. The period table shares the workbook's
+holding and stance labels. Current signals and trades come from Analytics.
+Fixed-weight portfolios show their configured holdings. The Orchestrator
+resolves each model sleeve through Model Store and supplies its report link.
+
+The parent wraps any caller pages before starting the batch. After scoring,
+it writes the sortable models page, failed-model placeholders and packaged
+assets. The models page pins traded models and their published sleeves in
+configured trading order. Each page embeds its own JSON payload and works
+when opened directly from disk. Caller HTML is trusted content.
+
 ## CLI (`cli.py` — the `tassall` entry point)
 
 Target grammar (resolution by `ModelStore.resolve()` — canonical grammar in
@@ -433,6 +460,7 @@ opt-in gate; non-baselined excluded sections are skipped anyway).
 
 | Flag | Effect |
 |---|---|
+| `--publish` | Check the site roots, run the non-excluded catalog, rebuild the local site and copy a successful batch to the configured destination. |
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-results-with-assets` | the per-run workbook plus every eligible per-asset spoke; implies `--excel-results` |
 | `--excel-summary` | one batch summary workbook; always auto-opens on the CLI; auto-enabled in big-sweep mode (>= `BIG_SWEEP_THRESHOLD` runs, #189), where it replaces the inline Run Summary block |
@@ -649,11 +677,7 @@ that so far live only in code/spec docs:
 
 ## Deferred / Future
 
-- **Web UI** — `web.py` is an 11-line `WebPresenter` stub. The original
-  plan (REST API + browser client for model CRUD, async run management,
-  result review) would treat TASSALL as a library and may live in a
-  separate repo; it gets its own kickoff when scoped. (The `web/`
-  sub-package with `api.py`/`server.py` described in older docs was never
-  created.)
+- **Hosted Web UI** - A REST API and browser client for model editing and run
+  management remain deferred. Static report browsing shipped with #346.
 - **`CliPresenter`** — a stub in `cli.py`; rich console rendering beyond
   the summary block has no design yet.

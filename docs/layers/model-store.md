@@ -16,6 +16,11 @@ sections into `Model` dataclass instances. All ticker-token parsing (source
 prefixes, date bounds, backfill chains) happens here at parse time — no
 downstream layer ever reads an INI file or applies a fallback.
 
+The INI `name` annotation hydrates `Model.title` after whitespace trimming.
+It uses the same section, file-local and global defaults cascade as `notes`.
+An explicit blank clears an inherited title. The section spelling supplies
+`Model.name` for resolution, execution and workbook identity.
+
 The reserved logical ticker `RISKFREE` is also resolved here, so downstream
 layers receive only concrete `TickerConfig` values.
 
