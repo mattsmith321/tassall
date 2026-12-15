@@ -14,7 +14,15 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 from tassall.config import AppConfigError, load_app_config
-from tassall.contracts import AppConfig, Model, RunSpec, VerifyBaseline
+from tassall.contracts import (
+    AppConfig,
+    Model,
+    PublishConfig,
+    RunSpec,
+    RunSummaryRecord,
+    SiteRequest,
+    VerifyBaseline,
+)
 from tassall.logging_setup import configure_logging
 from tassall.model_store.lbp_override_keys import (
     LBP_OVERRIDE_ITEM_TYPE,
@@ -29,10 +37,12 @@ from tassall.model_store.lbp_weights import (
 from tassall.model_store.model_store import ModelError, ModelStore
 from tassall.orchestrator import (
     Orchestrator,
+    _open_file,
     _print_summary_block,
     _print_verify_block,
     parse_verify_baseline,
 )
+from tassall.presentation import web
 
 # ---------------------------------------------------------------------------
 # Type coercion for --set values
@@ -1218,6 +1228,9 @@ def _validate_main_args(
     parser: argparse.ArgumentParser,
 ) -> None:
     """Validate top-level mode combinations before any model is loaded."""
+    if args.publish:
+        _validate_publish_args(args, parser)
+        return
     if args.verify:
         if args.set_args:
             parser.error("Cannot combine --verify with --set.")
@@ -1494,6 +1507,139 @@ def _build_run_specs(
     return all_specs, display_rows
 
 
+def _validate_publish_args(
+    args: argparse.Namespace, parser: argparse.ArgumentParser
+) -> None:
+    conflicts = [
+        (args.models, "positional targets"),
+        (args.sweep, "--sweep"),
+        (args.set_args, "--set (use [publish] set in tassall.toml)"),
+        (args.verify, "--verify"),
+        (args.with_excluded, "--with-excluded"),
+    ]
+    for present, flag in conflicts:
+        if present:
+            parser.error(f"Cannot combine --publish with {flag}.")
+
+
+def _publish_specs(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    store: ModelStore,
+    app: AppConfig,
+) -> tuple[list[RunSpec], list[tuple[str, str, str]], tuple[tuple[str, str, str], ...]]:
+    overrides = _collect_base_overrides(list(app.publish.set_overrides), parser)
+    forbidden = overrides.keys() & {"name", "title", "warmup_days", "open_run"}
+    if forbidden:
+        parser.error(f"[publish] set cannot override {', '.join(sorted(forbidden))}")
+    resolved = _resolve_targets([], True, store, args.config_dir, False)
+    if not resolved:
+        parser.error("No models resolved for the given target(s).")
+    specs, rows = _build_run_specs(args, resolved, overrides, parser, store)
+    identities = []
+    for spec, (path, section) in zip(specs, resolved, strict=True):
+        spec.display_name = spec.display_name or section
+        identities.append((str(path.resolve()), section, spec.display_name))
+    return specs, rows, tuple(identities)
+
+
+def _publish_plan(app: AppConfig, site: SiteRequest, pages: tuple[str, ...]) -> None:
+    print(f"Build folder: {site.build_dir}")
+    print(f"Destination: {app.publish.destination or 'none configured'}")
+    print(f"Overrides: {', '.join(app.publish.set_overrides) or 'none'}")
+    folder = app.publish.pages_dir
+    print(
+        f"Pages: {str(folder) + ' (' + str(len(pages)) + ' pages)' if folder else 'none'}"
+    )
+    print(f"Trading: {', '.join(app.publish.trading) or 'none'}")
+
+
+def _publish_copy(site: SiteRequest, publish: PublishConfig) -> bool:
+    if publish.destination is None:
+        return True
+    try:
+        web.publish_site(site.build_dir, publish.destination, publish.pages_dir)
+    except web.CopyRefused as exc:
+        print(f"Site NOT published: {exc}")
+        return False
+    except OSError as exc:
+        print(
+            f"Site NOT fully published: copying to {publish.destination} failed ({exc})."
+        )
+        print("The local site is complete. Run publish again to finish the copy.")
+        return False
+    print(f"Site published: {publish.destination}")
+    return True
+
+
+def _finish_publish(
+    site: SiteRequest, publish: PublishConfig, records: list[RunSummaryRecord]
+) -> None:
+    web.assemble_site(site, records, publish.trading)
+    failed = [r.model_name for r in records if r.failed]
+    reports = len(records) - len(failed)
+    detail = f", {len(failed)} failed: {', '.join(failed)}" if failed else ""
+    print(f"Site built: {site.build_dir} ({reports} reports{detail})")
+    if failed:
+        print(
+            f"Site NOT published: the destination was left untouched because {len(failed)} model(s) failed."
+        )
+        success = False
+    else:
+        success = _publish_copy(site, publish)
+    _open_file(site.build_dir / "index.html")
+    if not success:
+        sys.exit(1)
+
+
+def _run_publish_mode(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+    store: ModelStore,
+    app: AppConfig,
+) -> None:
+    start = date.today()
+    publish = app.publish
+    build = app.output_dir / "site"
+    try:
+        specs, rows, identities = _publish_specs(args, parser, store, app)
+        web.check_roots(build, publish.destination, publish.pages_dir)
+        pages = web.discover_pages(publish.pages_dir)
+        nav = web.navigation(pages)
+        site = SiteRequest(
+            build,
+            f"{start:%B} {start.day}, {start.year}",
+            identities,
+            nav,
+            dict(nav)["Models"],
+        )
+        web.validate_models([spec.display_name for spec in specs], publish.trading)
+        workers = _resolve_workers(args.workers, app.batch_workers)
+        if args.dry_run:
+            _print_dry_run(rows)
+            _publish_plan(app, site, pages)
+            return
+        web.prepare_build(build, publish.destination, publish.pages_dir)
+        web.write_pages(site, publish.pages_dir, pages)
+    except (ModelError, ValueError, OSError) as exc:
+        parser.error(str(exc))
+    records = _create_orchestrator(args, app).run_batch(
+        runs=specs,
+        config_dir=args.config_dir,
+        excel_dump=args.excel_dump,
+        excel_results=args.excel_results or args.excel_results_with_assets,
+        excel_assets=args.excel_results_with_assets,
+        excel_summary=args.excel_summary,
+        output_dir=app.output_dir,
+        open_per_model=False,
+        open_summary=True,
+        workers=workers,
+        site=site,
+    )
+    _print_summary_block(records)
+    _finish_publish(site, publish, records)
+
+
 def main() -> None:
 
     parser = argparse.ArgumentParser(
@@ -1693,6 +1839,11 @@ def main() -> None:
             "--set lbp_weighting=RANK"
         ),
     )
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="Build and publish the static report site",
+    )
     args = parser.parse_args()
 
     try:
@@ -1714,6 +1865,9 @@ def main() -> None:
     store = ModelStore(
         config_dir=app_config.config_dir,
     )
+    if args.publish:
+        _run_publish_mode(args, parser, store, app_config)
+        return
     if args.verify:
         _run_verify_mode(args, parser, store, app_config)
         return

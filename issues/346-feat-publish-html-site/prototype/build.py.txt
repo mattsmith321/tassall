@@ -1,0 +1,329 @@
+"""Prototype: build a folder of linked HTML reports from a `tassall --excel-summary --excel-results` run.
+
+This is a SPEC PROTOTYPE, not the implementation. It reads the Excel outputs
+the engine already writes and lays the same data out as web pages, so the
+layout can be refined before the engine grows an HTML renderer. Nothing here
+recomputes results; every number comes from the workbooks.
+
+    site/index.html              home: what this is, and what is trading
+    site/models.html             every published model in one sortable, heat-mapped table
+    site/families.html           model families and research arcs
+    site/faq.html                questions asked and closed
+    site/models/<model>.html     one tabbed report per model, linked from the pages above
+    site/assets/                 shared style, chart code and the logo files (no outside files)
+
+Run from the lab root with the shared venv:
+    python scripts/html_reports/build.py [summary.xlsx] [--out output/site]
+With no summary named, the newest output/batch_Results_*_Summary.xlsx is used,
+and each model's newest *_Results_*.xlsx from the same batch (same timestamp
+prefix to the minute) is picked up beside it.
+"""
+import configparser
+import datetime as dt
+import html
+import json
+import re
+import shutil
+import sys
+import warnings
+from pathlib import Path
+
+import openpyxl
+
+warnings.filterwarnings('ignore')
+HERE = Path(__file__).resolve().parent
+OUT_DIR = Path('output')
+CONFIGS = Path('configs')
+DEPLOYED = 'MJS-Superfecta'          # the traded portfolio shown on the home page (lab-side setting for now)
+NAV = [('index.html', 'Home'), ('models.html', 'Models'), ('families.html', 'Families'), ('faq.html', 'Questions')]
+
+
+# ----------------------------------------------------------------------------- catalog facts (lab side)
+
+def catalog():
+    """Model name -> ini file, notes, and for blends the constituents and weights."""
+    info = {}
+    for ini in sorted(CONFIGS.glob('*.ini')):
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            cp.read(ini, encoding='utf-8')
+        except configparser.Error:
+            continue
+        for sec in cp.sections():
+            s = cp[sec]
+            info[sec] = dict(file=ini.name, tickers=s.get('tickers', '').split(), weights=s.get('portfolio_weights', '').split(),
+                             rebalance=s.get('rebalance_frequency', s.get('trading_frequency', '')))
+    return info
+
+
+def category(name, strategy, status, file):
+    if (status or '').lower() == 'benchmark':
+        return 'Benchmark'
+    if file == 'banking.ini':
+        return 'Banking'
+    if file == 'portfolios.ini':
+        return 'Portfolio'
+    if strategy == 'PORTFOLIO':
+        return 'Model portfolio'
+    if strategy == 'ASSET':
+        return 'Asset'
+    return 'Tactical'
+
+
+def slug(name):
+    return re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-')
+
+
+# ----------------------------------------------------------------------------- workbook readers
+
+def num(v):
+    if v is None or v == '':
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).replace(',', ''))
+    except ValueError:
+        return None
+
+
+def day(v):
+    if isinstance(v, (dt.datetime, dt.date)):
+        return v.strftime('%Y-%m-%d')
+    return str(v)[:10] if v else None
+
+
+def read_summary(path):
+    ws = openpyxl.load_workbook(path, data_only=True)['Summary']
+    rows = list(ws.iter_rows(values_only=True))
+    head = [str(h) for h in rows[0]]
+    out, errors = [], []
+    for r in rows[1:]:
+        d = dict(zip(head, r))
+        if not d.get('Model'):
+            continue
+        if d.get('Strategy') is None:                      # the run failed for this model; the message sits in a later cell
+            errors.append(dict(model=d['Model'], error=next((str(v) for v in r[1:] if isinstance(v, str) and v.startswith('ERROR')), 'failed')))
+            continue
+        out.append(d)
+    return out, errors
+
+
+def sections(ws):
+    """Split a results tab into titled blocks: {title: [rows]} with the header row first."""
+    blocks, title, cur = {}, None, []
+    for r in ws.iter_rows(values_only=True):
+        vals = [v for v in r if v is not None]
+        if len(vals) == 1 and isinstance(vals[0], str) and r[0] == vals[0] and not cur:
+            title, cur = vals[0], []
+            blocks[title] = cur
+        elif not vals:
+            cur = []                                         # blank row ends a block
+            title = None
+        elif title is not None:
+            blocks[title].append(list(r))
+            cur = blocks[title]
+    return blocks
+
+
+def read_perf_tab(ws):
+    """A Model / Offensive / Defensive / asset tab: summary rows, annual table, period table."""
+    b = sections(ws)
+    out = dict(summary=[], annual=[], periods=[], period_label='Monthly')
+    ps = b.get('Performance Summary') or []
+    if ps:
+        head = ps[0]
+        for r in ps[1:]:
+            out['summary'].append({str(h): (num(v) if i > 0 and h not in ('Start Date', 'End Date') else (day(v) if h in ('Start Date', 'End Date') else v))
+                                   for i, (h, v) in enumerate(zip(head, r)) if h})
+    an = b.get('Annual Returns') or []
+    if an:
+        head = [h for h in an[0] if h]
+        for r in an[1:]:
+            out['annual'].append({h: num(v) for h, v in zip(head, r)})
+    for title, rows in b.items():
+        if title.endswith('Returns') and title != 'Annual Returns' and rows:
+            out['period_label'] = title.replace(' Returns', '')
+            head = [h for h in rows[0] if h]
+            for r in rows[1:]:
+                d = dict(zip(head, r))
+                out['periods'].append(dict(d=day(d.get('Date')), poss=d.get('Possession'), tk=d.get('Ticker'), r=num(d.get('Return')),
+                                           bal=num(d.get('Balance')), dd=num(d.get('Drawdown')), act=num(d.get('Active Return'))))
+    return out
+
+
+def read_results(path):
+    wb = openpyxl.load_workbook(path, data_only=True)
+    R = dict(file=Path(path).name)
+    R['model'] = read_perf_tab(wb['Model'])
+    # parameters
+    params, group = [], None
+    for k, v in wb['Parameters'].iter_rows(min_row=2, values_only=True):
+        if k and v is None:
+            group = k
+        elif k:
+            params.append(dict(group=group, key=k, value=str(v)))
+    R['params'] = params
+    pget = lambda key: next((p['value'] for p in params if p['key'] == key), None)
+    bench = (pget('Benchmark Ticker') or 'SPY').split('|')[-1]
+    R['benchmark'] = bench
+    R['bench'] = read_perf_tab(wb[bench]) if bench in wb.sheetnames else None
+    for tab in ('Offensive', 'Defensive'):
+        if tab in wb.sheetnames and wb[tab].max_row > 2:
+            R[tab.lower()] = read_perf_tab(wb[tab])['summary'][:1]
+    # metrics: left block = metric / model / benchmark, right block = holdings
+    metrics, holdings, group = [], [], None
+    for r in wb['Metrics'].iter_rows(min_row=2, values_only=True):
+        r = list(r) + [None] * 11
+        if r[0]:
+            if str(r[0]).startswith('--'):
+                group = str(r[0]).strip('- ')
+            else:
+                metrics.append(dict(group=group, name=r[0], model=r[1], bench=r[2]))
+        if r[4] and not str(r[4]).startswith('--'):
+            holdings.append(dict(universe=r[4], asset=r[5], periods=num(r[6]), share=num(r[7]), avg=num(r[8]), gain=num(r[9]), loss=num(r[10])))
+    R['metrics'], R['holdings'] = metrics, holdings
+    # trades and the current-signal block under them
+    R['trades'], R['signal'] = [], None
+    if 'Trades' in wb.sheetnames:
+        rows = [list(r) for r in wb['Trades'].iter_rows(values_only=True)]
+        sig, table = None, None
+        for r in rows:
+            a = r[0]
+            if a is None:
+                table = None
+                continue
+            s = str(a)
+            if s.isdigit() and r[1] is not None:
+                R['trades'].append(dict(n=int(s), start=day(r[1]), end=('open' if str(r[2]) == 'open' else day(r[2])), dur=num(r[3]), poss=r[4], asset=r[5],
+                                        ret=num(r[6]), bench=num(r[7]), excess=num(r[8])))
+            elif s.startswith('partial'):
+                R['trade_note'] = s
+            elif s.startswith('Current Model Signal'):
+                sig = dict(title=s, next=None, tables=[])
+            elif sig is not None and s.startswith('Next:'):
+                sig['next'] = s[5:].strip()
+            elif sig is not None and r[1] is None:
+                table = dict(name=s, rows=[])
+                sig['tables'].append(table)
+            elif sig is not None and table is not None and s != 'Asset':
+                table['rows'].append([s, num(r[1])])
+        R['signal'] = sig
+    return R
+
+
+# ----------------------------------------------------------------------------- page assembly
+
+def esc(s):
+    return html.escape('' if s is None else str(s))
+
+
+PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="icon" href="{root}assets/tassall-chart-favicon.ico" sizes="16x16 32x32 48x48 64x64">
+<link rel="icon" type="image/svg+xml" href="{root}assets/tassall-chart-favicon.svg">
+<link rel="stylesheet" href="{root}assets/site.css">
+</head>
+<body class="viz-root">
+<header class="site">
+  <a class="brand" href="{root}index.html" title="Tassall home">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="{root}assets/tassall-chart-logo-dark.svg">
+      <img src="{root}assets/tassall-chart-logo.svg" alt="Tassall" width="144" height="36">
+    </picture>
+  </a>
+  <nav>{nav}</nav>
+  <span class="asof">Run of {asof}</span>
+</header>
+<main>
+<div id="app"></div>
+</main>
+<footer class="site">Built from {source}. Backtested results, not a record of money actually invested.</footer>
+<script id="data" type="application/json">{data}</script>
+<script src="{root}assets/site.js"></script>
+</body>
+</html>
+"""
+
+
+def write_page(path, title, data, root, asof, source, active):
+    blob = json.dumps(data, separators=(',', ':')).replace('</', '<\\/')
+    nav = ''.join(f'<a href="{root}{href}"{" class=\"on\"" if href == active else ""}>{esc(label)}</a>' for href, label in NAV)
+    path.write_text(PAGE.format(title=esc(title), data=blob, root=root, asof=esc(asof), source=esc(source), nav=nav), encoding='utf-8')
+
+
+def build(summary_path, out):
+    summary_path = Path(summary_path)
+    stamp = re.search(r'_(\d{8}T\d{4})', summary_path.name).group(1)       # batch stamp to the minute
+    rows, errors = read_summary(summary_path)
+    cat = catalog()
+    results = {}
+    for f in sorted(OUT_DIR.glob('*_Results_*.xlsx')):
+        m = re.match(r'(.+)_Results_(\d{8}T\d{6})(?:_\d+)?\.xlsx$', f.name)
+        if m and m.group(1) != 'batch' and abs(int(m.group(2)[9:13]) - int(stamp[9:13])) <= 2 and m.group(2)[:8] == stamp[:8]:
+            results[m.group(1)] = f
+    asof = dt.datetime.strptime(stamp, '%Y%m%dT%H%M').strftime('%B %d, %Y').replace(' 0', ' ')
+    (out / 'models').mkdir(parents=True, exist_ok=True)
+    (out / 'assets').mkdir(parents=True, exist_ok=True)
+    for a in ('site.css', 'site.js'):
+        shutil.copyfile(HERE / a, out / 'assets' / a)
+    for f in (HERE / 'brand').iterdir():                     # the logo kit: header logo, dark variant, tab icons
+        if f.suffix in ('.svg', '.ico'):
+            shutil.copyfile(f, out / 'assets' / f.name)
+
+    models = []
+    for d in rows:
+        name = d['Model']
+        c = cat.get(name, {})
+        m = dict(name=name, slug=slug(name), strategy=d.get('Strategy'), status=d.get('Status') or '', notes=d.get('Notes') or '',
+                 category=category(name, d.get('Strategy'), d.get('Status'), c.get('file')), file=c.get('file'),
+                 start=day(d.get('Start Date')), end=day(d.get('End Date')), source=d.get('Data Source'),
+                 final=num(d.get('Final Balance')), initial=num(d.get('Initial Balance')), cagr=num(d.get('CAGR')), maxdd=num(d.get('Max. Drawdown')),
+                 sortino=num(d.get('Sortino Ratio')), upi=num(d.get('UPI')), stdev=num(d.get('Stdev')), best=num(d.get('Best Year')),
+                 worst=num(d.get('Worst Year')), sharpe=num(d.get('Sharpe Ratio')), corr=num(d.get('US Mkt Correlation')),
+                 ulcer=num(d.get('Ulcer Index')), real_cagr=num(d.get('Real CAGR')), trades=num(d.get('Trades')), turnover=num(d.get('Turnover')),
+                 has_report=name in results)
+        models.append(m)
+    names = {m['name']: m for m in models}
+
+    content = json.loads((HERE / 'content.json').read_text(encoding='utf-8'))
+    pget = lambda R, key: next((p['value'] for p in R['params'] if p['key'] == key), None)
+    for m in models:
+        if not m['has_report']:
+            continue
+        R = read_results(results[m['name']])
+        c = cat.get(m['name'], {})
+        m['description'] = pget(R, 'Description')
+        if pget(R, 'LBP Lengths'):
+            tup = lambda v: '(' + ', '.join(re.findall(r'[\w.]+', v or '')) + ')'
+            m['lookbacks'] = f"{tup(pget(R, 'LBP Lengths'))} {pget(R, 'LBP Weighting')} {tup(pget(R, 'LBP Weights'))}"
+        parts = []
+        if m['strategy'] == 'PORTFOLIO' and c.get('tickers'):
+            w = c.get('weights') or []
+            for i, t in enumerate(c['tickers']):
+                ref = t.split('|')[-1].split('>')[0]
+                parts.append(dict(name=ref, weight=num(w[i]) if i < len(w) else None, link=(names[ref]['slug'] + '.html') if ref in names and names[ref]['has_report'] else None))
+        m['parts'], m['rebalance'] = parts, c.get('rebalance')
+        data = dict(kind='model', meta=m, results=R, parts=parts, rebalance=c.get('rebalance'))
+        write_page(out / 'models' / f"{m['slug']}.html", f"{m['name']} - Tassall", data, '../', asof, R['file'], 'models.html')
+        print('wrote models/' + m['slug'] + '.html', len(R['model']['periods']), 'periods')
+
+    src = summary_path.name
+    write_page(out / 'index.html', 'Tassall', dict(kind='home', models=models, content=content, deployed=DEPLOYED), '', asof, src, 'index.html')
+    write_page(out / 'models.html', 'Models - Tassall', dict(kind='models', models=models, errors=errors), '', asof, src, 'models.html')
+    write_page(out / 'families.html', 'Families - Tassall', dict(kind='families', models=models, content=content), '', asof, src, 'families.html')
+    write_page(out / 'faq.html', 'Questions - Tassall', dict(kind='faq', content=content), '', asof, src, 'faq.html')
+    print('wrote index, models, families, faq with', len(models), 'models;', len(errors), 'failed in the run:', [e['model'] for e in errors])
+
+
+if __name__ == '__main__':
+    args = [a for a in sys.argv[1:]]
+    out = Path('output/site')
+    if '--out' in args:
+        i = args.index('--out'); out = Path(args[i + 1]); del args[i:i + 2]
+    summary = args[0] if args else sorted(OUT_DIR.glob('batch_Results_*_Summary.xlsx'))[-1]
+    build(summary, out)

@@ -125,7 +125,7 @@ In stack order (see `docs/ARCHITECTURE.md` → Layer Stack):
 | Allocation | ✅ Complete | `docs/layers/allocation.md` |
 | Simulation | ✅ Complete — PV-verified | `docs/layers/simulation.md` |
 | Analytics | ✅ Complete — PV-verified | `docs/layers/analytics.md` |
-| Presentation | ✅ Complete (Excel workbooks + batch summary + CLI; Web UI deferred) | `docs/layers/presentation.md` |
+| Presentation | ✅ Complete (Excel workbooks, batch summary, static HTML and CLI. Hosted Web UI deferred) | `docs/layers/presentation.md` |
 
 Deferred work is listed per layer in each layer doc and summarized in
 `docs/ARCHITECTURE.md` → "Deferred / Future".

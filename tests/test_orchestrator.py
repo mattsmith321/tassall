@@ -633,6 +633,10 @@ class TestApplyOverrides:
                 self._store(today=date(2026, 8, 20)),
             )
 
+    def test_title_override_is_rejected_as_annotation(self):
+        with pytest.raises(ValueError, match="display annotation"):
+            _apply_overrides(make_model(), {"title": "different"}, self._store())
+
     def test_name_override_is_rejected_as_identity(self):
         with pytest.raises(
             ValueError,
@@ -3927,6 +3931,7 @@ class TestSpawnedParallelBatch:
                 tmp_path,
                 index,
                 2,
+                None,
             )
             for index in (1, 2)
         ]
@@ -4136,7 +4141,7 @@ class TestWorkerConstruction:
             worker,
         )
         spec = RunSpec(model_name="TDM")
-        task = (spec, None, False, True, True, tmp_path, 1, 1)
+        task = (spec, None, False, True, True, tmp_path, 1, 1, None)
 
         result = _run_spec_in_worker(task)
 
@@ -4150,6 +4155,7 @@ class TestWorkerConstruction:
             tmp_path,
             1,
             1,
+            None,
         )
 
     def test_config_task_and_open_ended_today_are_picklable(self, tmp_path):
@@ -4204,6 +4210,7 @@ class TestWorkerConstruction:
             tmp_path / "output",
             1,
             1,
+            None,
         )
         assert pickle.loads(pickle.dumps(task)) == task
 
@@ -4274,3 +4281,65 @@ def test_screen_frames_extend_debug_workbook_only_when_present():
     assert set(sheets) == {*names, "sig_offensive_ranking", "dec_offensive_screen"}
     assert sheets["sig_offensive_ranking"] is signals.offensive_ranking
     assert sheets["dec_offensive_screen"] is decisions.offensive_screen
+
+
+@pytest.mark.parametrize("workers,invalid", [(1, False), (2, False), (2, True)])
+def test_publish_worker_reports(tmp_path, workers, invalid, capsys):
+    from tassall.contracts import SiteRequest
+
+    (tmp_path / "models").mkdir()
+    site = SiteRequest(tmp_path, "Today", (), (("Models", "index.html"),), "index.html")
+    assert pickle.loads(pickle.dumps(site)) == site
+    second = "CON" if invalid else "Second"
+    runs = [
+        RunSpec(model_name=PARALLEL_TEST.name, display_name=name)
+        for name in ("First", second)
+    ]
+    records = Orchestrator(
+        cache_dir=tmp_path / "cache", today=date(2022, 12, 31)
+    ).run_batch(
+        runs,
+        config_dir=Path("configs/test"),
+        workers=workers,
+        site=site,
+        output_dir=tmp_path,
+    )
+    assert not records[0].failed, records[0].error_msg
+    assert (tmp_path / records[0].report_file).is_file()
+    assert records[1].failed == invalid, records[1].error_msg
+    if invalid:
+        assert records[1].report_file == ""
+    else:
+        assert (tmp_path / records[1].report_file).is_file()
+    assert "workbook(s) written" not in capsys.readouterr().out
+
+
+def test_constituent_publish_identity(tmp_path):
+    from tassall.contracts import PortfolioConfig, SiteRequest, TickerConfig
+
+    catalog = tmp_path / "sleeves.ini"
+    catalog.write_text(
+        "[Straße]\nstrategy: ASSET\ntickers: CASH\n[Strasse]\nstrategy: ASSET\ntickers: CASH\n"
+    )
+    single = tmp_path / "single.ini"
+    single.write_text("[Solo]\nstrategy: ASSET\ntickers: CASH\n", encoding="utf-8")
+    published = (
+        (str(catalog), "Straße", "First"),
+        (str(catalog), "Strasse", "Second"),
+        (str(single), "Solo", "Solo"),
+    )
+    site = SiteRequest(
+        tmp_path, "Today", published, (("Models", "index.html"),), "index.html"
+    )
+    orch = Orchestrator(cache_dir=tmp_path / "cache")
+    for reference, expected in [
+        ("straße", "First"),
+        ("strasse", "Second"),
+        ("single.ini", "Solo"),
+    ]:
+        blend = make_model()
+        blend.strategy = "PORTFOLIO"
+        blend.portfolio_config = PortfolioConfig([100])
+        blend.tickers = [TickerConfig(reference, "MODEL")]
+        (part,) = orch._published_constituents(blend, tmp_path, site)
+        assert (part.reference, part.published_name) == (reference, expected)

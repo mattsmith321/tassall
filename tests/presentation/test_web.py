@@ -1,0 +1,613 @@
+"""Static report payloads and site filesystem behavior."""
+
+import json
+import re
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tassall.contracts import (
+    COL_KEY_MODEL,
+    Constituent,
+    PortfolioConfig,
+    SiteRequest,
+    TickerConfig,
+)
+from tassall.presentation import excel, web
+from tests.presentation.test_excel import (
+    _make_backtest_result,
+    _make_metrics,
+    _make_model,
+    _make_trades_report,
+)
+
+
+def read_page(path):
+    content = path.read_text(encoding="utf-8")
+    scripts = re.findall(
+        r'<script id="data" type="application/json">(.*?)</script>', content, re.S
+    )
+    assert len(scripts) == 1
+    return json.loads(scripts[0], parse_constant=lambda x: pytest.fail(x))
+
+
+@pytest.mark.parametrize(
+    "navigation",
+    [
+        (("Models", "index.html"),),
+        (("Models", "index.html"), ("Notes", "notes.html")),
+        (("Home", "index.html"), ("Models", "models.html"), ("Notes", "notes.html")),
+    ],
+)
+def test_report_round_trip(tmp_path, navigation):
+    site = SiteRequest(
+        tmp_path, "December 14, 2026", (), navigation, dict(navigation)["Models"]
+    )
+    (tmp_path / "models").mkdir()
+    model = _make_model()
+    model.notes = "A </script> & B"
+    metrics = _make_metrics()
+    metrics.cagr = float("nan")
+    metrics.trades_report = _make_trades_report(partial=True)
+    result = _make_backtest_result()
+    report = web.WebPresenter().render_report(
+        result, metrics, model, site, model.name, ()
+    )
+    path = tmp_path / report
+    data = read_page(path)
+    assert data["meta"]["notes"] == model.notes
+    assert data["models_href"] == "../" + site.models_href
+    assert all(
+        f'href="../{href}"' in path.read_text(encoding="utf-8")
+        for _, href in navigation
+    )
+    r = data["results"]
+    assert r["model"]["summary"][0]["CAGR"] is None
+    assert (
+        r["model"]["summary"][0]["Final Balance"]
+        == excel.build_summary_row(metrics, model)["Final Balance"]
+    )
+    periods = excel.build_period_table(
+        COL_KEY_MODEL, result, model, metrics.active_period_returns
+    )
+    assert np.allclose(
+        [row["bal"] for row in r["model"]["periods"]], periods["Balance"]
+    )
+    annual = excel.build_annual_hub_table(
+        COL_KEY_MODEL,
+        result,
+        model,
+        metrics.annual_inflation,
+        metrics.active_annual_returns,
+    )
+    assert np.allclose([a["Return"] for a in r["model"]["annual"]], annual["Return"])
+    assert r["trades"][-1]["ret"] == metrics.trades_report.trades[-1].model_return
+    assert all(
+        r["model"]["grid"][d[:4]][int(d[5:7]) - 1] == row["r"]
+        for row in r["model"]["periods"]
+        for d in [row["d"]]
+    )
+
+
+def test_normalize_missing_and_text():
+    assert web._normalize([pd.NA, pd.NaT, None, np.inf, "N/A", ""]) == [
+        None,
+        None,
+        None,
+        None,
+        "N/A",
+        "",
+    ]
+
+
+@pytest.mark.parametrize(
+    "frequency,label",
+    [("W-FRI", "Weekly"), ("D", "Daily"), ("B", "Daily"), ("Q", "Period")],
+)
+def test_nonmonthly_report(frequency, label):
+    model = replace(_make_model(), trading_frequency=frequency)
+    r = web._report_results(_make_backtest_result(), _make_metrics(), model, model.name)
+    assert r["model"]["grid"] is None
+    assert r["model"]["period_label"] == label
+    assert not r["trades"]
+
+
+def test_partial_month_cells_and_year_total():
+    result = _make_backtest_result(n=5, start="1998-04-30")
+    for frame in (
+        result.period_returns_df,
+        result.portfolio_values_df,
+        result.drawdown_df,
+    ):
+        frame.index = pd.DatetimeIndex([*frame.index[:-1], pd.Timestamp("1998-08-14")])
+    model = _make_model()
+    r = web._report_results(result, _make_metrics(n=5), model, model.name)["model"]
+    assert r["grid"]["1998"][:3] == [None] * 3
+    assert r["grid"]["1998"][7] == r["periods"][-1]["r"]
+    assert r["grid"]["1998"][8:] == [None] * 4
+    assert (
+        r["annual"][0]["Return"]
+        == excel.build_annual_hub_table(COL_KEY_MODEL, result, model).iloc[0]["Return"]
+    )
+
+
+def test_benchmark_identity_and_portfolio_parts():
+    model = _make_model()
+    model.strategy = "ASSET"
+    model.tickers = [model.benchmark_ticker]
+    assert not web._compared(model, _make_metrics())
+    model.status = "benchmark"
+    model.tickers = [TickerConfig("SPY", "YF")]
+    assert web._compared(model, _make_metrics())
+    model.strategy = "PORTFOLIO"
+    model.tickers += [
+        TickerConfig("core.ini", "MODEL"),
+        TickerConfig("Excluded", "MODEL"),
+    ]
+    model.portfolio_config = PortfolioConfig([30, 50, 20])
+    parts = web._parts(
+        model, (Constituent("core.ini", 50, "Core"), Constituent("Excluded", 20))
+    )
+    assert [p["link"] for p in parts] == [None, "Core.html", None]
+    model.portfolio_config.weights = []
+    assert not web._parts(model, ())
+
+
+def test_signal_variants():
+    assert web._signal(None) is None
+    for assets, awaiting, expected in [
+        ((), [], "no eligible asset"),
+        (("A", "B"), [], "50.00% B"),
+        (("A",), ["B"], "awaiting: B"),
+    ]:
+        report = _make_trades_report(
+            partial=True, selected_assets=assets, awaiting=awaiting
+        )
+        assert expected in web._signal(report.current_signal)["next"]
+
+
+def test_interrupted_page_write_cleans_temp(tmp_path, monkeypatch):
+    site = SiteRequest(tmp_path, "Today", (), (("Models", "index.html"),), "index.html")
+    (tmp_path / "models").mkdir()
+
+    def fail(source, dest):
+        assert source.is_file() and not dest.exists()
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(web.os, "replace", fail)
+    with pytest.raises(OSError, match="interrupted"):
+        web.WebPresenter().render_report(
+            _make_backtest_result(), _make_metrics(), _make_model(), site, "Model", ()
+        )
+    assert not list((tmp_path / "models").iterdir())
+
+
+def link_directory(link, target):
+    import os
+
+    if os.name == "nt":
+        import _winapi
+
+        try:
+            _winapi.CreateJunction(str(target), str(link))
+            return
+        except OSError:
+            pass
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"Cannot create a test directory link: {exc}")
+
+
+@pytest.mark.parametrize("name", ["---", "x" * 101, "cOn", "CoN.notes", "lPt1.returns"])
+def test_invalid_report_name(name):
+    with pytest.raises(ValueError, match="Invalid report"):
+        web.report_file_name(name)
+
+
+def test_report_names_and_collisions():
+    assert (
+        web.report_file_name("LifeStrategy Growth (80/20)")
+        == "LifeStrategy-Growth-80-20.html"
+    )
+    assert web.report_file_name("CONSOLE.notes") == "CONSOLE.notes.html"
+    with pytest.raises(ValueError, match="a/b and a b"):
+        web.validate_models(["a/b", "a b"], ())
+
+
+@pytest.mark.parametrize("pair", [(0, 1), (0, 2), (1, 2)])
+@pytest.mark.parametrize("relation", ["same", "parent", "child"])
+def test_root_overlap(tmp_path, pair, relation):
+    paths = [tmp_path / "output" / "site", tmp_path / "dest", tmp_path / "pages"]
+    a, b = pair
+    paths[b] = {
+        "same": paths[a],
+        "parent": paths[a].parent,
+        "child": paths[a] / "inner",
+    }[relation]
+    sentinel = tmp_path / "keep"
+    sentinel.touch()
+    with pytest.raises(ValueError, match="overlap"):
+        web.check_roots(*paths)
+    assert sentinel.exists()
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows case aliases")
+def test_windows_case_overlap(tmp_path):
+    with pytest.raises(ValueError, match="overlap"):
+        web.check_roots(tmp_path / "build", tmp_path / "BUILD", None)
+
+
+@pytest.mark.parametrize("which", ["build", "destination", "pages"])
+def test_link_root_and_dangling_root(tmp_path, which):
+    target = tmp_path / "trusted"
+    target.mkdir()
+    (target / web._MARKER).touch()
+    sentinel = target / "keep"
+    sentinel.touch()
+    link = tmp_path / "alias"
+    link_directory(link, target)
+    roots = [tmp_path / "build", tmp_path / "dest", tmp_path / "pages"]
+    roots[["build", "destination", "pages"].index(which)] = link
+    with pytest.raises(ValueError, match="link"):
+        web.check_roots(*roots)
+    assert sentinel.exists()
+    target.rename(tmp_path / "moved")
+    with pytest.raises(ValueError, match="link"):
+        web.check_roots(*roots)
+
+
+def test_trusted_parent_and_build_recheck(tmp_path):
+    build = tmp_path / "output" / "site"
+    target = tmp_path / "disk"
+    target.mkdir()
+    link_directory(build.parent, target)
+    web.prepare_build(build, None, None)
+    stale = build / "models" / "old.html"
+    stale.touch()
+    web.prepare_build(build, None, None)
+    assert not stale.exists()
+    build.rename(build.with_name("saved"))
+    link_directory(build, build.with_name("saved"))
+    with pytest.raises(ValueError, match="link"):
+        web.prepare_build(build, None, None)
+    with pytest.raises(web.CopyRefused):
+        web.publish_site(build, tmp_path / "dest", None)
+
+
+def test_ownership_and_reachability(tmp_path):
+    build, dest = tmp_path / "build", tmp_path / "new" / "deep"
+    web.check_roots(build, dest, None)
+    assert not dest.exists()
+    build.mkdir()
+    web.check_roots(build, dest, None)
+    (build / "foreign").touch()
+    with pytest.raises(ValueError, match="Unowned"):
+        web.check_roots(build, dest, None)
+    (build / web._MARKER).mkdir()
+    with pytest.raises(ValueError, match="Unowned"):
+        web.check_roots(build, None, None)
+    (build / web._MARKER).rmdir()
+    (build / web._MARKER).touch()
+    dest.parent.touch()
+    with pytest.raises(ValueError, match="unreachable"):
+        web.check_roots(build, dest, None)
+
+
+@pytest.mark.parametrize("phase", ["build", "copy"])
+@pytest.mark.parametrize("kind", ["valid", "dir", "link"])
+def test_marker_collision(tmp_path, monkeypatch, phase, kind):
+    build, dest = tmp_path / "build", tmp_path / "dest"
+    web.prepare_build(build, None, None)
+    root = dest if phase == "copy" else tmp_path / "empty"
+    root.mkdir()
+    marker = root / web._MARKER
+    sentinel = root / "foreign"
+    original = type(root).open
+
+    def collide(path, mode="r", *args, **kwargs):
+        if path == marker and mode == "x":
+            sentinel.touch()
+            if kind == "valid":
+                path.write_text("witness")
+            elif kind == "dir":
+                path.mkdir()
+            else:
+                link_directory(path, build)
+            raise FileExistsError(str(path))
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(type(root), "open", collide)
+
+    def run():
+        if phase == "copy":
+            web.publish_site(build, dest, None)
+        else:
+            web.prepare_build(root, None, None)
+
+    if kind == "valid":
+        run()
+        assert marker.read_text() == "witness"
+    else:
+        with pytest.raises(ValueError, match="marker"):
+            run()
+        assert sentinel.exists() and marker.is_dir()
+        assert not (root / "models").exists() and not (root / "assets").exists()
+
+
+def test_copy_reconciles_then_prunes(tmp_path):
+    import os
+
+    build, dest = tmp_path / "build", tmp_path / "dest"
+    web.prepare_build(build, None, None)
+    (build / "models" / "new").write_text("new")
+    (build / "file").write_text("new file")
+    (build / "same").write_text("new")
+    dest.mkdir()
+    (dest / "same").write_text("old")
+    with pytest.raises(web.CopyRefused):
+        web.publish_site(build, dest, None)
+    witness = tmp_path / "witness"
+    (dest / web._MARKER).write_text("ownership")
+    witness.hardlink_to(dest / web._MARKER)
+    old = (dest / "same").stat().st_ino
+    (dest / "models").touch()
+    (dest / "file").mkdir()
+    (dest / "file" / "nested").touch()
+    (dest / "stale").mkdir()
+    (dest / "stale" / "file").touch()
+    (dest / "stale-file").touch()
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "safe").touch()
+    link_directory(dest / "stale" / "link", target)
+    link_directory(dest / "top-link", target)
+    web.publish_site(build, dest, None)
+    assert os.path.samefile(witness, dest / web._MARKER)
+    assert witness.read_text() == "ownership"
+    assert (dest / "same").stat().st_ino == old
+    assert (dest / "assets").is_dir() and not any((dest / "assets").iterdir())
+    assert (dest / "file").read_text() == "new file"
+    assert (dest / "models" / "new").read_text() == "new"
+    assert not any(
+        (dest / name).exists() for name in ("stale", "stale-file", "top-link")
+    )
+    assert (target / "safe").exists()
+    (build / web._MARKER).unlink()
+    (build / web._MARKER).hardlink_to(witness)
+    web.prepare_build(build, None, None)
+    assert (
+        os.path.samefile(witness, build / web._MARKER)
+        and witness.read_text() == "ownership"
+    )
+
+
+@pytest.mark.parametrize(
+    "count,support,replaced",
+    [(0, None, True), (0, True, True), (0, False, False), (2, False, True)],
+)
+def test_hardlinked_file_policy(tmp_path, monkeypatch, count, support, replaced):
+    build, dest = tmp_path / "build", tmp_path / "dest"
+    web.prepare_build(build, None, None)
+    (build / "report").write_text("new")
+    dest.mkdir()
+    (dest / web._MARKER).touch()
+    (dest / "report").write_text("old")
+    witness = tmp_path / "witness"
+    witness.hardlink_to(dest / "report")
+    monkeypatch.setattr(web, "_volume_hard_links", lambda path: support)
+    monkeypatch.setattr(web, "_link_count", lambda path: count)
+    web.publish_site(build, dest, None)
+    assert witness.read_text() == ("old" if replaced else "new")
+    assert (dest / "report").read_text() == "new"
+
+
+@pytest.mark.parametrize(
+    "path,drive,lookup,info,expected",
+    [
+        ("C:/site", 3, True, True, False),
+        ("//server/share/site", 3, True, True, None),
+        ("N:/site", 4, True, True, None),
+        ("C:/site", 0, True, True, None),
+        ("C:/site", 1, True, True, None),
+        ("C:/site", 3, False, True, None),
+        ("C:/site", 3, True, False, None),
+    ],
+)
+def test_windows_volume_helper(path, drive, lookup, info, expected):
+    from pathlib import PureWindowsPath
+    from unittest.mock import Mock
+
+    api = Mock()
+    api.GetVolumePathNameW.return_value = lookup
+    api.GetVolumeInformationW.return_value = info
+    api.GetDriveTypeW.return_value = drive
+    assert web._windows_hard_links(PureWindowsPath(path), api) is expected
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "aSsets",
+        "MoDeLs",
+        "MODELS.Html",
+        ".TASSALL-SITE",
+        "space name.html",
+        "aux.html",
+        "CON.notes.html",
+        "index.html",
+    ],
+)
+def test_page_rules(tmp_path, name):
+    path = tmp_path / name
+    if name == "index.html":
+        path.mkdir()
+    else:
+        path.touch()
+    with pytest.raises(ValueError, match=re.escape(name)):
+        web.discover_pages(tmp_path)
+
+
+def test_page_case_duplicate(tmp_path):
+    (tmp_path / "same.html").touch()
+    (tmp_path / "SAME.html").touch()
+    if len(list(tmp_path.iterdir())) < 2:
+        seen = {"same.html"}
+        with pytest.raises(ValueError, match="Duplicate"):
+            web._page_name(tmp_path / "SAME.html", seen)
+    else:
+        with pytest.raises(ValueError, match="Duplicate"):
+            web.discover_pages(tmp_path)
+
+
+@pytest.mark.parametrize("change", ["add", "remove", "link", "root-link"])
+def test_pages_rechecked_on_copy(tmp_path, change):
+    pages, build = tmp_path / "pages", tmp_path / "build"
+    pages.mkdir()
+    (pages / "faq.html").write_text("faq")
+    folder = pages / "outer" / "inner"
+    folder.mkdir(parents=True)
+    web.prepare_build(build, None, pages)
+    planned = web.discover_pages(pages)
+    if change == "add":
+        (pages / "INDEX.HTML").touch()
+    elif change == "remove":
+        (pages / "faq.html").unlink()
+    elif change == "link":
+        folder.rmdir()
+        link_directory(folder, build)
+        with pytest.raises(ValueError, match="inner"):
+            web.discover_pages(pages)
+    else:
+        pages.rename(tmp_path / "original")
+        link_directory(pages, build)
+    site = SiteRequest(build, "Today", (), web.navigation(planned), "index.html")
+    with pytest.raises(ValueError):
+        web.write_pages(site, pages, planned)
+    assert not (build / "outer" / "inner" / web._MARKER).exists()
+
+
+def test_navigation_labels_keep_acronym_case():
+    assert web.navigation(("how-it_works.html", "FAQ.html", "questions.html")) == (
+        ("Models", "index.html"),
+        ("FAQ", "FAQ.html"),
+        ("How It Works", "how-it_works.html"),
+        ("Questions", "questions.html"),
+    )
+
+
+@pytest.mark.parametrize("home", [False, True])
+def test_pages_assets_models_and_failures(tmp_path, home):
+    from importlib.resources import files
+
+    from tests.presentation.test_excel import _make_summary_record
+
+    pages, build = tmp_path / "pages", tmp_path / "build"
+    pages.mkdir()
+    (pages / "my-notes.html").write_text("<b>Content</b>")
+    (pages / "book").mkdir()
+    (pages / "book" / "other.html").write_text("untouched")
+    (pages / "guide.txt").write_text("text")
+    if home:
+        (pages / "INDEX.HTML").write_text("home")
+    web.prepare_build(build, None, pages)
+    planned = web.discover_pages(pages)
+    nav = web.navigation(planned)
+    site = SiteRequest(build, "Today", (), nav, dict(nav)["Models"])
+    web.write_pages(site, pages, planned)
+    assert nav[-1] == ("My Notes", "my-notes.html")
+    assert read_page(build / "my-notes.html") == {"kind": "page"}
+    assert "<main><b>Content</b></main>" in (build / "my-notes.html").read_text()
+    assert (build / "book" / "other.html").read_text() == "untouched"
+    assert (build / "guide.txt").read_text() == "text"
+    if home:
+        assert "<main>home</main>" in (build / "index.html").read_text()
+    records = [
+        _make_summary_record(name, strategy=strategy)
+        for name, strategy in [
+            ("Core", "PORTFOLIO"),
+            ("Alpha", "XDM"),
+            ("Beta", "ASSET"),
+            ("Plain", "PORTFOLIO"),
+            ("Ref", "ASSET"),
+        ]
+    ]
+    records[0].constituents = (
+        Constituent("alpha.ini", 10, "Alpha"),
+        Constituent("beta", 85, "Beta"),
+        Constituent("off", 5),
+    )
+    records[0].title = "Core blend"
+    records[1].start_date = "*2003-04-01"
+    records[1].score = None
+    records[-1].status = "benchmark"
+    records.append(_make_summary_record("Bad", failed=True))
+    web.assemble_site(site, records, ("Core", "Alpha"))
+    data = read_page(build / site.models_href)
+    rows = data["models"]
+    assert [r["category"] for r in rows] == [
+        "Blend",
+        "Tactical",
+        "Asset",
+        "Portfolio",
+        "Benchmark",
+    ]
+    assert [r["name"] for r in sorted(rows[:3], key=lambda r: r["pin"])] == [
+        "Core",
+        "Beta",
+        "Alpha",
+    ]
+    assert rows[2]["tag"] == "Sleeve of Core blend, 85%"
+    assert rows[1]["score"] is None
+    assert "Every model starts in 2003" in data["lede"]
+    assert "2003, 2004" in web._lede(
+        [{"start": "*2003-01-01"}, {"start": "2004-01-01"}]
+    )
+    assert web._lede([]) == "No model ran."
+    assert web._lede([{"start": "2004-01-01"}]) == (
+        "1 model. Every model starts in 2004."
+    )
+    (err,) = data["errors"]
+    assert read_page(build / err["href"])["error"] == "boom"
+    for asset in files("tassall.presentation").joinpath("site_assets").iterdir():
+        assert (build / "assets" / asset.name).read_bytes() == asset.read_bytes()
+    for path in build.rglob("*"):
+        if path.suffix in (".html", ".js", ".svg", ".css"):
+            assert not re.search(
+                r'(?:src|href)=["\x27]https?://', path.read_text(encoding="utf-8")
+            )
+
+
+def test_metrics_holdings_and_signal_without_open_trade():
+    from tassall.contracts import COL_KEY_OFFENSIVE
+    from tests.presentation.test_excel import _alloc
+
+    metrics = _make_metrics()
+    metrics.allocation_stats = {COL_KEY_OFFENSIVE: _alloc(3)}
+    metrics.universe_metrics = {}
+    metrics.trades_report = _make_trades_report(partial=True)
+    metrics.trades_report.trades.clear()
+    model = _make_model()
+    payload = web._report_results(_make_backtest_result(), metrics, model, model.name)
+    assert payload["signal"] and not payload["trades"]
+    assert payload["holdings"][0]["periods"] == 3 and COL_KEY_OFFENSIVE not in payload
+    expected = excel.build_metrics_table(metrics, model)
+    rows = {r["name"]: r for r in payload["metrics"]}
+    for name, value, benchmark in expected.itertuples(index=False, name=None):
+        if not name.startswith("--"):
+            assert web._normalize(rows[name]["model"]) == web._normalize(value)
+            assert web._normalize(rows[name]["bench"]) == web._normalize(benchmark)
+
+
+def test_hard_link_detected_by_real_lstat(tmp_path):
+    build, dest = tmp_path / "build", tmp_path / "dest"
+    web.prepare_build(build, None, None)
+    (build / "report").write_text("new")
+    web.publish_site(build, dest, None)
+    witness = tmp_path / "outside"
+    witness.hardlink_to(dest / "report")
+    (build / "report").write_text("next")
+    web.publish_site(build, dest, None)
+    assert witness.read_text() == "new" and (dest / "report").read_text() == "next"

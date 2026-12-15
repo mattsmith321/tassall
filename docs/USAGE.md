@@ -58,6 +58,23 @@ timestamp_format = "%Y%m%dT%H%M%S"
 workers = 4  # optional; omit for half the CPU count (minimum 1)
 ```
 
+The optional `[publish]` table configures the report site for this run root.
+All four keys may be omitted.
+
+```toml
+[publish]
+dir = "published-reports"
+pages = "site-pages"
+set = ["start_date=1996-01-01"]
+trading = ["Core"]
+```
+
+`dir` names a dedicated destination. `pages` names the folder of caller HTML
+and supporting files. `set` accepts the same override strings as `--set` and
+applies them to every published model. `trading` contains unique, exact
+summary names in pin order. Where two files share a section name, use the
+displayed `Section (file.ini)` spelling.
+
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
 `backfills.ini`; `data_dir` is the root containing tracked CSV return-series
@@ -110,6 +127,42 @@ The maintainer's own research workspace is the private sibling repo
 `tassall-lab` (see `docs/decisions/2026-08.md`).
 
 ---
+
+## Publishing the site
+
+Run `tassall --publish --dry-run` to see the selected models, build and copy
+locations, page count, overrides and trading list. Run `tassall --publish`
+to build `<output_dir>/site` and open its local `index.html`. The engine
+root has no `[publish]` table, so each example uses its own dates and the
+site stays local. The models page lists the start years when they differ.
+
+Publish selects every non-excluded model. It accepts `--all`, `--workers`,
+`--config-dir`, `--force-refresh`, logging flags and Excel output flags.
+Positional targets, sweeps, `--verify`, `--with-excluded` and CLI `--set`
+conflict with publish mode. A model failure leaves a linked placeholder in
+the local site, skips the destination copy and returns exit status 1.
+
+Choose separate build, destination and caller-page folders. None may contain
+another. The build and destination must be missing, empty, or contain the
+regular marker file `.tassall-site` at the top level. Publish establishes the
+marker before replacing content. It deletes stale entries, including files
+added manually. Linked parents of the chosen roots are trusted. Publish
+deletes only inside a marked folder, and never follows a symlink or junction
+at or below a checked root. A filesystem mounted on a subfolder by other
+means, such as a Linux bind mount, appears as part of the site. Publish can
+delete what that mount contains, whoever made the mount.
+
+A root or marker failure at copy time reports `Site NOT published`. An I/O
+failure while copying or pruning reports `Site NOT fully published` and can
+leave a partially updated destination. Both return status 1 and open the
+completed local site. Run publish again to finish an interrupted copy.
+
+Top-level caller HTML files supply trusted page bodies. A caller `index.html`
+becomes the home page and moves the models list to `models.html`. Other files
+and subfolders copy verbatim. Use unique page filenames containing letters,
+digits, dots, hyphens or underscores. The names `assets`, `models`,
+`models.html` and `.tassall-site` are reserved. Caller content must be free of
+symlinks and junctions. The engine's own assets load locally.
 
 ## Targets
 
@@ -615,6 +668,7 @@ resolved later against that run's effective lengths and units.
 
 | Flag | Effect |
 |------|--------|
+| `--publish` | Build the static report site for the non-excluded catalog and copy it when a destination is configured and every model succeeds. |
 | `--all` | Run every non-excluded model in every scanned config file |
 | `--with-excluded` | Include `status: excluded` models in `--all` and whole-file `.ini` batches; explicit targets are unaffected |
 | `--dry-run` | Resolve and print the run list without executing |

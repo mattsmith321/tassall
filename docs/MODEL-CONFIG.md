@@ -81,6 +81,7 @@ parameter: `--set name=...` is rejected, so rename the INI section instead.
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|
 | `strategy` | `ASSET`, `PORTFOLIO`, `XDM`, `BAA` | — (required) | Registry key, not a class name. An unregistered key fails fast. Selects which fields above are live. |
+| `name` | free text | empty | Display title on the static site. Inherits through section, file and global defaults. An explicitly blank value displays the summary name. Edit the INI to change the title. |
 | `description` | free text | — | Shown in summary output. |
 | `link` | URL | none | Provenance only; no runtime effect. |
 | `status` | `excluded`, `benchmark`, or blank | blank | `excluded` skips the model in implicit CLI batches (`--all` and filename expansion) unless `--with-excluded` is passed. Explicit bare-name and `file.ini:SECTION` targets always run. A `--sweep` follows its underlying target kind: implicit targets filter, explicit targets do not. `--verify` ignores this filter entirely — a baselined model is always verified regardless of `status` (the `verify:` line is the opt-in). The tag still color-codes summary/Excel output and documents that a variant was not carried forward. `benchmark` and blank never filter. Any other value is a hydration validation error. |
