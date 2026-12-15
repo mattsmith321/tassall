@@ -2857,6 +2857,22 @@ def _spoke_label_shift(result: BacktestResult) -> int:
     return 1 if source_tickers is not None else 0
 
 
+def build_period_table(
+    col_key: str,
+    result: BacktestResult,
+    model: Model,
+    active_period_returns: pd.Series | None = None,
+) -> pd.DataFrame | None:
+    """Return the period table with the same holding and stance labels as the workbook."""
+    return build_monthly_hub_table(
+        col_key,
+        result,
+        ticker_series=_resolve_ticker_series(col_key, result, model),
+        possession_series=_resolve_possession_series(col_key, result),
+        active_period_returns=active_period_returns,
+    )
+
+
 def _build_monthly_hub_layout(
     col_key: str,
     result: BacktestResult,
@@ -2867,24 +2883,20 @@ def _build_monthly_hub_layout(
     spoke_label_shift: int,
 ) -> tuple[pd.DataFrame | None, _ModelTabLayout]:
     """Build one monthly frame and record its physical label coordinates."""
-    ticker_series = _resolve_ticker_series(col_key, result, model)
-    possession_series = _resolve_possession_series(col_key, result)
-    monthly_df = build_monthly_hub_table(
-        col_key,
-        result,
-        ticker_series=ticker_series,
-        possession_series=possession_series,
-        active_period_returns=active_period_returns,
-    )
+    monthly_df = build_period_table(col_key, result, model, active_period_returns)
+    if monthly_df is None:
+        has_possession = _resolve_possession_series(col_key, result) is not None
+        has_ticker = _resolve_ticker_series(col_key, result, model) is not None
+    else:
+        has_possession = "Possession" in monthly_df
+        has_ticker = "Ticker" in monthly_df
     label_shift = 0
     if monthly_df is not None:
         label_shift = sum(
             column in monthly_df.columns for column in ("Possession", "Ticker")
         )
-    possession_letter = "B" if possession_series is not None else None
-    ticker_letter = None
-    if ticker_series is not None:
-        ticker_letter = _xl_col(1 + (1 if possession_series is not None else 0))
+    possession_letter = "B" if has_possession else None
+    ticker_letter = _xl_col(1 + int(has_possession)) if has_ticker else None
     # Widest possible hub table (Date + labels + numeric columns + the always-
     # reserved Active Return column) plus the blank gap.
     chart_col = (

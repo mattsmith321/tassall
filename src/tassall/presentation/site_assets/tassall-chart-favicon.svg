@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Tassall">
+  <title>Tassall</title>
+  <style>
+    .model { stroke: #2878D0; }
+    .benchmark { stroke: #D65A47; }
+    @media (prefers-color-scheme: dark) {
+      .model { stroke: #79BCF1; }
+      .benchmark { stroke: #F18B78; }
+    }
+  </style>
+  <g fill="none" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+    <path class="benchmark" d="M1.5 11.5L4 14L8.5 10H10.5L14.5 7.5"/>
+    <path class="model" d="M1.5 11.5L6 6H9L14.5 1.5"/>
+  </g>
+</svg>

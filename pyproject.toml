@@ -34,6 +34,9 @@ tassall = "tassall.presentation.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"tassall.presentation" = ["site_assets/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "utilities/tests"]
 
