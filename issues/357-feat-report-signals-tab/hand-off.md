@@ -300,3 +300,77 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-12-16)
+
+Reviewed draft v4 at `f332074` on `feat/report-signals-tab`. Both findings from review #3 are resolved.
+
+1. **D2 selects the correct months.** I checked all seven worked rows with the installed pandas ME offset. March 15 rolls forward to March 31, and a month-end rolls to itself, including Saturday October 31. On the April 2020 fixture, I passed a March 15 context through the existing Analytics entry point and applied the proposed selection rule to its decision index in memory. The input ended April 30. The final decision was February 29 with prices through February 28, and the provisional decision was March 31. Restricting the input to labels after the cutoff left no eligible row. The six earlier worked examples retained their specified outcomes.
+
+2. **The final-date guarantee holds in both branches.** When the last eligible label is finished, it is itself on or before the as-of date. When it is unfinished, it must be the month-end of the as-of month, so any strictly earlier ME label is already finished. If no predecessor exists there is no final card with a decision. D4 bounds any available price date by its own period end. Thus every final decision has `period_end <= as_of` and, when present, `prices_through <= period_end`. D5 now has distinct titles for a started current card with an ordinary date, a date stamped ahead, or no date.
+
+3. **Nonblocking wording in D1 and Scope.** D1 still says the tabs' last periods can differ only when Simulation clips the live tail. They can also differ when D2 filters later decision months: in the March fixture the last live return was April 30 while the last eligible signal label was March 31. Read D1's “last decision label” as “last eligible decision label.” Likewise, Scope's monthly-report tab statement is subject to D2/D7: with no eligible label the trades report can exist while the Signals tab is absent. D2, D6, D7 and the tests already specify the behavior in both cases.
+
+4. **Acceptance and boundaries.** In the March regression, exclude April decision facts from both cards while keeping April as the March decision's target month. The specified tests cover the earlier blocker, the empty selection and the final-date invariant. The filter stays in Analytics, applies only to the site signal records, and leaves the trade list and legacy workbook signal on their specified paths. No implementation or additional scope decision is needed to finish this review.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-12-16)
+
+Repo access assumed. The spec at issues/357-feat-report-signals-tab/spec.md is the source of truth.
+The spec is GO v5: review #4's two wording notes are folded (see its Review
+log), with no design change since the draft you approved.
+Emphasis for this implementation:
+- Order: `contracts.py` (D3), then Analytics. Do D1 first and get the
+  existing trades tests green before adding anything else, then D2 and D4,
+  then `web.py` (D5, D6), then the page (D7, D8).
+- D1 is the only permitted change to existing outputs, and only for a run
+  whose end date is in the future. For every other run the trades list, the
+  workbook, the console and the summary CSV must be identical to `main`.
+- D2: select the eligible decision labels first (on or before the as-of
+  period's label), then apply the table. Take `T` from the decision index,
+  never from `period_returns`.
+- D4: read every frame by label. Never use the last row or the row before it.
+  A frame with no row at the label contributes nothing.
+- Do not modify `_build_current_model_signal`, `CurrentModelSignal`,
+  `SignalContextTable`, `SignalScoreRow` or any Excel code. Reuse
+  `_build_signal_context_table` for sorting and selection flags.
+- D5: every title, line and sentence is composed in `web.py` and tested
+  there. Each D5 table is ordered: the first matching row applies. `site.js`
+  renders strings and tables and decides nothing about wording.
+- The page computes nothing. Places and marks come from the data; the only
+  count the page may show is the length of a supplied rows array.
+- Complexity: `_report_results` is at 10 and drops to 9 when the inline
+  conditional moves into `_signals`. Keep every new function at 10 or less.
+- `signals-mock.html` in the issue folder is the styling and layout
+  reference. Do not edit it. Move its `#357 mock` CSS block into `site.css`
+  without `.mocknote`. Where the mock's wording differs from D5, D5 wins.
+- `site.js` keeps its existing style: camelCase helpers, `var`, no build
+  step.
+- The browser checks in the spec's Tests section are run by Claude at review.
+  If you can drive headless Edge, report what you saw; do not commit any
+  scratch pages.
+- Docs listed in the spec's Docs section are part of this change, including
+  the `RunContext` docstring. The decision-log entry is not; Claude writes it
+  at close.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/report-signals-tab (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

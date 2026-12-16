@@ -8,7 +8,7 @@ and the published report shows them on a Signals tab
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #358 (merged, PR #359, main `443e497`)
 **Branch:** feat/report-signals-tab  (this PR closes #357)
-**Status:** draft v4 (review #3 folded; awaiting re-review)
+**Status:** GO v5 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -49,7 +49,9 @@ In scope:
 - Analytics builds both signals and the "is this period finished" answer, and
   carries them on the trades report.
 - The Signals tab on the report page of every model that has a trades report
-  (monthly tactical models: XDM and BAA with `trading_frequency == "ME"`).
+  (monthly tactical models: XDM and BAA with `trading_frequency == "ME"`),
+  whenever it has signals to show. A trades report whose `signals` is `None`
+  (D2: no eligible decision) has no Signals tab.
 - The Summary tab's "Where it stands now" card becomes a short pointer.
 - The finished test stops trusting an end date that lies in the future, for
   the Signals tab and the Model Trades tab alike (D1).
@@ -118,11 +120,13 @@ Both gain a keyword parameter `as_of: date | None = None`; `None` means
   live_index[-1])`, replacing `model.end_date < live_index[-1].date()`. The
   terminal-episode guard, `open_partial`, and the `is_open`, `is_partial` and
   `as_of` assignments are otherwise untouched.
-- **Signals tab:** the same helper on the last decision label (D2).
+- **Signals tab:** the same helper on the last eligible decision label (D2).
 
 Each tab applies the test to its own last period. Those are the same period
-except when Simulation clips the live tail (D2), where the trades list
-legitimately ends earlier than the decisions.
+except in two cases, both covered by D2: when Simulation clips the live tail,
+the trades list ends earlier than the decisions; and when the input holds
+decisions later than the as-of period, the Signals tab stops at the as-of
+period while the trades list runs on.
 
 **What changes for the trades tab, and what does not.** For every run whose
 end date is not in the future, `as_of == model.end_date` and the trades tab,
@@ -616,7 +620,8 @@ D2, row mapping:
 - An empty decision index: `signals is None`.
 - Decisions later than the as-of period are ignored: with an as-of date of
   March 15 and decision labels through April 30, February is `final`, March
-  is `current` and provisional, and no April fact appears on either. With
+  is `current` and provisional, and no fact from the April decision row
+  appears on either. April is still the March signal's `target_end`. With
   every decision label later than the as-of period, `signals is None`. Build
   it on the existing April 2020 fixture through `AnalyticsLayer.compute` with
   a `RunContext` dated March 15.
@@ -819,3 +824,13 @@ confirmed, as were the fixtures for the two real-layer tests.
 |---|---------|---------|
 | 1 | When the input holds decisions later than the as-of period (a dated `RunContext`, or data past the report date), D2 took the predecessor of the last decision as final without testing it, so an unfinished month could be labelled final | Accepted. D2 now selects only decision labels on or before the as-of period's label before applying its rules, returns `None` when there are none, and states the invariant `prices_through <= period_end <= as_of` for a final signal. A March 15 regression is added. The trade records and the workbook signal are not filtered. |
 | 3 | The "as of" title row also matched a signal with `prices_ahead` | Accepted. The row is qualified with "not `prices_ahead`". |
+
+**Review #4 (Codex, 2026-12-16): GO.** Both findings from review #3 confirmed
+resolved; all seven worked rows of D2 checked against the pandas offset, and
+the final-date guarantee confirmed in both branches. Two non-blocking wording
+notes, both accepted with no design change:
+
+| # | Note | Outcome |
+|---|------|---------|
+| 3 | D1 said the two tabs' last periods differ only when Simulation clips the live tail; they also differ when D2 filters later decisions. Scope's statement that every monthly tactical report gets the tab is subject to D2 | D1 now names both cases and says "last eligible decision label". Scope says a report whose `signals` is `None` has no tab. |
+| 4 | In the March regression, April's decision facts are excluded while April remains the March signal's target month | The test wording says so. |
