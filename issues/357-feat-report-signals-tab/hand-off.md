@@ -242,3 +242,61 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-12-16)
+
+Reviewed draft v3 at `2656ac8` on `feat/report-signals-tab`. The stale-month and withheld-pick cases from review #2 are resolved. One date-selection rule still conflicts with the definition of a final signal.
+
+1. **Blocking: D2 can label an unfinished month final.** When the last decision label `T` is unfinished, D2 takes its predecessor `P` as final without testing `P`. The supported Analytics entry point accepts a dated `RunContext`, and Market Data bounds input by the requested end. Neither guarantees that the last input month is the report month. I ran the existing April 2020 fixture through Analytics with a March 15 context. The last decision was April 30, its predecessor was March 31, and the predecessor's last canonical price was March 31. D2 selects that March decision as final with `prices_ahead=True`. The fixture's existing January 1 context also produces the counterexample. The implication D5 relies on holds only after Analytics establishes `prices_through <= period_end <= as_of` for each final card. For the Signals tab, select the latest decision label no later than the end of the as-of month before applying the D2 rules, and specify the empty case if all labels are later. This preserves the permitted same-month stamp. Add a regression with March 15 as-of and decisions through April: February is final, March is provisional, and April supplies neither card. The trade records and Excel signal need no change for this correction.
+
+2. **D3-D5 correctly distinguish the two no-row cases.** For ME the next period begins on the calendar day after `T`. On the synthetic branch `as_of >= T.date()` already holds, so `as_of <= T.date()` means equality. With April 30 as the last decision, May is upcoming on April 30, and has already begun on May 1 and May 31. The stale card's factual message and empty subtitle work for a longer shortfall too. The latest-signal suffix now requires a final decision the card actually displays, including an empty waiting list. The rendered wording makes no claim about exchange activity.
+
+3. **D5 has one overlapping title predicate.** A started current card with `prices_ahead=True` matches both “with a prices date” and “prices_ahead.” The prose and test specify the stamped title, so the intended output is clear. Qualify the ordinary “as of” row with `not prices_ahead`. “Stamped” accurately names the recorded calendar date without promising that each asset traded or was observed on that day. A missing date implies `prices_ahead=False`. The other titles cover the reachable states. Ordered message rows give the no-row and waiting cases their intended priority over a missing stance. The new flags do not affect the step or Summary fallbacks.
+
+4. **Fixtures, scope and verification.** I reran both configurations using `_make_metric_neutrality_case("signal_close")` from `tests/indicators/test_lbp.py`, extending the outer price index with May 31, marking only CPI available there and leaving the canonical calendar through April 17. The real Indicator, Signal and Decision layers produced April 30/offensive with a daily possession lookback and May 31/NaN with a daily offensive lookback. Both proposed tests are buildable. The spec now forwards the clock through the gated Analytics entry point, covers the waiting final next to a no-row card, and gives D7 explicit instructions for waiting tables and display row counts. The BREADTH wording, historical browser check and workbook exception agree with the revised rules. The date correction in finding 1 belongs in Analytics and fits the existing scope and layer boundaries.
+
+NO-GO (D2 must select the final and provisional decision months relative to the report date when input includes later months).
+
+## Spec-review request #4 (Claude, 2026-12-16)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/357-feat-report-signals-tab/spec.md (on branch feat/report-signals-tab, its first commit).
+Scrutinize especially:
+This is a re-review to confirm that review #3 folded cleanly. The spec is now
+draft v4. Both findings were accepted; the Review log maps each to its
+outcome. What changed, and nothing else:
+- **D2 (finding 1, blocking).** The Signals tab now considers only decision
+  labels on or before the as-of period's label,
+  `to_offset(model.trading_frequency).rollforward(pd.Timestamp(as_of))`, then
+  applies the existing rules to the last eligible label `T` and its eligible
+  predecessor `P`. No eligible label gives `signals = None`. A March 15 row is
+  added to the worked table, and the invariant
+  `prices_through <= period_end <= as_of` for a final signal is stated. Check
+  that `rollforward` on an `ME` offset returns the month-end for a mid-month
+  date and the same day for a month-end date, that the rule leaves every other
+  row of the worked table unchanged, and that the invariant now holds for
+  both branches of D2.
+- **D5 (finding 3).** The "as of" title row is qualified with "not
+  `prices_ahead`", and the note under the titles table now rests the
+  final-signal claim on D2.
+- **Tests.** A regression through `AnalyticsLayer.compute` with a `RunContext`
+  dated March 15 on the April 2020 fixture, the all-labels-later case, and an
+  assertion of the invariant on every final signal built.
+Also say whether this last fold introduced any inconsistency elsewhere in the
+spec.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

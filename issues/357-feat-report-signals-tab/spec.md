@@ -8,7 +8,7 @@ and the published report shows them on a Signals tab
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #358 (merged, PR #359, main `443e497`)
 **Branch:** feat/report-signals-tab  (this PR closes #357)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** draft v4 (review #3 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -148,9 +148,27 @@ known consequences are accepted and are not to be "fixed":
 ### D2. Which rows the two signals come from
 
 The signals are read from the **decision index**,
-`result.decision_data.final_possession.index`. Let `T` be its last label and
-`P` the label immediately before `T` in that index, when there is one.
-`finished = _period_finished(as_of, T)`.
+`result.decision_data.final_possession.index`.
+
+**Only decisions up to the as-of period count.** The as-of period's label is
+`to_offset(model.trading_frequency).rollforward(pd.Timestamp(as_of))`, the
+month-end of the as-of date for `ME`. The eligible labels are the decision
+labels on or before it. Let `T` be the last eligible label and `P` the
+eligible label immediately before `T`, when there is one.
+`finished = _period_finished(as_of, T)`. With no eligible label,
+`signals = None`.
+
+The input can hold decisions later than the as-of period: Analytics accepts a
+dated `RunContext`, and Market Data bounds prices by the requested end, not by
+the report date. Without this step an unfinished month could be labelled
+final. With an as-of date of March 15 and decisions through April 30, `T` is
+March 31 and not finished, so February is final, March is provisional, and
+April supplies neither card. A same-month stamp later than the as-of date is
+still allowed (D4, `prices_ahead`).
+
+This guarantees `prices_through <= period_end <= as_of` for every final
+signal. It applies to the Signals tab only; the trade records and the
+workbook's signal are not filtered.
 
 Do not take `T` from `result.period_returns`. Simulation can drop the last
 live period while its decision exists: with `next_close` execution, a
@@ -174,6 +192,7 @@ Worked dates for a monthly model:
 | Mon 2026-11-02 | 2026-11-30 | no | October row, for November | November row, for December |
 | 2024-03-31, `next_close`, prices to Mar 29 | 2024-03-31 | yes | March row, for April | no row (April, upcoming) |
 | 2020-05-31, last decision label 2020-04-30 | 2020-04-30 | yes | April row, for May | no row (May, not upcoming) |
+| 2020-03-15, decision labels through 2020-04-30 | 2020-03-31 | no | February row, for March | March row, for April |
 
 An empty decision index gives `signals = None`.
 
@@ -366,7 +385,7 @@ In the sentences below, `is`/`holds` are used on the final card and
 |------|-------|---------------|
 | Final, with a prices date | `<S> signals for <N>` | `Final. Prices through <day>.` |
 | Final, no prices date | `<S> signals for <N>` | `Final.` |
-| Current, started, with a prices date | `Current data (as of <day>) for <N>` | `Provisional until <S> is finished.` |
+| Current, started, with a prices date, not `prices_ahead` | `Current data (as of <day>) for <N>` | `Provisional until <S> is finished.` |
 | Current, started, `prices_ahead` | `Current data (stamped <day>) for <N>` | `Provisional until <S> is finished.` |
 | Current, started, no prices date | `Current data for <N>` | `Provisional until <S> is finished.` |
 | Current, no row, `is_upcoming` | `Current data for <N>` | `Provisional until <S> is finished.` |
@@ -375,8 +394,9 @@ In the sentences below, `is`/`holds` are used on the final card and
 
 `<day>` is `prices_through`. "Stamped" replaces "as of" when the date is a
 period stamp later than the run: the card must not present it as a day the
-run observed. A final signal cannot have `prices_ahead`, because its period
-ended on or before the as-of date.
+run observed. A missing date implies `prices_ahead` is false. A final signal
+cannot have `prices_ahead`: D2 guarantees its period ended on or before the
+as-of date.
 
 **Messages.** When a card has a message it shows the message in place of the
 banner and steps. The first matching row applies:
@@ -594,6 +614,14 @@ D2, row mapping:
   signal is the no-row one for the period after it, with `is_upcoming` true.
 - A single decision row, not finished: `final is None`.
 - An empty decision index: `signals is None`.
+- Decisions later than the as-of period are ignored: with an as-of date of
+  March 15 and decision labels through April 30, February is `final`, March
+  is `current` and provisional, and no April fact appears on either. With
+  every decision label later than the as-of period, `signals is None`. Build
+  it on the existing April 2020 fixture through `AnalyticsLayer.compute` with
+  a `RunContext` dated March 15.
+- Every final signal built in these tests satisfies
+  `prices_through <= period_end <= as_of` when it has a prices date.
 - An empty trade list, and a last trade episode that ends before the terminal
   label: `signals` is still built.
 
@@ -782,3 +810,12 @@ decision-index change from review #1 was confirmed to fix the clipped run.
 | 4 | On a future-end run a month-end stamp can be later than the run date, so "as of <day>" could print a future date | Accepted. D3 adds `prices_ahead`; the title says "stamped <day>" and the date is never capped. |
 | 5 | Interval arithmetic, gap attribution and the D5 tables check out; render waiting tables after the message; apply the plural rule to the breadth fallback; "Show all <n>" needs permission to show a count | Accepted (D5, D7). |
 | 6 | Browser check 6 needs a past month-end with a decision row; cross-reference the Excel exception in Scope | Accepted. |
+
+**Review #3 (Codex, 2026-12-16): NO-GO, one blocking finding and one minor,
+both accepted.** The stale-month and withheld-pick fixes from review #2 were
+confirmed, as were the fixtures for the two real-layer tests.
+
+| # | Finding | Outcome |
+|---|---------|---------|
+| 1 | When the input holds decisions later than the as-of period (a dated `RunContext`, or data past the report date), D2 took the predecessor of the last decision as final without testing it, so an unfinished month could be labelled final | Accepted. D2 now selects only decision labels on or before the as-of period's label before applying its rules, returns `None` when there are none, and states the invariant `prices_through <= period_end <= as_of` for a final signal. A March 15 regression is added. The trade records and the workbook signal are not filtered. |
+| 3 | The "as of" title row also matched a signal with `prices_ahead` | Accepted. The row is qualified with "not `prices_ahead`". |
