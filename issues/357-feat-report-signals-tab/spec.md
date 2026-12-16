@@ -8,7 +8,7 @@ and the published report shows them on a Signals tab
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #358 (merged, PR #359, main `443e497`)
 **Branch:** feat/report-signals-tab  (this PR closes #357)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -34,6 +34,10 @@ Each card states its answer in a banner, then shows how the model reached it
 in two numbered steps, with the winning rows highlighted and one plain
 sentence per step.
 
+The cards state the model's **decisions**. They never claim that a trade was
+filled: under `next_close` execution the fill happens at a later session than
+the decision.
+
 The file `signals-mock.html` in this folder is the approved design reference
 for layout, order, emphasis and styling. Where this spec and the mock differ
 on wording or behaviour, this spec wins.
@@ -42,11 +46,13 @@ on wording or behaviour, this spec wins.
 
 In scope:
 
-- Analytics builds both signals and the "is the last period finished" answer,
-  and carries them on the trades report.
+- Analytics builds both signals and the "is this period finished" answer, and
+  carries them on the trades report.
 - The Signals tab on the report page of every model that has a trades report
   (monthly tactical models: XDM and BAA with `trading_frequency == "ME"`).
 - The Summary tab's "Where it stands now" card becomes a short pointer.
+- The finished test stops trusting an end date that lies in the future, for
+  the Signals tab and the Model Trades tab alike (D1).
 - Docs and tests for the above.
 
 Out of scope (do not implement):
@@ -56,7 +62,7 @@ Out of scope (do not implement):
 - A blend's report (#360), single funds and fixed portfolios. None gets a
   Signals tab.
 - Any change to how signals, decisions or trades are computed, or to any
-  existing figure.
+  existing figure, other than the one stated in D1.
 - The Excel workbooks and the console. `ModelTradesReport.current_signal`
   and everything that reads it stay exactly as they are.
 - A trading-holiday calendar, or any attempt to tell a part-day price from a
@@ -66,32 +72,60 @@ Out of scope (do not implement):
 
 ## Design
 
-### D1. Which period is finished: one shared answer
+### D1. When a period is finished: one shared test
 
-Let `T` be the last label of `result.period_returns.index`, the terminal live
-period. The Model Trades tab already decides whether that period is finished,
-inside `_compute_trades_report`:
+**The as-of date.** A period is judged against the run's as-of date:
 
 ```python
-period_partial = model.end_date < live_index[-1].date()
+as_of = min(model.end_date, run_context.timestamp.date())
 ```
 
-Extract that test into one module-level helper in `analytics.py` and use it in
-both places:
+`model.end_date` alone is not enough. Model Store marks a run open whenever
+its end date is today or later, and an explicit future end date survives
+(`_finalize_open_run`). With `end_date: 2030-01-01` and a run today, the end
+date says every period up to 2030 is finished although the data stops today.
+The run date caps it.
+
+`run_context.timestamp` is the naive local wall-clock time the Orchestrator
+creates with `datetime.now()` (and the Analytics fallback
+`_resolve_run_context` does the same). Use its `.date()` as it is; do not
+convert time zones. The `RunContext` docstring says UTC, which the code has
+never done: correct the docstring to say local time and change no code there.
+
+**The test.** One module-level helper in `analytics.py`:
 
 ```python
-def _terminal_period_finished(model: Model, terminal_label: pd.Timestamp) -> bool:
-    """True once the run's end date reaches the period's last calendar day."""
-    return model.end_date >= terminal_label.date()
+def _period_finished(as_of: date, label: pd.Timestamp) -> bool:
+    """True once the as-of date reaches the period's last calendar day."""
+    return as_of >= label.date()
 ```
 
-`_compute_trades_report` then reads `period_partial = not finished`. Nothing
-else in the trades logic changes: `open_partial`, `is_partial`, `as_of` and
-`is_open` keep their current values in every case.
+**Where it is applied.** `AnalyticsLayer.compute` works out `as_of` once and
+passes it down. `_compute_trades_report` gains a keyword parameter
+`as_of: date | None = None`; `None` means `model.end_date`, so existing direct
+callers and tests keep their behaviour.
 
-The Signals tab uses `finished` only. The `open_partial` condition (an open
-`next_close` run whose trade is still marked at its signal close) concerns the
-trade's return and does not make a signal provisional.
+- **Model Trades tab:** `period_partial = not _period_finished(as_of,
+  live_index[-1])`, replacing `model.end_date < live_index[-1].date()`. The
+  terminal-episode guard, `open_partial`, and the `is_open`, `is_partial` and
+  `as_of` assignments are otherwise untouched.
+- **Signals tab:** the same helper on the last decision label (D2).
+
+Each tab applies the test to its own last period. Those are the same period
+except when Simulation clips the live tail (D2), where the trades list
+legitimately ends earlier than the decisions.
+
+**What changes for the trades tab, and what does not.** For every run whose
+end date is not in the future, `as_of == model.end_date` and the trades tab,
+the workbook and the console are identical to today. For an open run with an
+explicit future end date, the open trade in an unfinished period now reads
+partial, with its `as_of`, where today it reads closed. The owner approved
+this as a correction. No model in the engine's `configs/` has a future end
+date.
+
+**The Signals tab ignores `open_partial`.** An open `next_close` run can show
+a partial trade beside a final signal: the trade's return is not known until
+the next period's first close, but the decision is settled at period end.
 
 This is calendar alignment, chosen by the owner over a holiday-aware rule. Its
 known consequences are accepted and are not to be "fixed":
@@ -104,26 +138,38 @@ known consequences are accepted and are not to be "fixed":
 
 ### D2. Which rows the two signals come from
 
-The decision rows are `result.decision_data.final_possession` (index of period
-labels) and the frames beside it. Let `P` be the decision label immediately
-before `T` in that index, when there is one.
+The signals are read from the **decision index**,
+`result.decision_data.final_possession.index`. Let `T` be its last label and
+`P` the label immediately before `T` in that index, when there is one.
+`finished = _period_finished(as_of, T)`.
+
+Do not take `T` from `result.period_returns`. Simulation can drop the last
+live period while its decision exists: with `next_close` execution, a
+historical `end_date` of 2024-03-31 and prices through March 29, the last
+decision label is March 31 and the last live return is February 29
+(`_clip_unexecutable_tail`; `_clip_dead_periods` can do the same). The cards
+must describe the March decision, and must not say March has not started.
 
 | `finished` | Final signal (Card 1) | Signal in progress (Card 2) |
 |-----------|-----------------------|-----------------------------|
 | `False` | the row at `P`; absent when `T` is the only decision row | the row at `T` |
-| `True` | the row at `T` | no row: the next period has no trading day yet |
+| `True` | the row at `T` | not started: the next period has no decision row |
 
 Worked dates for a monthly model:
 
-| Run date (`model.end_date`) | `T` | `finished` | Card 1 | Card 2 |
+| As-of date | `T` | `finished` | Card 1 | Card 2 |
 |---|---|---|---|---|
 | Wed 2026-12-16 | 2026-12-31 | no | November row, for December | December row, for January |
 | Fri 2026-10-30 | 2026-10-31 | no | September row, for October | October row, for November |
-| Sat 2026-10-31 | 2026-10-31 | yes | October row, for November | none: November not started |
+| Sat 2026-10-31 | 2026-10-31 | yes | October row, for November | not started (November) |
 | Mon 2026-11-02 | 2026-11-30 | no | October row, for November | November row, for December |
+| 2024-03-31, `next_close`, prices to Mar 29 | 2024-03-31 | yes | March row, for April | not started (April) |
 
-If `T` is not a label of the decision index, `signals` is `None` (D3). That is
-not expected to happen; it is a guard, not a feature.
+An empty decision index gives `signals = None`.
+
+Allocation's single `shift(1)` and `signal_period` are what make the decision
+at one label the target for the next period; this is why Card 1 on an
+unfinished run describes the current holding period.
 
 ### D3. Contracts (`src/tassall/contracts.py`)
 
@@ -158,7 +204,8 @@ class PeriodSignal:
     period_end: date              # label of the period the scores come from
     target_end: date              # label of the period the decision applies to
     is_final: bool
-    prices_through: date | None   # last trading day used; None = no trading day yet
+    is_started: bool              # False only for a period with no decision row yet
+    prices_through: date | None   # last trading day in the period; None if none
     stance: str | None            # "offensive" | "defensive"; None = no decision
     holdings: tuple[tuple[str, float], ...]   # (ticker, weight), display order
     possession_mode: str          # "ABSOLUTE" | "BREADTH"
@@ -176,8 +223,13 @@ class ModelSignals:
     """The final and in-progress signals of a monthly tactical model."""
 
     final: PeriodSignal | None    # None = no finished period yet
-    current: PeriodSignal         # prices_through is None when not started
+    current: PeriodSignal         # is_started False when the period has no row
 ```
+
+`is_started` and `prices_through` are separate facts on purpose. A real
+decision row can have no trading day in its period (an empty calendar, or a
+month with no observation); that is not the same as a period that has not
+started.
 
 `ModelTradesReport` gains `signals: ModelSignals | None = None` as its last
 field. Update its docstring: `signals` is the report-site view of the same
@@ -186,63 +238,81 @@ decisions; `current_signal` is unchanged and remains what the workbook reads.
 ### D4. Analytics (`src/tassall/analytics/analytics.py`)
 
 `_compute_trades_report` sets `signals=_build_model_signals(result, model,
-finished)`, passing the same `finished` value it used for `period_partial`.
+as_of)`.
 
-**A `PeriodSignal` built from a decision row at label `L`:**
+**Read every frame by label.** Each fact for a signal at label `L` is read at
+`L` with a label lookup. Never read "the last row" or "the row before the
+last" of any frame: the frames do not all end at the same label (a universe
+using day or week lookbacks is cut to the canonical calendar before
+resampling, while one using month lookbacks can keep one more month from the
+outer price index). A frame that has no row at `L` contributes nothing; it is
+never replaced by a neighbouring row.
 
-- `period_end = L.date()`; `target_end` is the next period label,
-  `(L + to_offset(model.trading_frequency)).date()`.
-- `prices_through`: the last day in `result.price_data.trading_calendar` that
-  is on or before `L` and after the previous decision label (after the start
-  of the calendar when `L` is the first label). `None` if there is none.
+**The period of `L`** is the half-open interval `(L - one period, L]`, where
+one period is `to_offset(model.trading_frequency)`. It is defined by the
+period itself, not by the previous decision label.
+
+**A `PeriodSignal` built from the decision row at `L`:**
+
+- `period_end = L.date()`; `target_end = (L + one period).date()`;
+  `is_started = True`.
+- `prices_through`: the last day of `result.price_data.trading_calendar` that
+  falls in the period of `L`; `None` when there is none. A single observation
+  in the period counts.
 - `stance`: `final_possession` at `L`, or `None` when it is NaN.
-- `holdings`: from `_canonicalize_holdings(final_assets.loc[L].tolist())`, the
-  display-ordered `(ticker, weight)` pairs; empty when it returns `None`.
+- `holdings`: the holdings component of
+  `_canonicalize_holdings(final_assets.loc[L].tolist())`, in its display order
+  and with its weights (slots `A, A, B` give `A` at two thirds and `B` at one
+  third); empty when it returns `None`.
 - `possession_mode` from `model.taa_config`; `risk_free` is
   `model.risk_free_ticker.ticker`.
-- `override_cause`: `decision_data.decisions.loc[L, "override_cause"]`, with
-  NaN and `None` both read as `None`.
-- `screened_out`: when `decision_data.offensive_screen` is not `None`, the
-  space-separated names in its `screened_out` column at `L`, as a tuple;
-  otherwise empty.
-- `awaiting`: only for the row at `T`: the tickers of
-  `result.price_data.coverage_gaps` whose `gap_type == "partial"`, in that
-  order (the rule `_build_current_model_signal` uses). Empty for any other row.
-- `tables`: for each `Universe` in enum order whose indicator frame exists and
-  is not empty, take the `lbp_score` row at `L` and build the table with the
-  existing `_build_signal_context_table(scores, universe, model, stance,
+- `override_cause`: the `override_cause` value of `decision_data.decisions` at
+  `L`; `None` when the frame has no such column, no row at `L`, or the value
+  is NaN or `None`.
+- `screened_out`: the space-separated names in the `screened_out` column of
+  `decision_data.offensive_screen` at `L`, as a tuple; empty when the frame is
+  `None` or has no row at `L`.
+- `awaiting`: the tickers of `result.price_data.coverage_gaps` with
+  `gap_type == "partial"` whose `window_end` (the price anchor Market Data
+  records for a partial gap) falls in the period of `L`, in list order. A gap
+  anchored in March must not suppress a February pick.
+- `tables`: for each `Universe` in enum order whose indicator frame exists,
+  is not empty and has a row at `L`, take that frame's `lbp_score` row at `L`
+  and build the table with the existing
+  `_build_signal_context_table(scores, universe, model, stance,
   selected_assets)`, where `selected_assets` are the holding tickers and a
-  `None` stance is passed as `""`. Convert its rows to `PeriodSignalRow`:
-  `place` is the 1-based position in that already sorted list; `ticker` and
-  `score` are copied.
+  `None` stance is passed as `""`. A universe with no row at `L` has no table.
+  Convert the helper's rows to `PeriodSignalRow`: `place` is the 1-based
+  position in that already sorted list; `ticker` and `score` are copied.
   - Selection tables (`offensive`, `defensive`): `is_marked` is the helper's
     `is_selected`.
   - Possession table: `is_marked` is the value of
     `result.signal_data.possession_winners` at `L` for that ticker; `False`
-    when the frame is `None`, the label is missing or the ticker is not a
-    column.
+    when the frame is `None`, has no row at `L`, or has no such column.
   - `breadth_count` and `breadth_threshold` are copied from the possession
-    table the helper returns.
+    table the helper returns; `None` when there is no possession table.
 
-**The empty in-progress signal** (when `finished`): `period_end` is the label
-after `T`, `target_end` the label after that, `is_final=False`,
-`prices_through=None`, `stance=None`, empty `holdings`, `tables`,
-`screened_out` and `awaiting`, `override_cause=None`, breadth fields `None`,
-`possession_mode` and `risk_free` from the model.
+**The not-started signal** (when `finished`): `period_end = (T + one
+period).date()`, `target_end = (T + two periods).date()`, `is_final=False`,
+`is_started=False`, `prices_through=None`, `stance=None`, empty `holdings`,
+`tables`, `screened_out` and `awaiting`, `override_cause=None`, breadth fields
+`None`, `possession_mode` and `risk_free` from the model.
 
 **Assembly:** per D2. `is_final` is `True` for the final signal and `False`
 for the current one.
 
-Keep each new function at cyclomatic complexity 10 or less; split helpers as
-needed. `_compute_trades_report` is at 7 and `_build_current_model_signal` at
-8; the latter is not to be modified.
+Rank, breadth and period arithmetic stay here. Keep each new function at
+cyclomatic complexity 10 or less; split helpers as needed.
+`_compute_trades_report` is at 7 and `_build_current_model_signal` at 8; the
+latter is not to be modified.
 
 ### D5. Page text is composed in `web.py`
 
 Every title, line and sentence on the two cards is a string composed in
 `src/tassall/presentation/web.py` from the D3 facts, so it is unit-tested in
 Python. `site.js` renders strings and tables and decides nothing about
-wording. `web.py` formats and assembles; it computes no figure.
+wording. Formatting a date as a month name and choosing a sentence from the
+supplied places and marks are presentation work; `web.py` computes no figure.
 
 Formatting helpers:
 
@@ -250,7 +320,8 @@ Formatting helpers:
 - Day: `"Nov 30, 2026"` (`%b`, day without leading zero, year).
 - List: `"A"`, `"A and B"`, `"A, B and C"`.
 - Holdings text `H`: the tickers joined as a list when all weights are equal;
-  otherwise each as `"<ticker> <weight as whole percent>"`, joined the same way.
+  otherwise each as `"<ticker> <weight as whole percent>"`, joined the same
+  way (`A 67% and B 33%`).
 
 In the sentences below, `is`/`holds` are used on the final card and
 `would be`/`would hold` on the provisional card. `S` is the period of
@@ -260,23 +331,25 @@ In the sentences below, `is`/`holds` are used on the final card and
 
 | Card | Title | Line under it |
 |------|-------|---------------|
-| Final | `<S> signals for <N>` | `Final. Prices through <day>.` |
-| Current, with data | `Current data (as of <day>) for <N>` | `Provisional until <S> is finished.` |
+| Final, with a prices date | `<S> signals for <N>` | `Final. Prices through <day>.` |
+| Final, no prices date | `<S> signals for <N>` | `Final.` |
+| Current, started, with a prices date | `Current data (as of <day>) for <N>` | `Provisional until <S> is finished.` |
+| Current, started, no prices date | `Current data for <N>` | `Provisional until <S> is finished.` |
 | Current, not started | `Current data for <N>` | `Provisional until <S> is finished.` |
 | Final absent | `Final signal` | (empty) |
 
-`<day>` is `prices_through`. A final card whose `prices_through` is `None`
-reads `Final.` only.
+`<day>` is `prices_through`.
 
 **Messages.** When a card has a message it shows the message in place of the
-banner and steps:
+banner and steps. The first matching row applies:
 
 | Case | Message | Tables |
 |------|---------|--------|
-| Current signal not started (`prices_through is None`) | `<S> has not started trading. The <final S> signals are the latest.` | none |
-| `awaiting` is not empty | `Waiting for prices for <list>. The scores below are incomplete, so no pick is shown.` | all tables, under the headings "Possession scores", "Offensive scores", "Defensive scores", with no row marked |
-| `stance is None` (and neither case above) | `No signal is available for <S>.` | none |
 | Final absent | `No finished period yet.` | none |
+| Current, `is_started` false, and the final signal has a stance | `<S> has not started trading. The <final S> signals are the latest.` | none |
+| Current, `is_started` false, otherwise | `<S> has not started trading.` | none |
+| `awaiting` is not empty | `Waiting for prices for <list>. The scores below are incomplete, so no pick is shown.` | every table present, under the headings "Possession scores", "Offensive scores", "Defensive scores", with no row marked |
+| `stance is None` | `No signal is available for <S>.` | none |
 
 **Banner** (no message): the stance word, capitalised, as the label, then:
 
@@ -284,32 +357,42 @@ banner and steps:
 - Provisional: `Leaning to <H> for <N>`
 - No holdings: `No eligible asset for <N>`
 
-**Step 1, heading "Offensive or defensive?"**: the possession table, then one
-sentence. `W` is the list of marked possession tickers other than `risk_free`.
+**Step 1, heading "Offensive or defensive?"**: the possession table when
+there is one, then one sentence. For `ABSOLUTE`, `W` is the list of marked
+possession tickers other than `risk_free`. The first matching row applies:
 
 | Case | Sentence |
 |------|----------|
+| `ABSOLUTE`, `override_cause == "no_eligible_offensive"`, `W` not empty | `<W> beats <rf>, but no offensive asset is eligible, so the model falls back to defensive.` (`beat` for several; provisional: `would fall back`) |
 | `ABSOLUTE`, stance offensive, `W` not empty | `<W> beats <rf>, so the model is offensive.` (`beat` for several) |
-| `ABSOLUTE`, stance defensive, `override_cause` not `no_eligible_offensive` | `Nothing beats <rf>, so the model is defensive.` |
-| `ABSOLUTE`, `override_cause == "no_eligible_offensive"`, `W` not empty | `<W> beats <rf>, but no offensive asset is eligible, so the model falls back to defensive.` (provisional: `would fall back`) |
-| `BREADTH`, no fallback | `<count> gate asset is positive and <threshold> is needed, so the model is <stance>.` (`assets are` / `are needed` by number) |
-| `BREADTH`, `override_cause == "no_eligible_offensive"` | `<count> gate assets are positive and <threshold> are needed, but no offensive asset is eligible, so the model falls back to defensive.` |
+| `ABSOLUTE`, stance defensive, the `risk_free` row is marked | `Nothing beats <rf>, so the model is defensive.` |
+| `BREADTH`, `override_cause == "no_eligible_offensive"`, a breadth count present | `<count> gate assets are positive and <threshold> are needed, but no offensive asset is eligible, so the model falls back to defensive.` |
+| `BREADTH`, a breadth count present | `<count> gate asset is positive and <threshold> is needed, so the model is <stance>.` (`assets are` / `are needed` by number) |
 | anything else | `The model is <stance>.` |
 
+"Nothing beats `<rf>`" is used only with the evidence of a marked risk-free
+row. When the risk-free score is missing the Signal layer returns defensive
+and marks nothing; no comparison took place, and the plain sentence applies.
+
 Row tag on marked possession rows: `Winner` for `ABSOLUTE`, `Positive` for
-`BREADTH`.
+`BREADTH`. In a `BREADTH` table every marked row keeps its tag, including the
+risk-free asset when it is configured as a gate asset.
 
 **Step 2, heading "Offensive pick" or "Defensive pick"** (by stance): the
-table of the stance's universe, then one sentence. Marked rows carry the tag
-`Selected`.
+table of the stance's universe when there is one, then one sentence. Marked
+rows carry the tag `Selected`. The first matching row applies:
 
 | Case | Sentence |
 |------|----------|
-| no holdings | `No asset is eligible, so the model holds nothing.` |
-| `override_cause == "period_loss_screen"` and `screened_out` not empty | `The one-period loss screen passed over <list>, so the model holds <H>.` |
-| one holding, and it is the row at place 1 | `<X> has the best score, so the model holds <X>.` |
+| no holdings | `No <stance> asset is eligible, so the model holds nothing.` |
+| stance offensive, `override_cause == "period_loss_screen"`, `screened_out` not empty | `The one-period loss screen passed over <list>, so the model holds <H>.` |
+| one holding, and the table's row at place 1 is marked | `<X> has the best score, so the model holds <X>.` |
 | `k` holdings (k > 1), and the marked rows are exactly places 1 to k | `The model holds the <k> best scores: <H>.` |
 | anything else | `The model holds <H>.` |
+
+The loss-screen sentence names only the assets actually passed over. A
+defensive row can carry an offensive screen record that did not decide the
+holding, which is why the sentence also requires an offensive stance.
 
 **The side not used:** heading `<Other> assets` with the note `(not used)`,
 the other universe's table, dimmed, no row marked. Omitted when that universe
@@ -318,18 +401,25 @@ has no table.
 **Score column header:** `Score (higher is better)` for `PERF`,
 `Score (lower is better)` for `RANK`. Rows are already best first in both.
 
-**Summary line** for the Summary tab's pointer card (D7):
+**Summary line** for the Summary tab's pointer card (D7), from the final
+signal. The Summary tab shows no scores, so these do not reuse the card
+messages:
 
-- Final signal with no message: `Final signal: hold <H> for <N> (<stance>).`,
-  or `Final signal: no eligible asset for <N> (<stance>).`
-- Otherwise the final card's message.
+| Final signal | Summary line |
+|---|---|
+| absent | `No finished period yet.` |
+| `awaiting` not empty | `Final signal: waiting for prices for <list>.` |
+| `stance is None` | `Final signal: none available for <S>.` |
+| no holdings | `Final signal: no eligible asset for <N> (<stance>).` |
+| otherwise | `Final signal: hold <H> for <N> (<stance>).` |
 
 ### D6. Report data (`src/tassall/presentation/web.py`)
 
-`_signal` and the payload key `signal` are removed. `_report_results` gets
-`signals=_signals(trades)`, where `_signals` returns `None` for a missing
-report or missing `signals`. This removes one branch from `_report_results`,
-which is at complexity 10 today.
+`_signal` and the payload key `signal` are removed; the shipped Summary card
+is their only reader. `_report_results` gets `signals=_signals(trades)`, where
+`_signals` returns `None` for a missing report or missing `signals`. Moving
+the inline conditional into `_signals` takes `_report_results` from
+complexity 10 to 9.
 
 ```
 signals = {
@@ -342,7 +432,7 @@ card = {
   "message": str | None,
   "stance": "offensive" | "defensive" | None,     # banner label; None with a message
   "call": str | None,                              # banner text
-  "steps": [ {"heading": str, "table": table, "result": str | None}, ... ],
+  "steps": [ {"heading": str, "table": table | None, "result": str | None}, ... ],
   "unused": {"heading": str, "table": table} | None,
 }
 table = {
@@ -353,9 +443,11 @@ table = {
 }
 ```
 
-With the "waiting for prices" message, the tables go in `steps` with their
-"... scores" headings, `result` `None` and every `marked` false; `unused` is
-`None`. With any other message `steps` is empty and `unused` is `None`.
+With the "waiting for prices" message, the tables that exist go in `steps`
+with their "... scores" headings, `result` `None` and every `marked` false;
+`unused` is `None`. With any other message `steps` is empty and `unused` is
+`None`. With no message there are always exactly two steps; a step whose
+universe has no table has `table` `None` and still carries its sentence.
 
 ### D7. Report page (`site.js`)
 
@@ -374,10 +466,11 @@ With the "waiting for prices" message, the tables go in `steps` with their
   values from the data, never counted by the page.
 - **Summary tab.** "Where it stands now" keeps its heading and its existing
   first line built from the open trade ("Holding <asset> (<stance>) since
-  <month>"). Its second line is `R.signals.summary`. A link "See the Signals
-  tab" switches to that tab. The collapsed score tables, the
-  "Signal for next <unit>" line and the "Current Model Signal - as of" line
-  are removed. The card is shown when `R.signals` is present.
+  <month>"), shown only when there is an open trade. Its second line is
+  `R.signals.summary`. A link "See the Signals tab" switches to that tab. The
+  collapsed score tables, the "Signal for next <unit>" line and the "Current
+  Model Signal - as of" line are removed. The card is shown when `R.signals`
+  is present.
 - The page computes nothing: no counting, ranking, comparing scores or date
   arithmetic. `site.js` keeps its existing style (camelCase helpers, `var`,
   no build step).
@@ -395,8 +488,8 @@ uses them once the collapsed score tables are gone.
 
 ## Implementation
 
-Order: `contracts.py`, then Analytics (D1 helper first, with the trades tab's
-tests still green before anything else is added), then `web.py`, then the
+Order: `contracts.py`, then Analytics (D1 first, with the trades tab's
+existing tests green before anything else is added), then `web.py`, then the
 page. One or more commits on the branch; no staging across PRs.
 
 ## Tests
@@ -404,54 +497,90 @@ page. One or more commits on the branch; no staging across PRs.
 Follow `docs/AGENTS.md` -> Testing Conventions.
 
 **Analytics** (`tests/analytics/test_analytics.py`, beside the current-signal
-tests, using the same result-building helpers):
+tests). The existing fixtures need local extension: a trading calendar,
+per-label possession winners and score rows, and the audit column (the default
+decisions frame has no columns).
 
-- D1 boundary: `end_date` one day before `T` gives not finished; equal to `T`
-  and one day after give finished.
-- The trades tab is unchanged: for `signal_close`, the open trade's
-  `is_partial` equals `not finished` in each boundary case; for an open
-  `next_close` run that is finished by the calendar, `is_partial` is still
-  `True` while `signals.final` is the row at `T`.
+D1, the finished test and the trades tab:
+
+- As-of one day before `T`: not finished. Equal to `T` and one day after:
+  finished.
+- A future end date with observations mid-month (run date before the period
+  end): not finished; the open trade is `is_partial` with its `as_of`; the
+  current signal is the row at `T`.
+- For every case with `end_date` on or before the run date, the trades list
+  is what it is on `main`: `signal_close`, an open `next_close` run, and a
+  pinned historical end date.
+- An open `next_close` run that is finished by the calendar: the open trade
+  is still `is_partial` while `signals.final` is the row at `T`.
+- `_compute_trades_report(result, model)` called without `as_of` behaves as
+  before.
+
+D2, row mapping:
+
 - Not finished: `final` is the row before `T`, `current` the row at `T`, with
-  the right `period_end`, `target_end` and `is_final`.
+  the right `period_end`, `target_end`, `is_final` and `is_started`.
 - Finished: `final` is the row at `T`; `current` has the next two labels,
-  `prices_through is None`, `stance is None` and no tables.
+  `is_started` false, `prices_through is None`, `stance is None`, no tables.
+- The clipped run in D2 (historical `next_close`, last live return one period
+  before the last decision): `final` is the last decision row and the current
+  signal is the not-started one for the period after it.
 - A single decision row, not finished: `final is None`.
-- A NaN terminal stance on a finished run: `final.stance is None`.
-- `prices_through` is a `trading_calendar` day: with a non-trading row stamped
-  on a weekend month-end label, it is the Friday before, not the label.
-- `T` absent from the decision index: `signals is None`.
+- An empty decision index: `signals is None`.
+- An empty trade list, and a last trade episode that ends before the terminal
+  label: `signals` is still built.
+
+D4, the facts:
+
+- The two signals carry distinct score values taken at their own labels.
+- One universe's indicator frame has no row at the signal's label: that
+  universe has no table, and no other row's scores appear.
+- `prices_through`: the last calendar day in the period; a Saturday month-end
+  label with a non-trading row stamped on it gives the Friday; a period with
+  one observation gives that day; an empty calendar gives `None` on a started
+  signal.
+- A single unfinished row with no calendar, and a finished row with no
+  stance.
+- `awaiting`: a partial gap whose `window_end` is in the terminal period
+  appears on that signal only; a gap anchored in a later period than the final
+  signal does not appear on the final signal.
 - Marks and places: `ABSOLUTE` offensive (one and several possession assets),
-  `ABSOLUTE` defensive (risk-free marked), `BREADTH` with its count and
-  threshold, selection rows marked from holdings, places 1 to n, and a `RANK`
+  `ABSOLUTE` defensive (risk-free marked), a missing risk-free score (nothing
+  marked), `BREADTH` offensive with the risk-free asset configured as a gate
+  asset (all contributors marked), `BREADTH` defensive with its count and
+  threshold, selection rows marked from holdings, places 1 to n, a `RANK`
   table listed lowest first.
-- `possession_winners is None` gives no possession marks and no error.
-- Loss screen row: `override_cause == "period_loss_screen"` and the
-  `screened_out` tuple. Fallback row: `override_cause ==
-  "no_eligible_offensive"`.
-- `awaiting` is set only on the signal built from the row at `T`.
+- `possession_winners is None` gives no possession marks and no error; a
+  decisions frame with no `override_cause` column gives `None`.
+- Holdings from duplicate slots (`A, A, B`) keep order and weights.
+- Loss screen row and membership fallback row carry their `override_cause`;
+  `screened_out` is the tuple of names.
 - Every existing `current_signal` test passes unmodified.
 
 **Web** (`tests/presentation/test_web.py`), on hand-built `ModelSignals`:
 
-- Titles and lines for the Dec 16, Oct 31 and Nov 2 rows of the D2 table.
-- Each Step 1 and Step 2 sentence in D5, in its final and provisional form,
-  including singular and plural, the fallback and the plain "anything else"
-  sentence.
-- Each message case, with the tables and marks D5 prescribes.
-- Holdings text with equal and with unequal weights; the banner with no
-  holdings.
+- Titles and lines for every row of the D5 titles table, including the D2
+  examples for Dec 16, Oct 31 and Nov 2.
+- Every row of the Step 1 and Step 2 tables, in final and provisional form,
+  with singular and plural; the missing-risk-free case gives the plain
+  sentence in both forms.
+- Every message case with the tables and marks D5 prescribes, including both
+  not-started messages.
+- A step whose table is missing still has its sentence.
+- Holdings text with equal and unequal weights; the banner with no holdings.
 - Tags (`Winner`, `Positive`, `Selected`) and both score labels.
-- The summary line in each case.
+- Every row of the summary-line table.
 - The report payload has `signals` and no `signal` key; a report with no
   trades report has `signals` `None`.
-- Replace the existing `web._signal` test.
+- Replace the `web._signal` serializer test, and update the report test at
+  `tests/presentation/test_web.py` that asserts `payload["signal"]`. The
+  shared Excel fixture it builds on sets only `current_signal`, so the web
+  test supplies its own `ModelSignals`.
 
 **Contracts** (`tests/test_contracts.py`): `ModelTradesReport.signals`
 defaults to `None`; the four new records are frozen.
 
-**Excel** (`tests/presentation/test_excel.py`): no test changes. The workbook
-output for a model with a trades report is byte-for-byte what it was.
+**Excel** (`tests/presentation/test_excel.py`): no test changes.
 
 **Browser checks** (Claude at `/review-implementation`, headless Edge, light
 and dark; Codex is not required to drive a browser):
@@ -460,8 +589,8 @@ and dark; Codex is not required to drive a browser):
    tab between Summary and Active Returns; the weekly model, benchmarks and
    fixed portfolios have none.
 2. The two cards sit side by side at full width and stack in a narrow window.
-3. Titles, lines, banners and sentences match D5 for the run date, and both
-   cards print a prices-through date.
+3. Titles, lines, banners and sentences match D5 for the run date. A
+   prices-through date is printed wherever the signal has one.
 4. A marked row is highlighted with its tag and is not striped over.
 5. A table with more than 10 rows shows ten, plus any marked row beyond them,
    and "Show all" reveals the rest with the data's place numbers.
@@ -472,9 +601,11 @@ and dark; Codex is not required to drive a browser):
    tab; no collapsed scores remain.
 8. No script error on any report page.
 
-**Real CLI run (Codex).** `tassall TDM` prints the same figures as on `main`,
-and `tassall TDM --excel-results` writes a workbook whose Model Trades sheet
-is unchanged. Engine-root `tassall --publish` exits 0.
+**Real CLI run (Codex).** `tassall TDM` prints the same figures as on `main`.
+`tassall TDM --excel-results` writes a workbook whose Model Trades sheet has
+the same cells and styles as on `main`; compare the sheet's cells and styles,
+not the file's bytes, which carry variable metadata. Engine-root
+`tassall --publish` exits 0.
 
 ## Constraints
 
@@ -485,9 +616,10 @@ is unchanged. Engine-root `tassall --publish` exits 0.
   `ModelTradesReport.signals` only; it does not read `decision_data`,
   `signal_data` or `indicator_data`.
 - **All dataclasses stay in `contracts.py`.**
-- **No change to existing outputs.** Every figure, the trades list, the
-  workbook, the console block and the summary CSV are identical. In
-  particular `is_partial`, `as_of` and `current_signal` keep their values.
+- **No change to existing outputs** for any run whose end date is not in the
+  future: every figure, the trades list, the workbook, the console block and
+  the summary CSV are identical, and `current_signal` keeps its value in every
+  case. The only permitted change is the one stated in D1.
 - **xenon:** max-absolute B, cyclomatic complexity <= 10. `_report_results`
   is at 10 and must not grow.
 - **Naming.** Python stays `snake_case`.
@@ -499,18 +631,20 @@ is unchanged. Engine-root `tassall --publish` exits 0.
 Update in this change:
 
 - `docs/layers/analytics.md`: the two signals, which rows they come from, the
-  shared finished test and its calendar meaning, the `PeriodSignal` facts.
+  as-of date and the shared finished test with its calendar meaning, the
+  label-based reads, the `PeriodSignal` facts.
 - `docs/layers/presentation.md`: the Signals tab, that card text is composed
   in `web.py`, the long-table rule, the Summary pointer card, and the known
   limits (calendar alignment, part-day prices not detected).
 - `docs/USAGE.md`: a short paragraph in the publish section on reading the
   two cards.
-- Contract docstrings as given in D3.
+- Contract docstrings as given in D3, and the `RunContext` docstring (D1).
 
 Left to `/close-issue` (Claude): the decision-log entry in
 `docs/decisions/2026-12.md` with its `docs/DECISIONS.md` index line. It
-records calendar alignment as the chosen rule and that this replaces the #346
-spec's "Where it stands now" card contents.
+records calendar alignment and the as-of date as the chosen rule, the trades
+tab correction for a future end date, and that this replaces the #346 spec's
+"Where it stands now" card contents.
 
 ## Files
 
@@ -539,9 +673,23 @@ spec's "Where it stands now" card contents.
   month-end stamp from the inflation series has an all-NaN terminal decision
   row. This spec only makes the card say "No signal is available"; fixing the
   row is a separate issue.
+- The workbook's current signal reads the last score row of each universe
+  (`_build_signal_context_tables`), which D4 forbids for the new signals. It
+  is unchanged here; whether it needs the same label-based read is a separate
+  question.
 - Score history or a "trending" view.
 - The same two-signal view in the Excel workbook.
 
 ## Review log
 
-(none yet)
+**Review #1 (Codex, 2026-12-16): NO-GO, seven findings, all accepted.**
+
+| # | Finding | Outcome |
+|---|---------|---------|
+| 1 | The finished test trusted `model.end_date`, which can be an explicit future date on an open run | Accepted. D1 now judges a period against an as-of date, the earlier of the end date and the run date. The owner approved applying it to the trades tab as well, which corrects that tab for a future end date and changes nothing else. |
+| 2 | Taking the terminal period from `period_returns` can discard the newest decision (a clipped historical `next_close` run) and announce that an observed month has not started | Accepted. D2 now reads the decision index, with the clipped run as a worked example and a test. The cards state decisions, never fills. |
+| 3 | `awaiting` must be matched to the signal's period by the gap's `window_end`; an indicator frame can lack the requested label; reading the last row would show another month's scores | Accepted. D4 requires label reads throughout, defines a missing row as no table, and matches gaps by period. |
+| 4 | `prices_through=None` conflated "not started" with "no observation"; the interval was defined by the previous decision label | Accepted. `is_started` is a separate fact, the period is `(L - one period, L]`, and D5 has a title and message for each case. |
+| 5 | "Nothing beats <rf>" claimed a comparison the Signal layer may not have made; `BREADTH` can be offensive with the risk-free asset in the gate; the Summary line reused text that refers to scores "below" | Accepted. The sentence requires a marked risk-free row, `BREADTH` keeps every marked row, and the Summary line has its own table. |
+| 6 | Selection and screen records support the sentences with qualifications (duplicate-slot weights, screen record on a defensive row, `failed_held`, empty pick) | Accepted. D4 and the Step 2 table say so explicitly. |
+| 7 | Consumers and verification: the old payload key has a second test; fixtures need extending; compare workbook cells and styles, not bytes; complexities confirmed | Accepted (Tests, D6). |
