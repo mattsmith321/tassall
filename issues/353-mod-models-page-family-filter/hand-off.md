@@ -203,3 +203,16 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+
+## Implementation result (Codex, 2026-12-15)
+
+Implemented GO v3 on `mod/models-page-family-filter`. The optional display family flows from the INI through the hydrated model to successful and failed batch records. Ordinary set, sweep, dry-run and publish paths have regression coverage for their specified behavior. A two-worker CSV publish test covers file defaults, a section override, an explicit blank and an unrelated file.
+
+The models page now has counted Type and Family dropdowns, abbreviated metric headers with accessible full names, and a sortable Family column when applicable. Notes are omitted from the models-page payload and retained on individual reports. Updated the four configuration and layer docs listed in the spec.
+
+**CLI verification.** Engine-root `tassall --publish` exited 0 and built 11 reports. The empty-family catalog displayed All types (11) and omitted the Family controls. The ordinary `tassall TDM` summary matched the pre-edit baseline byte for byte at the CSV row level (source and configs matched main `2fb35aa`). The final balance was 4495, CAGR 0.0839 and maximum drawdown -0.1945. A second real publish in a temporary CSV run root produced One = Core, Two = Other and Solo = empty from three separate files.
+
+**Headless Edge.** Tested the specified 48-row fixture in light and dark modes. In both modes the wrapper and table were 1202 CSS px wide at full width. The long family and both sleeve tags each occupied two lines within their own cells. All header cells were at viewport top (0 px) after scrolling 600 px. At a 1000 CSS px layout viewport, the 1044 px table scrolled inside a 907 px wrapper, with zero page-level horizontal overflow. The filters distinguished both identical No family (2) entries and the literal All families entry. Checked the all-named fixture, combined selections, the empty row's 14-column span, search boundaries, sorting, and the engine models page and TDM report for script exceptions.
+
+**Local gates.** Full suite: 2,816 passed, one skipped, six pandas deprecation warnings. Utility suite: 28 passed. Ruff formatting and lint passed, strict mypy passed across 49 source files, Xenon passed, and pip-audit found no known vulnerabilities. Radon measured `_hydrate` at 10, `_parse_core` at 2, `_partition_overrides` at 8 and `_publish_specs` at 5.

@@ -3279,3 +3279,29 @@ def test_title_inheritance(tmp_path, extra, title):
     )
     model = make_model_store().load("STATUS-TEST", tmp_path)
     assert (model.name, model.title) == ("STATUS-TEST", title)
+
+
+@pytest.mark.parametrize("global_family", ["", "Global"])
+def test_display_family_cascade(tmp_path, global_family):
+    defaults = _required_defaults_ini("risk_free_ticker") + "risk_free_ticker: BIL\n"
+    if global_family:
+        defaults += f"family: {global_family}\n"
+    _write_ini(tmp_path / "defaults.ini", defaults)
+    cases = [
+        ("first", "family: First\n", "", "First"),
+        ("second", "family: Second\n", "", "Second"),
+        (
+            "section",
+            "family: First\n",
+            "family:   Lazy  portfolios   \n",
+            "Lazy  portfolios",
+        ),
+        ("blank", "family: First\n", "family:\n", ""),
+        ("inherit", "", "", global_family),
+    ]
+    store = ModelStore(config_dir=tmp_path)
+    for name, file_defaults, fields, expected in cases:
+        path = _write_minimal_asset_model(
+            tmp_path / f"{name}.ini", file_defaults=file_defaults, fields=fields
+        )
+        assert store.load_section(path, "MODEL").family == expected

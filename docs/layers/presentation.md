@@ -81,7 +81,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   published name for links and trading tags.
 - **`list[RunSummaryRecord]`** (batch summary and static models page) - produced by
   `Orchestrator.run_batch()`; one row per run, including failed runs. Model
-  `status` and `notes` remain attached even when a hydrated model fails later
+  `status`, `notes` and display `family` remain attached even when a hydrated model fails later
   in the pipeline.
 - **`list[VerifyResult]`** (verify console block only) - produced by
   `Orchestrator.run_verify()` after comparing each pinned run with its typed
@@ -432,6 +432,16 @@ annual, period and settings builders. The period table shares the workbook's
 holding and stance labels. Current signals and trades come from Analytics.
 Fixed-weight portfolios show their configured holdings. The Orchestrator
 resolves each model sleeve through Model Store and supplies its report link.
+
+The models table shows the display Family column after Type when any
+successful row has a model family. Type and Family dropdowns filter the rows
+together. Their counts refer to the full table. The Family dropdown appears
+with its column and includes a missing-family option when needed. Search
+matches title, summary name, type and display family. An empty selection
+reads "No model matches". The Max DD and Mkt corr headers expose their full
+names on hover and to assistive technology. Model notes appear on the
+individual report and in the Excel summary, and are omitted from the models
+page data. The display family has no effect on the run.
 
 The parent wraps any caller pages before starting the batch. After scoring,
 it writes the sortable models page, failed-model placeholders and packaged

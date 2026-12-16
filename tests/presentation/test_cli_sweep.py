@@ -758,6 +758,9 @@ class TestCoerceValue:
 
 
 class TestParseSetArg:
+    def test_display_family_parses_as_text(self):
+        assert _parse_set_arg("family=Core") == ("family", "Core")
+
     def test_date_arg(self):
         param, val = _parse_set_arg("start_date=1872-01-01")
         assert param == "start_date"
@@ -1616,6 +1619,7 @@ class TestFlatModelFieldSweeps:
             ("start_balance={10000,20000}", "start_balance"),
             ("trading_frequency={ME,W}", "trading_frequency"),
             ("open_run={0,1}", "open_run"),
+            ("family={a,b}", "family"),
         ],
     )
     def test_non_int_model_field_is_not_sweepable(self, arg, param):
@@ -2808,6 +2812,22 @@ class TestDryRun:
             monkeypatch, ["SOLO", "--config-dir", str(multi_config_dir), "--dry-run"]
         )
         assert constructed["count"] == 0
+
+    def test_dry_run_plans_display_family_override(
+        self, monkeypatch, multi_config_dir, capsys
+    ):
+        _run_cli(
+            monkeypatch,
+            [
+                "SOLO",
+                "--config-dir",
+                str(multi_config_dir),
+                "--set",
+                "family=Core",
+                "--dry-run",
+            ],
+        )
+        assert "1 run(s) would be executed" in capsys.readouterr().out
 
     def test_does_not_call_run_batch(self, monkeypatch, multi_config_dir):
         mock_orchestrator = MagicMock()

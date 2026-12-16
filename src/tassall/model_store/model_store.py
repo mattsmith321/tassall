@@ -909,6 +909,7 @@ class ModelStore:
             status=validate_model_status(model_name, status),
             notes=raw.get("notes", ""),
             title=raw.get("name", "").strip(),
+            family=raw.get("family", "").strip(),
             verify=raw.get("verify", "").strip(),
             tickers=self._parse_ticker_list(raw, "tickers", source),
             offensive_tickers=self._parse_ticker_list(raw, "offensive_tickers", source),

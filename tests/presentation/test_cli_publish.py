@@ -120,6 +120,7 @@ def test_model_failure_and_ordinary_mode(publish_cli, capsys):
         "empty",
         "invalid",
         "forbidden",
+        "forbidden-family",
         "trading",
         "overlap",
         "unowned",
@@ -127,13 +128,15 @@ def test_model_failure_and_ordinary_mode(publish_cli, capsys):
         "bad-name",
     ],
 )
-def test_preflight_stops_before_batch(publish_cli, issue):
+def test_preflight_stops_before_batch(publish_cli, issue, capsys):
     invoke, app, orch, opener = publish_cli
     opts = app.publish
     if issue == "empty":
         (app.config_dir / "models.ini").unlink()
     elif issue == "invalid":
         opts = replace(opts, set_overrides=("bogus",))
+    elif issue == "forbidden-family":
+        opts = replace(opts, set_overrides=("family=b",))
     elif issue == "forbidden":
         opts = replace(opts, set_overrides=("title=b",))
     elif issue == "trading":
@@ -152,6 +155,8 @@ def test_preflight_stops_before_batch(publish_cli, issue):
     with pytest.raises(SystemExit) as error:
         invoke("--publish", app=replace(app, publish=opts))
     assert error.value.code == 2
+    if issue == "forbidden-family":
+        assert "[publish] set cannot override family" in capsys.readouterr().err
     orch.run_batch.assert_not_called()
     opener.assert_not_called()
     assert not app.output_dir.exists()
@@ -281,11 +286,8 @@ def test_changed_input_stops_cli_before_run(publish_cli, monkeypatch, change):
         assert (build / "sentinel").exists() and not (build / "models").exists()
 
 
-def test_csv_blends_link_and_pin_distinct_sections(tmp_path, monkeypatch):
-    from tassall.contracts import RunSpec
-    from tassall.orchestrator import Orchestrator
-    from tests.presentation.test_web import read_page
-
+@pytest.fixture
+def csv_configs(tmp_path):
     configs = tmp_path / "configs"
     configs.mkdir()
     defaults = (
@@ -293,6 +295,15 @@ def test_csv_blends_link_and_pin_distinct_sections(tmp_path, monkeypatch):
         "benchmark_ticker: CSV|CASH\nrisk_free_ticker: CSV|CASH\ninflation_ticker: CSV|CASH\n"
     )
     (configs / "defaults.ini").write_text(defaults)
+    return configs
+
+
+def test_csv_blends_link_and_pin_distinct_sections(tmp_path, monkeypatch, csv_configs):
+    from tassall.contracts import RunSpec
+    from tassall.orchestrator import Orchestrator
+    from tests.presentation.test_web import read_page
+
+    configs = csv_configs
     asset = "\nstrategy: ASSET\ndescription: Cash\nticker: CASH\n"
     (configs / "sleeves.ini").write_text("[Straße]" + asset + "[Strasse]" + asset)
     (configs / "single.ini").write_text("[Solo]" + asset)
@@ -347,3 +358,39 @@ def test_csv_blends_link_and_pin_distinct_sections(tmp_path, monkeypatch):
         and not ordinary[0].constituents
         and not ordinary[0].report_file
     )
+
+
+def test_csv_publish_display_family(tmp_path, monkeypatch, csv_configs):
+    from tests.presentation.test_web import read_page
+
+    asset = "\nstrategy: ASSET\ndescription: Cash\nticker: CASH\n"
+    (csv_configs / "group.ini").write_text(
+        "[DEFAULT]\nfamily: Core\n[Inherited]"
+        + asset
+        + "[Changed]"
+        + asset
+        + "family: Other\n"
+        + "[Cleared]"
+        + asset
+        + "family:\n"
+    )
+    (csv_configs / "solo.ini").write_text("[Solo]" + asset)
+    app = replace(
+        load_app_config(),
+        config_dir=csv_configs,
+        output_dir=tmp_path / "output",
+        cache_dir=tmp_path / "cache",
+        publish=PublishConfig(),
+    )
+    monkeypatch.setattr(cli, "load_app_config", lambda: app)
+    monkeypatch.setattr(cli, "_open_file", lambda path: None)
+    monkeypatch.setattr(sys, "argv", ["tassall", "--publish", "--workers", "2"])
+    cli.main()
+    rows = read_page(app.output_dir / "site" / "index.html")["models"]
+    assert {r["name"]: r["family"] for r in rows} == {
+        "Inherited": "Core",
+        "Changed": "Other",
+        "Cleared": "",
+        "Solo": "",
+    }
+    assert all("notes" not in row for row in rows)

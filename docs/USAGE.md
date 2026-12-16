@@ -78,6 +78,10 @@ every other row. When a model qualifies for two tags, the name listed first
 decides. Where two files share a section name, use the displayed
 `Section (file.ini)` spelling.
 
+Filter the models table by Type or search by title, name, type or model
+family. Set `family:` under a config file's `[DEFAULT]` to show a Family
+column and dropdown on the models page. This display label has no runtime effect.
+
 Explicit CLI logging flags and `TASSALL_DEBUG` override the configured logging
 default. `config_dir` supplies standard models plus `defaults.ini` and
 `backfills.ini`; `data_dir` is the root containing tracked CSV return-series
