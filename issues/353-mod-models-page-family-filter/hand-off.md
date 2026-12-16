@@ -216,3 +216,59 @@ The models page now has counted Type and Family dropdowns, abbreviated metric he
 **Headless Edge.** Tested the specified 48-row fixture in light and dark modes. In both modes the wrapper and table were 1202 CSS px wide at full width. The long family and both sleeve tags each occupied two lines within their own cells. All header cells were at viewport top (0 px) after scrolling 600 px. At a 1000 CSS px layout viewport, the 1044 px table scrolled inside a 907 px wrapper, with zero page-level horizontal overflow. The filters distinguished both identical No family (2) entries and the literal All families entry. Checked the all-named fixture, combined selections, the empty row's 14-column span, search boundaries, sorting, and the engine models page and TDM report for script exceptions.
 
 **Local gates.** Full suite: 2,816 passed, one skipped, six pandas deprecation warnings. Utility suite: 28 passed. Ruff formatting and lint passed, strict mypy passed across 49 source files, Xenon passed, and pip-audit found no known vulnerabilities. Radon measured `_hydrate` at 10, `_parse_core` at 2, `_partition_overrides` at 8 and `_publish_specs` at 5.
+
+## Implementation review (Claude, 2026-12-15)
+
+Reviewed `da24340` against spec GO v3. Outcome: ready to merge, no fixes.
+
+**Independent checks.**
+- Full suite 2844 passed, 1 skipped (includes `utilities/tests`). Ruff format
+  and lint, strict mypy (49 files), xenon and pip-audit clean.
+- Engine-root `tassall --publish` exit 0, 11 reports. `tassall TDM` output is
+  identical to the same run on main's source (`git archive main`).
+- Scratch run root (copy of the engine configs with `family:` under
+  `[DEFAULT]` in five files, `trading = ["TDM"]`): publish exit 0; each row
+  carries its file's family, files without the key give an empty family, no
+  row has a `notes` key.
+- Real CLI, the three override paths of D4: `--set family=Core` returns a
+  failed row with the annotation message; `--sweep family={a,b}` stops in the
+  CLI with the "not sweepable" message; `--set family=Core --dry-run` plans
+  one run.
+
+**Browser checks (headless Edge, spec Tests 1 to 9).** Width fixture built per
+D8 with the real `assemble_site`.
+- Check 1, engine page: 13 columns, no Family column or dropdown, Type
+  dropdown "All types (11) / Benchmark (4) / Tactical (7)", no chips, no notes
+  line, "Max DD" and "Mkt corr" carry the full names as `title` and
+  `aria-label`.
+- Check 2: Family directly after Type; Family dropdown reads exactly
+  "All families (48) / Accelerating Dual Momentum (1) / All families (1) /
+  Blends (1) / Mutual Funds (41) / No family (2) / No family (2)". The first
+  "No family" shows Gamma and Delta, the last shows Epsilon and Zeta, the
+  literal "All families" shows Eta.
+- Check 3, all-named fixture (46 rows): the list ends with the single literal
+  "No family (2)".
+- Check 4: Asset with literal "No family" gives Gamma and Delta; Asset with
+  the missing entry gives Zeta; Tactical with Blends gives "No model matches"
+  spanning 14 columns, and the header still sorts.
+- Check 5: option texts unchanged after picks and a search.
+- Check 6: "blends" finds Core, "mutual" finds 41, "tactical" finds Alpha and
+  Eta, "OWNER-ONLY-NOTE" and "antonacci) core" find nothing, "antonacci)"
+  finds Core.
+- Check 7: ascending and descending both end with the blank families.
+- Check 8, width: full width wrapper 1202, table 1202, class `fits`; nothing
+  runs out of a cell; sleeve tags wrap to two lines; header cells at 0px after
+  scrolling 600px. At a 1000px viewport: wrapper 907, table 1044, no `fits`,
+  no page-level overflow.
+- Check 9: no script error on the fixture, the engine models page or the TDM
+  report, light and dark. Screenshots of the fixture read correctly in both.
+
+**Diff review.** Python matches D2 to D6 line for line. `site.js` builds each
+dropdown once from the rows, selects by position with the exact value stored,
+and joins the four search fields with a line break. Docs listed in the spec
+are updated. One note left as is: the shared `picker` would label a blank
+Type "No family", which cannot occur because `model_type` never returns an
+empty string.
+
+**Not covered here.** A real (non-headless) browser, and the owner's own
+catalog with its families set.
