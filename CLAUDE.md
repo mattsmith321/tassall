@@ -110,6 +110,15 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `docs/layers/presentation.md` -> "Folder safety". The site pages obey the
   zero-computation rule too: `web.py` and `site.js` only arrange, format,
   colour and scale.
+- **Report signals (#357)** - a period is finished by the calendar, judged
+  against the as-of date (the earlier of the model's end date and the run
+  date), and the Signals tab and the Model Trades tab share that one test
+  (`_period_finished`). The two report signals are read from the decision
+  index, by label: never from the last live return, and never from "the last
+  row" of a frame, because the frames do not all end at the same month. The
+  workbook's `current_signal` is a separate, unchanged record. Card text is
+  composed in `web.py` and states only what the engine recorded. Details:
+  `docs/layers/analytics.md` and the 2026-12-16 decision entry.
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
