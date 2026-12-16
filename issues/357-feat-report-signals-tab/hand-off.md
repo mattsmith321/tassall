@@ -387,3 +387,72 @@ Verification on Windows:
 - Ruff format and lint passed. Mypy passed on 49 source files. Xenon passed with max absolute B, max module B and average A. Radon measured `_report_results` at 9. The locked-requirements pip-audit found no known vulnerabilities.
 - Both ordinary TDM and TDM with Excel output matched the pre-change console summary, including final balance 4,494 and CAGR 0.0838. Compared the pre-change and post-change TDM workbooks: all 486 worksheet positions in the Model Trades surface (worksheet name `Trades`) matched in value, data type, style and number format.
 - Engine-root publish exited 0 and built 11 local reports. Headless Edge opened every report in wide/light and narrow/dark configurations. Six monthly tactical reports had the Signals tab immediately after Summary. The Summary link selected it, cards switched from side by side to stacked, marked rows stayed visible, and expand controls revealed the remaining rows. The pinned December 2003 Universe-Demo report showed January as upcoming. No browser script exceptions were observed.
+
+## Implementation review (Claude, 2026-12-16)
+
+Reviewed `f2e06e1` against spec GO v5. Outcome: ready to merge after two small
+fixes made at review.
+
+**Fixes made at review.**
+- **"Has not started" is now only said of a live run.** The engine's own
+  `Universe-Demo` example, pinned to `end_date: 2003-12-31`, rendered
+  "January 2004 has not started." in a report built in December 2026. The
+  implementation followed the spec; the spec defined "upcoming" against the
+  as-of date, which for a pinned run is its end date. `is_upcoming` now also
+  requires `model.open_run`, and the other message drops "yet" to read "This
+  run has no signal for <S>.". Analytics, the presenter, the contract comment,
+  three tests, the Analytics layer doc and the spec (D2, D3, D4, D5, Tests,
+  Review log) are updated.
+- **The "Show all <n>" control** was an unstyled browser button. It now has a
+  class and reads as a link (`site.js`, `site.css`).
+
+**Independent checks.**
+- Full suite 2863 passed, 1 skipped (includes `utilities/tests`), before and
+  after the fixes. Ruff format and lint, strict mypy (49 files), xenon and
+  pip-audit clean.
+- Existing outputs unchanged: for TDM, ADM, ADM-MB, BAA-Aggressive,
+  BAA-Balanced, Universe-Demo, TDM-W and SPY, the metrics, the last trades,
+  the trade count and `current_signal` printed from this branch are identical
+  to the same run on main's source (`git archive main`), with a fixed
+  `RunContext`. `excel.py`, `cli.py` and `orchestrator.py` are untouched.
+- Engine-root `tassall --publish` exit 0, 11 reports.
+
+**Browser checks (headless Edge, spec Tests 1 to 8).**
+- Check 1: the six monthly tactical reports have Signals directly after
+  Summary. The weekly model, the benchmarks and the fixed portfolio have none.
+- Check 2: side by side at full width, stacked at 670px, on every report.
+- Check 3, TDM on the run date: "November 2026 signals for December 2026",
+  "Final. Prices through Nov 30, 2026.", "Hold VEU for December 2026", "SPY
+  beats BIL, so the model is offensive.", "VEU has the best score, so the
+  model holds VEU."; and "Current data (as of Dec 16, 2026) for January
+  2027", "Provisional until December 2026 is finished.", "Leaning to BND for
+  January 2027", "Nothing beats BIL, so the model would be defensive.". The
+  scores match the mock. ADM, BAA-Aggressive (breadth wording, singular and
+  plural) and Universe-Demo (five winners named) also read correctly.
+- Check 4: marked rows carry the wash colour and their tag, including on
+  even rows, in light and dark.
+- Check 5, on a synthetic 30-row table with marks at places 1, 2 and 14: rows
+  1 to 10 and 14 are shown, "Show all 30" reveals all 30 and then hides
+  itself; the dimmed table shows 10 of 15.
+- Check 6: publishing with `end_date=2026-11-30` shows November as final and
+  "This run has no signal for December 2026. The November 2026 signals are
+  the latest." on the second card. After the fix above a pinned run cannot
+  show "has not started"; that wording is covered by the unit tests.
+- Check 7: the Summary card shows "Holding ...", the final-signal line and
+  the link; the link opens the Signals tab; no collapsed scores remain.
+- Check 8: no script error on any of the 11 reports, light and dark.
+
+**Diff review.** Analytics follows D1, D2 and D4: eligible labels first, the
+decision index for `T`, every frame read by label, gaps matched by
+`window_end`, `_build_current_model_signal` untouched. `web.py` composes all
+text and its tables are ordered as D5 requires. The page computes nothing
+beyond the permitted row count.
+
+**Differences from the mock, left as they are.** The mock set the holding in
+the banner and the key word of each sentence in bold. The spec carries these
+as plain strings and the page shows them without bold.
+
+**Not covered here.** A real (non-headless) browser; the owner's catalog,
+including models with 100 to 200 names, the loss screen and rank weighting,
+none of which exist in the engine's examples (they are covered by unit tests
+only); a real last-calendar-day run.

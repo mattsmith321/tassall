@@ -484,7 +484,7 @@
       var head = h('tr', null, h('th', { class: 'l num', text: '#' }), h('th', { class: 'l', text: 'Asset' }), h('th', { text: t.score_label }));
       var block = h('div', { class: 'scroll' }, h('table', { class: dim ? 'sig dim' : 'sig' }, h('thead', null, head), body));
       if (extra.length) {
-        var control = h('button', { type: 'button', text: 'Show all ' + t.rows.length });
+        var control = h('button', { type: 'button', class: 'more', text: 'Show all ' + t.rows.length });
         control.addEventListener('click', function () {
           extra.forEach(function (row) { row.hidden = false; });
           control.hidden = true;

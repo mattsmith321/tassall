@@ -154,7 +154,10 @@ Producer behavior for `trades_report`:
   calendar date in that month. Partial gaps are matched by their price
   anchor. A missing universe row contributes no table. Analytics supplies
   best-first places, selection marks, breadth facts and the flags for an
-  upcoming period or a price stamp ahead of the run date.
+  upcoming period or a price stamp ahead of the run date. Only an open run
+  can have an upcoming period: a run pinned to a past end date has no later
+  decision because it stops there, not because the next month has yet to
+  begin.
 - `CurrentModelSignal.awaiting` preserves partial-gap ticker order from Market
   Data. A non-empty list marks the terminal stance and selected assets as having
   been computed from a partial ranked field. The selected assets remain stored

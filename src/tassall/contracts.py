@@ -1077,7 +1077,7 @@ class PeriodSignal:
     target_end: date  # label of the period the decision applies to
     is_final: bool
     is_started: bool  # False only for a period with no decision row
-    is_upcoming: bool  # no row, and the period begins after the as-of date
+    is_upcoming: bool  # no row on an open run whose next period has not begun
     prices_through: date | None  # last calendar day in the period; None if none
     prices_ahead: bool  # prices_through is later than the as-of date
     stance: str | None  # "offensive" | "defensive"; None = no decision

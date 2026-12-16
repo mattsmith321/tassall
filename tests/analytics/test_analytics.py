@@ -547,6 +547,7 @@ def test_mixed_lookbacks_and_stale_calendar(daily_universe, terminal):
     model = replace(
         model,
         end_date=as_of,
+        open_run=True,
         taa_config=replace(model.taa_config, **{daily_universe: daily}),
     )
     result, _, _ = _run_pipeline_from_indicators(
@@ -577,10 +578,15 @@ def test_signal_calendar_boundaries(as_of, partial, upcoming):
     result = _signal_result(index)
     # PriceData defaults to the price index during construction.
     result.price_data.trading_calendar = pd.DatetimeIndex([])
-    model = _make_trades_model(as_of)
+    model = replace(_make_trades_model(as_of), open_run=True)
     report = _compute_trades_report(result, model)
     assert report.trades[-1].is_partial == partial
     assert report.signals.current.is_upcoming == upcoming
+    # A run pinned to a past end date never calls its next period upcoming.
+    pinned = _compute_trades_report(result, replace(model, open_run=False)).signals
+    assert not pinned.current.is_upcoming
+    assert replace(pinned.current, is_upcoming=upcoming) == report.signals.current
+    assert pinned.final == report.signals.final
     assert report.signals.current.prices_through is None
     assert report.signals.current.is_started == partial
     assert (report.signals.final is None) == partial
@@ -588,7 +594,7 @@ def test_signal_calendar_boundaries(as_of, partial, upcoming):
         assert not report.signals.current.tables
         assert report.signals.final.period_end <= as_of
     next_close = _compute_trades_report(
-        result, replace(model, trade_execution="next_close", open_run=True)
+        result, replace(model, trade_execution="next_close")
     )
     assert next_close.trades[-1].is_partial
     assert next_close.signals == report.signals
@@ -696,7 +702,9 @@ def test_historical_next_close_cards_use_unclipped_decisions():
     assert result.period_returns.index[-1].date() == date(2024, 2, 29)
     assert report.signals.final.period_end == end
     assert report.signals.final.prices_through == date(2024, 3, 29)
-    assert not report.signals.current.is_started and report.signals.current.is_upcoming
+    # A historical run is pinned to its end date, so April is not "upcoming".
+    assert not report.signals.current.is_started
+    assert not report.signals.current.is_upcoming
     assert report.signals.current.period_end == date(2024, 4, 30)
 
 

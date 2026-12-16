@@ -261,7 +261,7 @@ def _signal_message(signal: PeriodSignal, final: PeriodSignal | None) -> str | N
         message = (
             f"{month} has not started."
             if signal.is_upcoming
-            else f"This run has no signal for {month} yet."
+            else f"This run has no signal for {month}."
         )
         if final and final.stance and not final.awaiting:
             message += f" The {final.period_end:%B %Y} signals are the latest."

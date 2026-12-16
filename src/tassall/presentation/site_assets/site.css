@@ -200,6 +200,9 @@ table.sig .pick { font-size: 11px; font-weight: 600; margin-left: 8px; padding: 
 table.sig.dim { opacity: .6; }
 .result { margin: 8px 0 0; font-size: 13.5px; }
 .nodata { margin: 18px 0 6px; padding: 14px; border-radius: 10px; border: 1px dashed var(--axis); color: var(--text-secondary); }
+/* The "Show all" control under a long score table reads as a link, not a browser button. */
+.sigcard button.more { font: inherit; font-size: 12.5px; margin: 6px 0 0; padding: 0; border: 0; background: none; color: var(--link); cursor: pointer; }
+.sigcard button.more:hover { text-decoration: underline; }
 
 
 /* page tabs on a model report */

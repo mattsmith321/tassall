@@ -314,7 +314,7 @@ def test_pick_sentences(is_final):
     "upcoming,message",
     [
         (True, "November 2026 has not started."),
-        (False, "This run has no signal for November 2026 yet."),
+        (False, "This run has no signal for November 2026."),
     ],
 )
 def test_no_row_and_waiting_cards(upcoming, message):

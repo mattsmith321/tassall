@@ -194,7 +194,7 @@ Worked dates for a monthly model:
 | Fri 2026-10-30 | 2026-10-31 | no | September row, for October | October row, for November |
 | Sat 2026-10-31 | 2026-10-31 | yes | October row, for November | no row (November, upcoming) |
 | Mon 2026-11-02 | 2026-11-30 | no | October row, for November | November row, for December |
-| 2024-03-31, `next_close`, prices to Mar 29 | 2024-03-31 | yes | March row, for April | no row (April, upcoming) |
+| 2024-03-31 (a closed run), `next_close`, prices to Mar 29 | 2024-03-31 | yes | March row, for April | no row (April, not upcoming) |
 | 2020-05-31, last decision label 2020-04-30 | 2020-04-30 | yes | April row, for May | no row (May, not upcoming) |
 | 2020-03-15, decision labels through 2020-04-30 | 2020-03-31 | no | February row, for March | March row, for April |
 
@@ -249,7 +249,7 @@ class PeriodSignal:
     target_end: date              # label of the period the decision applies to
     is_final: bool
     is_started: bool              # False only for a period with no decision row
-    is_upcoming: bool             # no row, and the period begins after the as-of date
+    is_upcoming: bool             # no row on an open run whose next period has not begun
     prices_through: date | None   # last calendar day in the period; None if none
     prices_ahead: bool            # prices_through is later than the as-of date
     stance: str | None            # "offensive" | "defensive"; None = no decision
@@ -348,8 +348,10 @@ period itself, not by the previous decision label.
 
 **The signal with no row** (when `finished`): `period_end = (T + one
 period).date()`, `target_end = (T + two periods).date()`, `is_final=False`,
-`is_started=False`, `is_upcoming = as_of <= T.date()` (the period after `T`
-begins the day after `T`), `prices_through=None`, `prices_ahead=False`,
+`is_started=False`, `is_upcoming = model.open_run and as_of <= T.date()`
+(the period after `T` begins the day after `T`; a run pinned to a past end
+date is never upcoming, because it has no later decision for the plain reason
+that it stops there), `prices_through=None`, `prices_ahead=False`,
 `stance=None`, empty `holdings`,
 `tables`, `screened_out` and `awaiting`, `override_cause=None`, breadth fields
 `None`, `possession_mode` and `risk_free` from the model.
@@ -409,7 +411,7 @@ banner and steps. The first matching row applies:
 |------|---------|--------|
 | Final absent | `No finished period yet.` | none |
 | Current, no row, `is_upcoming` | `<S> has not started.` | none |
-| Current, no row, not upcoming | `This run has no signal for <S> yet.` | none |
+| Current, no row, not upcoming | `This run has no signal for <S>.` | none |
 | `awaiting` is not empty | `Waiting for prices for <list>. The scores below are incomplete, so no pick is shown.` | every table present, under the headings "Possession scores", "Offensive scores", "Defensive scores", with no row marked |
 | `stance is None` | `No signal is available for <S>.` | none |
 
@@ -601,7 +603,7 @@ D2, row mapping:
 
 - Not finished: `final` is the row before `T`, `current` the row at `T`, with
   the right `period_end`, `target_end`, `is_final` and `is_started`.
-- Finished, as-of equal to `T`: `final` is the row at `T`; `current` has the
+- Finished, as-of equal to `T`, on an open run: `final` is the row at `T`; `current` has the
   next two labels, `is_started` false, `is_upcoming` true, `prices_through is
   None`, `stance is None`, no tables.
 - A stale run: the as-of date is a full period or more after `T`. `current`
@@ -615,7 +617,10 @@ D2, row mapping:
   at that label has `stance is None`).
 - The clipped run in D2 (historical `next_close`, last live return one period
   before the last decision): `final` is the last decision row and the current
-  signal is the no-row one for the period after it, with `is_upcoming` true.
+  signal is the no-row one for the period after it, not upcoming because the
+  run is closed.
+- As-of equal to `T` on a closed run (`open_run` false): `is_upcoming` is
+  false, and everything else matches the open run.
 - A single decision row, not finished: `final is None`.
 - An empty decision index: `signals is None`.
 - Decisions later than the as-of period are ignored: with an as-of date of
@@ -834,3 +839,12 @@ notes, both accepted with no design change:
 |---|------|---------|
 | 3 | D1 said the two tabs' last periods differ only when Simulation clips the live tail; they also differ when D2 filters later decisions. Scope's statement that every monthly tactical report gets the tab is subject to D2 | D1 now names both cases and says "last eligible decision label". Scope says a report whose `signals` is `None` has no tab. |
 | 4 | In the March regression, April's decision facts are excluded while April remains the March signal's target month | The test wording says so. |
+
+**Implementation review (Claude, 2026-12-16): one correction made at review.**
+The engine's own `Universe-Demo` example, pinned to `end_date: 2003-12-31`,
+rendered "January 2004 has not started." in a report built in December 2026.
+The spec had defined "upcoming" against the as-of date, which for a pinned
+run is its end date. `is_upcoming` now also requires `model.open_run`, so
+only a live run can say a month has not started, and the other message drops
+"yet" to read "This run has no signal for <S>.", which is true of a stale run
+and of a pinned one alike. D2, D3, D4, D5 and the Tests are updated to match.

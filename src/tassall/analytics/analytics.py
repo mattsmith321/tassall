@@ -577,8 +577,12 @@ def _build_model_signals(
     if _period_finished(as_of, terminal):
         return ModelSignals(
             final=_decision_signal(result, model, terminal, as_of, is_final=True),
+            # "Not started" is only true of a live run: a run pinned to a past
+            # end date has no later decision because it stops there.
             current=_empty_period_signal(
-                model, terminal + offset, upcoming=as_of <= terminal.date()
+                model,
+                terminal + offset,
+                upcoming=model.open_run and as_of <= terminal.date(),
             ),
         )
     final = None
