@@ -457,6 +457,15 @@ the window (#352). In a narrower window the table scrolls sideways and the
 header scrolls away with the page. Each page embeds its own JSON payload and works
 when opened directly from disk. Caller HTML is trusted content.
 
+Every table on the site has a filled header band and a faint tint on every
+second row (#358). The band is a solid colour, because the models header pins
+over the rows that scroll under it. The tint never replaces a cell's own
+colour: heat-coloured cells and highlighted rows keep theirs, the monthly
+returns grid is not striped at all, and group heading rows are left plain. A
+plain table in a caller's page gets the same band and tint. The two colours
+are the `--head` and `--stripe` variables in `site.css`, each with a light and
+a dark value.
+
 The Drawdowns tab lists each side's ranked episodes below the chart, with
 period counts worded in the model's units. Monthly durations use years and
 months. The Rolling Returns tab follows Drawdowns when a monthly model has a
