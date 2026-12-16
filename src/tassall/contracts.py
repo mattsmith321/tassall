@@ -904,7 +904,7 @@ class RunContext:
         makes same-model runs submitted in one batch produce distinct files;
         callers must not treat this wall-clock value as a stable identifier.
     timestamp : datetime
-        Wall-clock time at the start of this run (UTC). Stored as a
+        Naive local wall-clock time immediately before Analytics. Stored as a
         datetime object; the Presentation layer formats it for display.
     """
 
@@ -1050,17 +1050,69 @@ class CurrentModelSignal:
     awaiting: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class PeriodSignalRow:
+    """One scored asset in a period signal table."""
+
+    place: int  # 1-based position, best first
+    ticker: str
+    score: float
+    is_marked: bool  # possession table: a Gate 1 winner; selection table: held
+
+
+@dataclass(frozen=True)
+class PeriodSignalTable:
+    """One universe's scores for one period, best first."""
+
+    universe: str  # "possession" | "offensive" | "defensive"
+    weighting: str  # "PERF" | "RANK"
+    rows: tuple[PeriodSignalRow, ...]
+
+
+@dataclass(frozen=True)
+class PeriodSignal:
+    """A model's decision for one period, with the facts behind it."""
+
+    period_end: date  # label of the period the scores come from
+    target_end: date  # label of the period the decision applies to
+    is_final: bool
+    is_started: bool  # False only for a period with no decision row
+    is_upcoming: bool  # no row on an open run whose next period has not begun
+    prices_through: date | None  # last calendar day in the period; None if none
+    prices_ahead: bool  # prices_through is later than the as-of date
+    stance: str | None  # "offensive" | "defensive"; None = no decision
+    holdings: tuple[tuple[str, float], ...]  # (ticker, weight), display order
+    possession_mode: str  # "ABSOLUTE" | "BREADTH"
+    risk_free: str  # risk-free ticker
+    breadth_count: int | None
+    breadth_threshold: int | None
+    override_cause: str | None  # "period_loss_screen" | "no_eligible_offensive"
+    screened_out: tuple[str, ...]
+    awaiting: tuple[str, ...]
+    tables: tuple[PeriodSignalTable, ...]
+
+
+@dataclass(frozen=True)
+class ModelSignals:
+    """The final and in-progress signals of a monthly tactical model."""
+
+    final: PeriodSignal | None  # None = no finished period yet
+    current: PeriodSignal  # is_started False when the period has no row
+
+
 @dataclass
 class ModelTradesReport:
     """
     Trade episodes plus the forward-looking terminal model signal.
 
     trades contains the final currently held episode marked is_open. The current
-    signal is None when the terminal decision stance is unavailable.
+    signal is None when the terminal decision stance is unavailable. The workbook
+    reads current_signal. The report site reads the period decisions in signals.
     """
 
     trades: list[ModelTrade]
     current_signal: CurrentModelSignal | None
+    signals: ModelSignals | None = None
 
 
 @dataclass(frozen=True)

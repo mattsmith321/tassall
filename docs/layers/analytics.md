@@ -131,18 +131,33 @@ Producer behavior for `trades_report`:
   k/n rule as Allocation;
 - model and benchmark returns compound over the complete episode. Any missing
   benchmark period makes both benchmark and excess return NaN;
-- terminal partialness preserves the period-relative
-  `Model.end_date < terminal ME label` rule. It additionally marks an
-  `open_run` terminal episode partial under `next_close` when the bounded signal
-  frame still ends within that terminal period, meaning the return is marked at
-  its latest signal close and strict next-close execution has not occurred.
-  `signal_close` behavior is unchanged, and a genuinely clipped next-close run
-  whose last booked period precedes the signal edge remains non-partial;
+- the final currently held episode is partial if its last live period ends
+  after the earlier of the requested end date and the local report date.
+  This also covers a `signal_close` run with an explicit future end date.
+  An open `next_close` episode can remain partial at month-end when its
+  return is still marked at the latest signal close. A clipped historical
+  run whose last booked period has finished retains that period's return.
 - the forward-looking stance and selected assets come from terminal
   `DecisionData`, with distinct tickers and aggregate weights carried in
   parallel tuples. Terminal LBP scores are display context only. In BREADTH
   mode, the positive count uses exactly Signal's configured possession-asset
   set, including an explicitly listed risk-free ticker.
+- The report site's `ModelTradesReport.signals` contains the final and
+  provisional monthly decisions. Analytics caps the requested end date at the
+  run's local date. A decision period finishes on its last calendar day. Only
+  labels up to the end of the as-of month qualify. On a finished period the
+  last eligible decision is final and the next card has no row. During an
+  unfinished period the previous decision is final if present. Simulation
+  may have clipped the live returns before these decisions.
+- Each `PeriodSignal` reads holdings, overrides, selection scores and
+  possession winners at its own label. Its price stamp is the last canonical
+  calendar date in that month. Partial gaps are matched by their price
+  anchor. A missing universe row contributes no table. Analytics supplies
+  best-first places, selection marks, breadth facts and the flags for an
+  upcoming period or a price stamp ahead of the run date. Only an open run
+  can have an upcoming period: a run pinned to a past end date has no later
+  decision because it stops there, not because the next month has yet to
+  begin.
 - `CurrentModelSignal.awaiting` preserves partial-gap ticker order from Market
   Data. A non-empty list marks the terminal stance and selected assets as having
   been computed from a partial ranked field. The selected assets remain stored

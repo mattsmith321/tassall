@@ -398,7 +398,6 @@
     var bname = R.benchmark || 'Benchmark', self = !R.bench;
     var C1 = cssVar('--series-1'), C2 = cssVar('--series-2');
     var unit = {Weekly:'week', Monthly:'month', Daily:'day'}[R.model.period_label] || 'period';
-    var param = function (k) { var p = R.params.filter(function (x) { return x.key === k; })[0]; return p ? p.value : null; };
     var dates = P.map(function (p) { return p.d; });
     var bmap = {}; B.forEach(function (p) { bmap[p.d] = p; });
     var init = sum['Initial Balance'];
@@ -463,25 +462,54 @@
         });
         card.appendChild(bar); card.appendChild(lg); return card;
       }
-      if (!R.signal) return null;
+      if (!R.signals) return null;
       var open = R.trades.filter(function (t) { return t.is_open; })[0];
-      var sc = h('div', { class: 'card' }, h('h2', { text: 'Where it stands now' }),
-        h('p', { class: 'sub', text: R.signal.title.replace('Current Model Signal - ', '') }));
+      var sc = h('div', { class: 'card' }, h('h2', { text: 'Where it stands now' }));
       if (open) sc.appendChild(h('div', { class: 'signal', text: 'Holding ' + open.asset + ' (' + open.poss + ') since ' + monthLabel(open.start) }));
-      if (R.signal.next) sc.appendChild(h('div', { class: 'sub', text: 'Signal for next ' + unit + ': ' + R.signal.next }));
-      sc.appendChild(details('Show the scores behind the signal', function () {
-        var cols = h('div', { class: 'cols' });
-        R.signal.tables.forEach(function (t) {
-          var rows = t.rows.length > 10 ? t.rows.slice(0, 10) : t.rows;
-          var columns = [{label:'Asset',left:true,get:r=>r[0]}, {label:'Score',get:r=>t.weighting === 'RANK' ? dec(r[1]) : pct(r[1],2)}];
-          var block = h('div',null,h('h3',{text:t.name}),table(columns,rows));
-          if (t.rows.length > 10) block.appendChild(details('Show all', () => table(columns,t.rows.slice(10))));
-          cols.appendChild(block);
-        });
-        var wt = param('LBP Weighting');
-        return h('div', null, cols, wt ? h('p', { class: 'sub', text: 'Scores are listed best first. This model ranks by ' + (wt === 'RANK' ? 'rank, so lower is better.' : 'return, so higher is better.') }) : null);
-      }));
+      sc.appendChild(h('p', { text: R.signals.summary }));
+      sc.appendChild(h('a', { href: '#signals', text: 'See the Signals tab' }));
       return sc;
+    }
+
+    function signalTable(t, dim) {
+      var body = h('tbody'), extra = [];
+      t.rows.forEach(function (r) {
+        var row = h('tr', { class: r[3] ? 'win' : null },
+          h('td', { class: 'l num', text: r[0] }),
+          h('td', { class: 'l' }, r[1], r[3] ? h('span', { class: 'pick', text: t.tag }) : null),
+          h('td', { text: t.weighting === 'PERF' ? pct(r[2], 2) : dec(r[2]) }));
+        if (r[0] > 10 && !r[3]) { row.hidden = true; extra.push(row); }
+        body.appendChild(row);
+      });
+      var head = h('tr', null, h('th', { class: 'l num', text: '#' }), h('th', { class: 'l', text: 'Asset' }), h('th', { text: t.score_label }));
+      var block = h('div', { class: 'scroll' }, h('table', { class: dim ? 'sig dim' : 'sig' }, h('thead', null, head), body));
+      if (extra.length) {
+        var control = h('button', { type: 'button', class: 'more', text: 'Show all ' + t.rows.length });
+        control.addEventListener('click', function () {
+          extra.forEach(function (row) { row.hidden = false; });
+          control.hidden = true;
+        });
+        block.appendChild(control);
+      }
+      return block;
+    }
+
+    function signalCard(data) {
+      var card = h('div', { class: 'card sigcard' }, h('h2', { text: data.title }),
+        data.sub ? h('p', { class: 'sub', text: data.sub }) : null);
+      if (data.message) card.appendChild(h('p', { class: 'nodata', text: data.message }));
+      else card.appendChild(h('div', { class: 'call ' + data.stance },
+        h('span', { class: 'stance', text: data.stance }), h('span', { class: 'what', text: data.call })));
+      data.steps.forEach(function (step, i) {
+        card.appendChild(h('h3', null, data.message ? null : h('span', { class: 'step', text: i === 0 ? '1' : '2' }), step.heading));
+        if (step.table) card.appendChild(signalTable(step.table, false));
+        if (step.result) card.appendChild(h('p', { class: 'result', text: step.result }));
+      });
+      if (data.unused) {
+        card.appendChild(h('h3', { class: 'unused' }, data.unused.heading, h('span', { text: '(not used)' })));
+        card.appendChild(signalTable(data.unused.table, true));
+      }
+      return card;
     }
 
     var TABS = [];
@@ -508,6 +536,9 @@
         { label: 'Market correlation', get: function (r) { return dec(r['Market Correlation']); } }], rows)));
       el.appendChild(growthCard(340));
       if (A.length) el.appendChild(annualCard());
+    } });
+    if (R.signals) TABS.push({ id: 'signals', label: 'Signals', build: function (el) {
+      el.appendChild(h('div', { class: 'grid2' }, signalCard(R.signals.final), signalCard(R.signals.current)));
     } });
     if (!self && A.some(a => 'Active Return' in a)) TABS.push({ id: 'active', label: 'Active Returns', build: function (el) {
       var act = chartCard('Annual active return', M.name + ' minus ' + bname + ', year by year');

@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import asdict, replace
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -12,6 +13,10 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     Constituent,
     DrawdownEpisode,
+    ModelSignals,
+    PeriodSignal,
+    PeriodSignalRow,
+    PeriodSignalTable,
     PortfolioConfig,
     RollingReturnWindow,
     SiteRequest,
@@ -115,6 +120,7 @@ def test_nonmonthly_report(frequency, label):
     assert r["model"]["grid"] is None
     assert r["model"]["period_label"] == label
     assert not r["trades"]
+    assert r["signals"] is None and "signal" not in r
 
 
 def test_partial_month_cells_and_year_total():
@@ -158,17 +164,240 @@ def test_benchmark_identity_and_portfolio_parts():
     assert not web._parts(model, ())
 
 
-def test_signal_variants():
-    assert web._signal(None) is None
-    for assets, awaiting, expected in [
-        ((), [], "no eligible asset"),
-        (("A", "B"), [], "50.00% B"),
-        (("A",), ["B"], "awaiting: B"),
+def _period_signal(**changes):
+    rows = (PeriodSignalRow(1, "A", 0.1, True), PeriodSignalRow(2, "RF", 0.01, False))
+    tables = tuple(
+        PeriodSignalTable(name, "PERF", rows)
+        for name in ("possession", "offensive", "defensive")
+    )
+    signal = PeriodSignal(
+        period_end=date(2026, 11, 30),
+        target_end=date(2026, 12, 31),
+        is_final=True,
+        is_started=True,
+        is_upcoming=False,
+        prices_through=date(2026, 11, 30),
+        prices_ahead=False,
+        stance="offensive",
+        holdings=(("A", 1.0),),
+        possession_mode="ABSOLUTE",
+        risk_free="RF",
+        breadth_count=None,
+        breadth_threshold=None,
+        override_cause=None,
+        screened_out=(),
+        awaiting=(),
+        tables=tables,
+    )
+    return replace(signal, **changes)
+
+
+def test_signals_serializer_and_summary():
+    report = _make_trades_report(partial=True)
+    assert web._signals(None) is None and web._signals(report) is None
+    final = _period_signal()
+    current = replace(
+        final,
+        is_final=False,
+        period_end=date(2026, 12, 31),
+        target_end=date(2027, 1, 31),
+        prices_through=date(2026, 12, 16),
+    )
+    report.signals = ModelSignals(final, current)
+    data = web._signals(report)
+    assert data["summary"] == "Final signal: hold A for December 2026 (offensive)."
+    assert data["final"]["title"] == "November 2026 signals for December 2026"
+    assert data["final"]["sub"] == "Final. Prices through Nov 30, 2026."
+    assert (
+        data["current"]["title"] == "Current data (as of Dec 16, 2026) for January 2027"
+    )
+    assert data["current"]["sub"] == "Provisional until December 2026 is finished."
+    for key, verb, hold, call in [
+        ("final", "is", "holds", "Hold A for December 2026"),
+        ("current", "would be", "would hold", "Leaning to A for January 2027"),
     ]:
-        report = _make_trades_report(
-            partial=True, selected_assets=assets, awaiting=awaiting
+        card = data[key]
+        assert card["message"] is None and card["call"] == call
+        gate, pick = card["steps"]
+        assert gate["result"] == f"A beats RF, so the model {verb} offensive."
+        assert pick["result"] == f"A has the best score, so the model {hold} A."
+        assert gate["table"]["tag"] == "Winner" and pick["table"]["tag"] == "Selected"
+        assert gate["table"]["score_label"] == "Score (higher is better)"
+        assert not any(row[-1] for row in card["unused"]["table"]["rows"])
+
+
+@pytest.mark.parametrize("is_final", [True, False])
+def test_gate_sentences(is_final):
+    signal = _period_signal(is_final=is_final, stance="defensive")
+    verb = "is" if is_final else "would be"
+    fallback = "falls back" if is_final else "would fall back"
+    table = signal.tables[0]
+    assert web._gate_result(signal, None) == f"The model {verb} defensive."
+    rf = replace(table, rows=(PeriodSignalRow(1, "RF", 0.1, True),))
+    assert (
+        web._gate_result(signal, rf)
+        == f"Nothing beats RF, so the model {verb} defensive."
+    )
+    winners = replace(
+        table,
+        rows=(PeriodSignalRow(1, "A", 0.1, True), PeriodSignalRow(2, "B", 0.09, True)),
+    )
+    assert (
+        web._gate_result(replace(signal, stance="offensive"), winners)
+        == f"A and B beat RF, so the model {verb} offensive."
+    )
+    fallback_signal = replace(signal, override_cause="no_eligible_offensive")
+    suffix = (
+        f"but no offensive asset is eligible, so the model {fallback} to defensive."
+    )
+    assert web._gate_result(fallback_signal, winners) == "A and B beat RF, " + suffix
+    for count, threshold, phrase in [
+        (1, 1, "1 gate asset is positive and 1 is needed"),
+        (2, 2, "2 gate assets are positive and 2 are needed"),
+    ]:
+        breadth = replace(
+            signal,
+            possession_mode="BREADTH",
+            breadth_count=count,
+            breadth_threshold=threshold,
         )
-        assert expected in web._signal(report.current_signal)["next"]
+        assert (
+            web._gate_result(breadth, rf) == f"{phrase}, so the model {verb} defensive."
+        )
+        assert (
+            web._gate_result(
+                replace(breadth, override_cause="no_eligible_offensive"), rf
+            )
+            == f"{phrase}, " + suffix
+        )
+    ranked = web._score_table(replace(rf, weighting="RANK"), "BREADTH")
+    assert ranked["tag"] == "Positive" and ranked["rows"][0][-1]
+    assert ranked["score_label"] == "Score (lower is better)"
+
+
+@pytest.mark.parametrize("is_final", [True, False])
+def test_pick_sentences(is_final):
+    signal = _period_signal(is_final=is_final, holdings=(("A", 2 / 3), ("B", 1 / 3)))
+    verb = "holds" if is_final else "would hold"
+    held = "A 67% and B 33%"
+    table = replace(
+        signal.tables[1],
+        rows=(PeriodSignalRow(1, "A", 0.1, True), PeriodSignalRow(2, "B", 0.08, True)),
+    )
+    assert (
+        web._pick_result(signal, table)
+        == f"The model {verb} the 2 best scores: {held}."
+    )
+    assert web._pick_result(signal, None) == f"The model {verb} {held}."
+    assert (
+        web._pick_result(replace(signal, holdings=()), None)
+        == f"No offensive asset is eligible, so the model {verb} nothing."
+    )
+    screen = replace(
+        signal, override_cause="period_loss_screen", screened_out=("A1", "B1", "C1")
+    )
+    assert (
+        web._pick_result(screen, None)
+        == f"The one-period loss screen passed over A1, B1 and C1, so the model {verb} {held}."
+    )
+    assert (
+        web._pick_result(replace(screen, stance="defensive"), None)
+        == f"The model {verb} {held}."
+    )
+    assert (
+        web._holdings_text(replace(signal, holdings=(("A", 0.5), ("B", 0.5))))
+        == "A and B"
+    )
+
+
+@pytest.mark.parametrize(
+    "upcoming,message",
+    [
+        (True, "November 2026 has not started."),
+        (False, "This run has no signal for November 2026."),
+    ],
+)
+def test_no_row_and_waiting_cards(upcoming, message):
+    final = _period_signal(period_end=date(2026, 10, 31), target_end=date(2026, 11, 30))
+    current = _period_signal(
+        is_started=False,
+        is_final=False,
+        is_upcoming=upcoming,
+        stance=None,
+        prices_through=None,
+        tables=(),
+        holdings=(),
+    )
+    card = web._signal_card(current, final)
+    assert card["title"] == "Current data for December 2026"
+    assert card["message"] == message + " The October 2026 signals are the latest."
+    assert card["sub"] == (
+        "Provisional until November 2026 is finished." if upcoming else ""
+    )
+    waiting = replace(final, awaiting=("A", "B"))
+    assert web._signal_card(current, waiting)["message"] == message
+    assert (
+        web._signal_summary(waiting) == "Final signal: waiting for prices for A and B."
+    )
+    card = web._signal_card(waiting, waiting)
+    assert (
+        card["message"]
+        == "Waiting for prices for A and B. The scores below are incomplete, so no pick is shown."
+    )
+    assert not card["unused"] and card["stance"] is None and card["call"] is None
+    assert [step["heading"] for step in card["steps"]] == [
+        "Possession scores",
+        "Offensive scores",
+        "Defensive scores",
+    ]
+    assert all(
+        step["result"] is None and not any(r[-1] for r in step["table"]["rows"])
+        for step in card["steps"]
+    )
+
+
+def test_missing_signal_data_and_stamped_titles():
+    assert (
+        web._signal_card(None, None)["message"]
+        == web._signal_summary(None)
+        == "No finished period yet."
+    )
+    final = _period_signal(stance=None, prices_through=None)
+    assert web._signal_card(final, final)["sub"] == "Final."
+    assert (
+        web._signal_card(final, final)["message"]
+        == "No signal is available for November 2026."
+    )
+    assert (
+        web._signal_summary(final) == "Final signal: none available for November 2026."
+    )
+    empty = _period_signal(holdings=(), tables=())
+    assert (
+        web._signal_card(empty, empty)["call"] == "No eligible asset for December 2026"
+    )
+    assert (
+        web._signal_summary(empty)
+        == "Final signal: no eligible asset for December 2026 (offensive)."
+    )
+    assert all(
+        s["table"] is None and s["result"]
+        for s in web._signal_card(empty, empty)["steps"]
+    )
+    current = _period_signal(is_final=False, prices_ahead=True)
+    assert (
+        web._signal_titles(current)[0]
+        == "Current data (stamped Nov 30, 2026) for December 2026"
+    )
+    assert (
+        web._signal_titles(replace(current, prices_through=None, prices_ahead=False))[0]
+        == "Current data for December 2026"
+    )
+    assert (
+        web._signal_titles(
+            replace(current, prices_through=date(2026, 11, 2), prices_ahead=False)
+        )[0]
+        == "Current data (as of Nov 2, 2026) for December 2026"
+    )
 
 
 def test_interrupted_page_write_cleans_temp(tmp_path, monkeypatch):
@@ -604,9 +833,10 @@ def test_metrics_holdings_and_signal_without_open_trade():
     metrics.universe_metrics = {}
     metrics.trades_report = _make_trades_report(partial=True)
     metrics.trades_report.trades.clear()
+    metrics.trades_report.signals = ModelSignals(None, _period_signal(is_final=False))
     model = _make_model()
     payload = web._report_results(_make_backtest_result(), metrics, model, model.name)
-    assert payload["signal"] and not payload["trades"]
+    assert payload["signals"] and "signal" not in payload and not payload["trades"]
     assert payload["holdings"][0]["periods"] == 3 and COL_KEY_OFFENSIVE not in payload
     expected = excel.build_metrics_table(metrics, model)
     rows = {r["name"]: r for r in payload["metrics"]}

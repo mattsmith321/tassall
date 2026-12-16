@@ -143,6 +143,12 @@ to build `<output_dir>/site` and open its local `index.html`. The engine
 root has no `[publish]` table, so each example uses its own dates and the
 site stays local. The models page lists the start years when they differ.
 
+On a monthly tactical report, follow **See the Signals tab** from Summary.
+The final card shows the finished month's decision and the month it applies
+to. The current card shows what the model would pick from the available
+prices. That decision can change through calendar month-end. If prices are
+pending, the card names the missing assets and withholds the pick.
+
 Publish selects every non-excluded model. It accepts `--all`, `--workers`,
 `--config-dir`, `--force-refresh`, logging flags and Excel output flags.
 Positional targets, sweeps, `--verify`, `--with-excluded` and CLI `--set`

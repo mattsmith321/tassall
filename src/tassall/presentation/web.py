@@ -25,10 +25,13 @@ from tassall.contracts import (
     COL_KEY_MODEL,
     BacktestResult,
     Constituent,
-    CurrentModelSignal,
     MetricsResult,
     Model,
     ModelTrade,
+    ModelTradesReport,
+    PeriodSignal,
+    PeriodSignalRow,
+    PeriodSignalTable,
     RollingReturnWindow,
     RunSummaryRecord,
     SiteRequest,
@@ -217,26 +220,226 @@ def _trade(trade: ModelTrade) -> dict[str, Any]:
     )
 
 
-def _signal(signal: CurrentModelSignal | None) -> dict[str, Any] | None:
-    if signal is None:
-        return None
-    selection = (
-        excel._format_holding_cell(signal.selected_assets, signal.selected_weights)[0]
-        or "no eligible asset"
+def _word_list(words: tuple[str, ...]) -> str:
+    if len(words) < 2:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _holdings_text(signal: PeriodSignal) -> str:
+    if len({weight for _, weight in signal.holdings}) <= 1:
+        return _word_list(tuple(ticker for ticker, _ in signal.holdings))
+    return _word_list(
+        tuple(f"{ticker} {weight:.0%}" for ticker, weight in signal.holdings)
     )
+
+
+def _signal_titles(signal: PeriodSignal) -> tuple[str, str]:
+    month = signal.period_end.strftime("%B %Y")
+    target = signal.target_end.strftime("%B %Y")
+    stamp = signal.prices_through
+    day = f"{stamp:%b} {stamp.day}, {stamp.year}" if stamp else ""
+    if signal.is_final:
+        return (
+            f"{month} signals for {target}",
+            f"Final. Prices through {day}." if day else "Final.",
+        )
+    sub = (
+        f"Provisional until {month} is finished."
+        if signal.is_started or signal.is_upcoming
+        else ""
+    )
+    if day:
+        qualifier = "stamped" if signal.prices_ahead else "as of"
+        return f"Current data ({qualifier} {day}) for {target}", sub
+    return f"Current data for {target}", sub
+
+
+def _signal_message(signal: PeriodSignal, final: PeriodSignal | None) -> str | None:
+    month = signal.period_end.strftime("%B %Y")
+    if not signal.is_started:
+        message = (
+            f"{month} has not started."
+            if signal.is_upcoming
+            else f"This run has no signal for {month}."
+        )
+        if final and final.stance and not final.awaiting:
+            message += f" The {final.period_end:%B %Y} signals are the latest."
+        return message
     if signal.awaiting:
-        selection = f"PARTIAL DATA (awaiting: {', '.join(signal.awaiting)})"
+        return f"Waiting for prices for {_word_list(signal.awaiting)}. The scores below are incomplete, so no pick is shown."
+    if signal.stance is None:
+        return f"No signal is available for {month}."
+    return None
+
+
+def _gate_conclusion(signal: PeriodSignal, *, fallback: bool = False) -> str:
+    if fallback:
+        verb = "falls back" if signal.is_final else "would fall back"
+        return f"but no offensive asset is eligible, so the model {verb} to defensive."
+    verb = "is" if signal.is_final else "would be"
+    return f"so the model {verb} {signal.stance}."
+
+
+def _gate_result(signal: PeriodSignal, table: PeriodSignalTable | None) -> str:
+    fallback = signal.override_cause == "no_eligible_offensive"
+    if signal.possession_mode == "BREADTH" and signal.breadth_count is not None:
+        count, threshold = signal.breadth_count, signal.breadth_threshold
+        assets = "asset is" if count == 1 else "assets are"
+        needed = "is" if threshold == 1 else "are"
+        return (
+            f"{count} gate {assets} positive and {threshold} {needed} needed, "
+            + _gate_conclusion(signal, fallback=fallback)
+        )
+    if table and signal.possession_mode == "ABSOLUTE":
+        sentence = _absolute_result(signal, table, fallback)
+        if sentence:
+            return sentence
+    verb = "is" if signal.is_final else "would be"
+    return f"The model {verb} {signal.stance}."
+
+
+def _marked_rows(table: PeriodSignalTable | None) -> tuple[PeriodSignalRow, ...]:
+    if table is None:
+        return ()
+    return tuple(row for row in table.rows if row.is_marked)
+
+
+def _absolute_result(
+    signal: PeriodSignal, table: PeriodSignalTable, fallback: bool
+) -> str | None:
+    marks = tuple(row.ticker for row in _marked_rows(table))
+    winners = tuple(name for name in marks if name != signal.risk_free)
+    if winners and (fallback or signal.stance == "offensive"):
+        beat = "beats" if len(winners) == 1 else "beat"
+        return f"{_word_list(winners)} {beat} {signal.risk_free}, " + _gate_conclusion(
+            signal, fallback=fallback
+        )
+    if signal.stance == "defensive" and signal.risk_free in marks:
+        return f"Nothing beats {signal.risk_free}, " + _gate_conclusion(signal)
+    return None
+
+
+def _pick_result(signal: PeriodSignal, table: PeriodSignalTable | None) -> str:
+    verb = "holds" if signal.is_final else "would hold"
+    if not signal.holdings:
+        return f"No {signal.stance} asset is eligible, so the model {verb} nothing."
+    held = _holdings_text(signal)
+    if (
+        signal.stance == "offensive"
+        and signal.override_cause == "period_loss_screen"
+        and signal.screened_out
+    ):
+        return f"The one-period loss screen passed over {_word_list(signal.screened_out)}, so the model {verb} {held}."
+    places = [row.place for row in _marked_rows(table)]
+    count = len(signal.holdings)
+    if places == list(range(1, count + 1)):
+        if count == 1:
+            return f"{held} has the best score, so the model {verb} {held}."
+        return f"The model {verb} the {count} best scores: {held}."
+    return f"The model {verb} {held}."
+
+
+def _score_table(
+    table: PeriodSignalTable | None, mode: str, *, marked: bool = True
+) -> dict[str, Any] | None:
+    if table is None:
+        return None
+    tag = "Selected"
+    if table.universe == "possession":
+        tag = "Positive" if mode == "BREADTH" else "Winner"
+    direction = "higher" if table.weighting == "PERF" else "lower"
     return dict(
-        title=f"Current Model Signal - as of {signal.signal_date}",
-        next=f"{signal.stance} - {selection}",
-        tables=[
+        score_label=f"Score ({direction} is better)",
+        weighting=table.weighting,
+        tag=tag,
+        rows=[[r.place, r.ticker, r.score, marked and r.is_marked] for r in table.rows],
+    )
+
+
+def _decision_card(signal: PeriodSignal) -> dict[str, Any]:
+    assert signal.stance is not None
+    tables = {t.universe: t for t in signal.tables}
+    gate, pick = tables.get("possession"), tables.get(signal.stance)
+    other = "defensive" if signal.stance == "offensive" else "offensive"
+    mode = signal.possession_mode
+    action = "Hold" if signal.is_final else "Leaning to"
+    call = (
+        f"{action} {_holdings_text(signal)}" if signal.holdings else "No eligible asset"
+    )
+    return dict(
+        stance=signal.stance,
+        call=f"{call} for {signal.target_end:%B %Y}",
+        steps=[
             dict(
-                name=excel._signal_context_heading(t, signal),
-                weighting=t.weighting,
-                rows=[(r.ticker, r.score) for r in t.rows],
-            )
-            for t in signal.context_tables
+                heading="Offensive or defensive?",
+                table=_score_table(gate, mode),
+                result=_gate_result(signal, gate),
+            ),
+            dict(
+                heading=f"{signal.stance.capitalize()} pick",
+                table=_score_table(pick, mode),
+                result=_pick_result(signal, pick),
+            ),
         ],
+        unused=dict(
+            heading=f"{other.capitalize()} assets",
+            table=_score_table(tables[other], mode, marked=False),
+        )
+        if other in tables
+        else None,
+    )
+
+
+def _signal_card(
+    signal: PeriodSignal | None, final: PeriodSignal | None
+) -> dict[str, Any]:
+    card: dict[str, Any] = dict(
+        title="Final signal",
+        sub="",
+        message="No finished period yet.",
+        stance=None,
+        call=None,
+        steps=[],
+        unused=None,
+    )
+    if signal is None:
+        return card
+    card["title"], card["sub"] = _signal_titles(signal)
+    card["message"] = _signal_message(signal, final)
+    if card["message"] is None:
+        card.update(_decision_card(signal))
+    elif signal.awaiting:
+        card["steps"] = [
+            dict(
+                heading=f"{t.universe.capitalize()} scores",
+                table=_score_table(t, signal.possession_mode, marked=False),
+                result=None,
+            )
+            for t in signal.tables
+        ]
+    return card
+
+
+def _signal_summary(final: PeriodSignal | None) -> str:
+    if final is None:
+        return "No finished period yet."
+    if final.awaiting:
+        return f"Final signal: waiting for prices for {_word_list(final.awaiting)}."
+    if final.stance is None:
+        return f"Final signal: none available for {final.period_end:%B %Y}."
+    action = f"hold {_holdings_text(final)}" if final.holdings else "no eligible asset"
+    return f"Final signal: {action} for {final.target_end:%B %Y} ({final.stance})."
+
+
+def _signals(report: ModelTradesReport | None) -> dict[str, Any] | None:
+    if report is None or report.signals is None:
+        return None
+    signals = report.signals
+    return dict(
+        summary=_signal_summary(signals.final),
+        final=_signal_card(signals.final, signals.final),
+        current=_signal_card(signals.current, signals.final),
     )
 
 
@@ -406,7 +609,7 @@ def _report_results(
         params=_parameters(model),
         trades=[_trade(t) for t in trades.trades] if trades else [],
         has_trades=trades is not None,
-        signal=_signal(trades.current_signal) if trades else None,
+        signals=_signals(trades),
     )
     for key, m in (metrics.universe_metrics or {}).items():
         data[key] = [{"CAGR": m.cagr, "Max Drawdown": m.max_drawdown}]

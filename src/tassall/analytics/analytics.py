@@ -52,12 +52,14 @@ from __future__ import annotations
 
 import enum
 import logging
+from dataclasses import replace
 from datetime import date
 from fractions import Fraction
 from typing import cast
 
 import numpy as np
 import pandas as pd
+from pandas.tseries.frequencies import to_offset
 
 from tassall.contracts import (
     COL_KEY_DEFENSIVE,
@@ -72,8 +74,12 @@ from tassall.contracts import (
     DrawdownEpisode,
     MetricsResult,
     Model,
+    ModelSignals,
     ModelTrade,
     ModelTradesReport,
+    PeriodSignal,
+    PeriodSignalRow,
+    PeriodSignalTable,
     PriceData,
     RollingReturnWindow,
     RunContext,
@@ -320,7 +326,8 @@ class AnalyticsLayer:
             )
 
         # --- Model Trades surface (monthly TAA only) ---
-        metrics.trades_report = _compute_gated_trades_report(result, model)
+        as_of = min(model.end_date, run_context.timestamp.date())
+        metrics.trades_report = _compute_gated_trades_report(result, model, as_of=as_of)
 
         logger.debug(
             "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f, "
@@ -383,8 +390,12 @@ def _compute_activity_metrics(
     return trade_count, average_turnover * ppy, average_turnover
 
 
+def _period_finished(as_of: date, label: pd.Timestamp) -> bool:
+    return bool(as_of >= label.date())
+
+
 def _compute_gated_trades_report(
-    result: BacktestResult, model: Model
+    result: BacktestResult, model: Model, *, as_of: date | None = None
 ) -> ModelTradesReport | None:
     """Return the report only for a monthly TAA signal pipeline."""
     if (
@@ -394,11 +405,14 @@ def _compute_gated_trades_report(
         or model.trading_frequency != "ME"
     ):
         return None
-    return _compute_trades_report(result, model)
+    return _compute_trades_report(result, model, as_of=as_of)
 
 
-def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesReport:
+def _compute_trades_report(
+    result: BacktestResult, model: Model, *, as_of: date | None = None
+) -> ModelTradesReport:
     """Build the monthly TAA Model Trades surface."""
+    as_of = as_of or model.end_date
     live_index = pd.DatetimeIndex(result.period_returns.index)
     hold_possession = result.allocations.possession.reindex(live_index)
     hold_assets = result.allocations.chosen_assets.reindex(live_index)
@@ -412,7 +426,7 @@ def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesR
     # open/partial row for an episode that already ended.
     if trades and episodes[-1][2][-1] == live_index[-1]:
         price_end = result.price_data.prices.index[-1].date()
-        period_partial = model.end_date < live_index[-1].date()
+        period_partial = not _period_finished(as_of, live_index[-1])
         open_partial = (
             model.open_run
             and model.trade_execution == TRADE_EXECUTION_NEXT_CLOSE
@@ -425,6 +439,7 @@ def _compute_trades_report(result: BacktestResult, model: Model) -> ModelTradesR
     return ModelTradesReport(
         trades=trades,
         current_signal=_build_current_model_signal(result, model),
+        signals=_build_model_signals(result, model, as_of),
     )
 
 
@@ -547,6 +562,176 @@ def _episode_returns(
         return model_return, float("nan"), float("nan")
     benchmark_return = float((1.0 + benchmark).prod() - 1.0)
     return model_return, benchmark_return, model_return - benchmark_return
+
+
+def _build_model_signals(
+    result: BacktestResult, model: Model, as_of: date
+) -> ModelSignals | None:
+    labels = pd.DatetimeIndex(result.decision_data.final_possession.index)
+    offset = to_offset(model.trading_frequency)
+    cutoff = offset.rollforward(pd.Timestamp(as_of))
+    eligible = labels[labels <= cutoff]
+    if eligible.empty:
+        return None
+    terminal = eligible[-1]
+    if _period_finished(as_of, terminal):
+        return ModelSignals(
+            final=_decision_signal(result, model, terminal, as_of, is_final=True),
+            # "Not started" is only true of a live run: a run pinned to a past
+            # end date has no later decision because it stops there.
+            current=_empty_period_signal(
+                model,
+                terminal + offset,
+                upcoming=model.open_run and as_of <= terminal.date(),
+            ),
+        )
+    final = None
+    if len(eligible) > 1:
+        final = _decision_signal(result, model, eligible[-2], as_of, is_final=True)
+    return ModelSignals(
+        final, _decision_signal(result, model, terminal, as_of, is_final=False)
+    )
+
+
+def _empty_period_signal(
+    model: Model, label: pd.Timestamp, *, upcoming: bool
+) -> PeriodSignal:
+    assert model.taa_config is not None
+    return PeriodSignal(
+        period_end=label.date(),
+        target_end=(label + to_offset(model.trading_frequency)).date(),
+        is_final=False,
+        is_started=False,
+        is_upcoming=upcoming,
+        prices_through=None,
+        prices_ahead=False,
+        stance=None,
+        holdings=(),
+        possession_mode=model.taa_config.possession_mode,
+        risk_free=model.risk_free_ticker.ticker,
+        breadth_count=None,
+        breadth_threshold=None,
+        override_cause=None,
+        screened_out=(),
+        awaiting=(),
+        tables=(),
+    )
+
+
+def _audit_text(
+    frame: pd.DataFrame | None, label: pd.Timestamp, column: str
+) -> str | None:
+    if frame is None or column not in frame or label not in frame.index:
+        return None
+    value = frame.at[label, column]
+    return None if pd.isna(value) else str(value)
+
+
+def _period_contexts(
+    result: BacktestResult,
+    model: Model,
+    label: pd.Timestamp,
+    stance: str | None,
+    holdings: _Holdings,
+) -> list[SignalContextTable]:
+    contexts = []
+    selected = tuple(ticker for ticker, _ in holdings)
+    for universe in Universe:
+        frame = result.indicator_data.by_universe.get(universe.value)
+        if frame is None or frame.empty or label not in frame.index:
+            continue
+        scores = frame.xs("lbp_score", axis=1, level="indicator").loc[label]
+        contexts.append(
+            _build_signal_context_table(scores, universe, model, stance or "", selected)
+        )
+    return contexts
+
+
+def _period_score_table(
+    context: SignalContextTable, winners: pd.Series
+) -> PeriodSignalTable:
+    possession = context.universe == Universe.POSSESSION.value
+    rows = tuple(
+        PeriodSignalRow(
+            place,
+            row.ticker,
+            row.score,
+            bool(winners.get(row.ticker, False)) if possession else row.is_selected,
+        )
+        for place, row in enumerate(context.rows, 1)
+    )
+    return PeriodSignalTable(context.universe, context.weighting, rows)
+
+
+def _decision_signal(
+    result: BacktestResult,
+    model: Model,
+    label: pd.Timestamp,
+    as_of: date,
+    *,
+    is_final: bool,
+) -> PeriodSignal:
+    decision = result.decision_data
+    start = label - to_offset(model.trading_frequency)
+    calendar = result.price_data.trading_calendar
+    in_period = calendar[(calendar > start) & (calendar <= label)]
+    through = None if in_period.empty else in_period.max().date()
+    value = decision.final_possession.at[label]
+    stance = None if pd.isna(value) else str(value)
+    allocation = _canonicalize_holdings(
+        decision.final_assets.reindex(index=[label]).loc[label].tolist()
+    )
+    holdings = () if allocation is None else allocation[1]
+    tables, count, threshold = _decision_tables(result, model, label, stance, holdings)
+    screened = _audit_text(decision.offensive_screen, label, "screened_out")
+    return replace(
+        _empty_period_signal(model, label, upcoming=False),
+        is_started=True,
+        is_final=is_final,
+        prices_through=through,
+        prices_ahead=through is not None and through > as_of,
+        stance=stance,
+        holdings=holdings,
+        breadth_count=count,
+        breadth_threshold=threshold,
+        override_cause=_audit_text(decision.decisions, label, "override_cause"),
+        screened_out=tuple((screened or "").split()),
+        awaiting=_period_awaiting(result.price_data, start, label),
+        tables=tables,
+    )
+
+
+def _decision_tables(
+    result: BacktestResult,
+    model: Model,
+    label: pd.Timestamp,
+    stance: str | None,
+    holdings: _Holdings,
+) -> tuple[tuple[PeriodSignalTable, ...], int | None, int | None]:
+    contexts = _period_contexts(result, model, label, stance, holdings)
+    winners = _period_winners(result, label)
+    tables = tuple(_period_score_table(context, winners) for context in contexts)
+    for context in contexts:
+        if context.universe == Universe.POSSESSION.value:
+            return tables, context.breadth_count, context.breadth_threshold
+    return tables, None, None
+
+
+def _period_winners(result: BacktestResult, label: pd.Timestamp) -> pd.Series:
+    frame = result.signal_data.possession_winners
+    if frame is None or label not in frame.index:
+        return pd.Series(dtype=bool)
+    return frame.loc[label]
+
+
+def _period_awaiting(
+    prices: PriceData, start: pd.Timestamp, end: pd.Timestamp
+) -> tuple[str, ...]:
+    return tuple(
+        gap.ticker
+        for gap in prices.coverage_gaps
+        if gap.gap_type == "partial" and start.date() < gap.window_end <= end.date()
+    )
 
 
 def _build_current_model_signal(
