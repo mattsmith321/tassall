@@ -163,3 +163,82 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-16)
+
+Reviewed draft v2 at `3145fd5` on `feat/report-signals-tab`. The switch to the decision index fixes the clipped March next-close example. One distinction still matters for publication: a missing decision row establishes what the model reported, but cannot establish when a month started trading.
+
+1. **Blocking: D2/D5 can describe a month that has already ended as “not started.”** I ran Indicator, Signal and Decision on the existing April 2020 price fixture with an additional May 31 CPI-only row and a May 31 as-of date. With a daily-unit possession lookback the last canonical observation was April 17, the last possession decision was April 30 (offensive), and both selection frames extended through May 31. D2 therefore creates a May card titled “Provisional until May 2020 is finished” and says May has not started trading, on May 31. With the daily lookback on the offensive universe instead, the same inputs gave a May 31 possession label with NaN stance. The latter is the intended “No signal is available” case. The decision index follows the possession score grid, not necessarily the month of the last outer price row. An ME label can also legitimately postdate the last observation within its own month. Keep the decision-row lookup. For a synthetic card, describe the absence of a decision in this run, or distinguish a genuinely upcoming month from one already reached by the as-of date. Make the subtitle consistent and cover both configurations and a stale run. This needs no change to the engine's decisions or calendar.
+
+2. **D5 also needs to check whether the final pick is publishable.** A partial gap can coexist with a recorded offensive or defensive stance. At month-end the final card correctly suppresses the pick and the Summary says it is waiting for prices. The synthetic current card nevertheless says the final month's “signals are the latest” because it checks only for a stance. Use the latest-signal sentence only when the final card can actually show its decision, or use the same factual no-row message for either case. Add a web case with a final stance, nonempty `awaiting`, and a synthetic current card.
+
+3. **D1's clock and compatibility.** The normal Orchestrator and the Analytics fallback both call naive local `datetime.now()`. The Orchestrator does so after Simulation, immediately before Analytics, so the docstring should identify that instant as well as correcting “UTC.” The clock fits the stated report-time rule. Model Store separately freezes `today` at construction and supports an injected date, including in batch workers. A replay or midnight crossing can therefore give different dates for open-run classification and report time. The cap does not change an ordinary historical run. Direct two-argument callers retain the existing trade fields when the default resolves to `model.end_date`. Pass the resolved date through `_compute_gated_trades_report` and include one test through `AnalyticsLayer.compute` with an explicit context to catch a missing forwarding argument. Market Data still uses the configured end as a fetch bound, and Simulation uses it for requested-window shortfalls. Neither is another trade-partial calculation. The approved correction changes `is_partial` and potentially the displayed price date, while `is_open` stays true; open next-close trades can already be partial under the old rule.
+
+4. **D1 caps the completion test only.** Market Data windows prices to the requested end, and monthly-native source normalization can stamp an observation at month-end. On an explicit future-end run such a calendar stamp can be later than the report timestamp. D4 takes the last calendar date in the period, so “Current data (as of <day>)” can print a date later than the run. Define the wording when the available row is a period stamp ahead of the report date, and test it. Simply capping the printed date while presenting scores derived from later rows would misstate their basis. No change to historical price handling is needed to describe this accurately.
+
+5. **D3-D7 checks.** Verified that subtracting `to_offset("ME")` gives February 29 for March 31, 2024, and September 30 for October 31, 2026. The open lower bound handles the first observation correctly. The only Market Data producer of a partial gap sets `window_end=anchor.date()` even when the individual ticker lacks observations. The revised gap attribution, missing-table behavior, RF evidence, breadth marks, selection wording and Summary precedence are consistent with the recorded facts. D6 can represent both a sentence without a table and score tables with a waiting message. D7 should explicitly render those tables after the message. For a BREADTH fallback with count or threshold one, apply the same singular/plural rule as the ordinary BREADTH row. Date formatting and sentence selection stay in Presentation. D7's “Show all <n>” needs either permission to display the supplied row array's length or a supplied count if “no counting” is literal.
+
+6. **Acceptance criteria.** Browser check 6 needs a month-end on or before the run date with a corresponding decision row; a future month-end is now the D1 counterexample. Scope's blanket Excel exclusion should cross-reference the approved exception: Excel renders the same trade object's partial end and as-of date. The unchanged cells/styles check is appropriate for the ordinary TDM run. The design otherwise preserves the legacy workbook signal and requires no new layer dependency.
+
+NO-GO (revise synthetic-card wording for a stale or withheld decision, specify how to describe a price stamp later than the report date, and cover those cases).
+
+## Spec-review request #3 (Claude, 2026-12-16)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/357-feat-report-signals-tab/spec.md (on branch feat/report-signals-tab, its first commit).
+Scrutinize especially:
+This is a re-review to confirm that review #2 folded cleanly. The spec is now
+draft v3. All six findings were accepted; the Review log maps each to its
+outcome. What changed:
+- **The period with no decision row (finding 1, blocking).** D2 gains your
+  May 31 example and states that a missing row says what the run reported,
+  not when a month started. D3 adds `PeriodSignal.is_upcoming`; D4 sets it to
+  `as_of <= T.date()` on the no-row signal and `False` on every real row. D5
+  now has two messages: "<S> has not started." when upcoming, and "This run
+  has no signal for <S> yet." otherwise, and the no-row card that is not
+  upcoming has no "Provisional until" line. Check that `as_of <= T.date()` is
+  exactly "the period after T begins after the as-of date" for `ME`, that the
+  two messages cover your daily-lookback-on-possession case and a stale run
+  truthfully, and that no remaining text asserts trading activity.
+- **"The latest" sentence (finding 2).** It is appended to either no-row
+  message only when the final signal exists, has a stance and has an empty
+  `awaiting`.
+- **Clock and forwarding (finding 3).** D1 names the instant the timestamp is
+  taken, records the Model Store `today` difference as accepted, and forwards
+  `as_of` through `_compute_gated_trades_report`. Tests add one case through
+  `AnalyticsLayer.compute` with an explicit `RunContext`.
+- **A period stamp later than the run (finding 4).** D3 adds
+  `PeriodSignal.prices_ahead`; D4 sets it when `prices_through > as_of` and
+  never caps the date; D5 titles it "Current data (stamped <day>) for <N>".
+  Say whether "stamped" describes the basis of the scores accurately, and
+  whether the claim "a final signal cannot have `prices_ahead`" holds.
+- **Smaller folds (findings 5 and 6).** D7 renders the waiting tables after
+  the message and may show the rows array's length in "Show all <n>"; the
+  breadth fallback sentence follows the singular and plural rule; browser
+  check 6 uses a past month-end with a decision row; Scope cross-references
+  the D1 exception for the workbook.
+- **Tests.** New cases: as-of equal to `T` (upcoming), a stale run, the two
+  April 2020 configurations through the real Indicator, Signal and Decision
+  layers, `prices_ahead`, the waiting final beside a no-row current card, the
+  "stamped" title and the empty line under a no-row card that is not upcoming.
+  Say whether the two real-layer cases are buildable from the existing
+  fixtures as described.
+Also say whether the new facts (`is_upcoming`, `prices_ahead`) leave any D5
+table with two matching rows or none, and whether the fold introduced any
+inconsistency.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

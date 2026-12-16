@@ -8,7 +8,7 @@ and the published report shows them on a Signals tab
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #358 (merged, PR #359, main `443e497`)
 **Branch:** feat/report-signals-tab  (this PR closes #357)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -64,7 +64,10 @@ Out of scope (do not implement):
 - Any change to how signals, decisions or trades are computed, or to any
   existing figure, other than the one stated in D1.
 - The Excel workbooks and the console. `ModelTradesReport.current_signal`
-  and everything that reads it stay exactly as they are.
+  and everything that reads it stay exactly as they are. The one exception is
+  the D1 correction: the workbook renders the same trade records, so for a
+  run with a future end date its Model Trades sheet shows the corrected
+  partial end and as-of date.
 - A trading-holiday calendar, or any attempt to tell a part-day price from a
   closing price.
 - Score history or any "trending" view.
@@ -87,10 +90,16 @@ date says every period up to 2030 is finished although the data stops today.
 The run date caps it.
 
 `run_context.timestamp` is the naive local wall-clock time the Orchestrator
-creates with `datetime.now()` (and the Analytics fallback
-`_resolve_run_context` does the same). Use its `.date()` as it is; do not
-convert time zones. The `RunContext` docstring says UTC, which the code has
-never done: correct the docstring to say local time and change no code there.
+creates with `datetime.now()` after Simulation and immediately before
+Analytics (the Analytics fallback `_resolve_run_context` does the same). Use
+its `.date()` as it is; do not convert time zones. The `RunContext` docstring
+says UTC, which the code has never done: correct the docstring to say naive
+local time taken at that instant, and change no code there.
+
+Model Store fixes its own `today` when it is constructed, and that date can be
+injected. A replay with an injected date, or a run that crosses midnight, can
+therefore classify `open_run` on one date and report on another. That is
+accepted: the cap never changes a run whose end date is not in the future.
 
 **The test.** One module-level helper in `analytics.py`:
 
@@ -101,9 +110,9 @@ def _period_finished(as_of: date, label: pd.Timestamp) -> bool:
 ```
 
 **Where it is applied.** `AnalyticsLayer.compute` works out `as_of` once and
-passes it down. `_compute_trades_report` gains a keyword parameter
-`as_of: date | None = None`; `None` means `model.end_date`, so existing direct
-callers and tests keep their behaviour.
+passes it through `_compute_gated_trades_report` to `_compute_trades_report`.
+Both gain a keyword parameter `as_of: date | None = None`; `None` means
+`model.end_date`, so existing direct callers and tests keep their behaviour.
 
 - **Model Trades tab:** `period_partial = not _period_finished(as_of,
   live_index[-1])`, replacing `model.end_date < live_index[-1].date()`. The
@@ -119,8 +128,8 @@ legitimately ends earlier than the decisions.
 end date is not in the future, `as_of == model.end_date` and the trades tab,
 the workbook and the console are identical to today. For an open run with an
 explicit future end date, the open trade in an unfinished period now reads
-partial, with its `as_of`, where today it reads closed. The owner approved
-this as a correction. No model in the engine's `configs/` has a future end
+partial, with its `as_of` price date, where today it reads closed; `is_open`
+stays true. The owner approved this as a correction. No model in the engine's `configs/` has a future end
 date.
 
 **The Signals tab ignores `open_partial`.** An open `next_close` run can show
@@ -153,7 +162,7 @@ must describe the March decision, and must not say March has not started.
 | `finished` | Final signal (Card 1) | Signal in progress (Card 2) |
 |-----------|-----------------------|-----------------------------|
 | `False` | the row at `P`; absent when `T` is the only decision row | the row at `T` |
-| `True` | the row at `T` | not started: the next period has no decision row |
+| `True` | the row at `T` | no row: this run has no decision for the next period |
 
 Worked dates for a monthly model:
 
@@ -161,11 +170,23 @@ Worked dates for a monthly model:
 |---|---|---|---|---|
 | Wed 2026-12-16 | 2026-12-31 | no | November row, for December | December row, for January |
 | Fri 2026-10-30 | 2026-10-31 | no | September row, for October | October row, for November |
-| Sat 2026-10-31 | 2026-10-31 | yes | October row, for November | not started (November) |
+| Sat 2026-10-31 | 2026-10-31 | yes | October row, for November | no row (November, upcoming) |
 | Mon 2026-11-02 | 2026-11-30 | no | October row, for November | November row, for December |
-| 2024-03-31, `next_close`, prices to Mar 29 | 2024-03-31 | yes | March row, for April | not started (April) |
+| 2024-03-31, `next_close`, prices to Mar 29 | 2024-03-31 | yes | March row, for April | no row (April, upcoming) |
+| 2020-05-31, last decision label 2020-04-30 | 2020-04-30 | yes | April row, for May | no row (May, not upcoming) |
 
 An empty decision index gives `signals = None`.
+
+**A missing decision row says what this run reported, not when a month
+started trading.** The decision index follows the possession score grid, which
+is not always the month of the last price row. With a day-unit possession
+lookback, a last canonical observation of April 17, 2020 and an inflation-only
+row stamped May 31, the last decision label is April 30 even when the as-of
+date is May 31 (the last row of the table above). The cards must not say May
+"has not started". D3 therefore records whether the period with no row is
+still **upcoming** on the as-of date, and D5 words the two cases differently.
+An `ME` label can also postdate the last observation inside its own month;
+that is the ordinary in-progress case and needs nothing special.
 
 Allocation's single `shift(1)` and `signal_period` are what make the decision
 at one label the target for the next period; this is why Card 1 on an
@@ -204,8 +225,10 @@ class PeriodSignal:
     period_end: date              # label of the period the scores come from
     target_end: date              # label of the period the decision applies to
     is_final: bool
-    is_started: bool              # False only for a period with no decision row yet
-    prices_through: date | None   # last trading day in the period; None if none
+    is_started: bool              # False only for a period with no decision row
+    is_upcoming: bool             # no row, and the period begins after the as-of date
+    prices_through: date | None   # last calendar day in the period; None if none
+    prices_ahead: bool            # prices_through is later than the as-of date
     stance: str | None            # "offensive" | "defensive"; None = no decision
     holdings: tuple[tuple[str, float], ...]   # (ticker, weight), display order
     possession_mode: str          # "ABSOLUTE" | "BREADTH"
@@ -228,8 +251,10 @@ class ModelSignals:
 
 `is_started` and `prices_through` are separate facts on purpose. A real
 decision row can have no trading day in its period (an empty calendar, or a
-month with no observation); that is not the same as a period that has not
-started.
+month with no observation); that is not the same as a period with no decision
+row. `is_upcoming` separates a period that has not begun by the calendar from
+one this run simply has no decision for. `prices_ahead` flags a date that is
+a period stamp, not an observation the run could have seen (D4).
 
 `ModelTradesReport` gains `signals: ModelSignals | None = None` as its last
 field. Update its docstring: `signals` is the report-site view of the same
@@ -255,10 +280,16 @@ period itself, not by the previous decision label.
 **A `PeriodSignal` built from the decision row at `L`:**
 
 - `period_end = L.date()`; `target_end = (L + one period).date()`;
-  `is_started = True`.
+  `is_started = True`; `is_upcoming = False`.
 - `prices_through`: the last day of `result.price_data.trading_calendar` that
   falls in the period of `L`; `None` when there is none. A single observation
   in the period counts.
+- `prices_ahead`: `True` when `prices_through` is later than `as_of`. Market
+  Data windows prices to the requested end, and a month-native source stamps
+  its observation on the month-end, so on a run with a future end date the
+  calendar's last day can be a period stamp later than the run itself. The
+  date is reported as it is and flagged; it is never capped, because the
+  scores were derived from that row.
 - `stance`: `final_possession` at `L`, or `None` when it is NaN.
 - `holdings`: the holdings component of
   `_canonicalize_holdings(final_assets.loc[L].tolist())`, in its display order
@@ -292,9 +323,11 @@ period itself, not by the previous decision label.
   - `breadth_count` and `breadth_threshold` are copied from the possession
     table the helper returns; `None` when there is no possession table.
 
-**The not-started signal** (when `finished`): `period_end = (T + one
+**The signal with no row** (when `finished`): `period_end = (T + one
 period).date()`, `target_end = (T + two periods).date()`, `is_final=False`,
-`is_started=False`, `prices_through=None`, `stance=None`, empty `holdings`,
+`is_started=False`, `is_upcoming = as_of <= T.date()` (the period after `T`
+begins the day after `T`), `prices_through=None`, `prices_ahead=False`,
+`stance=None`, empty `holdings`,
 `tables`, `screened_out` and `awaiting`, `override_cause=None`, breadth fields
 `None`, `possession_mode` and `risk_free` from the model.
 
@@ -334,11 +367,16 @@ In the sentences below, `is`/`holds` are used on the final card and
 | Final, with a prices date | `<S> signals for <N>` | `Final. Prices through <day>.` |
 | Final, no prices date | `<S> signals for <N>` | `Final.` |
 | Current, started, with a prices date | `Current data (as of <day>) for <N>` | `Provisional until <S> is finished.` |
+| Current, started, `prices_ahead` | `Current data (stamped <day>) for <N>` | `Provisional until <S> is finished.` |
 | Current, started, no prices date | `Current data for <N>` | `Provisional until <S> is finished.` |
-| Current, not started | `Current data for <N>` | `Provisional until <S> is finished.` |
+| Current, no row, `is_upcoming` | `Current data for <N>` | `Provisional until <S> is finished.` |
+| Current, no row, not upcoming | `Current data for <N>` | (empty) |
 | Final absent | `Final signal` | (empty) |
 
-`<day>` is `prices_through`.
+`<day>` is `prices_through`. "Stamped" replaces "as of" when the date is a
+period stamp later than the run: the card must not present it as a day the
+run observed. A final signal cannot have `prices_ahead`, because its period
+ended on or before the as-of date.
 
 **Messages.** When a card has a message it shows the message in place of the
 banner and steps. The first matching row applies:
@@ -346,10 +384,20 @@ banner and steps. The first matching row applies:
 | Case | Message | Tables |
 |------|---------|--------|
 | Final absent | `No finished period yet.` | none |
-| Current, `is_started` false, and the final signal has a stance | `<S> has not started trading. The <final S> signals are the latest.` | none |
-| Current, `is_started` false, otherwise | `<S> has not started trading.` | none |
+| Current, no row, `is_upcoming` | `<S> has not started.` | none |
+| Current, no row, not upcoming | `This run has no signal for <S> yet.` | none |
 | `awaiting` is not empty | `Waiting for prices for <list>. The scores below are incomplete, so no pick is shown.` | every table present, under the headings "Possession scores", "Offensive scores", "Defensive scores", with no row marked |
 | `stance is None` | `No signal is available for <S>.` | none |
+
+For both no-row messages, the sentence `The <final S> signals are the
+latest.` is appended when, and only when, the final card shows its decision:
+the final signal exists, has a stance and has an empty `awaiting`. A final
+card that is itself showing a message must not be pointed to as "the latest".
+
+"Has not started" is a calendar statement, true when the period begins after
+the as-of date. It replaces the wording "has not started trading" agreed at
+review, which the engine cannot establish. When the period has already begun
+by the calendar, the card says only what the run contains.
 
 **Banner** (no message): the stance word, capitalised, as the label, then:
 
@@ -366,7 +414,7 @@ possession tickers other than `risk_free`. The first matching row applies:
 | `ABSOLUTE`, `override_cause == "no_eligible_offensive"`, `W` not empty | `<W> beats <rf>, but no offensive asset is eligible, so the model falls back to defensive.` (`beat` for several; provisional: `would fall back`) |
 | `ABSOLUTE`, stance offensive, `W` not empty | `<W> beats <rf>, so the model is offensive.` (`beat` for several) |
 | `ABSOLUTE`, stance defensive, the `risk_free` row is marked | `Nothing beats <rf>, so the model is defensive.` |
-| `BREADTH`, `override_cause == "no_eligible_offensive"`, a breadth count present | `<count> gate assets are positive and <threshold> are needed, but no offensive asset is eligible, so the model falls back to defensive.` |
+| `BREADTH`, `override_cause == "no_eligible_offensive"`, a breadth count present | `<count> gate assets are positive and <threshold> are needed, but no offensive asset is eligible, so the model falls back to defensive.` (`asset is` / `is needed` by number, as in the next row; provisional: `would fall back`) |
 | `BREADTH`, a breadth count present | `<count> gate asset is positive and <threshold> is needed, so the model is <stance>.` (`assets are` / `are needed` by number) |
 | anything else | `The model is <stance>.` |
 
@@ -455,15 +503,20 @@ universe has no table has `table` `None` and still carries its sentence.
   "Signals" is added directly after Summary. It holds one `div.grid2` with the
   final card first and the current card second. `grid2` already puts them side
   by side on a wide window and stacks them on a narrow one.
-- **Card.** Title (`h2`), the line under it, then either the message or the
-  banner, the numbered steps and the unused block, as in the mock.
+- **Card.** Title (`h2`), the line under it when it is not empty, then either
+  the banner, the numbered steps and the unused block, as in the mock, or the
+  message. With the "waiting for prices" message the score tables in `steps`
+  are rendered after the message, each under its heading, without step
+  numbers.
 - **Tables.** Columns `#`, `Asset`, and the score under `score_label`. Scores
   are formatted as today: two-decimal percent for `PERF`, decimal for `RANK`.
   A marked row is highlighted and carries its tag after the ticker.
 - **Long tables.** A table with more than 10 rows shows the rows at places 1
   to 10 plus any marked row beyond them, in place order, and a "Show all <n>"
-  control that reveals the remaining rows. Position numbers are the `place`
-  values from the data, never counted by the page.
+  control that reveals the remaining rows. `<n>` is the length of the supplied
+  rows array, which the #346 display rule allows (counting the rows the page
+  itself displays). Position numbers are the `place` values from the data,
+  never counted by the page.
 - **Summary tab.** "Where it stands now" keeps its heading and its existing
   first line built from the open trade ("Holding <asset> (<stance>) since
   <month>"), shown only when there is an open trade. Its second line is
@@ -515,16 +568,30 @@ D1, the finished test and the trades tab:
   is still `is_partial` while `signals.final` is the row at `T`.
 - `_compute_trades_report(result, model)` called without `as_of` behaves as
   before.
+- One test through `AnalyticsLayer.compute` with an explicit `RunContext`
+  whose timestamp is before a future `end_date`: the report's open trade is
+  partial and the current signal is the row at `T`. This catches a missing
+  forwarding argument.
 
 D2, row mapping:
 
 - Not finished: `final` is the row before `T`, `current` the row at `T`, with
   the right `period_end`, `target_end`, `is_final` and `is_started`.
-- Finished: `final` is the row at `T`; `current` has the next two labels,
-  `is_started` false, `prices_through is None`, `stance is None`, no tables.
+- Finished, as-of equal to `T`: `final` is the row at `T`; `current` has the
+  next two labels, `is_started` false, `is_upcoming` true, `prices_through is
+  None`, `stance is None`, no tables.
+- A stale run: the as-of date is a full period or more after `T`. `current`
+  is the no-row signal with `is_upcoming` false.
+- Through the real Indicator, Signal and Decision layers, on the existing
+  April 2020 price fixture with an added inflation-only row stamped May 31
+  and an as-of date of May 31, in both configurations from review #2: a
+  day-unit lookback on the possession universe (last decision label April 30,
+  so `current` has no row and is not upcoming), and a day-unit lookback on the
+  offensive universe (a May 31 decision label with a NaN stance, so the signal
+  at that label has `stance is None`).
 - The clipped run in D2 (historical `next_close`, last live return one period
   before the last decision): `final` is the last decision row and the current
-  signal is the not-started one for the period after it.
+  signal is the no-row one for the period after it, with `is_upcoming` true.
 - A single decision row, not finished: `final is None`.
 - An empty decision index: `signals is None`.
 - An empty trade list, and a last trade episode that ends before the terminal
@@ -541,6 +608,9 @@ D4, the facts:
   signal.
 - A single unfinished row with no calendar, and a finished row with no
   stance.
+- `prices_ahead`: a future end date with a month-end stamp later than the
+  as-of date in the terminal period gives that stamp as `prices_through` with
+  `prices_ahead` true; an ordinary run gives false.
 - `awaiting`: a partial gap whose `window_end` is in the terminal period
   appears on that signal only; a gap anchored in a later period than the final
   signal does not appear on the final signal.
@@ -565,7 +635,13 @@ D4, the facts:
   with singular and plural; the missing-risk-free case gives the plain
   sentence in both forms.
 - Every message case with the tables and marks D5 prescribes, including both
-  not-started messages.
+  no-row messages, each with and without the "signals are the latest"
+  sentence.
+- A final signal with a stance and a non-empty `awaiting`, beside a no-row
+  current signal: the final card and the Summary line say they are waiting for
+  prices, and the current card does not call the final signals "the latest".
+- The "stamped" title for `prices_ahead`, and the empty line under a no-row
+  card that is not upcoming.
 - A step whose table is missing still has its sentence.
 - Holdings text with equal and unequal weights; the banner with no holdings.
 - Tags (`Winner`, `Positive`, `Selected`) and both score labels.
@@ -594,9 +670,10 @@ and dark; Codex is not required to drive a browser):
 4. A marked row is highlighted with its tag and is not striped over.
 5. A table with more than 10 rows shows ten, plus any marked row beyond them,
    and "Show all" reveals the rest with the data's place numbers.
-6. Publishing with `end_date` set to a month's last calendar day shows that
-   month on Card 1 as final and the "has not started trading" message on
-   Card 2.
+6. Publishing with `end_date` set to a past month's last calendar day that
+   has a decision row (for example `2026-11-30`) shows that month on Card 1 as
+   final and "<next month> has not started." on Card 2. A future month-end is
+   not a valid input for this check: it is the D1 counterexample.
 7. The Summary card shows its two lines and the link switches to the Signals
    tab; no collapsed scores remain.
 8. No script error on any report page.
@@ -693,3 +770,15 @@ tab correction for a future end date, and that this replaces the #346 spec's
 | 5 | "Nothing beats <rf>" claimed a comparison the Signal layer may not have made; `BREADTH` can be offensive with the risk-free asset in the gate; the Summary line reused text that refers to scores "below" | Accepted. The sentence requires a marked risk-free row, `BREADTH` keeps every marked row, and the Summary line has its own table. |
 | 6 | Selection and screen records support the sentences with qualifications (duplicate-slot weights, screen record on a defensive row, `failed_held`, empty pick) | Accepted. D4 and the Step 2 table say so explicitly. |
 | 7 | Consumers and verification: the old payload key has a second test; fixtures need extending; compare workbook cells and styles, not bytes; complexities confirmed | Accepted (Tests, D6). |
+
+**Review #2 (Codex, 2026-12-16): NO-GO, six findings, all accepted.** The
+decision-index change from review #1 was confirmed to fix the clipped run.
+
+| # | Finding | Outcome |
+|---|---------|---------|
+| 1 | The card for a period with no decision row could say a month "has not started trading" on its last day: the decision index follows the possession score grid, not the last price row | Accepted. D3 adds `is_upcoming`; D5 says "has not started" only when the period begins after the as-of date and otherwise "This run has no signal for <S> yet", with no "provisional until" line. The owner's agreed wording "has not started trading" is replaced, because the engine cannot establish it. Tests cover both configurations and a stale run. |
+| 2 | The no-row card called the final signals "the latest" even when the final card was withholding its pick | Accepted. The sentence is appended only when the final card shows its decision. |
+| 3 | The run timestamp is taken after Simulation; Model Store's `today` is separate; forward the date through the gated function and test through `compute` | Accepted (D1, Tests). |
+| 4 | On a future-end run a month-end stamp can be later than the run date, so "as of <day>" could print a future date | Accepted. D3 adds `prices_ahead`; the title says "stamped <day>" and the date is never capped. |
+| 5 | Interval arithmetic, gap attribution and the D5 tables check out; render waiting tables after the message; apply the plural rule to the breadth fallback; "Show all <n>" needs permission to show a count | Accepted (D5, D7). |
+| 6 | Browser check 6 needs a past month-end with a decision row; cross-reference the Excel exception in Scope | Accepted. |
