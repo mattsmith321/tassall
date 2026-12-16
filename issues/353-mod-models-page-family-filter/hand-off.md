@@ -140,3 +140,66 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-15)
+
+Reviewed draft v2 at `e173674` on `mod/models-page-family-filter`. Both blockers from review #1 are resolved.
+
+1. **D4 - override behavior.** With the proposed string type hint supplied in memory, `_parse_set_arg("family=Core")` returned `("family", "Core")`, and the sweep parser produced the exact diagnostic in D4. An ordinary set reaches the guard after hydration. The batch catches its ValueError and returns a failed record, including for a programmatic RunSpec. Ordinary dry-run returns after printing the plan and before constructing the Orchestrator. The publish guard runs after coercion and before target resolution. Verify, variant naming and grid expansion need no separate guard. One wording correction: the sweep table's explanation says *every* string Model field is refused. The generic restriction applies to family and title, but special enum grammars run first (confirmed that `source={YF,CSV}` parses). This does not change the family contract.
+2. **D8 - fixture construction.** I built the eight specified records and forty filler records in memory with the existing helper. Set the title and new family field on the returned records, use an empty string for the two "(none)" cells, and supply the published names in `Constituent("Alpha", 85, "Alpha")` and `Constituent("Beta", 15, "Beta")`. The existing tag function produced Trading on Core and the exact 85% and 15% sleeve labels. The cited test supplies the SiteRequest pattern for prepare_build and assemble_site. That assembly is sufficient for the models-page checks; use an engine-published report for the report-page smoke check.
+3. **D7 - counts and identity.** All 48 rows are successful. The sorted named families have counts 1 (Accelerating Dual Momentum), 1 (All families), 1 (Blends), 41 (Mutual Funds) and 2 (No family). The final missing-family entry accounts for the other two. The type counts are Asset 44, Tactical 2, Blend 1 and Portfolio 1. Removing Epsilon and Zeta gives 46 rows and leaves the literal No family entry last. Position plus the stored exact value distinguishes both pairs of colliding labels. For browser check 6, searching for `Antonacci) Core` exercises the difference between a space join and the specified newline join on Core.
+4. **D8 - browser measurements.** The CSS gives 1202 CSS px at full width (1280 minus 40 of main padding, 36 of card padding and 2 of card border). The fixture now separately tests fit, wrapping without overlap, visible pinning and narrow-window overflow. For the 600px scroll check, measure the visible `thead th` cells, allowing 1 CSS px from viewport top. The sticky positioning in #352 belongs to those cells; measuring the enclosing `tr` or `thead` would fail on a correctly pinned header. A 1000 CSS px layout viewport makes the narrow check repeatable. Read "no text under any model name" in browser check 1 as absence of the notes line: a retained sleeve tag may wrap. The measured prototype widths are clearly identified as observations.
+5. **D8 - styling scope.** The added selector matches tags inside models-table name cells. Engine report tags use different markup. Wrapping preserves tag assignment, wording and sort behavior from #349. A caller that reproduces this markup can also match the selector because wrapped pages share the stylesheet. The stated caller-page risk for removing the chip and notes rules is appropriately scoped.
+6. **Tests and guardrails.** The global-default fixture uses the store's configured root, the notes sentinel is on a successful record, and the proposed store, record, payload and two-worker publish tests cover the hand-offs. The CLI parser and direct override tests exercise the two sides of an ordinary set. To pin the full public behavior claimed in D4, assert the failure message on a returned batch record and the publish diagnostic on stderr; a helper exception or parser exit alone only establishes part of that contract. All implementation decisions are clear. The fold adds no branch to hydration, no financial calculation to Presentation and no change to report or workbook data.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-12-15)
+
+Repo access assumed. The spec at issues/353-mod-models-page-family-filter/spec.md is the source of truth.
+The spec is GO v3: review #2's six notes are folded as wording and test detail
+(see its Review log), with no design change since the draft you reviewed.
+Emphasis for this implementation:
+- Start with `contracts.py` (D2), then the Model Store read (D3), the two
+  override edits (D4), the two record builders (D5), `web._models_row` (D6),
+  and last the page (D7, D8).
+- Complexity: `ModelStore._hydrate` is at 10 and must not gain a branch;
+  `_partition_overrides` goes from 7 to 8.
+- D4's table is the contract for where each override path stops. Pin all of
+  it, including the failed batch record's message and the publish stderr line.
+- `web.py` and `site.js` compute no figure. The dropdown counts are counts of
+  the page's own rows, built once.
+- Family selection is by position plus the stored exact value (D7). Never
+  compare an entry's text to "No family" or "All families".
+- The notes text must not occur anywhere in the models page file. The report
+  page keeps `meta.notes`.
+- `site.js` keeps its existing style: camelCase helpers, `var`, no arrow
+  functions, no build step. Keep `fit()` at the end of `paint()`.
+- Remove the `.chip` and `.n2` rules; do not touch the general `.tag` rule.
+- Do not edit the engine's example `configs/*.ini`.
+- The browser checks in the spec's Tests section are run by Claude at review.
+  If you can drive headless Edge, build the width fixture (D8) in a scratch
+  folder outside the repo and report what you measured; do not commit it.
+- Docs listed in the spec's Docs section are part of this change. The
+  decision-log entry is not; Claude writes it at close.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch mod/models-page-family-filter (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

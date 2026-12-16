@@ -10,7 +10,7 @@ chips, and no notes text
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #352 (merged, PR #354, main `2fb35aa`)
 **Branch:** mod/models-page-family-filter  (this PR closes #353)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -136,7 +136,7 @@ today. These are the contract, and each is pinned by a test:
 
 | Path | Where it stops | Message |
 |------|----------------|---------|
-| `--sweep family={a,b}` | In the CLI, in `_parse_sweep_arg`, before any run is planned. No code change: every string `Model` field is already refused there. | `--sweep 'family' is not sweepable via the numeric glob grammar; use --set for a single value.` |
+| `--sweep family={a,b}` | In the CLI, in `_parse_sweep_arg`, before any run is planned. No code change: the parser's general rule already refuses a `Model` field that has no sweep grammar of its own, as it does `title`. (Fields with a special grammar, such as tickers or `source`, are handled before that rule and are not affected.) | `--sweep 'family' is not sweepable via the numeric glob grammar; use --set for a single value.` |
 | `--set family=x` on an ordinary run | The CLI accepts it (`_coerce_value` returns the string). The Orchestrator refuses it in `_partition_overrides` after the model is hydrated, so that model becomes a failed record carrying the message. `--dry-run` only plans the run and does not report it. | The annotation message above |
 | `[publish] set = ["family=x"]` | Publish preflight, before any model runs. | `[publish] set cannot override family` |
 | A programmatic `RunSpec` with a `family` override | `_partition_overrides`. | The annotation message above |
@@ -277,8 +277,9 @@ Eight named rows, in this order, plus forty filler rows so the page scrolls:
 | `Zeta` | `ASSET` | Zeta | (none) |
 | `Eta` | `XDM` | Eta | All families |
 
-- `Core` has two constituents, `Alpha` at 85 and `Beta` at 15, and the trading
-  list is `("Core",)`. So `Core` is tagged "Trading", and `Alpha` and `Beta`
+- `Core` has two constituents, `Constituent("Alpha", 85, "Alpha")` and
+  `Constituent("Beta", 15, "Beta")` (the third value is the published name the
+  tag logic matches on), and the trading list is `("Core",)`. So `Core` is tagged "Trading", and `Alpha` and `Beta`
   carry the long tags "Sleeve of Traditional Dual Momentum (TDM, Gary
   Antonacci), 85%" and "..., 15%".
 - `Core` has `notes = "OWNER-ONLY-NOTE"`.
@@ -287,9 +288,11 @@ Eight named rows, in this order, plus forty filler rows so the page scrolls:
 - "Gamma" and "Delta" have the literal family "No family"; "Epsilon" and
   "Zeta" have no family. The two groups are the same size on purpose.
 - Build it the way `test_pages_assets_models_and_failures` builds its page:
-  records from `_make_summary_record`, then `web.prepare_build` and
-  `web.assemble_site`, written to a scratch folder outside the repo. It is a
-  review aid, not a committed file.
+  records from `_make_summary_record`, with `title` and `family` set on each
+  returned record (an empty string for "(none)"), then a `SiteRequest`,
+  `web.prepare_build` and `web.assemble_site`, written to a scratch folder
+  outside the repo. It is a review aid, not a committed file. It has no report
+  pages; the report-page check uses an engine-published report.
 
 Checks on the width fixture, in Edge at 100% zoom, all rows shown, light and
 dark:
@@ -301,9 +304,11 @@ dark:
 2. **Readable.** "Accelerating Dual Momentum" wraps inside its Family cell.
    Each long sleeve tag wraps inside its name cell: no text runs out of a cell
    or over a neighbouring column.
-3. **Pins.** After scrolling the page down 600px, the header row's top is at
-   the top of the window.
-4. **Narrow window.** With a page area about 1,000 CSS px wide the wrapper does not have
+3. **Pins.** After scrolling the page down 600px, the top of each visible
+   `thead th` cell is within 1 CSS px of the top of the window. Measure the
+   `th` cells: they are what #352 makes sticky, and the enclosing `tr` or
+   `thead` does not move with them.
+4. **Narrow window.** With a layout viewport 1000 CSS px wide the wrapper does not have
    `fits`, it scrolls sideways (`scrollWidth > clientWidth`), and the page
    itself has no sideways overflow.
 
@@ -354,7 +359,10 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   when it is `None`.
 - A `family` override is rejected with a `ValueError` matching
   "display annotation", beside `test_title_override_is_rejected_as_annotation`.
-  This pins the `--set` and programmatic paths of D4.
+- A batch run of one spec that carries a `family` override returns a failed
+  record whose `error_msg` contains the annotation message. This pins the
+  public result of the `--set` and programmatic paths of D4, which the guard's
+  own exception does not.
 
 **CLI sweep and set** (`tests/presentation/test_cli_sweep.py`):
 
@@ -367,7 +375,8 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
 **CLI publish** (`tests/presentation/test_cli_publish.py`):
 
 - `test_preflight_stops_before_batch` gains a case where
-  `set_overrides=("family=b",)` stops before the batch.
+  `set_overrides=("family=b",)` stops before the batch, and for that case the
+  test also asserts that stderr carries `[publish] set cannot override family`.
 - A new end-to-end test built like
   `test_csv_blends_link_and_pin_distinct_sections` (real `Orchestrator`, CSV
   data): one file with `[DEFAULT] family: Core` and three sections, of which
@@ -394,7 +403,7 @@ every point:
 
 1. **No family anywhere.** Engine-root `tassall --publish`: no Family column,
    no Family dropdown, a Type dropdown with "All types (11)" and one entry per
-   type with its count, no chips, no text under any model name, headers
+   type with its count, no chips, no notes line under any model name, headers
    "Max DD" and "Mkt corr" carrying the full names as `title` and
    `aria-label`.
 2. **Families present.** On the width fixture (D8): Family column directly
@@ -414,8 +423,9 @@ every point:
    dropdown or the search changes.
 6. **Search.** A word from a family finds its models, and so does a type. The
    query "OWNER-ONLY-NOTE" finds nothing. A query that runs from the end of
-   one field into the start of the next (the last letters of a title followed
-   by the first letters of its name) finds nothing.
+   one field into the start of the next finds nothing: "Antonacci) Core"
+   (the end of Core's title, a space, then its name) matches no row, which it
+   would if the fields were joined with a space.
 7. **Sorting.** Sorting by Family groups the families, with empty families
    last in both directions.
 8. **Width.** The four width checks in D8 pass on the width fixture.
@@ -516,3 +526,15 @@ under the model title, "a chip per type present", and search over notes. The
 | 4 | Notes cannot reach the models page another way; put the notes sentinel on a successful record | Accepted (Tests). |
 | 5 | D7 is implementable; state the position mechanism, and make the fixture's literal "No family" group the same size as the missing group; check the all-blank and all-named cases and a cross-field search | Accepted (D7, browser checks 2, 3 and 6). |
 | 6 | `.chip` and `.n2` are unused by engine pages; caller pages cannot be checked | Accepted as a stated, accepted risk (D8). |
+
+**Review #2 (Codex, 2026-12-15): GO.** Both blockers confirmed resolved. Six
+notes, all accepted as wording or test detail, none changing the design:
+
+| # | Note | Outcome |
+|---|------|---------|
+| 1 | D4's table said every string `Model` field is refused by the sweep parser; fields with a special grammar are handled first | Wording corrected in the D4 table. |
+| 2 | Fixture details: set `title` and `family` on the helper's records, empty string for no family, published names on the constituents; use an engine report for the report-page check | Added to the fixture description (D8). |
+| 3 | Counts and positions check out; "Antonacci) Core" tells a newline join from a space join | Used as the example in browser check 6. |
+| 4 | Measure the `thead th` cells with 1px tolerance; use a 1000px layout viewport; "no text under any model name" means no notes line | Width checks 3 and 4 and browser check 1 reworded. |
+| 5 | The tag-wrap selector is scoped to the models table and leaves the #349 tag decision intact | No change. |
+| 6 | Pin the public result of D4: the failure message on a returned batch record and the publish diagnostic on stderr | Two test assertions added (Orchestrator, CLI publish). |
