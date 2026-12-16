@@ -433,6 +433,15 @@ holding and stance labels. Current signals and trades come from Analytics.
 Fixed-weight portfolios show their configured holdings. The Orchestrator
 resolves each model sleeve through Model Store and supplies its report link.
 
+Monthly tactical reports with eligible decisions show a Signals tab after
+Summary. The Summary card links to it. The two cards show the final decision
+and the provisional decision for their respective target months. `web.py`
+composes the card text from Analytics' period records. The page displays
+supplied places and marks, initially showing ten rows plus every marked row.
+Waiting cards keep the available scores visible and withhold the pick.
+Calendar month-end determines finality, including weekends. A source stamp
+does not establish whether an intraday observation was a closing price.
+
 The models table shows the display Family column after Type when any
 successful row has a model family. Type and Family dropdowns filter the rows
 together. Their counts refer to the full table. The Family dropdown appears

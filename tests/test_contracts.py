@@ -8,8 +8,12 @@ from tassall.contracts import (
     DecisionReason,
     LbpConfig,
     Model,
+    ModelSignals,
     ModelTrade,
     ModelTradesReport,
+    PeriodSignal,
+    PeriodSignalRow,
+    PeriodSignalTable,
     RunSummaryRecord,
     SignalContextTable,
     SignalScoreRow,
@@ -175,3 +179,9 @@ def test_screen_inputs_and_audit_default_to_none():
     assert signals.offensive_ranking is None
     assert signals.offensive_period_returns is None
     assert decisions.offensive_screen is None
+
+
+def test_report_signal_contracts():
+    assert ModelTradesReport([], None).signals is None
+    for record in (ModelSignals, PeriodSignal, PeriodSignalTable, PeriodSignalRow):
+        assert record.__dataclass_params__.frozen

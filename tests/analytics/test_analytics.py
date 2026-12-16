@@ -30,7 +30,8 @@ Mirrors the structure of tests/simulation/test_simulation.py.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 
 import numpy as np
 import pandas as pd
@@ -471,6 +472,255 @@ def _make_trades_result(
     )
 
 
+def _signal_result(index, **kwargs):
+    n = len(index)
+    return _make_trades_result(
+        index,
+        ["offensive"] * n,
+        ["SPY"] * n,
+        [0.01] * n,
+        [0.005] * n,
+        last_close="2020-03-13",
+        **kwargs,
+    )
+
+
+def test_decision_labels_and_trade_clock_through_analytics():
+    from tests.indicators.test_lbp import (
+        IndicatorLayer,
+        _make_metric_neutrality_case,
+        _run_pipeline_from_indicators,
+    )
+
+    prices, model = _make_metric_neutrality_case("signal_close")
+    model = replace(model, end_date=date(2020, 12, 31), open_run=True)
+    result, _, _ = _run_pipeline_from_indicators(
+        prices, model, IndicatorLayer().compute(prices, model)
+    )
+    as_of = datetime(2020, 3, 15)
+    report = (
+        AnalyticsLayer()
+        .compute(result, model, RunContext("march", as_of))
+        .trades_report
+    )
+    assert result.decision_data.final_possession.index[-1] == pd.Timestamp("2020-04-30")
+    assert (
+        report.trades[-1].is_partial
+        and report.trades[-1].as_of == prices.prices.index[-1].date()
+    )
+    final, current = report.signals.final, report.signals.current
+    assert final.is_final and final.period_end == date(2020, 2, 29)
+    assert final.prices_through <= final.period_end <= as_of.date()
+    assert current.is_started and not current.is_final
+    assert current.period_end == final.target_end == date(2020, 3, 31)
+    assert current.prices_ahead and current.prices_through == current.period_end
+    assert current.target_end == date(2020, 4, 30)
+    assert _compute_trades_report(result, model, as_of=date(2018, 1, 1)).signals is None
+    assert not _compute_trades_report(result, model).trades[-1].is_partial
+
+
+@pytest.mark.parametrize(
+    "daily_universe, terminal",
+    [("possession_lbp", date(2020, 4, 30)), ("offensive_lbp", date(2020, 5, 31))],
+)
+def test_mixed_lookbacks_and_stale_calendar(daily_universe, terminal):
+    from tests.indicators.test_lbp import (
+        IndicatorLayer,
+        _make_metric_neutrality_case,
+        _run_pipeline_from_indicators,
+    )
+
+    prices, model = _make_metric_neutrality_case("signal_close")
+    as_of = date(2020, 5, 31)
+    outer = prices.prices.index.append(pd.DatetimeIndex([as_of]))
+    availability = prices.availability.reindex(outer, fill_value=False)
+    availability.loc[outer[-1], "CPI"] = True
+    values = prices.prices.reindex(outer).ffill()
+    prices = replace(
+        prices,
+        prices=values,
+        availability=availability,
+        returns=values.pct_change(),
+        date_range=(outer[0].date(), as_of),
+    )
+    daily = LbpConfig([1], ["D"], [100], "PERF")
+    model = replace(
+        model,
+        end_date=as_of,
+        taa_config=replace(model.taa_config, **{daily_universe: daily}),
+    )
+    result, _, _ = _run_pipeline_from_indicators(
+        prices, model, IndicatorLayer().compute(prices, model)
+    )
+    signals = _compute_trades_report(result, model).signals
+    assert signals.final.period_end == terminal
+    assert signals.current.is_upcoming == (terminal == as_of)
+    assert not signals.current.is_started
+    if daily_universe == "possession_lbp":
+        assert signals.final.prices_through == date(2020, 4, 17)
+        assert signals.current.period_end == as_of
+    else:
+        assert signals.final.stance is None and signals.final.prices_through is None
+        assert "offensive" not in [t.universe for t in signals.final.tables]
+
+
+@pytest.mark.parametrize(
+    "as_of,partial,upcoming",
+    [
+        (date(2020, 3, 30), True, False),
+        (date(2020, 3, 31), False, True),
+        (date(2020, 4, 1), False, False),
+    ],
+)
+def test_signal_calendar_boundaries(as_of, partial, upcoming):
+    index = pd.DatetimeIndex(["2020-03-31"])
+    result = _signal_result(index)
+    # PriceData defaults to the price index during construction.
+    result.price_data.trading_calendar = pd.DatetimeIndex([])
+    model = _make_trades_model(as_of)
+    report = _compute_trades_report(result, model)
+    assert report.trades[-1].is_partial == partial
+    assert report.signals.current.is_upcoming == upcoming
+    assert report.signals.current.prices_through is None
+    assert report.signals.current.is_started == partial
+    assert (report.signals.final is None) == partial
+    if not partial:
+        assert not report.signals.current.tables
+        assert report.signals.final.period_end <= as_of
+    next_close = _compute_trades_report(
+        result, replace(model, trade_execution="next_close", open_run=True)
+    )
+    assert next_close.trades[-1].is_partial
+    assert next_close.signals == report.signals
+
+
+def test_signal_facts_use_only_their_own_month():
+
+    index = pd.date_range("2020-02-29", periods=2, freq="ME")
+    feb, march = index
+    as_of = date(2020, 3, 15)
+    result = _signal_result(index, decision_assets=["SPY", "SPY", "VEU"])
+    model = _make_trades_model(as_of, num_assets=3)
+    decision = result.decision_data
+    decision.decisions["override_cause"] = [
+        "no_eligible_offensive",
+        "period_loss_screen",
+    ]
+    decision.offensive_screen = pd.DataFrame({"screened_out": ["", "B C"]}, index=index)
+    result.price_data.trading_calendar = pd.DatetimeIndex(["2020-02-28", "2020-03-13"])
+    # A Saturday on the outer price grid is outside the canonical calendar.
+    result.price_data.prices.loc[feb] = np.nan
+    anchor = date(2020, 3, 13)
+    result.price_data.coverage_gaps = [
+        CoverageGap("C", "partial", anchor, anchor, anchor, anchor)
+    ]
+    result.signal_data.possession_winners = pd.DataFrame(
+        {"SPY": [True, False], "VEU": [True, False], "TBIL": [False, True]}, index=index
+    )
+    frames = result.indicator_data.by_universe
+    frames["defensive"] = frames["defensive"].drop(index=feb)
+    frames["possession"].loc[feb, ("SPY", "lbp_score")] = 0.75
+    decision.final_possession.loc[march] = "defensive"
+    report = _compute_trades_report(result, model)
+    final, current = report.signals.final, report.signals.current
+    assert final.holdings == (("SPY", 2 / 3), ("VEU", 1 / 3))
+    assert final.prices_through == date(2020, 2, 28) <= final.period_end <= as_of
+    assert not final.prices_ahead and current.prices_through == anchor
+    assert final.override_cause == "no_eligible_offensive"
+    assert current.override_cause == "period_loss_screen" and current.screened_out == (
+        "B",
+        "C",
+    )
+    assert not final.awaiting and current.awaiting == ("C",)
+    assert [t.universe for t in final.tables] == ["possession", "offensive"]
+    assert [t.universe for t in current.tables] == [
+        "possession",
+        "offensive",
+        "defensive",
+    ]
+    assert (
+        final.tables[0].rows[0].score == 0.75
+        and current.tables[0].rows[0].score != 0.75
+    )
+    assert [r.ticker for r in final.tables[0].rows if r.is_marked] == ["SPY", "VEU"]
+    assert [r.ticker for r in current.tables[0].rows if r.is_marked] == ["TBIL"]
+    assert [r.place for r in final.tables[1].rows if r.is_marked] == [1, 2]
+
+
+@pytest.mark.parametrize("threshold,stance", [(1, "offensive"), (3, "defensive")])
+def test_period_breadth_and_rank_marks(threshold, stance):
+    index = pd.DatetimeIndex(["2020-03-31"])
+    result = _signal_result(
+        index,
+        decision_stance=stance,
+        possession_scores={"TBIL": 0.01, "SPY": 0.1, "VEU": -0.1},
+    )
+    result.signal_data.possession_winners = pd.DataFrame(
+        {"TBIL": [True], "SPY": [True], "VEU": [False]}, index=index
+    )
+    model = _make_trades_model(
+        date(2020, 3, 31),
+        possession_mode="BREADTH",
+        possession_tickers=["TBIL", "SPY", "VEU"],
+        threshold=threshold,
+    )
+    model.taa_config.offensive_lbp = LbpConfig([1], ["M"], [100], "RANK")
+    final = _compute_trades_report(result, model).signals.final
+    assert (final.breadth_count, final.breadth_threshold) == (2, threshold)
+    gate, picks, _ = final.tables
+    assert {r.ticker for r in gate.rows if r.is_marked} == {"TBIL", "SPY"}
+    assert picks.weighting == "RANK" and [r.ticker for r in picks.rows] == [
+        "VEU",
+        "SPY",
+    ]
+
+
+def test_historical_next_close_cards_use_unclipped_decisions():
+    from tests.simulation.test_simulation import (
+        _make_bounded_execution_case,
+        _run_bounded_execution_case,
+    )
+
+    end = date(2024, 3, 31)
+    prices, model, allocation = _make_bounded_execution_case(
+        signal_end="2024-03-29", requested_end=end, open_run=False
+    )
+    model = replace(model, taa_config=_make_trades_model(end).taa_config)
+    result = _run_bounded_execution_case(prices, model, allocation)
+    # Simulation's pass-through fixture uses a dummy indicator name.
+    frame = result.indicator_data.by_universe["offensive"]
+    result.indicator_data.by_universe["offensive"] = frame.rename(
+        columns={"LBP": "lbp_score"}, level="indicator"
+    )
+    report = _compute_trades_report(result, model)
+    assert result.period_returns.index[-1].date() == date(2024, 2, 29)
+    assert report.signals.final.period_end == end
+    assert report.signals.final.prices_through == date(2024, 3, 29)
+    assert not report.signals.current.is_started and report.signals.current.is_upcoming
+    assert report.signals.current.period_end == date(2024, 4, 30)
+
+
+def test_empty_trades_and_missing_comparison_still_report_decision():
+    index = pd.DatetimeIndex(["2020-03-31"])
+    result = _signal_result(
+        index,
+        decision_stance="defensive",
+        possession_scores={"TBIL": np.nan, "SPY": 0.1},
+    )
+    result.allocations.possession.loc[index] = np.nan
+    report = _compute_trades_report(result, _make_trades_model(date(2020, 3, 31)))
+    assert not report.trades and report.signals.final.stance == "defensive"
+    assert not any(row.is_marked for row in report.signals.final.tables[0].rows)
+    assert report.signals.final.override_cause is None
+    result.decision_data.final_possession = result.decision_data.final_possession.iloc[
+        :0
+    ]
+    assert (
+        _compute_trades_report(result, _make_trades_model(date(2020, 3, 31))).signals
+        is None
+    )
+
+
 class TestModelTradesReport:
     def test_live_window_segmentation_dates_and_returns(self):
         live_index = pd.date_range("2021-01-31", periods=5, freq="ME")
@@ -641,6 +891,7 @@ class TestModelTradesReport:
         assert not report.trades[-1].is_partial
         assert report.trades[-1].as_of is None
         assert report.current_signal is None
+        assert report.signals is not None
 
     def test_missing_benchmark_period_invalidates_episode_excess(self):
         live_index = pd.date_range("2021-01-31", periods=2, freq="ME")

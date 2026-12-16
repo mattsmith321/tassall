@@ -187,8 +187,20 @@ details { margin-top: 10px; }
 details > summary { cursor: pointer; color: var(--link); font-size: 13px; }
 details[open] > summary { margin-bottom: 8px; }
 .signal { font-size: 16px; font-weight: 650; margin: 6px 0 2px; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 260px)); gap: 28px; margin-top: 10px; }
-.cols h3 { font-size: 12.5px; color: var(--text-secondary); font-weight: 600; margin: 0 0 4px; }
+.sigcard h3 { font-size: 13.5px; font-weight: 650; margin: 18px 0 6px; display: flex; align-items: center; gap: 8px; }
+.sigcard h3 .step { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; align-items: center; justify-content: center; font-size: 12px; background: var(--text-primary); color: var(--surface-1); }
+.sigcard h3.unused { color: var(--text-secondary); font-weight: 600; } .sigcard h3.unused span { font-weight: 400; }
+.call { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--wash); }
+.call .stance { font-size: 12.5px; font-weight: 700; letter-spacing: .02em; padding: 5px 10px; border-radius: 999px; color: #fff; }
+.call.offensive .stance { background: var(--pole-good); } .call.defensive .stance { background: var(--series-4); color: #0b0b0b; }
+.call .what { font-size: 17px; } .call .what b { font-weight: 700; }
+table.sig td.num, table.sig th.num { width: 34px; color: var(--text-secondary); }
+table.sig tr.win td { background: var(--wash); font-weight: 650; }
+table.sig .pick { font-size: 11px; font-weight: 600; margin-left: 8px; padding: 2px 7px; border-radius: 999px; background: var(--series-1); color: #fff; }
+table.sig.dim { opacity: .6; }
+.result { margin: 8px 0 0; font-size: 13.5px; }
+.nodata { margin: 18px 0 6px; padding: 14px; border-radius: 10px; border: 1px dashed var(--axis); color: var(--text-secondary); }
+
 
 /* page tabs on a model report */
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--axis); margin: 4px 0 16px; }
@@ -241,3 +253,5 @@ table.families tr.group td { white-space: normal; }
   .filters, details > summary { display: none; }
   .card { break-inside: avoid; }
 }
+
+.call .stance { text-transform: capitalize; }

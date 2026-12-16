@@ -374,3 +374,16 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-12-16)
+
+Implemented GO v5 on `feat/report-signals-tab`. Monthly tactical reports now link from Summary to a Signals tab with final and provisional decisions, their target months, price dates, possession and selection explanations, and ranked score tables. Analytics selects eligible decision labels as of the report month and reads each score, holding, mark and audit at the corresponding label. A missing row, missing stance, incomplete price field and future period stamp have distinct presentations. Model Trades uses the capped report date for the approved future-end correction. The workbook continues to read its existing current-signal record.
+
+Updated the contracts, Analytics, report presenter, site assets, tests, usage guide and both layer guides. The D1 change passed the 24 existing trades tests before work on the signal builder. Regression coverage includes the March 15 replay, real mixed-lookback score grids, the historical next-close clip, gap attribution, duplicate holdings, missing tables, breadth and risk-free evidence, and final/provisional wording.
+
+Verification on Windows:
+
+- Full project suite: 2,835 passed, one skipped (POSIX file-mode bits), six warnings. Utility suite: 28 passed.
+- Ruff format and lint passed. Mypy passed on 49 source files. Xenon passed with max absolute B, max module B and average A. Radon measured `_report_results` at 9. The locked-requirements pip-audit found no known vulnerabilities.
+- Both ordinary TDM and TDM with Excel output matched the pre-change console summary, including final balance 4,494 and CAGR 0.0838. Compared the pre-change and post-change TDM workbooks: all 486 worksheet positions in the Model Trades surface (worksheet name `Trades`) matched in value, data type, style and number format.
+- Engine-root publish exited 0 and built 11 local reports. Headless Edge opened every report in wide/light and narrow/dark configurations. Six monthly tactical reports had the Signals tab immediately after Summary. The Summary link selected it, cards switched from side by side to stacked, marked rows stayed visible, and expand controls revealed the remaining rows. The pinned December 2003 Universe-Demo report showed January as upcoming. No browser script exceptions were observed.
