@@ -10,7 +10,7 @@ chips, and no notes text
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #352 (merged, PR #354, main `2fb35aa`)
 **Branch:** mod/models-page-family-filter  (this PR closes #353)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -116,6 +116,8 @@ parameter. Adding the field to `Model` would otherwise make it a valid
 override key automatically, because both the CLI and the Orchestrator build
 their list of valid keys from `dataclasses.fields(Model)`.
 
+Two code edits:
+
 - `orchestrator._partition_overrides`: add `"family"` to
   `non_overridable_fields` and raise, alongside the existing `title` guard:
 
@@ -123,14 +125,21 @@ their list of valid keys from `dataclasses.fields(Model)`.
   Model field 'family' is display annotation read from the INI 'family' key and cannot be overridden; edit the INI instead.
   ```
 
-  This covers `--set family=...` and `--sweep family=...` at the same stage
-  and in the same way as `title` today. `_partition_overrides` is at
-  complexity 7; one more guard takes it to 8.
-- `cli._publish_specs`: add `"family"` to the `forbidden` set, so
-  `[publish] set = ["family=x"]` stops in preflight with the existing
-  `[publish] set cannot override family` wording.
+  `_partition_overrides` is at complexity 7; one more guard takes it to 8.
+- `cli._publish_specs`: add `"family"` to the `forbidden` set.
 
-No other override code changes.
+No other override code changes. `--verify`, sweep variant naming and grid
+expansion need no family guard.
+
+Each public path then fails at its own stage, the same stage `title` fails at
+today. These are the contract, and each is pinned by a test:
+
+| Path | Where it stops | Message |
+|------|----------------|---------|
+| `--sweep family={a,b}` | In the CLI, in `_parse_sweep_arg`, before any run is planned. No code change: every string `Model` field is already refused there. | `--sweep 'family' is not sweepable via the numeric glob grammar; use --set for a single value.` |
+| `--set family=x` on an ordinary run | The CLI accepts it (`_coerce_value` returns the string). The Orchestrator refuses it in `_partition_overrides` after the model is hydrated, so that model becomes a failed record carrying the message. `--dry-run` only plans the run and does not report it. | The annotation message above |
+| `[publish] set = ["family=x"]` | Publish preflight, before any model runs. | `[publish] set cannot override family` |
+| A programmatic `RunSpec` with a `family` override | `_partition_overrides`. | The annotation message above |
 
 ### D5. Orchestrator records (`src/tassall/orchestrator.py`)
 
@@ -194,9 +203,12 @@ Type dropdown, the Family dropdown (when Family is shown), the search box
   and the two "All" entries show the total. Counts are taken once from the
   whole list of rows and never change with the other dropdown or the search.
 - **Selection by position, not by label.** A family may be named anything,
-  including "No family" or "All families". The page must map the chosen entry
-  to its meaning without comparing the entry's text to those words, so such a
-  family still filters as a family.
+  including "No family" or "All families". The entries are built once from
+  the rows. Each named entry keeps the exact family (or type) string as its
+  meaning, and the chosen entry's position tells the page whether it is the
+  "All" entry (first), the "No family" entry (last, when present) or a named
+  one. The page never compares an entry's text to those words, so a family
+  with such a name still filters as a family.
 - **Combination:** a row is shown when it matches the Type choice, the Family
   choice and the search box together. "No family" matches rows whose `family`
   is empty.
@@ -232,20 +244,80 @@ on window resize.
   `margin-left: auto`; the search box keeps that.
 - **Add** `table.master td.fam { white-space: normal; min-width: 96px; max-width: 150px; }`
   so a long family name wraps onto a second line.
+- **Add** `table.master td.name .tag { white-space: normal; line-height: 1.25; }`
+  so a long sleeve tag wraps inside the name cell. A sleeve tag repeats its
+  parent's whole title ("Sleeve of <title>, <weight>%"), and with the general
+  `.tag` rule (`white-space: nowrap`) a long one runs out of the name cell
+  across the next column. `.tag` itself, and so every tag on a report page,
+  is unchanged. This is a width measure only: which tags appear, and their
+  wording, do not change.
 - **Add** `table.master td.none` for the empty-result cell: left-aligned,
   `color: var(--text-secondary)`, normal white space.
-- **Remove** the four `.chip` rules and the `table.master td.name .n2` rule;
-  nothing else uses them.
+- **Remove** the four `.chip` rules and the `table.master td.name .n2` rule.
+  No engine page uses them after this change. A caller's own page (wrapped by
+  `write_pages`) that borrowed either class would lose that styling; the
+  engine cannot check caller pages, and this is accepted.
 - The print rule that hides `.filters` stays as it is.
 
 **Width budget (requirement).** The header pins to the window only while the
 table fits its card (#352), and at the page's full width the card's inner
-width is 1202px. The table's minimum width must stay at or under 1202px for a
-catalog with titles up to 55 characters and family names up to 26 characters
-in three words. A prototype of this design on a 111-model page measured a
-minimum table width of 1059px (992px before this change), so the header pins
-in any window about 1,150px or wider. The Family cell must wrap for this to
-hold: with no wrapping the same page measured 1151px.
+width is 1202 CSS px. The requirement is stated on one literal page, the
+**width fixture**, not on string lengths:
+
+Eight named rows, in this order, plus forty filler rows so the page scrolls:
+
+| Name | Strategy | Title | Family |
+|------|----------|-------|--------|
+| `Core` | `PORTFOLIO` | Traditional Dual Momentum (TDM, Gary Antonacci) | Blends |
+| `Alpha` | `XDM` | Accelerating Dual Momentum (ADM, Engineered Portfolio) | Accelerating Dual Momentum |
+| `Beta` | `ASSET` | LifeStrategy Conservative Growth 40/60 (Vanguard VSCGX) | Mutual Funds |
+| `Gamma` | `ASSET` | Gamma | No family |
+| `Delta` | `ASSET` | Delta | No family |
+| `Epsilon` | `PORTFOLIO` | Epsilon | (none) |
+| `Zeta` | `ASSET` | Zeta | (none) |
+| `Eta` | `XDM` | Eta | All families |
+
+- `Core` has two constituents, `Alpha` at 85 and `Beta` at 15, and the trading
+  list is `("Core",)`. So `Core` is tagged "Trading", and `Alpha` and `Beta`
+  carry the long tags "Sleeve of Traditional Dual Momentum (TDM, Gary
+  Antonacci), 85%" and "..., 15%".
+- `Core` has `notes = "OWNER-ONLY-NOTE"`.
+- The filler rows are named `F0` to `F39`, titled "Filler 0" to "Filler 39",
+  strategy `ASSET`, family "Mutual Funds".
+- "Gamma" and "Delta" have the literal family "No family"; "Epsilon" and
+  "Zeta" have no family. The two groups are the same size on purpose.
+- Build it the way `test_pages_assets_models_and_failures` builds its page:
+  records from `_make_summary_record`, then `web.prepare_build` and
+  `web.assemble_site`, written to a scratch folder outside the repo. It is a
+  review aid, not a committed file.
+
+Checks on the width fixture, in Edge at 100% zoom, all rows shown, light and
+dark:
+
+1. **Fits at full width.** In a window wide enough for the wrapper to reach
+   its full width (a page area of about 1,300 CSS px or more),
+   `wrapper.clientWidth` is 1202, `table.offsetWidth <= wrapper.clientWidth`,
+   and the wrapper has the class `fits`.
+2. **Readable.** "Accelerating Dual Momentum" wraps inside its Family cell.
+   Each long sleeve tag wraps inside its name cell: no text runs out of a cell
+   or over a neighbouring column.
+3. **Pins.** After scrolling the page down 600px, the header row's top is at
+   the top of the window.
+4. **Narrow window.** With a page area about 1,000 CSS px wide the wrapper does not have
+   `fits`, it scrolls sideways (`scrollWidth > clientWidth`), and the page
+   itself has no sideways overflow.
+
+**What the requirement does not cover.** Text wraps at spaces and hyphens, as
+the browser does by default. A single unbroken token wider than its cell (in a
+title, a family or a tag) widens the table, and can push it past the budget.
+That is not prevented: it is the owner's text to shorten.
+
+**Prototype observations (not requirements).** A prototype of this design
+measured a minimum table width of 1044px on the width fixture (1134px with the
+sleeve tags not wrapping, and the tags then overran the name cell) and 1059px
+on a real 111-model catalog (992px before this change; 1151px with the Family
+cell not wrapping). That puts the pinned header at windows of roughly 1,150px
+and wider.
 
 ## Implementation
 
@@ -264,6 +336,12 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   section value gives `""`; no key anywhere gives `""`.
 - Two files with different `[DEFAULT] family:` values: each model gets its own
   file's value.
+- Global-only inheritance: `family:` set only in the global `defaults.ini`
+  reaches a model whose own file sets none, and a file's `[DEFAULT]` value
+  wins over it. Build the store on the fixture's own folder
+  (`ModelStore(config_dir=<tmp configs>)`): the global defaults path is fixed
+  when the store is constructed, so passing a scan directory to `load` on an
+  existing store does not change it.
 - Inner spacing and case are kept (`family: Lazy  portfolios` stays as is).
 
 **Contracts** (`tests/test_contracts.py`): `Model.family` and
@@ -276,6 +354,15 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   when it is `None`.
 - A `family` override is rejected with a `ValueError` matching
   "display annotation", beside `test_title_override_is_rejected_as_annotation`.
+  This pins the `--set` and programmatic paths of D4.
+
+**CLI sweep and set** (`tests/presentation/test_cli_sweep.py`):
+
+- `_parse_sweep_arg("family={a,b}")` raises with "not sweepable" and "--set"
+  in the message (add the case to
+  `test_non_int_model_field_is_not_sweepable`).
+- `_parse_set_arg("family=Core")` returns `("family", "Core")`: the CLI
+  accepts it and leaves the refusal to the Orchestrator.
 
 **CLI publish** (`tests/presentation/test_cli_publish.py`):
 
@@ -290,10 +377,12 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
 
 **Web** (`tests/presentation/test_web.py`):
 
-- In `test_pages_assets_models_and_failures`: give one record
-  `family="Lazy Portfolios"` and one `notes="OWNER-ONLY-NOTE"`. Assert every
-  row has a `family` key with the expected value, no row has a `notes` key,
-  and the string `OWNER-ONLY-NOTE` does not occur in the models page file.
+- In `test_pages_assets_models_and_failures`: give one successful record
+  `family="Lazy Portfolios"` and one successful record
+  `notes="OWNER-ONLY-NOTE"` (a failed record has no table row, so it would
+  prove nothing). Assert every row has a `family` key with the expected value,
+  no row has a `notes` key, and the string `OWNER-ONLY-NOTE` does not occur in
+  the models page file.
 - `test_report_round_trip` keeps asserting `meta.notes` on the report page
   (unchanged behaviour; do not remove it).
 
@@ -303,28 +392,35 @@ Claude at `/review-implementation` (headless Edge on a published site) and by
 the owner. Codex is not required to drive a browser, but the page must meet
 every point:
 
-1. Engine-root `tassall --publish`: no Family column, no Family dropdown, a
-   Type dropdown with "All types (11)" and one entry per type with its count,
-   no chips, no text under any model name, headers "Max DD" and "Mkt corr"
-   carrying the full names as `title` and `aria-label`.
-2. A run root with families: Family column directly after Type; Family
-   dropdown sorted, with counts, "No family" last and present only when some
-   model has none.
-3. Type and Family choices combine with each other and with the search box.
-   A combination with no rows shows "No model matches" under a header that
-   still sorts.
-4. Counts in both dropdowns do not change when the other dropdown or the
-   search changes.
-5. A family literally named "No family" filters as that family, separately
-   from the models that have none.
-6. Search finds a model by a word from its family and by its type; a word
-   that occurs only in a model's `notes:` finds nothing.
-7. Sorting by Family groups the families, with empty families last in both
-   directions.
-8. The table's minimum width is at or under 1202px on a catalog with long
-   titles and families (D8), and the header still pins while scrolling
-   (#352).
-9. No script error on the models page or on a report page, in light and dark.
+1. **No family anywhere.** Engine-root `tassall --publish`: no Family column,
+   no Family dropdown, a Type dropdown with "All types (11)" and one entry per
+   type with its count, no chips, no text under any model name, headers
+   "Max DD" and "Mkt corr" carrying the full names as `title` and
+   `aria-label`.
+2. **Families present.** On the width fixture (D8): Family column directly
+   after Type. The Family dropdown reads, in order, "All families (48)",
+   "Accelerating Dual Momentum (1)", "All families (1)", "Blends (1)",
+   "Mutual Funds (41)", "No family (2)", "No family (2)". The first
+   "No family" is the literal family and shows Gamma and Delta; the last is
+   the missing-family entry and shows Epsilon and Zeta. Choosing the literal
+   "All families" shows Eta only.
+3. **Every model has a family.** With Epsilon and Zeta removed from the
+   fixture, the dropdown has no missing-family entry: it ends with the single
+   literal "No family (2)".
+4. **Combination.** Type and Family choices combine with each other and with
+   the search box. A combination with no rows shows "No model matches" under a
+   header that still sorts.
+5. **Counts are fixed.** No count in either dropdown changes when the other
+   dropdown or the search changes.
+6. **Search.** A word from a family finds its models, and so does a type. The
+   query "OWNER-ONLY-NOTE" finds nothing. A query that runs from the end of
+   one field into the start of the next (the last letters of a title followed
+   by the first letters of its name) finds nothing.
+7. **Sorting.** Sorting by Family groups the families, with empty families
+   last in both directions.
+8. **Width.** The four width checks in D8 pass on the width fixture.
+9. **No script error** on the models page or on a report page, in light and
+   dark.
 
 **Real CLI run (Codex).** Engine-root `tassall --publish` exits 0 and
 `tassall TDM` prints the same figures as on `main`. In addition, publish from
@@ -388,6 +484,7 @@ under the model title, "a chip per type present", and search over notes. The
 - `tests/test_contracts.py`
 - `tests/test_orchestrator.py`
 - `tests/presentation/test_cli_publish.py`
+- `tests/presentation/test_cli_sweep.py`
 - `tests/presentation/test_web.py`
 - `docs/MODEL-CONFIG.md`
 - `docs/layers/model-store.md`
@@ -409,4 +506,13 @@ under the model title, "a chip per type present", and search over notes. The
 
 ## Review log
 
-(none yet)
+**Review #1 (Codex, 2026-12-15): NO-GO, six findings, all accepted.**
+
+| # | Finding | Outcome |
+|---|---------|---------|
+| 1 | D4 put the `--sweep` refusal at the wrong stage: the CLI refuses it in `_parse_sweep_arg`, before the Orchestrator guard is reached | Accepted and reproduced in the code. D4 now lists the four paths with their real stage and message, and each is pinned by a test. The two code edits are unchanged. |
+| 2 | D8's width requirement was stated on string lengths, which do not fix a table's width; long sleeve tags do not wrap; the threshold did not test wrapping | Accepted. D8 now defines a literal width fixture and four checks. Measuring it showed the long sleeve tag overrunning the name cell, so tags inside the models table name cell now wrap (new CSS rule). Unbroken tokens are declared not covered. The earlier numbers are kept as prototype observations. |
+| 3 | Plumbing is sound; add a global-only inheritance test and build the store on the fixture folder | Accepted (Tests). |
+| 4 | Notes cannot reach the models page another way; put the notes sentinel on a successful record | Accepted (Tests). |
+| 5 | D7 is implementable; state the position mechanism, and make the fixture's literal "No family" group the same size as the missing group; check the all-blank and all-named cases and a cross-field search | Accepted (D7, browser checks 2, 3 and 6). |
+| 6 | `.chip` and `.n2` are unused by engine pages; caller pages cannot be checked | Accepted as a stated, accepted risk (D8). |
