@@ -299,9 +299,9 @@ class RunSummaryRecord:
     valid only for the specific batch population used to compute it, so changing
     or filtering batch membership requires recomputation. For failed runs:
     failed=True, error_msg carries the exception string, required numeric fields
-    are 0.0, and defaulted real fields remain NaN. status and notes
-    are retained when Model hydration completed before the failure, and are
-    empty only when loading failed before a Model was available.
+    are 0.0, and defaulted real fields remain NaN. A failed record keeps
+    the hydrated model's status, notes and display family. These fields
+    default to empty when loading fails before a Model is available.
     """
 
     model_name: str
@@ -336,6 +336,7 @@ class RunSummaryRecord:
     title: str = ""
     constituents: tuple[Constituent, ...] = ()
     report_file: str = ""
+    family: str = ""  # model display family for the static models page
 
 
 @dataclass
@@ -577,6 +578,7 @@ class Model:
     taa_config: TaaConfig | None = None
     portfolio_config: PortfolioConfig | None = None
     title: str = ""  # display annotation from the INI name key
+    family: str = ""  # display family from the INI family key, with no runtime effect
 
     @property
     def max_asset_slots(self) -> int:

@@ -736,7 +736,7 @@ def _models_row(record: RunSummaryRecord) -> dict[str, Any]:
     return dict(
         name=record.model_name,
         title=record.title or record.model_name,
-        notes=record.notes,
+        family=record.family,
         href=record.report_file,
         start=record.start_date,
         category=model_type(record.status, record.strategy, record.constituents),

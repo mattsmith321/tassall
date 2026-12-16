@@ -53,6 +53,7 @@ from tassall.orchestrator import (
     Orchestrator,
     _apply_overrides,
     _BatchProgress,
+    _build_failure_record,
     _build_summary_record,
     _collect_debug_sheets,
     _dump_debug_excel,
@@ -636,6 +637,10 @@ class TestApplyOverrides:
     def test_title_override_is_rejected_as_annotation(self):
         with pytest.raises(ValueError, match="display annotation"):
             _apply_overrides(make_model(), {"title": "different"}, self._store())
+
+    def test_family_override_is_rejected_as_annotation(self):
+        with pytest.raises(ValueError, match="display annotation"):
+            _apply_overrides(make_model(), {"family": "Other"}, self._store())
 
     def test_name_override_is_rejected_as_identity(self):
         with pytest.raises(
@@ -2455,6 +2460,26 @@ class TestSummaryRecordFields:
         )
         assert record.status == "excluded"
         assert record.notes == "Superseded by another model."
+
+    def test_display_family_on_success_and_failure(self):
+        model = make_model()
+        model.family = "Core"
+        record = _build_summary_record(
+            model, _make_mock_result(), _make_mock_metrics(), variant=""
+        )
+        assert record.family == "Core"
+        assert _build_failure_record(model, model.name, "", "error").family == "Core"
+        assert _build_failure_record(None, model.name, "", "error").family == ""
+
+    def test_batch_display_family_override(self):
+        (record,) = Orchestrator().run_batch(
+            [RunSpec("SPY", overrides={"family": "Other"})]
+        )
+        assert record.failed
+        assert record.error_msg == (
+            "Model field 'family' is display annotation read from the INI "
+            "'family' key and cannot be overridden; edit the INI instead."
+        )
 
     def test_display_name_overrides_model_name(self):
         model = make_model()

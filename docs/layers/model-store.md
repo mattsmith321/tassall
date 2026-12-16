@@ -21,6 +21,11 @@ It uses the same section, file-local and global defaults cascade as `notes`.
 An explicit blank clears an inherited title. The section spelling supplies
 `Model.name` for resolution, execution and workbook identity.
 
+The INI `family` key hydrates `Model.family` using the same cascade.
+A section can override or clear its file's display family. The store trims
+the ends and preserves capitalization and inner spacing. The display family
+groups models on the static site and has no effect on execution.
+
 The reserved logical ticker `RISKFREE` is also resolved here, so downstream
 layers receive only concrete `TickerConfig` values.
 

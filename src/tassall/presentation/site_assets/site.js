@@ -271,21 +271,25 @@
     { key: 'category', label: 'Type', left: true, fmt: function (v) { return v; } },
     { key: 'score', label: 'Score', fmt: int, better: -1 },
     { key: 'cagr', label: 'CAGR', fmt: pct, better: 1 },
-    { key: 'maxdd', label: 'Max drawdown', fmt: pct, better: 1 },
+    { key: 'maxdd', label: 'Max DD', fullName: 'Max drawdown', fmt: pct, better: 1 },
     { key: 'sortino', label: 'Sortino', fmt: dec, better: 1 },
     { key: 'upi', label: 'UPI', fmt: dec, better: 1 },
     { key: 'stdev', label: 'Std dev', fmt: pct, better: -1 },
     { key: 'best', label: 'Best year', fmt: pct, better: 1 },
     { key: 'worst', label: 'Worst year', fmt: pct, better: 1 },
     { key: 'sharpe', label: 'Sharpe', fmt: dec, better: 1 },
-    { key: 'corr', label: 'Market correlation', fmt: dec },
+    { key: 'corr', label: 'Mkt corr', fullName: 'Market correlation', fmt: dec },
     { key: 'final', label: 'Final balance', fmt: money, better: 1 }
   ];
   function renderModels() {
-    var models = DATA.models;
+    var models = DATA.models, columns = COLS.slice();
+    var hasFamily = models.some(function (model) { return !!model.family; });
+    if (hasFamily) {
+      columns.splice(1, 0, { key: 'family', label: 'Family', left: true, fmt: function (v) { return v; } });
+    }
 
     // heat position per column: rank within the whole list, so a filter never repaints a model
-    COLS.forEach(function (c) {
+    columns.forEach(function (c) {
       if (!c.better) return;
       var vals = models.map(function (m) { return m[c.key]; }).filter(isNum).sort(function (a, b) { return a - b; });
       models.forEach(function (m) {
@@ -294,8 +298,7 @@
         m['_h' + c.key] = ((below + (same - 1) / 2) / (vals.length - 1) * 2 - 1) * c.better;
       });
     });
-    var cats = []; models.forEach(function (m) { if (cats.indexOf(m.category) < 0) cats.push(m.category); });
-    var state = { cat: 'All', q: '', sort: 'score', dir: 1 };
+    var state = { category: null, family: null, q: '', sort: 'score', dir: 1 };
 
     app.appendChild(h('h1', { text: 'All models' }));
     app.appendChild(h('p', {class: 'lede', text: DATA.lede}));
@@ -305,25 +308,42 @@
       });
     }
     if (!models.length) { showErrors(); return; }
-    var chips = h('div', { class: 'filters' });
-    function chip(name) {
-      var n = name === 'All' ? models.length : models.filter(function (m) { return m.category === name; }).length;
-      var b = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(state.cat === name), on: { click: function () { state.cat = name; paint(); } } }, name, h('span', { class: 'n', text: String(n) }));
-      b._name = name; return b;
+    var filters = h('div', { class: 'filters' });
+    function picker(key, label, allLabel) {
+      var counts = new Map();
+      models.forEach(function (model) {
+        var value = model[key];
+        counts.set(value, (counts.get(value) || 0) + 1);
+      });
+      var values = Array.from(counts.keys()).filter(function (value) { return value !== ''; });
+      values.sort(function (a, b) { return a.localeCompare(b); });
+      if (counts.has('')) values.push('');
+      values.unshift(null);
+      var select = h('select', { class: 'pick', 'aria-label': label, on: { change: function () {
+        state[key] = values[select.selectedIndex];
+        paint();
+      } } });
+      values.forEach(function (value) {
+        var name = value === null ? allLabel : value || 'No family';
+        var count = value === null ? models.length : counts.get(value);
+        select.appendChild(h('option', { text: name + ' (' + count + ')' }));
+      });
+      return select;
     }
-    chips.appendChild(chip('All')); cats.forEach(function (c) { chips.appendChild(chip(c)); });
+    filters.appendChild(picker('category', 'Filter by type', 'All types'));
+    if (hasFamily) filters.appendChild(picker('family', 'Filter by family', 'All families'));
     var search = h('input', { class: 'search', type: 'search', placeholder: 'Find a model', 'aria-label': 'Find a model', on: { input: function () { state.q = search.value.toLowerCase(); paint(); } } });
-    chips.appendChild(search);
-    app.appendChild(chips);
+    filters.appendChild(search);
+    app.appendChild(filters);
     var card = h('div', { class: 'card' }), wrap = h('div', { class: 'scroll' }), tbl = h('table', { class: 'master' }), thead = h('thead'), tbody = h('tbody');
     var hr = h('tr');
-    function th(label, key, left) {
+    function th(label, key, left, fullName) {
       var arrow = h('span', { class: 'arrow' });
-      var e = h('th', { class: left ? 'l' : null, tabindex: '0', on: { click: function () { sortBy(key); }, keydown: function (ev) { if (ev.key === 'Enter') sortBy(key); } } }, label, ' ', arrow);
+      var e = h('th', { class: left ? 'l' : null, title: fullName, 'aria-label': fullName, tabindex: '0', on: { click: function () { sortBy(key); }, keydown: function (ev) { if (ev.key === 'Enter') sortBy(key); } } }, label, ' ', arrow);
       e._key = key; e._arrow = arrow; return e;
     }
     hr.appendChild(th('Model', 'name', true));
-    COLS.forEach(function (c) { hr.appendChild(th(c.label, c.key, c.left)); });
+    columns.forEach(function (c) { hr.appendChild(th(c.label, c.key, c.left, c.fullName)); });
     thead.appendChild(hr); tbl.appendChild(thead); tbl.appendChild(tbody); wrap.appendChild(tbl); card.appendChild(wrap);
     card.appendChild(scaleLegend('Worse than most of the list', 'Better than most (by rank in each column)'));
     app.appendChild(card);
@@ -331,13 +351,16 @@
 
     function sortBy(key) {
       if (state.sort === key) state.dir = -state.dir;
-      else { state.sort = key; var c = COLS.filter(function (x) { return x.key === key; })[0]; state.dir = c && c.better === 1 ? -1 : 1; }
+      else { state.sort = key; var c = columns.filter(function (x) { return x.key === key; })[0]; state.dir = c && c.better === 1 ? -1 : 1; }
       paint();
     }
     function paint() {
-      Array.prototype.forEach.call(chips.querySelectorAll('.chip'), function (b) { b.setAttribute('aria-pressed', String(b._name === state.cat)); });
       Array.prototype.forEach.call(hr.children, function (e) { e._arrow.textContent = e._key === state.sort ? (state.dir > 0 ? '▲' : '▼') : ''; e.setAttribute('aria-sort', e._key === state.sort ? (state.dir > 0 ? 'ascending' : 'descending') : 'none'); });
-      var rows = models.filter(function (m) { return (state.cat === 'All' || m.category === state.cat) && (!state.q || (m.title + ' ' + m.name + ' ' + m.notes).toLowerCase().indexOf(state.q) >= 0); });
+      var rows = models.filter(function (m) {
+        return (state.category === null || state.category === m.category) &&
+          (state.family === null || state.family === m.family) &&
+          (!state.q || [m.title, m.name, m.category, m.family].join('\n').toLowerCase().indexOf(state.q) >= 0);
+      });
       rows.sort(function (a, b) {
         var x = state.sort === 'name' ? a.title : a[state.sort];
         var y = state.sort === 'name' ? b.title : b[state.sort];
@@ -347,11 +370,14 @@
         return (typeof x === 'string' ? x.localeCompare(y) : x - y) * state.dir;
       });
       tbody.textContent = '';
+      if (!rows.length) {
+        tbody.appendChild(h('tr', null, h('td', { colspan: hr.children.length, class: 'none', text: 'No model matches' })));
+      }
       rows.forEach(function (m) {
         var tr = h('tr');
-        tr.appendChild(h('td', { class: 'name' }, h('a', {href: m.href, text: m.title}), m.tag ? h('span', {class: 'tag', text: m.tag}) : null, m.notes ? h('span', { class: 'n2', title: m.notes, text: m.notes }) : null));
-        COLS.forEach(function (c) {
-          var td = h('td', { class: (c.left ? 'l' : '') + (c.better ? ' heat' : ''), text: c.fmt(m[c.key]) });
+        tr.appendChild(h('td', { class: 'name' }, h('a', {href: m.href, text: m.title}), m.tag ? h('span', {class: 'tag', text: m.tag}) : null));
+        columns.forEach(function (c) {
+          var td = h('td', { class: (c.left ? 'l' : '') + (c.key === 'family' ? ' fam' : '') + (c.better ? ' heat' : ''), text: c.fmt(m[c.key]) });
           if (c.better && isNum(m['_h' + c.key])) td.style.background = heat(m['_h' + c.key]);
           tr.appendChild(td);
         });

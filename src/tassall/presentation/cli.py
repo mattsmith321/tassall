@@ -1529,7 +1529,13 @@ def _publish_specs(
     app: AppConfig,
 ) -> tuple[list[RunSpec], list[tuple[str, str, str]], tuple[tuple[str, str, str], ...]]:
     overrides = _collect_base_overrides(list(app.publish.set_overrides), parser)
-    forbidden = overrides.keys() & {"name", "title", "warmup_days", "open_run"}
+    forbidden = overrides.keys() & {
+        "name",
+        "title",
+        "family",
+        "warmup_days",
+        "open_run",
+    }
     if forbidden:
         parser.error(f"[publish] set cannot override {', '.join(sorted(forbidden))}")
     resolved = _resolve_targets([], True, store, args.config_dir, False)

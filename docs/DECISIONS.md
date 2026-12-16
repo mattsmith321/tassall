@@ -135,3 +135,4 @@ this index.
 - 2026-12-14 [Publish static HTML reports (#346)](decisions/2026-12.md#2026-12-14-publish-static-html-reports-346)
 - 2026-12-15 [Analytics owns drawdown episodes, rolling returns and up/down markets (#347)](decisions/2026-12.md#2026-12-15-analytics-owns-drawdown-episodes-rolling-returns-and-updown-markets-347)
 - 2026-12-15 [Models page: no pinned rows, whole-number Score (#349)](decisions/2026-12.md#2026-12-15-models-page-no-pinned-rows-whole-number-score-349)
+- 2026-12-15 [Models page: display family from the config, dropdown filters, no notes (#353)](decisions/2026-12.md#2026-12-15-models-page-display-family-from-the-config-dropdown-filters-no-notes-353)

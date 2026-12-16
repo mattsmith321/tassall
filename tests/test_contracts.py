@@ -1,3 +1,4 @@
+from dataclasses import fields
 from datetime import date
 
 import pytest
@@ -9,12 +10,17 @@ from tassall.contracts import (
     Model,
     ModelTrade,
     ModelTradesReport,
+    RunSummaryRecord,
     SignalContextTable,
     SignalScoreRow,
     TaaConfig,
     TickerConfig,
     Universe,
 )
+
+
+def test_summary_record_display_family_default():
+    assert next(f for f in fields(RunSummaryRecord) if f.name == "family").default == ""
 
 
 def test_ticker_config_defaults():
@@ -32,6 +38,7 @@ def test_model_defaults():
         description="Test model",
         strategy="XDM",
     )
+    assert model.family == ""
     assert model.num_assets == 1
     assert model.num_defensive_assets == 1
     assert model.max_asset_slots == 1

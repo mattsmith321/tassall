@@ -543,6 +543,8 @@ def test_pages_assets_models_and_failures(tmp_path, home):
         Constituent("off", 5),
     )
     records[0].title = "Core blend"
+    records[0].family = "Lazy Portfolios"
+    records[1].notes = "OWNER-ONLY-NOTE"
     records[1].start_date = "*2003-04-01"
     records[1].score = None
     records[-1].status = "benchmark"
@@ -550,6 +552,11 @@ def test_pages_assets_models_and_failures(tmp_path, home):
     web.assemble_site(site, records, ("Core", "Alpha"))
     data = read_page(build / site.models_href)
     rows = data["models"]
+    assert [r["family"] for r in rows] == ["Lazy Portfolios", "", "", "", ""]
+    assert all("notes" not in row for row in rows)
+    assert "OWNER-ONLY-NOTE" not in (build / site.models_href).read_text(
+        encoding="utf-8"
+    )
     assert [r["category"] for r in rows] == [
         "Blend",
         "Tactical",
