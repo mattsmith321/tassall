@@ -139,7 +139,12 @@ The maintainer's own research workspace is the private sibling repo
 
 Run `tassall --publish --dry-run` to see the selected models, build and copy
 locations, page count, overrides and trading list. Run `tassall --publish`
-to build `<output_dir>/site` and open its local `index.html`. The engine
+to build `<output_dir>/site`. A clean run then opens the site: the
+destination copy when a destination is configured, otherwise the local
+`index.html`. A failed run opens nothing, so an open browser tab means the
+site readers see was updated. Publish never opens Excel: a summary workbook
+is still written when asked for, or at 50 or more runs, and its path is
+printed. The engine
 root has no `[publish]` table, so each example uses its own dates and the
 site stays local. The models page lists the start years when they differ.
 Every page's header shows when the run started, for example "Run of December
@@ -160,7 +165,8 @@ Publish selects every non-excluded model. It accepts `--all`, `--workers`,
 `--config-dir`, `--force-refresh`, logging flags and Excel output flags.
 Positional targets, sweeps, `--verify`, `--with-excluded` and CLI `--set`
 conflict with publish mode. A model failure leaves a linked placeholder in
-the local site, skips the destination copy and returns exit status 1.
+the local site, skips the destination copy, opens nothing and returns exit
+status 1.
 
 Choose separate build, destination and caller-page folders. None may contain
 another. The build and destination must be missing, empty, or contain the
@@ -174,8 +180,9 @@ delete what that mount contains, whoever made the mount.
 
 A root or marker failure at copy time reports `Site NOT published`. An I/O
 failure while copying or pruning reports `Site NOT fully published` and can
-leave a partially updated destination. Both return status 1 and open the
-completed local site. Run publish again to finish an interrupted copy.
+leave a partially updated destination. Both return status 1 and open
+nothing; the completed local site stays in `<output_dir>/site`. Run publish
+again to finish an interrupted copy.
 
 Top-level caller HTML files supply trusted page bodies. A caller `index.html`
 becomes the home page and moves the models list to `models.html`. Other files
@@ -239,6 +246,7 @@ tassall TDM --excel-results-with-assets
 # One consolidated summary workbook for the whole batch (one row per run)
 tassall tdm.ini --excel-summary
 # The summary always opens automatically, including batch and sweep runs.
+# The one exception is --publish, which writes the summary and never opens it.
 
 # Bypass the market data cache (force fresh fetch)
 tassall TDM --force-refresh
@@ -700,7 +708,7 @@ resolved later against that run's effective lengths and units.
 | `--excel-dump` | Layer audit DataFrames -> `output/{model}_debug_{timestamp}.xlsx`; Market Data tabs use the trading-calendar view and `prices_off_calendar` preserves omitted price rows; auto-opens only for single or individually named model targets |
 | `--excel-results` | Presentation workbook -> `output/{model}_Results_{timestamp}.xlsx`; auto-opens only for single or individually named model targets |
 | `--excel-results-with-assets` | As `--excel-results`, plus one performance tab per asset in the model's universes; implies `--excel-results` |
-| `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI; auto-enabled for batches of 50+ runs, replacing the inline Run Summary |
+| `--excel-summary` | Batch summary workbook with a live composite-rank `Score` formula -> `output/{batch_run_id}_Summary.xlsx`; always auto-opens on the CLI, except under `--publish`; auto-enabled for batches of 50+ runs, replacing the inline Run Summary |
 | `--set PARAM=VALUE` | Fixed override for all runs (repeatable) |
 | `--sweep PARAM=GLOB` | Expand one model into a parameter sweep (repeatable) |
 
