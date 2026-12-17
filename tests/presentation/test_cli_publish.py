@@ -103,7 +103,8 @@ def test_dry_run_and_clean_publish(publish_cli, capsys):
         str(app.config_dir),
     )
     args = orch.run_batch.call_args.kwargs
-    assert not args["open_per_model"] and args["open_summary"]
+    # Publish never opens Excel, even with --excel-summary (#364).
+    assert not args["open_per_model"] and not args["open_summary"]
     assert (
         args["excel_assets"]
         and args["excel_dump"]
@@ -117,7 +118,27 @@ def test_dry_run_and_clean_publish(publish_cli, capsys):
         args["site"].run_label,
     )
     assert (app.publish.destination / "index.html").is_file()
-    opener.assert_called_once_with(app.output_dir / "site" / "index.html")
+    # A clean publish opens the destination copy, not the local build (#364).
+    opener.assert_called_once_with(app.publish.destination / "index.html")
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_local_only_publish_opens_local_build_unless_a_model_failed(
+    publish_cli, failed
+):
+    invoke, app, orch, opener = publish_cli
+    orch.run_batch.return_value = [_make_summary_record("One", failed=failed)]
+    local = replace(app, publish=PublishConfig())
+    if failed:
+        with pytest.raises(SystemExit) as error:
+            invoke("--publish", app=local)
+        assert error.value.code == 1
+        opener.assert_not_called()
+    else:
+        invoke("--publish", app=local)
+        opener.assert_called_once_with(app.output_dir / "site" / "index.html")
+    assert (app.output_dir / "site" / "index.html").is_file()
+    assert not app.publish.destination.exists()
 
 
 def test_model_failure_and_ordinary_mode(publish_cli, capsys):
@@ -128,7 +149,7 @@ def test_model_failure_and_ordinary_mode(publish_cli, capsys):
     assert error.value.code == 1 and "1 failed: One" in capsys.readouterr().out
     assert not app.publish.destination.exists()
     assert (app.output_dir / "site" / "models" / "One.html").is_file()
-    opener.assert_called_once()
+    opener.assert_not_called()
     other = replace(
         app,
         output_dir=app.output_dir / "ordinary",
@@ -237,9 +258,10 @@ def test_copy_outcome_and_retry(publish_cli, monkeypatch, capsys, failure):
         assert f"Site NOT published: {reason}" in lines
         assert not (dest / "index.html").exists()
     assert (app.output_dir / "site" / "index.html").exists()
-    opener.assert_called_once()
+    opener.assert_not_called()
     invoke("--publish")
     assert (dest / "index.html").is_file()
+    opener.assert_called_once_with(dest / "index.html")
 
 
 def test_real_load_failure_uses_section(publish_cli, monkeypatch):

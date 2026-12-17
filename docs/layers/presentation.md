@@ -353,6 +353,8 @@ run loop completes. File: `output/{batch_run_id}_Summary.xlsx` — the same
 `batch_run_id` as the batch log header, so timestamps match.
 
 The CLI always opens a written summary, including for `--all` and `--sweep`.
+The one exception is `--publish`, which writes the summary and never opens
+it (#364).
 When summary and per-model output are both requested, unique per-model paths
 open first in write order and the summary opens last. Programmatic Orchestrator
 callers default to no GUI launch.
@@ -514,6 +516,14 @@ The Active Returns tab shows up, down and all shared periods between its chart
 and annual table. A self-benchmark asset shows only its own drawdowns and
 rolling returns. Analytics supplies every figure in these sections.
 
+What publish opens when it finishes (#364) depends on how the run ended. A
+clean run with a destination opens the destination copy's `index.html`. A
+clean run with no destination opens the local build's `index.html`, because
+that is the only site. A run that fails opens nothing: a model failed, or the
+copy was refused or broke off. An open browser tab therefore means the site
+readers see was updated. Publish passes `open_summary=False` to the batch, so
+no workbook opens; a summary workbook is still written as usual.
+
 ### Folder safety (guardrail)
 
 Publish deletes and overwrites files, so these orders are invariants, not
@@ -567,7 +577,7 @@ opt-in gate; non-baselined excluded sections are skipped anyway).
 | `--publish` | Check the site roots, run the non-excluded catalog, rebuild the local site and copy a successful batch to the configured destination. |
 | `--excel-results` | per-run hub-and-spoke workbook; CLI auto-open follows the one-model-per-target gate |
 | `--excel-results-with-assets` | the per-run workbook plus every eligible per-asset spoke; implies `--excel-results` |
-| `--excel-summary` | one batch summary workbook; always auto-opens on the CLI; auto-enabled in big-sweep mode (>= `BIG_SWEEP_THRESHOLD` runs, #189), where it replaces the inline Run Summary block |
+| `--excel-summary` | one batch summary workbook; always auto-opens on the CLI, except under `--publish`; auto-enabled in big-sweep mode (>= `BIG_SWEEP_THRESHOLD` runs, #189), where it replaces the inline Run Summary block |
 | `--dry-run` | print the resolved run list and exit — no Orchestrator, no Excel of any kind |
 | `--verify` | run only models with a valid `verify:` baseline, replace the console Run Summary with a compact PASS/FAIL block, and exit 1 on any mismatch or failed run; incompatible with `--set`, `--sweep`, and `--dry-run` |
 | `--sweep PARAM=GLOB` | parameter sweep; requires exactly **one** resolved model; integer globs `[lo-hi]`, `[lo-hi:step]`, `{a,b,c}`; explicit model-level `lbp_lengths` tuple-sets `{t1, t2, ...}`; scalar sets for `source`, `possession_mode`, and the four LBP weighting aliases; ticker brace variants and ticker-list `EV(pool)`; weight symbol sets `{EX,-EX,...}`; model-level `lbp_weights=EV(x)` and `lbp_lengths=EV(globs)`; repeatable |
@@ -772,7 +782,8 @@ that so far live only in code/spec docs:
   Orchestrator as a raw audit dump; zero formatting, zero computation.
 - **Excel auto-open is CLI-default and API-opt-in** - per-model workbooks open
   only when each positional target maps to one model; the summary always opens
-  on the CLI. Both Orchestrator open parameters default to false.
+  on the CLI, except under `--publish`, which opens no workbook (#364). Both
+  Orchestrator open parameters default to false.
 - **`__init__.py` does not re-export `CliPresenter`** — cli imports the
   Orchestrator, which imports this package for `ExcelPresenter`; the eager
   re-export closed a circular import (fixed 2026-07-16).

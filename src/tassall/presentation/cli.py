@@ -1593,9 +1593,13 @@ def _finish_publish(
         success = False
     else:
         success = _publish_copy(site, publish)
-    _open_file(site.build_dir / "index.html")
     if not success:
+        # A failed publish opens nothing, so an open tab means the site was
+        # updated (#364).
         sys.exit(1)
+    # Open the copy readers see. The local build opens only when no
+    # destination is configured, because then it is the only site.
+    _open_file((publish.destination or site.build_dir) / "index.html")
 
 
 def _site_run_label(started: datetime) -> str:
@@ -1652,7 +1656,8 @@ def _run_publish_mode(
         excel_summary=args.excel_summary,
         output_dir=app.output_dir,
         open_per_model=False,
-        open_summary=True,
+        # Publish never opens Excel. A summary workbook is still written (#364).
+        open_summary=False,
         workers=workers,
         site=site,
     )
@@ -1814,7 +1819,8 @@ def main() -> None:
         action="store_true",
         help="Write one consolidated summary workbook for "
         "the whole batch, one row per run "
-        "(outputs/{batch_run_id}_Summary.xlsx). Always auto-opens. "
+        "(outputs/{batch_run_id}_Summary.xlsx). Always auto-opens, "
+        "except under --publish. "
         "Auto-enabled for batches of 50+ runs, replacing the inline "
         "Run Summary block",
     )
