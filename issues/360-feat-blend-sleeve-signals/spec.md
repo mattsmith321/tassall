@@ -8,7 +8,7 @@ and in-progress decision
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #357 (merged, PR #361, main `2d0579d`)
 **Branch:** feat/blend-sleeve-signals  (this PR closes #360)
-**Status:** draft v3 (review #2 folded; awaiting re-review)
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -25,9 +25,10 @@ the owner trades.
 #357 gave every monthly tactical model a Signals tab with two cards: the
 final signal and the signal in progress. This change gives a blend's report
 the same tab with the same two cards, each holding **one row per sleeve**:
-the sleeve, its weight in the blend, its stance, and what it holds or is
-leaning to. The sleeve's name links to that sleeve's own Signals tab, where
-the scores are.
+the sleeve, its target weight in the blend, its stance, and what it holds or
+is leaning to. A sleeve that has a report in the same publish is linked to
+it, on its Signals tab when it is a monthly tactical model. The blend page
+shows no scores of its own.
 
 The file `blend-signals-mock.html` in this folder is the approved design
 reference for layout and styling. Where this spec and the mock differ on
@@ -617,3 +618,10 @@ were what the page promises and what the tests require.
 | 3 | The two D9 tests did not reach their intended states on the CSV fixtures | Accepted. The agreement test uses a report date inside the window, a third test asserts `None` for a not-started signal, and the different-pick test uses a sparse fixture. |
 | 4 | D5 is workable; keep the sweep test's call counts, measure on the same path, use two spawned tasks, inspect a rendered report | Accepted (Tests). |
 | 5 | D1 to D4 are consistent on missing decisions | No change. |
+
+**Review #3 (Codex, 2026-12-16): GO.** The single agreement condition, the
+note, the three D9 fixtures and the Orchestrator test mechanics were all
+confirmed. One non-blocking wording note, accepted: the Goal's last sentence
+implied that every sleeve links to its own Signals tab; it now says a sleeve
+with a report in the same publish is linked to it, on its Signals tab when it
+is a monthly tactical model.

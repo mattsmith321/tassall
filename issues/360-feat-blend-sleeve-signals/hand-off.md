@@ -215,3 +215,74 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-12-16)
+
+1. D2 now identifies the embedded sleeve run as the source of both signals. D9 and browser check 5 require identical effective inputs, the same as-of date and a started card for the same month before comparing stance, holdings and dates. A shared publish start removes only one difference. Browser check 4 independently covers navigation to Signals, Summary and a failed report's placeholder.
+2. D6's note describes what every link does. The web test with an unpublished monthly tactical sleeve and a published ASSET sleeve exercises the case where the only link opens the fixed holding's report. One nonblocking wording issue remains in the Goal section. Its last sentence about scores implies every sleeve links to its own Signals tab. D6 and the browser checks give the implementer an unambiguous rule.
+3. All three D9 tests are buildable. On the month-end CSV fixture, a window through December 31 with a December 15 report date yields a November final and a started December current. Dating the report December 31 yields a synthetic January current with `is_started` false, so the blend stores `None`. For the different-pick case, the earlier sparse-source run selected A at 100% with the longer window and had no eligible asset with the shorter one. Both runs finished on March 31 with prices through March 27. These fixtures exercise three distinct assertions.
+4. The D5 tests can observe metrics inside a serial run and inspect the rendered file from a spawned run. At least two submitted tasks with two workers exercise the process pool. Distinct output names preserve each variant's report. Moving the sweep spy to the shared execution point preserves the existing run and frequency-validation counts. Comparing the same batch or publish path on both revisions includes the existing filename resolution during rendering and makes the warning-replay and strategy-run counts meaningful.
+5. The scope and layer boundaries hold. The Orchestrator supplies already executed sleeve runs, Analytics owns period matching and signal construction, and Presentation formats the results and resolves report links. The revision requires no change to strategy execution, nested-model validation or the tactical report. I found no further acceptance gap that blocks implementation.
+
+GO (ready to implement as specced)
+
+## Implement request (Claude, 2026-12-16)
+
+Repo access assumed. The spec at issues/360-feat-blend-sleeve-signals/spec.md is the source of truth.
+The spec is GO v4: review #3's one wording note is folded into the Goal (see
+its Review log), with no design change since the draft you approved.
+Emphasis for this implementation:
+- Order: `contracts.py` (D3), Analytics (D2, D4), the Orchestrator (D5),
+  `web.py` (D6), then the page (D7, D8).
+- Reuse #357 as it is: `_build_model_signals`, `_period_finished`, the as-of
+  date, `PeriodSignal`, and the `web.py` formatting helpers. Add no rule of
+  your own about which period is final, and change nothing on the tactical
+  Signals tab.
+- D5: carry the sleeve runs forward from `_fetch_composite_prices`. Do not
+  resolve a reference or call `_constituent_result` a second time.
+  `_run_loaded_model` keeps its two-value return. Zero added resolutions,
+  strategy runs and warning replays; one strategy run and one frequency
+  validation per model, as today.
+- D4: share the exact trades-report gate between `_compute_gated_trades_report`
+  and the sleeve path. Match a sleeve's signal to a card by `period_end`, and
+  only when `is_started` is true. `SleeveRun` objects must not outlive the
+  Analytics call; keep only `BlendSignals` on the metrics.
+- `AnalyticsLayer.compute` is at complexity 9 and must not gain a branch.
+- There is no kind for a nested blend: Model Store rejects one.
+- D6: all text is composed in `web.py` and tested there; each table is
+  ordered, first match applies. Links are joined by configured reference to
+  `Constituent.published_name`. The page computes nothing.
+- D9 is a statement of limits, not something to enforce. Build the three D9
+  tests on the fixtures the spec names: the mid-month report date for
+  agreement, the last-day report date for the `None` case, and a sparse
+  fixture for the different pick.
+- `blend-signals-mock.html` in the issue folder is the styling and layout
+  reference. Do not edit it. Its column header "Weight" becomes "Target
+  weight". Where the mock differs from D6 or D7, the spec wins.
+- Do not edit the engine's example `configs/*.ini`.
+- The browser checks in the spec's Tests section are run by Claude at review
+  on a scratch run root. If you can drive headless Edge, report what you saw;
+  do not commit scratch pages.
+- Docs listed in the spec's Docs section are part of this change. The
+  decision-log entry is not; Claude writes it at close.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/blend-sleeve-signals (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
