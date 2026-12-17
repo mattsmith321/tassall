@@ -9,7 +9,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -1598,13 +1598,27 @@ def _finish_publish(
         sys.exit(1)
 
 
+def _site_run_label(started: datetime) -> str:
+    """Word the report site's run label from the run's local start time.
+
+    ``started`` is an aware datetime in the build machine's zone. The zone is
+    named as the operating system reports it (#363).
+    """
+    hour = started.hour % 12 or 12
+    half = "AM" if started.hour < 12 else "PM"
+    return (
+        f"{started:%B} {started.day}, {started.year} at "
+        f"{hour}:{started:%M} {half} {started.tzname()}"
+    )
+
+
 def _run_publish_mode(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
     store: ModelStore,
     app: AppConfig,
 ) -> None:
-    start = date.today()
+    start = datetime.now().astimezone()
     publish = app.publish
     build = app.output_dir / "site"
     try:
@@ -1614,7 +1628,7 @@ def _run_publish_mode(
         nav = web.navigation(pages)
         site = SiteRequest(
             build,
-            f"{start:%B} {start.day}, {start.year}",
+            _site_run_label(start),
             identities,
             nav,
             dict(nav)["Models"],

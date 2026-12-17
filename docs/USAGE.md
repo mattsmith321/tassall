@@ -142,6 +142,9 @@ locations, page count, overrides and trading list. Run `tassall --publish`
 to build `<output_dir>/site` and open its local `index.html`. The engine
 root has no `[publish]` table, so each example uses its own dates and the
 site stays local. The models page lists the start years when they differ.
+Every page's header shows when the run started, for example "Run of December
+17, 2026 at 7:16 AM Central Standard Time": the build machine's local time
+and its zone name.
 
 On a monthly blend with a monthly tactical sleeve, the Signals tab shows each
 sleeve's target weight and decision over the blend's date range. Select a
