@@ -489,6 +489,13 @@ plain table in a caller's page gets the same band and tint. The two colours
 are the `--head` and `--stripe` variables in `site.css`, each with a light and
 a dark value.
 
+Anything that takes the reader to another page is drawn in the link colour,
+the `--link` variable in `site.css` (#365). That covers the header's page
+links and the title of each `.linkcards` card in a caller's page, as well as
+ordinary links such as the model names on the models page. A card's
+description line stays in the secondary text colour. The header does not mark
+the current page.
+
 The Drawdowns tab lists each side's ranked episodes below the chart, with
 period counts worded in the model's units. Monthly durations use years and
 months. The Rolling Returns tab follows Drawdowns when a monthly model has a
