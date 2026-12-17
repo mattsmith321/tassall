@@ -64,8 +64,8 @@ header.site {
 header.site .brand { display: block; line-height: 0; }
 header.site .brand picture, header.site .brand img { display: block; height: 36px; width: auto; }
 header.site nav { display: flex; gap: 4px; flex-wrap: wrap; }
-header.site nav a { color: var(--text-secondary); padding: 5px 10px; border-radius: 8px; font-size: 14px; }
-header.site nav a:hover { color: var(--text-primary); text-decoration: none; background: var(--surface-1); }
+header.site nav a { color: var(--link); padding: 5px 10px; border-radius: 8px; font-size: 14px; }
+header.site nav a:hover { text-decoration: none; background: var(--surface-1); }
 header.site nav a.on { color: var(--text-primary); background: var(--surface-1); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
 header.site .asof { margin-left: auto; }
 header.site .asof, footer.site { color: var(--text-secondary); font-size: 12.5px; }
@@ -233,7 +233,8 @@ tr.total td { font-weight: 650; border-top: 1px solid var(--axis); }
 .linkcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .linkcards a { display: block; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); }
 .linkcards a:hover { text-decoration: none; border-color: var(--series-1); }
-.linkcards a b { display: block; font-size: 15px; margin-bottom: 2px; }
+.linkcards a b { display: block; font-size: 15px; margin-bottom: 2px; color: var(--link); }
+.linkcards a:hover b { text-decoration: underline; }
 .linkcards a span { color: var(--text-secondary); font-size: 13px; }
 .qa h2 { margin-bottom: 4px; }
 .qa p { margin: 0; max-width: 90ch; }
