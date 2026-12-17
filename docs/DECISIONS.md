@@ -137,3 +137,4 @@ this index.
 - 2026-12-15 [Models page: no pinned rows, whole-number Score (#349)](decisions/2026-12.md#2026-12-15-models-page-no-pinned-rows-whole-number-score-349)
 - 2026-12-15 [Models page: display family from the config, dropdown filters, no notes (#353)](decisions/2026-12.md#2026-12-15-models-page-display-family-from-the-config-dropdown-filters-no-notes-353)
 - 2026-12-16 [Report signals: a final and an in-progress decision, finished by the calendar (#357)](decisions/2026-12.md#2026-12-16-report-signals-a-final-and-an-in-progress-decision-finished-by-the-calendar-357)
+- 2026-12-16 [A blend's report shows each sleeve's decision, as the blend ran it (#360)](decisions/2026-12.md#2026-12-16-a-blends-report-shows-each-sleeves-decision-as-the-blend-ran-it-360)
