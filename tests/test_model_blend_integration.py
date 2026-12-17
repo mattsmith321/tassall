@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from configparser import ConfigParser
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,9 +13,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tassall.contracts import Model, RunSpec, TickerConfig
+from tassall.contracts import Model, RunSpec, SiteRequest, TickerConfig
 from tassall.orchestrator import Orchestrator, _build_synthetic_series
 from tests.fixtures import MODEL_BLEND_TEST
+from tests.presentation.test_web import read_page
 
 _CONFIG_DIR = Path("configs/test")
 _CONSTITUENTS = ("Cash-Sleeve-Test", "Savings-Sleeve-Test")
@@ -210,8 +212,8 @@ class TestModelBlendIntegration:
 
         with patch.object(
             orchestrator,
-            "_run_loaded_model",
-            wraps=orchestrator._run_loaded_model,
+            "_run_model_with_sleeves",
+            wraps=orchestrator._run_model_with_sleeves,
         ) as run_model:
             records = orchestrator.run_batch(
                 specs,
@@ -275,3 +277,238 @@ class TestModelBlendIntegration:
             [record.end_balance for record in serial],
             [record.end_balance for record in parallel],
         )
+
+
+@pytest.fixture
+def signal_catalog(tmp_path):
+    catalog = tmp_path / "configs"
+    catalog.mkdir()
+    common = """source: CSV
+start_date: 2020-01-01
+end_date: 2022-12-31
+risk_free_ticker: CSV|CASH
+benchmark_ticker: CSV|CASH
+inflation_ticker: CSV|CASH
+trading_frequency: ME
+trade_execution: signal_close
+"""
+    (catalog / "choice.ini").write_text(
+        "[Choice]\n"
+        + common
+        + """strategy: XDM
+description: Monthly CSV selection
+indicators: LBP
+possession_tickers: SAVINGS
+offensive_tickers: SAVINGS
+defensive_tickers: CASH
+lbp_lengths: 1
+lbp_units: M
+lbp_weights: 100
+lbp_weighting: PERF
+"""
+    )
+    (catalog / "host.ini").write_text(
+        "[Blend]\n"
+        + common
+        + """strategy: PORTFOLIO
+description: Tactical sleeve plus cash
+tickers: MODEL|choice.ini CSV|CASH
+portfolio_weights: 50 50
+rebalance_frequency: ME
+"""
+    )
+    return catalog
+
+
+def _sweep_specs():
+    return [
+        RunSpec(
+            model_name="Blend",
+            display_name=f"Blend-{weight}",
+            overrides={"portfolio_weights": [weight, 100 - weight]},
+        )
+        for weight in (50, 70)
+    ]
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_published_sweep_signals(signal_catalog, tmp_path, workers):
+    site = SiteRequest(tmp_path, "test", (), (("Models", "index.html"),), "index.html")
+    (tmp_path / "models").mkdir()
+    records = _orchestrator(tmp_path).run_batch(
+        _sweep_specs(),
+        config_dir=signal_catalog,
+        output_dir=tmp_path,
+        workers=workers,
+        site=site,
+    )
+    assert not any(r.failed for r in records), [r.error_msg for r in records]
+    for weight, record in zip((50, 70), records, strict=True):
+        payload = read_page(tmp_path / record.report_file)
+        rows = payload["blend_signals"]["final"]["rows"]
+        assert [(r["title"], r["weight"]) for r in rows] == [
+            ("Choice", weight),
+            ("CASH", 100 - weight),
+        ]
+        assert payload["results"]["signals"] is None
+
+
+def test_serial_sweep_work_counts(signal_catalog, tmp_path, caplog):
+    orch = _orchestrator(tmp_path)
+    fetch = orch.market_data._fetcher.fetch
+
+    def lagged_history(config):
+        frame = fetch(config)
+        return frame.loc[:"2022-11-30"] if config.ticker == "SAVINGS" else frame
+
+    with (
+        patch.object(
+            orch.model_store,
+            "resolve_reference",
+            wraps=orch.model_store.resolve_reference,
+        ) as resolve,
+        patch.object(
+            orch, "_run_model_with_sleeves", wraps=orch._run_model_with_sleeves
+        ) as run,
+        patch.object(
+            Orchestrator,
+            "validate_frequency_compatibility",
+            wraps=Orchestrator.validate_frequency_compatibility,
+        ) as validate,
+        patch.object(orch.market_data._fetcher, "fetch", side_effect=lagged_history),
+    ):
+        records = orch.run_batch(
+            _sweep_specs(), config_dir=signal_catalog, output_dir=tmp_path
+        )
+    assert not any(r.failed for r in records), [r.error_msg for r in records]
+    assert [c.args[0].name for c in run.call_args_list] == ["Blend", "Choice", "Blend"]
+    assert validate.call_count == 3
+    assert sum(c.args[0] == "choice.ini" for c in resolve.call_args_list) == 6
+    # Includes one genuine memo hit for the second variant.
+    warnings = [
+        record.message
+        for record in caplog.records
+        if "/ choice.ini]" in record.message
+        and "DATA GAP (trailing): SAVINGS" in record.message
+    ]
+    assert len(warnings) == 2
+
+
+def _capture_signals(orch, catalog, as_of, tmp_path):
+    metrics = {}
+    compute = orch.analytics_layer.compute
+
+    def capture(result, model, context, **kwargs):
+        value = compute(result, model, context, **kwargs)
+        metrics[model.name] = value
+        return value
+
+    with (
+        patch.object(orch.analytics_layer, "compute", side_effect=capture),
+        patch("tassall.orchestrator.datetime", wraps=datetime) as clock,
+    ):
+        clock.now.return_value = as_of
+        records = orch.run_batch(
+            [RunSpec(model_name=name) for name in ("Blend", "Choice")],
+            config_dir=catalog,
+            output_dir=tmp_path,
+        )
+    assert not any(r.failed for r in records), [r.error_msg for r in records]
+    embedded = metrics["Blend"].blend_signals.sleeves[0]
+    standalone = metrics["Choice"].trades_report.signals
+    return embedded, standalone
+
+
+@pytest.mark.parametrize("day", [15, 31])
+def test_same_window_blend_signals(signal_catalog, tmp_path, day):
+    row, signals = _capture_signals(
+        _orchestrator(tmp_path), signal_catalog, datetime(2022, 12, day), tmp_path
+    )
+    assert row.final == signals.final and row.final.is_started
+    if day == 15:
+        assert row.current == signals.current and row.current.is_started
+        assert row.current.period_end == date(2022, 12, 31)
+    else:
+        assert not signals.current.is_started and row.current is None
+
+
+def _update_section(path, section, **settings):
+    config = ConfigParser()
+    config.read(path)
+    config[section].update(settings)
+    with path.open("w") as out:
+        config.write(out)
+
+
+def test_blend_preserves_imposed_window_pick(signal_catalog, tmp_path):
+    common = dict(
+        source="YF",
+        end_date="2020-03-31",
+        risk_free_ticker="YF|RF>",
+        benchmark_ticker="YF|RF>",
+        inflation_ticker="YF|RF>",
+    )
+    _update_section(
+        signal_catalog / "choice.ini",
+        "Choice",
+        **common,
+        start_date="2017-01-01",
+        possession_tickers="G>",
+        offensive_tickers="A>",
+        defensive_tickers="DEF>",
+        offensive_lbp_lengths="100",
+        offensive_lbp_units="D",
+        offensive_lbp_weights="100",
+        offensive_lbp_weighting="PERF",
+    )
+    _update_section(
+        signal_catalog / "host.ini",
+        "Blend",
+        **common,
+        start_date="2020-02-01",
+        tickers="MODEL|choice.ini YF|RF>",
+    )
+    dates = pd.date_range("2015-01-02", "2020-03-27", freq="W-FRI")
+
+    def fetch(config):
+        values = np.full(len(dates), 100.0)
+        if config.ticker == "A":
+            values += np.arange(len(dates))
+        elif config.ticker == "G":
+            # Stay defensive until March so both live windows hold a priced asset.
+            values[dates >= "2020-03-01"] = 110.0
+        return pd.DataFrame({"adj_close": values}, index=dates)
+
+    orch = _orchestrator(tmp_path)
+    with patch.object(orch.market_data._fetcher, "fetch", side_effect=fetch):
+        row, signals = _capture_signals(
+            orch, signal_catalog, datetime(2020, 3, 31), tmp_path
+        )
+    assert row.final.period_end == signals.final.period_end == date(2020, 3, 31)
+    assert row.final.prices_through == signals.final.prices_through == date(2020, 3, 27)
+    assert row.final.stance == signals.final.stance == "offensive"
+    assert row.final.holdings == () and signals.final.holdings == (("A", 1.0),)
+
+
+def test_benchmark_only_model_has_no_sleeve_row(signal_catalog, tmp_path):
+    _update_section(
+        signal_catalog / "host.ini", "Blend", benchmark_ticker="MODEL|Cash-Sleeve-Test"
+    )
+    fixed = ConfigParser()
+    fixed.read(_CONFIG_DIR / "model-blend-test.ini")
+    fixed.remove_section("Savings-Sleeve-Test")
+    fixed.remove_section("CSV-Blend-Test")
+    with (signal_catalog / "fixed.ini").open("w") as out:
+        fixed.write(out)
+    orch = _orchestrator(tmp_path)
+    site = SiteRequest(tmp_path, "test", (), (("Models", "index.html"),), "index.html")
+    (tmp_path / "models").mkdir()
+    (record,) = orch.run_batch(
+        [RunSpec(model_name="Blend")],
+        config_dir=signal_catalog,
+        output_dir=tmp_path,
+        site=site,
+    )
+    assert not record.failed, record.error_msg
+    rows = read_page(tmp_path / record.report_file)["blend_signals"]["final"]["rows"]
+    assert [row["title"] for row in rows] == ["Choice", "CASH"]

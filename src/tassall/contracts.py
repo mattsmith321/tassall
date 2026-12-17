@@ -1092,6 +1092,42 @@ class PeriodSignal:
     tables: tuple[PeriodSignalTable, ...]
 
 
+@dataclass(frozen=True, eq=False)
+class SleeveRun:
+    """One MODEL sleeve as the blend ran it, supplied to Analytics."""
+
+    reference: str
+    model: Model
+    result: BacktestResult
+
+
+@dataclass(frozen=True)
+class SleeveSignal:
+    """One row of a blend's signal cards, with its target percentage."""
+
+    reference: str
+    title: str
+    weight: int
+    kind: str
+    final: PeriodSignal | None
+    current: PeriodSignal | None
+
+
+@dataclass(frozen=True)
+class BlendSignals:
+    """Each sleeve's final and in-progress decision for a blend's report."""
+
+    final_end: date
+    final_target: date
+    current_end: date
+    current_target: date
+    is_finished: bool
+    is_upcoming: bool
+    final_through: date | None
+    current_through: date | None
+    sleeves: tuple[SleeveSignal, ...]
+
+
 @dataclass(frozen=True)
 class ModelSignals:
     """The final and in-progress signals of a monthly tactical model."""
@@ -1273,3 +1309,5 @@ class MetricsResult:
     rolling_returns: tuple[RollingReturnWindow, ...] | None = None
     # Up, down and all shared periods on the top-level model result only.
     up_down_markets: tuple[UpDownMarketRow, ...] | None = None
+    # Monthly blend report, populated from the embedded sleeve runs.
+    blend_signals: BlendSignals | None = None

@@ -24,6 +24,7 @@ import pandas as pd
 from tassall.contracts import (
     COL_KEY_MODEL,
     BacktestResult,
+    BlendSignals,
     Constituent,
     MetricsResult,
     Model,
@@ -35,6 +36,7 @@ from tassall.contracts import (
     RollingReturnWindow,
     RunSummaryRecord,
     SiteRequest,
+    SleeveSignal,
 )
 from tassall.presentation import excel
 
@@ -234,11 +236,15 @@ def _holdings_text(signal: PeriodSignal) -> str:
     )
 
 
+def _signal_day(stamp: date) -> str:
+    return f"{stamp:%b} {stamp.day}, {stamp.year}"
+
+
 def _signal_titles(signal: PeriodSignal) -> tuple[str, str]:
     month = signal.period_end.strftime("%B %Y")
     target = signal.target_end.strftime("%B %Y")
     stamp = signal.prices_through
-    day = f"{stamp:%b} {stamp.day}, {stamp.year}" if stamp else ""
+    day = _signal_day(stamp) if stamp else ""
     if signal.is_final:
         return (
             f"{month} signals for {target}",
@@ -443,6 +449,96 @@ def _signals(report: ModelTradesReport | None) -> dict[str, Any] | None:
     )
 
 
+def _sleeve_decision(
+    kind: str, signal: PeriodSignal | None, month: str
+) -> tuple[str | None, str]:
+    if kind == "fixed":
+        return None, "No signal: fixed holding"
+    if kind == "tactical":
+        return None, "No signal view for this model"
+    if signal is not None and signal.awaiting:
+        return None, f"Waiting for prices for {_word_list(signal.awaiting)}"
+    if signal is None or signal.stance is None:
+        return None, f"No signal for {month}"
+    return signal.stance, _holdings_text(
+        signal
+    ) if signal.holdings else "No eligible asset"
+
+
+def _sleeve_row(
+    sleeve: SleeveSignal, signal: PeriodSignal | None, month: str, links: dict[str, str]
+) -> dict[str, Any]:
+    stance, text = _sleeve_decision(sleeve.kind, signal, month)
+    link = links.get(sleeve.reference)
+    if link and sleeve.kind == "signal":
+        link += "#signals"
+    return dict(
+        title=sleeve.title, weight=sleeve.weight, link=link, stance=stance, text=text
+    )
+
+
+def _sleeve_note(rows: list[dict[str, Any]]) -> str | None:
+    if any(row["link"] for row in rows):
+        return "Select a linked sleeve to open its report."
+    return None
+
+
+def _blend_signals(
+    signals: BlendSignals | None, constituents: tuple[Constituent, ...]
+) -> dict[str, Any] | None:
+    if signals is None:
+        return None
+    links = {
+        c.reference: report_file_name(c.published_name)
+        for c in constituents
+        if c.published_name
+    }
+    month = signals.final_end.strftime("%B %Y")
+    rows = [_sleeve_row(s, s.final, month, links) for s in signals.sleeves]
+    final = dict(
+        title=f"{month} signals for {signals.final_target:%B %Y}",
+        sub=f"Final. Prices through {_signal_day(signals.final_through)}."
+        if signals.final_through
+        else "Final.",
+        message=None,
+        column="Holds",
+        rows=rows,
+        note=_sleeve_note(rows),
+    )
+    return dict(final=final, current=_current_blend_card(signals, links, rows))
+
+
+def _current_blend_card(
+    signals: BlendSignals, links: dict[str, str], final_rows: list[dict[str, Any]]
+) -> dict[str, Any]:
+    month = signals.current_end.strftime("%B %Y")
+    stamp = signals.current_through
+    qualifier = (
+        f" (as of {_signal_day(stamp)})" if stamp and not signals.is_finished else ""
+    )
+    sub = f"Provisional until {month} is finished."
+    rows = []
+    message = None
+    if signals.is_finished:
+        if signals.is_upcoming:
+            message = f"{month} has not started."
+        else:
+            sub = ""
+            message = f"This run has no signal for {month}."
+        if any(row["stance"] for row in final_rows):
+            message += f" The {signals.final_end:%B %Y} signals are the latest."
+    else:
+        rows = [_sleeve_row(s, s.current, month, links) for s in signals.sleeves]
+    return dict(
+        title=f"Current data{qualifier} for {signals.current_target:%B %Y}",
+        sub=sub,
+        column="Leaning to",
+        message=message,
+        rows=rows,
+        note=_sleeve_note(rows),
+    )
+
+
 def _parts(model: Model, constituents: tuple[Constituent, ...]) -> list[dict[str, Any]]:
     config = model.portfolio_config
     if config is None or len(config.weights) != len(model.tickers):
@@ -642,6 +738,7 @@ class WebPresenter:
                 notes=model.notes,
             ),
             parts=_parts(model, constituents),
+            blend_signals=_blend_signals(metrics.blend_signals, constituents),
             rebalance=model.portfolio_config.rebalance_frequency
             if model.portfolio_config
             else None,

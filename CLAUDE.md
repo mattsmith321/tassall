@@ -117,8 +117,12 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   index, by label: never from the last live return, and never from "the last
   row" of a frame, because the frames do not all end at the same month. The
   workbook's `current_signal` is a separate, unchanged record. Card text is
-  composed in `web.py` and states only what the engine recorded. Details:
-  `docs/layers/analytics.md` and the 2026-12-16 decision entry.
+  composed in `web.py` and states only what the engine recorded. A blend's
+  sleeve rows (#360) are built from the sleeve runs the blend already made,
+  carried forward from price assembly: never resolve or run a sleeve again
+  for the report. The blend shows each sleeve as the blend ran it and does
+  not reconcile that with the sleeve's own report. Details:
+  `docs/layers/analytics.md` and the two 2026-12-16 decision entries.
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An

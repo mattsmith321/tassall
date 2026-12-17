@@ -460,7 +460,9 @@
           var sw = h('span', { class: 'sw box' }); sw.style.background = color;
           lg.appendChild(h('span', { class: 'k' }, sw, p.link ? h('a', { href: p.link, text: p.name }) : p.name, p.weight < 8 ? ' ' + p.weight + '%' : null));
         });
-        card.appendChild(bar); card.appendChild(lg); return card;
+        card.appendChild(bar); card.appendChild(lg);
+        if (DATA.blend_signals) card.appendChild(h('a', { href: '#signals', text: 'See the Signals tab' }));
+        return card;
       }
       if (!R.signals) return null;
       var open = R.trades.filter(function (t) { return t.is_open; })[0];
@@ -469,6 +471,28 @@
       sc.appendChild(h('p', { text: R.signals.summary }));
       sc.appendChild(h('a', { href: '#signals', text: 'See the Signals tab' }));
       return sc;
+    }
+
+    function sleeveCard(data) {
+      var card = h('div', { class: 'card sigcard' }, h('h2', { text: data.title }),
+        data.sub ? h('p', { class: 'sub', text: data.sub }) : null);
+      if (data.message) {
+        card.appendChild(h('p', { class: 'nodata', text: data.message }));
+        return card;
+      }
+      var head = h('tr', null, h('th', { class: 'l', text: 'Sleeve' }), h('th', { text: 'Target weight' }),
+        h('th', { class: 'l', text: 'Stance' }), h('th', { class: 'l', text: data.column }));
+      var body = h('tbody');
+      data.rows.forEach(function (row) {
+        body.appendChild(h('tr', null,
+          h('td', { class: 'l' }, row.link ? h('a', { href: row.link, text: row.title }) : row.title),
+          h('td', { text: row.weight + '%' }),
+          h('td', { class: 'l' }, row.stance ? h('span', { class: 'stance ' + row.stance, text: row.stance }) : null),
+          h('td', { class: row.stance ? 'l held' : 'l', text: row.text })));
+      });
+      card.appendChild(h('div', { class: 'scroll' }, h('table', { class: 'sleeves' }, h('thead', null, head), body)));
+      if (data.note) card.appendChild(h('p', { class: 'result', text: data.note }));
+      return card;
     }
 
     function signalTable(t, dim) {
@@ -539,6 +563,9 @@
     } });
     if (R.signals) TABS.push({ id: 'signals', label: 'Signals', build: function (el) {
       el.appendChild(h('div', { class: 'grid2' }, signalCard(R.signals.final), signalCard(R.signals.current)));
+    } });
+    if (DATA.blend_signals) TABS.push({ id: 'signals', label: 'Signals', build: function (el) {
+      el.appendChild(h('div', { class: 'grid2' }, sleeveCard(DATA.blend_signals.final), sleeveCard(DATA.blend_signals.current)));
     } });
     if (!self && A.some(a => 'Active Return' in a)) TABS.push({ id: 'active', label: 'Active Returns', build: function (el) {
       var act = chartCard('Annual active return', M.name + ' minus ' + bname + ', year by year');

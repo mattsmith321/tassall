@@ -430,6 +430,20 @@ report in the site's `models/` folder, then installs the completed file with
 `os.replace`. Report tabs use the workbook's summary, allocation, metrics,
 annual, period and settings builders. The period table shares the workbook's
 holding and stance labels. Current signals and trades come from Analytics.
+
+A monthly blend with a qualifying tactical sleeve has a Signals tab after
+Summary. Both cards show target weights and the decisions from the embedded
+sleeve runs. Fixed holdings and unsupported tactical sleeves have explanatory
+rows. A missing decision names the month. A waiting row names the missing
+prices and hides the stance. A decided stance with no holdings reads “No
+eligible asset”. A finished current period shows a message for the next month.
+
+Published sleeves link to their planned report. A signal sleeve links to its
+Signals tab when available. Reports without that tab open on Summary, and a
+failed run opens its placeholder. Compare decisions for started cards in the
+same month when both runs share data, date range, settings and as-of date.
+A blend can impose a different window or its standalone sleeve can receive
+different publish overrides. Either can change the pick.
 Fixed-weight portfolios show their configured holdings. The Orchestrator
 resolves each model sleeve through Model Store and supplies its report link.
 

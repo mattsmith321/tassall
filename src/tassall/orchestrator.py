@@ -37,6 +37,7 @@ from tassall.contracts import (
     RunSummaryRecord,
     SignalData,
     SiteRequest,
+    SleeveRun,
     TaaConfig,
     Universe,
     VerifyBaseline,
@@ -588,7 +589,9 @@ class Orchestrator:
         site: SiteRequest | None = None,
     ) -> RunSummaryRecord:
         """Execute one loaded, overridden model and build its success record."""
-        prices, result = self._run_loaded_model(config, label, config_dir)
+        prices, result, sleeves = self._run_model_with_sleeves(
+            config, label, config_dir
+        )
 
         # Read layer outputs from result for logging and debug Excel.
         indicators = result.indicator_data
@@ -601,7 +604,10 @@ class Orchestrator:
             timestamp=datetime.now(),
         )
 
-        metrics = self.analytics_layer.compute(result, config, run_context)
+        metrics = self.analytics_layer.compute(
+            result, config, run_context, sleeves=sleeves
+        )
+        del sleeves
 
         self._log_run_layers(label, prices, result, metrics)
 
@@ -681,6 +687,15 @@ class Orchestrator:
         config_dir: Path | None,
     ) -> tuple[PriceData, BacktestResult]:
         """Run through strategy output without Analytics or Presentation."""
+        prices, result, _ = self._run_model_with_sleeves(config, label, config_dir)
+        return prices, result
+
+    def _run_model_with_sleeves(
+        self,
+        config: Model,
+        label: str,
+        config_dir: Path | None,
+    ) -> tuple[PriceData, BacktestResult, list[SleeveRun]]:
         strategy_class = STRATEGY_REGISTRY.get(config.strategy)
         if strategy_class is None:
             raise ValueError(
@@ -689,9 +704,10 @@ class Orchestrator:
             )
 
         if _has_model_price_reference(config):
-            prices = self._fetch_composite_prices(config, label, config_dir)
+            prices, sleeves = self._fetch_composite_prices(config, label, config_dir)
         else:
             prices = self.market_data.fetch(config)
+            sleeves = []
 
         # Log coverage warnings immediately after fetch, before any downstream layer.
         self._log_coverage_gaps(prices, label)
@@ -702,15 +718,16 @@ class Orchestrator:
         result = strategy.run(prices=prices, model=config)
         self._log_leading_asset_shortfalls(result, label)
         self._log_membership_gap_summary(prices, result, label)
-        return prices, result
+        return prices, result, sleeves
 
     def _fetch_composite_prices(
         self,
         composite: Model,
         label: str,
         config_dir: Path | None,
-    ) -> PriceData:
-        """Resolve/run constituents and assemble their synthetic price columns."""
+    ) -> tuple[PriceData, list[SleeveRun]]:
+        """Return composite prices and the ticker sleeve runs used to build them."""
+        sleeves = []
         synthetic_series: dict[str, pd.Series] = {}
         source_frequencies: dict[str, str] = {}
         live_indexes: dict[str, pd.DatetimeIndex] = {}
@@ -723,6 +740,8 @@ class Orchestrator:
                 label,
                 config_dir,
             )
+            if reference in composite.tickers:
+                sleeves.append(SleeveRun(reference.ticker, constituent, result))
             series, live_index = _build_synthetic_series(
                 result,
                 constituent,
@@ -733,12 +752,13 @@ class Orchestrator:
             source_frequencies[reference.ticker] = (
                 "ME" if constituent.trading_frequency == "ME" else "D"
             )
-        return self.market_data.fetch_composite(
+        prices = self.market_data.fetch_composite(
             composite,
             synthetic_series,
             source_frequencies,
             live_indexes,
         )
+        return prices, sleeves
 
     def _constituent_result(
         self,

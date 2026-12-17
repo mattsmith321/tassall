@@ -40,6 +40,7 @@ import pytest
 from tassall.analytics.analytics import (
     AnalyticsLayer,
     _align_benchmark_frame,
+    _build_blend_signals,
     _calendar_window,
     _classify_inflation_coverage,
     _compute_active_series,
@@ -74,6 +75,7 @@ from tassall.analytics.analytics import (
     _InflationCoverage,
     _log_inflation_coverage,
     _period_alias,
+    _shared_prices_through,
 )
 from tassall.contracts import (
     AllocationSeries,
@@ -86,9 +88,11 @@ from tassall.contracts import (
     LbpConfig,
     MetricsResult,
     Model,
+    PortfolioConfig,
     PriceData,
     RunContext,
     SignalData,
+    SleeveRun,
     TaaConfig,
     TickerConfig,
     UpDownMarketRow,
@@ -5117,3 +5121,139 @@ def test_top_level_report_figures(freq, valid):
             is spoke.up_down_markets
             is None
         )
+
+
+def _blend_case(labels):
+    model = _make_trades_model(date(2026, 12, 31))
+    run = SleeveRun(
+        "choice.ini",
+        replace(model, title="Choice"),
+        _signal_result(pd.DatetimeIndex(labels)),
+    )
+    host = replace(
+        model,
+        strategy="PORTFOLIO",
+        taa_config=None,
+        portfolio_config=PortfolioConfig([100]),
+        tickers=[TickerConfig(run.reference, "MODEL")],
+    )
+    return host, run
+
+
+@pytest.mark.parametrize(
+    "as_of,labels,final_end,current_end,final,current,open_run",
+    [
+        (
+            "2026-12-16",
+            ["2026-11-30", "2026-12-31"],
+            "2026-11-30",
+            "2026-12-31",
+            True,
+            True,
+            True,
+        ),
+        ("2026-10-31", ["2026-10-31"], "2026-10-31", "2026-11-30", True, False, True),
+        ("2026-10-31", ["2026-10-31"], "2026-10-31", "2026-11-30", True, False, False),
+        ("2026-11-02", ["2026-10-31"], "2026-10-31", "2026-11-30", True, False, True),
+        ("2026-12-16", ["2026-10-31"], "2026-11-30", "2026-12-31", False, False, True),
+        ("2026-12-16", ["2026-12-31"], "2026-11-30", "2026-12-31", False, True, True),
+        ("2026-12-16", ["2027-01-31"], "2026-11-30", "2026-12-31", False, False, True),
+    ],
+)
+def test_blend_matches_only_started_decision_labels(
+    as_of, labels, final_end, current_end, final, current, open_run
+):
+    host, run = _blend_case(labels)
+    signals = _build_blend_signals(
+        replace(host, open_run=open_run), [run], date.fromisoformat(as_of)
+    )
+    assert signals.final_end == date.fromisoformat(final_end)
+    assert (
+        signals.final_target == signals.current_end == date.fromisoformat(current_end)
+    )
+    assert (
+        signals.current_target
+        == (pd.Timestamp(current_end) + pd.offsets.MonthEnd()).date()
+    )
+    assert signals.is_finished == (as_of == final_end)
+    assert signals.is_upcoming == (signals.is_finished and open_run)
+    (row,) = signals.sleeves
+    assert row.kind == "signal"
+    assert (row.final is not None) == final and (row.current is not None) == current
+    if final:
+        assert row.final.is_started and row.final.period_end == signals.final_end
+    if current:
+        assert row.current.is_started and row.current.period_end == signals.current_end
+
+
+def test_blend_rows_and_gate():
+    host, run = _blend_case(["2026-11-30"])
+    others = [
+        replace(
+            run, reference=key, model=replace(run.model, strategy=key, taa_config=None)
+        )
+        for key in ("ASSET", "PORTFOLIO")
+    ]
+    weekly = replace(
+        run, reference="weekly", model=replace(run.model, trading_frequency="W-FRI")
+    )
+    empty = replace(
+        run,
+        reference="empty",
+        result=replace(run.result, indicator_data=IndicatorData({}, "ME")),
+    )
+    refs = [run.reference, "CASH", "ASSET", "PORTFOLIO", "weekly", "missing", "empty"]
+    host = replace(
+        host,
+        tickers=[TickerConfig(r, "CSV" if r == "CASH" else "MODEL") for r in refs],
+        portfolio_config=PortfolioConfig([40, 10, 10, 10, 10, 10, 10]),
+        benchmark_ticker=host.tickers[0],
+    )
+    runs = [run, weekly, empty, *others]
+    today = date(2026, 11, 30)
+    rows = _build_blend_signals(host, runs, today).sleeves
+    assert [r.reference for r in rows] == refs
+    assert [r.weight for r in rows] == host.portfolio_config.weights
+    assert [r.kind for r in rows] == [
+        "signal",
+        "fixed",
+        "fixed",
+        "fixed",
+        "tactical",
+        "tactical",
+        "tactical",
+    ]
+    assert [rows[i].title for i in (0, 1, 5)] == ["Choice", "CASH", "missing"]
+    for other in (
+        replace(host, strategy="ASSET"),
+        replace(host, trading_frequency="W-FRI"),
+        replace(host, portfolio_config=PortfolioConfig([100])),
+        replace(
+            host,
+            tickers=[TickerConfig("CASH", "CSV")],
+            portfolio_config=PortfolioConfig([100]),
+        ),
+    ):
+        assert _build_blend_signals(other, runs, today) is None
+    assert _build_blend_signals(host, [weekly, empty, *others], today) is None
+
+
+def test_shared_blend_price_dates():
+    host, run = _blend_case(["2020-03-31"])
+    period = _build_blend_signals(host, [run], date(2020, 3, 15)).sleeves[0].current
+    stamp = date(2020, 3, 13)
+    period = replace(period, prices_through=stamp, prices_ahead=False)
+    for current in (True, False):
+        assert _shared_prices_through([period, period], current=current) == stamp
+        for stamps in (
+            [],
+            [period, replace(period, prices_through=None)],
+            [period, replace(period, prices_through=date(2020, 3, 12))],
+        ):
+            assert _shared_prices_through(stamps, current=current) is None
+    assert (
+        _shared_prices_through(
+            [period, replace(period, prices_ahead=True)], current=True
+        )
+        is None
+    )

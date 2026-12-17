@@ -143,6 +143,10 @@ to build `<output_dir>/site` and open its local `index.html`. The engine
 root has no `[publish]` table, so each example uses its own dates and the
 site stays local. The models page lists the start years when they differ.
 
+On a monthly blend with a monthly tactical sleeve, the Signals tab shows each
+sleeve's target weight and decision over the blend's date range. Select a
+linked sleeve to open its own published report.
+
 On a monthly tactical report, follow **See the Signals tab** from Summary.
 The final card shows the finished month's decision and the month it applies
 to. The current card shows what the model would pick from the available
