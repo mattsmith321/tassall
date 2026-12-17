@@ -496,6 +496,14 @@ ordinary links such as the model names on the models page. A card's
 description line stays in the secondary text colour. The header does not mark
 the current page.
 
+The header's "Run of" note names the date and time the publish run started,
+in the build machine's local time, with the zone named as the operating
+system reports it: "Run of December 17, 2026 at 7:16 AM Central Standard
+Time" (#363). The label is worded once, by `_site_run_label` in `cli.py`,
+before any page is written, and travels as the plain string
+`SiteRequest.run_label`. A failed model's placeholder page quotes the same
+label.
+
 The Drawdowns tab lists each side's ranked episodes below the chart, with
 period counts worded in the model's units. Monthly durations use years and
 months. The Rolling Returns tab follows Drawdowns when a monthly model has a

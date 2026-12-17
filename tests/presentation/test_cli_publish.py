@@ -1,7 +1,9 @@
 """Exercise publish through its normal argument parser and the batch boundary."""
 
+import re
 import sys
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -57,6 +59,24 @@ def test_conflict(publish_cli, flags, key, capsys):
     orch.run_batch.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("hour", "minute", "clock"),
+    [
+        (7, 16, "7:16 AM"),
+        (15, 5, "3:05 PM"),
+        (0, 0, "12:00 AM"),
+        (12, 30, "12:30 PM"),
+    ],
+)
+def test_site_run_label_carries_start_time_and_zone(hour, minute, clock):
+    zone = timezone(timedelta(hours=-6), "Central Standard Time")
+    started = datetime(2026, 12, 7, hour, minute, 59, tzinfo=zone)
+
+    assert cli._site_run_label(started) == (
+        f"December 7, 2026 at {clock} Central Standard Time"
+    )
+
+
 def test_dry_run_and_clean_publish(publish_cli, capsys):
     invoke, app, orch, opener = publish_cli
     invoke(
@@ -91,6 +111,11 @@ def test_dry_run_and_clean_publish(publish_cli, capsys):
         and args["excel_results"]
     )
     assert args["runs"][0].display_name == "One"
+    # The run label carries the start time and the zone name (#363).
+    assert re.fullmatch(
+        r"[A-Z][a-z]+ \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M \S.*",
+        args["site"].run_label,
+    )
     assert (app.publish.destination / "index.html").is_file()
     opener.assert_called_once_with(app.output_dir / "site" / "index.html")
 
