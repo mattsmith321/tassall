@@ -297,3 +297,67 @@ Implemented v4 on `feat/blend-sleeve-signals`. Monthly blend reports now show fi
 - The engine suite passed with 2,857 tests and one skip. The final combined engine and utilities run passed with 2,885 tests, one skip and six pandas deprecation warnings. Ruff format and lint, strict mypy on all 49 source files, xenon at the CI thresholds and the locked-requirements pip-audit passed.
 - The complete TDM CLI summary matched `main` using the same cache. Engine-root publish exited 0 with 11 reports. An independent scratch publish exited 0 with eight reports and all five configured sleeve rows on both blend cards.
 - Headless Edge showed the cards side by side at 1,280 pixels in dark mode and stacked at 480 pixels in light mode. Summary opened Signals. The TDM rows matched its own final VEU and current BND cards. Weekly and fixed links opened Summary. All eight scratch reports loaded without a script exception. A separate scratch publish deliberately failed one standalone sleeve; its successful blend linked to that sleeve's placeholder.
+
+## Implementation review (Claude, 2026-12-16)
+
+Reviewed `25179b7` against spec GO v4. Outcome: ready to merge after one small
+fix made at review.
+
+**Fix made at review.** The stance label on the blend table rendered in lower
+case ("offensive"), where the mock and the tactical tab show "Offensive". One
+CSS declaration (`text-transform: capitalize` on `table.sleeves .stance`).
+
+**Independent checks.**
+- Full suite 2885 passed, 1 skipped (includes `utilities/tests`). Ruff format
+  and lint, strict mypy (49 files), xenon and pip-audit clean.
+  `AnalyticsLayer.compute` is still at complexity 9.
+- Existing outputs unchanged: for TDM, ADM, ADM-MB, BAA-Aggressive,
+  BAA-Balanced, Universe-Demo, TDM-W and SPY, the metrics, the last trades,
+  the trade count and `current_signal` are identical to the same run on
+  main's source.
+- Engine-root `tassall --publish` exit 0, 11 reports, none with blend signals
+  (the engine has no blend example).
+- Scratch run root adding a blend of seven sleeves (three monthly tactical, a
+  weekly tactical, an unpublished fixed portfolio, a published fund, a plain
+  ticker): publish exit 0, 12 reports.
+
+**The blend page's data (spec D1 to D6).** `results.signals` is `None` and
+`blend_signals` has one row per ticker in configured order; the target
+weights add to 100. Final card "November 2026 signals for December 2026",
+"Final. Prices through Nov 30, 2026."; card in progress "Current data (as of
+Dec 16, 2026) for January 2027". TDM, ADM and BAA-Aggressive show VEU, TLT,
+DBC (final) and BND, TLT, QQQ (in progress). The weekly sleeve reads "No
+signal view for this model"; the fixed portfolio, the fund and the plain
+ticker read "No signal: fixed holding". Links: `#signals` for the three
+signal sleeves, a plain report link for the weekly model and the fund, none
+for the unpublished portfolio and the plain ticker.
+
+**Agreement.** In that publish each of the three tactical sleeves' rows
+matches that sleeve's own Signals tab on both cards. The blend and the
+sleeves did not share a start date in this run, so this is an observation,
+not the D9 guarantee; the guarantee and the valid-difference case are covered
+by Codex's integration tests.
+
+**Browser checks (headless Edge, spec Tests 1 to 7).**
+- Check 1: the blend has Signals directly after Summary; the six monthly
+  tactical reports keep theirs; the other five have none.
+- Check 2: side by side at full width, stacked at 670px.
+- Check 3: titles, lines, target weights, coloured stance labels and bold
+  holdings as specified; plain rows are not emphasised.
+- Check 4: links as listed above; a `#signals` link opens the sleeve's
+  Signals tab and a plain link opens Summary.
+- Check 6: the "What it holds" card links to the tab and opens it.
+- Check 7: no script error on any of the 12 reports, light and dark.
+- Check 5 (comparison under every D9 condition) was not reproduced in the
+  browser; it is covered by `test_same_window_blend_signals`.
+
+**Diff review.** Analytics reuses the trades-report gate through one shared
+predicate, `_build_model_signals` and `_period_finished`; it matches started
+signals by `period_end`. The Orchestrator collects sleeve runs inside
+`_fetch_composite_prices`, keeps `_run_loaded_model`'s two-value return and
+drops the runs after the Analytics call. `web.py` composes all text; the page
+computes nothing. Docs listed in the spec are updated.
+
+**Not covered here.** A real (non-headless) browser; the owner's own blends
+(stock sleeves holding several names, a quarterly rebalance); a blend page on
+a month's last calendar day, where the second card is a message.
