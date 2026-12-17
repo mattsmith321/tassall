@@ -258,3 +258,8 @@ table.families tr.group td { white-space: normal; }
 }
 
 .call .stance { text-transform: capitalize; }
+
+table.sleeves td, table.sleeves th { white-space: normal; vertical-align: middle; }
+table.sleeves .stance { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px; color: #fff; }
+table.sleeves .stance.offensive { background: var(--pole-good); } table.sleeves .stance.defensive { background: var(--series-4); color: #0b0b0b; }
+table.sleeves td.held { font-weight: 650; }

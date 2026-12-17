@@ -286,3 +286,14 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+
+## Implementation (Codex, 2026-12-16)
+
+Implemented v4 on `feat/blend-sleeve-signals`. Monthly blend reports now show final and in-progress cards with one row per configured ticker. Analytics uses the existing tactical report gate, period clock and signal builder. It matches only started decisions for each card's month. Composite price assembly passes the already-executed ticker sleeves to Analytics, and the metrics retain only the derived signals. Presentation formats the cards and links to reports by configured reference. Updated the contract, layer, architecture and usage documentation.
+
+- The integration tests cover serial and spawned reports, weight variants, benchmark-only references, both started cards and the closed-month case. On the sparse weekly history both runs finished March 31 with prices through March 27. The standalone sleeve selected A at 100%, while the shorter imposed window had no eligible asset.
+- Ran the same two-variant CSV batch on archived `main` and the feature branch. Both made six filename resolutions, three strategy runs and three frequency validations. Both emitted exactly two trailing coverage warnings for the sleeve, including the second variant's cache replay.
+- The engine suite passed with 2,857 tests and one skip. The final combined engine and utilities run passed with 2,885 tests, one skip and six pandas deprecation warnings. Ruff format and lint, strict mypy on all 49 source files, xenon at the CI thresholds and the locked-requirements pip-audit passed.
+- The complete TDM CLI summary matched `main` using the same cache. Engine-root publish exited 0 with 11 reports. An independent scratch publish exited 0 with eight reports and all five configured sleeve rows on both blend cards.
+- Headless Edge showed the cards side by side at 1,280 pixels in dark mode and stacked at 480 pixels in light mode. Summary opened Signals. The TDM rows matched its own final VEU and current BND cards. Weekly and fixed links opened Summary. All eight scratch reports loaded without a script exception. A separate scratch publish deliberately failed one standalone sleeve; its successful blend linked to that sleeve's placeholder.

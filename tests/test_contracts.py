@@ -4,9 +4,11 @@ from datetime import date
 import pytest
 
 from tassall.contracts import (
+    BlendSignals,
     CurrentModelSignal,
     DecisionReason,
     LbpConfig,
+    MetricsResult,
     Model,
     ModelSignals,
     ModelTrade,
@@ -17,6 +19,7 @@ from tassall.contracts import (
     RunSummaryRecord,
     SignalContextTable,
     SignalScoreRow,
+    SleeveSignal,
     TaaConfig,
     TickerConfig,
     Universe,
@@ -185,3 +188,10 @@ def test_report_signal_contracts():
     assert ModelTradesReport([], None).signals is None
     for record in (ModelSignals, PeriodSignal, PeriodSignalTable, PeriodSignalRow):
         assert record.__dataclass_params__.frozen
+
+
+def test_blend_signal_contracts():
+    assert fields(MetricsResult)[-1].name == "blend_signals"
+    assert fields(MetricsResult)[-1].default is None
+    assert SleeveSignal.__dataclass_params__.frozen
+    assert BlendSignals.__dataclass_params__.frozen

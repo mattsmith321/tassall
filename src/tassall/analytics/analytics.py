@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import enum
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date
 from fractions import Fraction
@@ -70,6 +71,7 @@ from tassall.contracts import (
     TRADE_EXECUTION_NEXT_CLOSE,
     AllocationStats,
     BacktestResult,
+    BlendSignals,
     CurrentModelSignal,
     DrawdownEpisode,
     MetricsResult,
@@ -85,6 +87,9 @@ from tassall.contracts import (
     RunContext,
     SignalContextTable,
     SignalScoreRow,
+    SleeveRun,
+    SleeveSignal,
+    TickerConfig,
     Universe,
     UpDownMarketRow,
 )
@@ -141,6 +146,8 @@ class AnalyticsLayer:
         result: BacktestResult,
         model: Model,
         run_context: "RunContext | None" = None,
+        *,
+        sleeves: Sequence[SleeveRun] = (),
     ) -> MetricsResult:
         """
         Main entry point. Called by the Orchestrator after SimulationLayer.run().
@@ -155,6 +162,8 @@ class AnalyticsLayer:
         run_context : RunContext | None
             Execution metadata created by the Orchestrator. If None (e.g. in
             tests), a minimal RunContext is synthesised from model.name.
+        sleeves : Sequence[SleeveRun]
+            MODEL ticker runs retained during composite price assembly.
 
         Returns
         -------
@@ -328,6 +337,7 @@ class AnalyticsLayer:
         # --- Model Trades surface (monthly TAA only) ---
         as_of = min(model.end_date, run_context.timestamp.date())
         metrics.trades_report = _compute_gated_trades_report(result, model, as_of=as_of)
+        metrics.blend_signals = _build_blend_signals(model, sleeves, as_of)
 
         logger.debug(
             "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f, "
@@ -398,14 +408,120 @@ def _compute_gated_trades_report(
     result: BacktestResult, model: Model, *, as_of: date | None = None
 ) -> ModelTradesReport | None:
     """Return the report only for a monthly TAA signal pipeline."""
+    if _supports_trades_report(result, model):
+        return _compute_trades_report(result, model, as_of=as_of)
+    return None
+
+
+def _supports_trades_report(result: BacktestResult, model: Model) -> bool:
+    return (
+        model.taa_config is not None
+        and result.indicator_data is not None
+        and bool(result.indicator_data.by_universe)
+        and model.trading_frequency == "ME"
+    )
+
+
+def _sleeve_signal(
+    ticker: TickerConfig,
+    weight: int,
+    run: SleeveRun | None,
+    as_of: date,
+    final_end: date,
+    current_end: date,
+) -> SleeveSignal:
+    reference = ticker.ticker
+    if ticker.source != "MODEL":
+        return SleeveSignal(reference, reference, weight, "fixed", None, None)
+    if run is None:
+        return SleeveSignal(reference, reference, weight, "tactical", None, None)
+
+    title = run.model.title or run.model.name
+    if not _supports_trades_report(run.result, run.model):
+        kind = "fixed" if run.model.strategy in {"ASSET", "PORTFOLIO"} else "tactical"
+        return SleeveSignal(reference, title, weight, kind, None, None)
+
+    signals = _build_model_signals(run.result, run.model, as_of)
+    started = {}
+    if signals is not None:
+        started = {
+            p.period_end: p
+            for p in (signals.final, signals.current)
+            if p is not None and p.is_started
+        }
+    return SleeveSignal(
+        reference,
+        title,
+        weight,
+        "signal",
+        started.get(final_end),
+        started.get(current_end),
+    )
+
+
+def _shared_prices_through(
+    signals: Sequence[PeriodSignal], *, current: bool
+) -> date | None:
+    if current and any(p.prices_ahead for p in signals):
+        return None
+    stamps = {p.prices_through for p in signals}
+    return stamps.pop() if len(stamps) == 1 else None
+
+
+def _build_blend_signals(
+    model: Model, sleeves: Sequence[SleeveRun], as_of: date
+) -> BlendSignals | None:
+    portfolio = model.portfolio_config
     if (
-        model.taa_config is None
-        or result.indicator_data is None
-        or not result.indicator_data.by_universe
+        model.strategy != "PORTFOLIO"
         or model.trading_frequency != "ME"
+        or portfolio is None
+        or len(portfolio.weights) != len(model.tickers)
     ):
         return None
-    return _compute_trades_report(result, model, as_of=as_of)
+
+    offset = to_offset(model.trading_frequency)
+    cutoff = offset.rollforward(pd.Timestamp(as_of))
+    finished = _period_finished(as_of, cutoff)
+    final = cutoff if finished else cutoff - offset
+    current = final + offset
+    runs = {run.reference: run for run in sleeves}
+    rows = tuple(
+        _sleeve_signal(
+            ticker, weight, runs.get(ticker.ticker), as_of, final.date(), current.date()
+        )
+        for ticker, weight in zip(model.tickers, portfolio.weights, strict=True)
+    )
+    if not any(row.kind == "signal" for row in rows):
+        return None
+    return _blend_cards(
+        rows, final, current, (current + offset).date(), finished, model.open_run
+    )
+
+
+def _blend_cards(
+    rows: tuple[SleeveSignal, ...],
+    final: pd.Timestamp,
+    current: pd.Timestamp,
+    current_target: date,
+    finished: bool,
+    open_run: bool,
+) -> BlendSignals:
+    return BlendSignals(
+        final_end=final.date(),
+        final_target=current.date(),
+        current_end=current.date(),
+        current_target=current_target,
+        is_finished=finished,
+        is_upcoming=finished and open_run,
+        final_through=_shared_prices_through(
+            [row.final for row in rows if row.final is not None], current=False
+        ),
+        current_through=_shared_prices_through(
+            [row.current for row in rows if row.current is not None], current=True
+        ),
+        sleeves=rows,
+    )
 
 
 def _compute_trades_report(

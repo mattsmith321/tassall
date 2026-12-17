@@ -21,9 +21,9 @@ Presentation layer needs happens here — if something must be calculated to
 render it, it belongs in this layer.
 
 **Per-run invocation:** called once per run by the Orchestrator
-(`compute(result, config, run_context)`), after `strategy.run()` returns.
-Works identically for every strategy family — it only reads the unified
-frames on `BacktestResult`.
+(`compute(result, config, run_context, sleeves=sleeves)`), after `strategy.run()` returns.
+For every strategy family, performance metrics use the unified frames on
+`BacktestResult`. Monthly blend signals also use the supplied sleeve runs.
 
 **Batch invocation:** after every success/failure record has been assembled,
 the Orchestrator calls `compute_batch_scores(records)` once and stores the
@@ -178,7 +178,24 @@ Producer behavior for trading activity:
 
 ---
 
-## Compute Pipeline — `AnalyticsLayer.compute(result, model, run_context)`
+### Monthly blend signals
+
+The Orchestrator passes the MODEL ticker runs it already used to assemble
+the portfolio's prices via the optional keyword `sleeves`. Analytics keeps
+only the resulting `BlendSignals` on the top-level metrics. Each row keeps
+its configured order and target weight. A plain holding, ASSET or fixed
+PORTFOLIO is fixed. A monthly tactical sleeve passing the trades-report
+gate is a signal sleeve. Other tactical or unavailable sleeves have no
+signal view. A benchmark-only reference contributes no row.
+
+On a monthly PORTFOLIO with at least one signal sleeve, the as-of month is
+final on its last calendar day. Earlier in the month, the preceding month
+is final. The next month after final is the current card. Each card takes
+only a started tactical signal whose period label matches its own. A shared
+price date appears when all matching signals carry that date. A price stamp
+ahead of the as-of date also suppresses the current card's shared date.
+
+## Compute pipeline for `AnalyticsLayer.compute(result, model, run_context, *, sleeves=())`
 
 1. **Annualisation factor** from `trading_frequency`
    (ME/MS → 12, W-* → 52, Q/QS → 4, D/B → 252; unknown → `ValueError`).

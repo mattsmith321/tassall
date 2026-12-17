@@ -342,7 +342,8 @@ for spec in runs:                                   # run_batch(); one RunSpec p
     result  = strategy.run(prices=prices, model=config)   # family-specific pipeline
     # log leading gaps (INFO if membership-explained; otherwise WARNING)
     # warn once with the membership-explained trailing / leading summary
-    metrics = analytics_layer.compute(result, config, run_context)
+    # Composite assembly retained the ticker sleeve runs; other runs supply an empty sequence.
+    metrics = analytics_layer.compute(result, config, run_context, sleeves=sleeves)
     excel_presenter.render(result, metrics, model=config, output_dir=...)  # --excel-results
 scores = compute_batch_scores(summary_records)             # complete batch only
 # Orchestrator stores aligned scores on RunSummaryRecord.score

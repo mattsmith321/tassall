@@ -11,6 +11,7 @@ import pytest
 
 from tassall.contracts import (
     COL_KEY_MODEL,
+    BlendSignals,
     Constituent,
     DrawdownEpisode,
     ModelSignals,
@@ -20,6 +21,7 @@ from tassall.contracts import (
     PortfolioConfig,
     RollingReturnWindow,
     SiteRequest,
+    SleeveSignal,
     TickerConfig,
     UpDownMarketRow,
 )
@@ -65,6 +67,7 @@ def test_report_round_trip(tmp_path, navigation):
     )
     path = tmp_path / report
     data = read_page(path)
+    assert data["blend_signals"] is None
     assert data["meta"]["notes"] == model.notes
     assert data["models_href"] == "../" + site.models_href
     assert all(
@@ -961,3 +964,98 @@ def test_written_report_unset_figures(tmp_path, frequency):
     report = _written_results(tmp_path, _make_backtest_result(), _make_metrics(), model)
     assert report["drawdowns"] == {"model": [], "bench": []}
     assert report["rolling"] is None and report["updown"] is None
+
+
+def _blend_cards(sleeves, **changes):
+    blend = BlendSignals(
+        date(2026, 11, 30),
+        date(2026, 12, 31),
+        date(2026, 12, 31),
+        date(2027, 1, 31),
+        False,
+        False,
+        date(2026, 11, 30),
+        date(2026, 12, 15),
+        tuple(sleeves),
+    )
+    return replace(blend, **changes)
+
+
+def test_blend_table_order_links_and_messages():
+    signal = _period_signal(holdings=(("A", 0.7), ("B", 0.3)))
+    cases = [
+        ("signal", signal, "offensive", "A 70% and B 30%"),
+        ("fixed", None, None, "No signal: fixed holding"),
+        ("tactical", None, None, "No signal view for this model"),
+        ("signal", None, None, None),
+        (
+            "signal",
+            replace(signal, awaiting=("A", "B"), stance=None),
+            None,
+            "Waiting for prices for A and B",
+        ),
+        ("signal", replace(signal, stance=None), None, None),
+        ("signal", replace(signal, holdings=()), "offensive", "No eligible asset"),
+    ]
+    sleeves = [
+        SleeveSignal(str(i), str(i), 10, kind, p, p)
+        for i, (kind, p, _, _) in enumerate(cases)
+    ]
+    data = web._blend_signals(
+        _blend_cards(sleeves),
+        (Constituent("0", 10, "Signal / one"), Constituent("2", 10, "Weekly")),
+    )
+    for card, month in (("final", "November"), ("current", "December")):
+        rows = data[card]["rows"]
+        assert [(r["stance"], r["text"]) for r in rows] == [
+            (stance, text or f"No signal for {month} 2026")
+            for _, _, stance, text in cases
+        ]
+        assert [r["link"] for r in rows] == [
+            web.report_file_name("Signal / one") + "#signals",
+            None,
+            "Weekly.html",
+            None,
+            None,
+            None,
+            None,
+        ]
+        assert data[card]["note"] == "Select a linked sleeve to open its report."
+    assert data["final"]["title"] == "November 2026 signals for December 2026"
+    assert data["final"]["sub"] == "Final. Prices through Nov 30, 2026."
+    assert (
+        data["current"]["title"] == "Current data (as of Dec 15, 2026) for January 2027"
+    )
+    assert data["current"]["sub"] == "Provisional until December 2026 is finished."
+    blend = _blend_cards(sleeves[:2], final_through=None, current_through=None)
+    data = web._blend_signals(blend, (Constituent("1", 10, "Fixed"),))
+    assert [r["link"] for r in data["final"]["rows"]] == [None, "Fixed.html"]
+    assert data["final"]["note"] == "Select a linked sleeve to open its report."
+    assert data["final"]["sub"] == "Final."
+    assert data["current"]["title"] == "Current data for January 2027"
+    assert web._blend_signals(blend, ())["current"]["note"] is None
+
+
+@pytest.mark.parametrize("upcoming", [True, False])
+@pytest.mark.parametrize("waiting", [True, False])
+def test_finished_blend_message(upcoming, waiting):
+    sig = _period_signal(awaiting=("A",) if waiting else ())
+    blend = _blend_cards(
+        [SleeveSignal("a", "A", 100, "signal", sig, None)],
+        is_finished=True,
+        is_upcoming=upcoming,
+    )
+    card = web._blend_signals(blend, ())["current"]
+    message = (
+        "December 2026 has not started."
+        if upcoming
+        else "This run has no signal for December 2026."
+    )
+    assert card["message"] == message + (
+        "" if waiting else " The November 2026 signals are the latest."
+    )
+    assert card["sub"] == (
+        "Provisional until December 2026 is finished." if upcoming else ""
+    )
+    assert card["rows"] == [] and card["note"] is None
+    assert card["title"] == "Current data for January 2027"
