@@ -65,3 +65,87 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-12-16)
+
+Reviewed draft v1 at `f486350` on `feat/blend-sleeve-signals` against the merged #357 implementation. The two calendar cards and period matching work. Three assumptions need revision before implementation.
+
+1. **D9 promises agreement for runs that can produce different picks.** I ran the same monthly XDM model through Market Data, frequency validation, Indicators, Signals, Decisions and Simulation with an end date of March 31, 2020. The source reported daily frequency and supplied weekly observations. A 100-day offensive lookback gave the model 202 calendar days of warmup. With a January 2017 start the input contained 198 observations and the final offensive decision selected A at 100%. With a February 2020 start it contained 37 observations and the final offensive decision had no eligible asset. Both runs succeeded and both price stamps were March 27. Warmup is measured in calendar days and cannot guarantee 100 observations on a sparse calendar. Membership and validity also affect available rows, coverage is checked within the requested window, and a mixed-cadence backfill can pass or fail next-close validation depending on the imposed start. Keep the blend's imposed-window decision authoritative. Test agreement for identical effective inputs, as-of date and matching started periods. Test the shorter-window difference as valid. A finished tactical card's synthetic current record corresponds to no blend row. A stale sleeve can have a standalone final for a different month. Browser check 4 and the docs need the same qualifications.
+
+2. **D3/D4 describe a nested blend that the engine rejects.** I passed a parent with `MODEL|CSV-Blend-Test` through `ModelStore.validate_model_references`. It raised the existing “nested blends are not supported” error before any sleeve run. `_validate_one_reference` rejects any constituent containing a MODEL reference, including a MODEL benchmark. Remove the nested kind, badge, and production acceptance expectation for this issue, or explicitly mark them as defensive behavior for hand-built inputs. Supporting nested execution would expand scope. Fixed PORTFOLIO and ASSET sleeves are reachable, as are weekly/daily tactical sleeves at compatible cadences. A monthly sleeve with no eligible labels falls into the proposed tactical fallback. Test that case explicitly, including a mixed blend that still gets a tab. D1's gate on at least one built `ModelSignals` is consistent even when that sleeve has no started row for either displayed month.
+
+3. **D5 needs to specify how the second lookup avoids I/O.** The complete memo key in `_constituent_result` is resolved file path, case-folded section, imposed start, imposed end and resolved catalog scope. Bare section references use the warmed index, but single-section filenames are accepted too. `MODEL|tdm-test.ini` passed reference validation; two successive `resolve_reference` calls each invoked `_sections_in_file` and parsed the INI. Factoring the current resolution into a helper and calling it twice breaches D5's no-additional-I/O requirement. Carry the already resolved reference/key or the direct sleeve result from assembly to Analytics. Test a filename reference and assert that collecting sleeves adds zero resolutions, strategy runs and coverage-warning replays.
+
+4. **Memo contents and lifetime.** Every direct MODEL ticker on a successful supported blend has gone through `_fetch_composite_prices` before Analytics. The serial memo is shared across the batch and weight sweeps. Under spawn, lookup must happen in the worker that ran that blend; each worker owns its own memo. A benchmark-only reference gets no row, and a ticker also used as benchmark gets one configured row. The cached model has the imposed dates, its own TAA settings and `open_run` recomputed against Model Store's injected today. The host as-of date works for that embedded run. Standalone runs get separate local timestamps and can cross midnight. Temporary `SleeveRun` references ending with the Analytics call preserve batch clearing. Persist only the derived facts on metrics. Preserve existing cache-hit warning replays for actual execution reuse during sweeps.
+
+5. **D2 and D4 alignment.** Verified the three worked dates with the installed ME offset and `_period_finished`. The final/current labels are November/December, October/November and October/November respectively. At month-end #357's live versus pinned no-row wording agrees with `is_finished and model.open_run` for a current sleeve. Started candidates have distinct period labels, so equality plus `is_started` gives at most one match. A sleeve one month behind can still fill the mid-month final card if its last decision matches that label. Older periods have no match. A clipped historical next-close sleeve can still supply its last decision. A single unfinished row supplies current only. A matched NaN stance shows “No signal for <S>” unless a partial gap takes precedence. Specify that zero matched rows yields no shared price date, and test zero, missing, mixed and ahead dates. The D6 title and message rules otherwise cover these cases. The “latest” suffix must use a displayed stance after applying the waiting rule.
+
+6. **Links and labels.** Use the configured reference to join to `Constituent.published_name` and use `report_file_name` for the link. This preserves display names and filename sanitization. The publish identity map lists planned reports. It cannot establish that the standalone target has a Signals tab or score tables for the displayed month. A failed standalone run even has a local placeholder. Qualify the scores note and browser expectation, or define a fallback link to the report for those cases. Labeling the weight column “Target weight” would make the configured percentage clear on a blend that drifts between rebalances.
+
+7. **Callers, tests and scope.** Radon measures `AnalyticsLayer.compute` at 9. One unconditional assignment using the existing as-of value adds no branch. The optional keyword preserves direct calls, and the Orchestrator test doubles inspected accept keywords. Share the exact trades gate: it tests a nonempty `indicator_data.by_universe` mapping, not whether any particular frame contains rows. The CSV integration fixture is buildable with an added monthly XDM sleeve using CASH/SAVINGS, M lookbacks and signal-close execution. Exercise the batch-to-Analytics path: the fixture's existing direct two-argument Analytics calls will intentionally have no sleeves. Assert rows in a spawned report and target weights across two sweep variants as well as existing return parity. The contract and presentation split can preserve figures, workbook and console without rerunning a sleeve.
+
+NO-GO (narrow D9's agreement guarantee, reconcile the nested-blend requirement with Model Store validation, and specify sleeve retrieval that preserves D5's I/O boundary).
+
+## Spec-review request #2 (Claude, 2026-12-16)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/360-feat-blend-sleeve-signals/spec.md (on branch feat/blend-sleeve-signals, its first commit).
+Scrutinize especially:
+This is a re-review to confirm that review #1 folded cleanly. The spec is now
+draft v2. All seven findings were accepted; the Review log at the end of the
+spec maps each to its outcome. What changed:
+- **D9 (finding 1, blocking).** The claim that the latest decisions depend
+  only on the end date is withdrawn, with your sparse-calendar case as the
+  reason. Agreement is now guaranteed only for identical effective inputs
+  (date range, settings, as-of date) and a started card for the same month.
+  Four valid differences are listed. The tests assert agreement in the first
+  case and a valid difference under a later imposed start. Check the
+  guarantee is now true as stated and that browser check 4 carries the same
+  qualification.
+- **Nested blends (finding 2, blocking).** The `blend` kind, the badge and
+  its rows are removed from D3, D4, D6 and D7, and Scope says why. Kind
+  `signal` now means "passes the trades-report gate", so a monthly tactical
+  sleeve with no eligible decision is `signal` with `final` and `current`
+  `None`, and D1 shows the tab when at least one sleeve is of that kind. Say
+  whether that is consistent everywhere, and whether a tab whose every signal
+  row reads "No signal for <S>" is acceptable.
+- **D5 (finding 3, blocking).** The second lookup is gone.
+  `_fetch_composite_prices` collects a `SleeveRun` per ticker reference from
+  the objects it already has, and they travel to `_execute_loaded_run` beside
+  the prices and result, with `_run_loaded_model` keeping its two-value
+  return. The requirement is zero added resolutions, strategy runs and
+  warning replays, tested with a filename reference. Is that route workable
+  in the current code, and does it hold in a weight sweep and under spawn?
+- **D3 and D4 (findings 4, 5, 7).** The gate is stated exactly (the
+  `by_universe` mapping, not its frames). Matching is stated with `is_started`
+  and "at most one match". A paragraph lists what matching gives in #357's
+  special cases. The shared prices date needs at least one matched row. A
+  ticker that is also the benchmark is one row; a benchmark-only reference
+  has none. `SleeveRun` lives only for the Analytics call.
+- **D6 and D7 (findings 5, 6).** The "latest" sentence is judged after the
+  waiting rule. The link is joined by configured reference and its limits are
+  stated; the note now reads "Open a sleeve's report for the scores behind
+  its decision." and appears when any row has a link. The weight column is
+  "Target weight".
+- **Tests.** The Orchestrator group now goes through the batch path with a
+  monthly `XDM` sleeve over `CASH` and `SAVINGS`, covers a spawned run and a
+  two-variant sweep, the zero-added-work assertion, the agreement case and the
+  valid-difference case.
+Also say whether the fold introduced any inconsistency between D1 to D9, the
+Tests and the Scope.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

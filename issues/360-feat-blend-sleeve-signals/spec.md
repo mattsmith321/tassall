@@ -8,7 +8,7 @@ and in-progress decision
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #357 (merged, PR #361, main `2d0579d`)
 **Branch:** feat/blend-sleeve-signals  (this PR closes #360)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -51,8 +51,10 @@ Out of scope (do not implement):
 - A combined holdings list for the whole blend (sleeve weight times
   holdings). A quarterly-rebalanced blend drifts from its target weights, so
   the honest figure needs each sleeve's actual weight from the simulation.
-- Expanding a nested blend's sleeves in place, or showing a fixed
-  portfolio's weights in its row.
+- Nested blends. Model Store rejects a constituent that itself contains a
+  `MODEL` reference ("nested blends are not supported"), so no sleeve can be
+  a blend and this change has nothing to show for one.
+- Showing a fixed portfolio's weights in its row.
 - Score tables on the blend page.
 - Any change to #357's tactical Signals tab, to how signals, decisions or
   trades are computed, or to any existing figure.
@@ -70,7 +72,8 @@ A report has blend signals when all of these hold for its model:
   has one entry per ticker;
 - at least one ticker has `source == "MODEL"`;
 - `model.trading_frequency == "ME"`;
-- at least one sleeve has a signal surface of its own (D4, kind `signal`).
+- at least one sleeve is of kind `signal` (D3): a monthly tactical sleeve.
+  The tab is shown even if that sleeve has no signal for either card's month.
 
 Otherwise `MetricsResult.blend_signals` is `None` and the report is unchanged.
 
@@ -129,7 +132,7 @@ class SleeveSignal:
     reference: str            # ticker or MODEL reference, as configured
     title: str                # sleeve display title; the ticker for a plain holding
     weight: int               # target weight in the blend, percent
-    kind: str                 # "signal" | "fixed" | "tactical" | "blend"
+    kind: str                 # "signal" | "fixed" | "tactical"
     final: PeriodSignal | None    # its signal for the final card's period, if any
     current: PeriodSignal | None  # its signal for the card in progress, if any
 
@@ -156,10 +159,16 @@ field.
 
 | Kind | The sleeve is |
 |------|---------------|
-| `signal` | a `MODEL` sleeve with a signal surface: #357 built `ModelSignals` for it |
-| `blend` | a `MODEL` sleeve that is itself a `PORTFOLIO` with a `MODEL` ticker |
+| `signal` | a `MODEL` sleeve that passes the trades-report gate: a monthly tactical model. Its `final` and `current` can still be `None` (no eligible decision, or none for the card's month) |
 | `fixed` | a plain ticker, or a `MODEL` sleeve whose strategy is `ASSET` or `PORTFOLIO` |
-| `tactical` | any other `MODEL` sleeve: a tactical model with no signal surface (for example a weekly one), or one whose run is not available |
+| `tactical` | any other `MODEL` sleeve: a tactical model with no signal surface (weekly or daily), or one whose run was not supplied |
+
+There is no kind for a nested blend: Model Store rejects one before any sleeve
+runs.
+
+`SleeveRun` objects exist only for the duration of the Analytics call. Only
+the derived `BlendSignals` is kept on the metrics, so the Orchestrator's memo
+can still be cleared between batches.
 
 ### D4. Analytics (`src/tassall/analytics/analytics.py`)
 
@@ -175,23 +184,40 @@ For each `(ticker, weight)` of the blend, in order:
 - **`MODEL` ticker:** find the `SleeveRun` whose `reference` equals
   `ticker.ticker`.
   - None found: `kind="tactical"`, `title=ticker.ticker`.
-  - Found: `title = run.model.title or run.model.name`. Build the sleeve's
-    `ModelSignals` exactly as its own report would: when the sleeve passes the
-    trades-report gate (`taa_config` present, a non-empty indicator frame,
-    `trading_frequency == "ME"`), call
-    `_build_model_signals(run.result, run.model, as_of)`; otherwise none.
-    - Signals built: `kind="signal"`. `final` is the started `PeriodSignal`
-      among `(signals.final, signals.current)` whose `period_end` equals
-      `final_end`, or `None`; `current` likewise for `current_end`.
-    - No signals: `kind` by the table in D3, read from `run.model`.
+  - Found: `title = run.model.title or run.model.name`.
+    - The sleeve passes the trades-report gate: `kind="signal"`. Build its
+      `ModelSignals` exactly as its own report would, with
+      `_build_model_signals(run.result, run.model, as_of)`. When that returns
+      `None` (no eligible decision label), `final` and `current` are `None`.
+      Otherwise `final` is the `PeriodSignal` among
+      `(signals.final, signals.current)` that has `is_started` true and whose
+      `period_end` equals `final_end`, or `None`; `current` likewise for
+      `current_end`. Started signals have distinct period labels, so at most
+      one matches a card. A not-started signal never matches.
+    - Otherwise `kind` by the table in D3, read from `run.model.strategy`.
 
-The gate above is the one `_compute_gated_trades_report` applies. Share it
-(one predicate used by both) so the two cannot drift.
+A ticker listed once is one row, whether or not it is also the benchmark. A
+`MODEL` reference used only as the benchmark is not a sleeve and has no row.
+
+The gate is exactly the one `_compute_gated_trades_report` applies today:
+`taa_config` is not `None`, `indicator_data` is not `None`, its `by_universe`
+mapping is not empty, and `trading_frequency == "ME"`. It tests the mapping,
+not whether any frame has rows. Share it (one predicate used by both) so the
+two cannot drift.
+
+**What the matching gives in #357's special cases.** A sleeve whose decision
+index lags the as-of month can still fill a card when its latest decision
+label equals that card's label; older periods match nothing. A clipped
+historical `next_close` sleeve supplies its last decision as #357 defines it.
+A sleeve with a single unfinished decision row supplies `current` only. A
+matched signal with a NaN stance is shown as "No signal for <S>" unless a
+partial gap takes precedence (D6).
 
 **Shared prices dates.** `final_through` is the `prices_through` of the final
-rows when every sleeve with a non-`None` `final` has the same non-`None` date;
-otherwise `None`. `current_through` is the same for `current`, and is also
-`None` when any of those signals has `prices_ahead`.
+rows when at least one sleeve has a non-`None` `final` and every such signal
+has the same non-`None` date; otherwise `None` (no matched row, a missing
+date, or two different dates). `current_through` is the same for `current`,
+and is also `None` when any of those signals has `prices_ahead`.
 
 **`is_upcoming`** is `is_finished and model.open_run`, the rule #357 uses for a
 period with no row.
@@ -201,23 +227,37 @@ they are. Keep each new function at cyclomatic complexity 10 or less.
 
 ### D5. Orchestrator (`src/tassall/orchestrator.py`)
 
-When a blend's prices are assembled, each `MODEL` reference is resolved and
-run once and memoised in `_constituent_result_cache`, with the blend's
-`start_date` and `end_date` imposed. That memo already holds everything D4
-needs.
+When a blend's prices are assembled, `_fetch_composite_prices` resolves and
+runs each `MODEL` reference once through `_constituent_result`, with the
+blend's `start_date` and `end_date` imposed. At that point it holds, for each
+reference, the sleeve `Model` and its `BacktestResult`: everything D4 needs.
 
-- Add a helper that returns the blend's `SleeveRun`s: for each `MODEL` ticker
-  of a `PORTFOLIO` model, the memoised `(model, result)` for that reference.
-  It reads the memo; it must **not** call `_constituent_result`, whose cache
-  hit replays the sleeve's coverage warnings and would log them a second
-  time. Factor the memo key into one function used by both. A reference with
-  no memo entry is skipped. `MODEL` benchmark references are not sleeves.
+**Carry the sleeve runs forward from assembly. Do not look them up again.** A
+second lookup is not free: resolving a single-section filename reference such
+as `MODEL|tdm-test.ini` parses the INI on every call, and a cache hit in
+`_constituent_result` replays the sleeve's coverage warnings.
+
+- `_fetch_composite_prices` also collects a `SleeveRun` for each reference it
+  resolves that is one of the composite's `tickers` (not a benchmark-only
+  reference), in the objects it already has.
+- They reach `_execute_loaded_run` alongside the prices and the result.
+  `_run_loaded_model(config, label, config_dir)` keeps its two-value return,
+  because `_constituent_result` and existing tests call it; add the path that
+  also returns the sleeve runs beside it (for example an inner function that
+  `_run_loaded_model` wraps). A model with no `MODEL` ticker has none.
 - `_execute_loaded_run` passes them to
   `self.analytics_layer.compute(result, config, run_context, sleeves=...)`.
 
-This runs for every blend run, not only a publish. It adds no model run and
-no I/O. `_published_constituents` and `Constituent` are unchanged; the page
-still gets its links from them.
+Collecting the sleeve runs adds **zero** reference resolutions, zero strategy
+runs and zero replayed coverage warnings. The existing cache-hit replay stays
+as it is where a sleeve result is genuinely reused, as in a weight sweep.
+
+Under spawned batch workers each worker has its own memo, and a blend's sleeve
+runs come from the worker that ran that blend, which is where its report is
+rendered.
+
+This runs for every blend run, not only a publish. `_published_constituents`
+and `Constituent` are unchanged; the page still gets its links from them.
 
 ### D6. Report data (`src/tassall/presentation/web.py`)
 
@@ -237,8 +277,7 @@ card = {
   "message": str | None,
   "column": "Holds" | "Leaning to",
   "rows": [ {"title": str, "weight": int, "link": str | None,
-             "stance": "offensive" | "defensive" | None,
-             "badge": str | None, "text": str}, ... ],
+             "stance": "offensive" | "defensive" | None, "text": str}, ... ],
   "note": str | None,
 }
 ```
@@ -258,35 +297,42 @@ card = {
 `<S> has not started.` when `is_upcoming`, otherwise
 `This run has no signal for <S>.` The sentence
 `The <final S> signals are the latest.` is appended when at least one row of
-the final card shows a stance.
+the final card shows a stance, judged after the waiting rule below: a row
+that is waiting for prices shows no stance and does not count.
 
 **Rows.** One per sleeve, in order. `P` is the sleeve's `PeriodSignal` for
 the card (`final` or `current`); `S` is the card's month. The first matching
 line applies:
 
-| Sleeve | `stance` | `badge` | `text` |
-|--------|----------|---------|--------|
-| kind `blend` | `None` | `Blend` | `See its report` |
-| kind `fixed` | `None` | `None` | `No signal: fixed holding` |
-| kind `tactical` | `None` | `None` | `No signal view for this model` |
-| kind `signal`, `P` is `None` | `None` | `None` | `No signal for <S>` |
-| kind `signal`, `P.awaiting` not empty | `None` | `None` | `Waiting for prices for <list>` |
-| kind `signal`, `P.stance` is `None` | `None` | `None` | `No signal for <S>` |
-| kind `signal`, `P` has no holdings | `P.stance` | `None` | `No eligible asset` |
-| kind `signal`, otherwise | `P.stance` | `None` | the holdings text `H` |
+| Sleeve | `stance` | `text` |
+|--------|----------|--------|
+| kind `fixed` | `None` | `No signal: fixed holding` |
+| kind `tactical` | `None` | `No signal view for this model` |
+| kind `signal`, `P` is `None` | `None` | `No signal for <S>` |
+| kind `signal`, `P.awaiting` not empty | `None` | `Waiting for prices for <list>` |
+| kind `signal`, `P.stance` is `None` | `None` | `No signal for <S>` |
+| kind `signal`, `P` has no holdings | `P.stance` | `No eligible asset` |
+| kind `signal`, otherwise | `P.stance` | the holdings text `H` |
 
 "No finished period yet", which #357 shows on a tactical card, is not a
 separate row message here: such a sleeve simply has no signal for the final
 card's month, and "No signal for `<S>`" says exactly that.
 
-**Row title and link.** `title` is the `SleeveSignal.title`. `link` is the
-sleeve's report file (`report_file_name(published_name)`) when the sleeve is a
-`MODEL` reference published in this run, with `#signals` appended for kind
-`signal`; otherwise `None`. A sleeve that is not published still has its row.
+**Row title and link.** `title` is the `SleeveSignal.title`. The link is
+found by joining the row's configured `reference` to the `Constituent` with
+the same `reference`: when that constituent has a `published_name`, `link` is
+`report_file_name(published_name)`, which preserves display names and file
+name sanitising, with `#signals` appended for kind `signal`; otherwise
+`None`. A sleeve that is not published still has its row.
 
-**Note under the table:** `Open a sleeve to see the scores behind its
-decision.` when at least one row has a link ending in `#signals`; otherwise
-`None`.
+The link promises a page, not its contents. The publish plan lists the reports
+that are due to be written; it cannot establish that the sleeve's own report
+has a Signals tab or scores for the month on the card, and a sleeve whose own
+run failed has a placeholder page. A `#signals` fragment on a page with no
+such tab opens that page's first tab.
+
+**Note under the table:** `Open a sleeve's report for the scores behind its
+decision.` when at least one row has a link; otherwise `None`.
 
 ### D7. Report page (`site.js`)
 
@@ -296,11 +342,12 @@ decision.` when at least one row has a link ending in `#signals`; otherwise
 - **Cards.** One `div.grid2` with the final card first. Each card: title
   (`h2`), the line under it when not empty, then either the message (as #357
   shows one) or the sleeve table and the note.
-- **Table.** Columns `Sleeve`, `Weight`, `Stance`, and the card's `column`.
-  The sleeve cell is a link when the row has one. Weight is shown as
-  `<weight>%`. The stance cell shows the stance as a coloured label, or the
-  badge as a neutral label, or nothing. The last cell shows `text`; it is
-  emphasised only when the row has a stance.
+- **Table.** Columns `Sleeve`, `Target weight`, `Stance`, and the card's
+  `column`. The sleeve cell is a link when the row has one. The weight is the
+  configured percentage, shown as `<weight>%`; "target" says plainly that a
+  blend drifts from it between rebalances. The stance cell shows the stance as
+  a coloured label, or nothing. The last cell shows `text`; it is emphasised
+  only when the row has a stance.
 - **Summary tab.** The "What it holds" card gains a link "See the Signals
   tab" under its legend when `DATA.blend_signals` is present.
 - The page computes nothing. `site.js` keeps its existing style.
@@ -308,29 +355,47 @@ decision.` when at least one row has a link ending in `#signals`; otherwise
 ### D8. Styles (`site.css`)
 
 Move the `table.sleeves` rules from the mock's `#360 mock` block into
-`site.css`, keeping names and values. Add a neutral label style for the badge
-(reuse `.tag`). Emphasis on the last cell applies to rows with a stance only.
-Do not add `.mocknote`.
+`site.css`, keeping names and values. Emphasis on the last cell applies to
+rows with a stance only. Do not add `.mocknote`. The mock's column header
+"Weight" becomes "Target weight".
 
 ### D9. Agreement with the sleeve's own report
 
 The blend shows each sleeve **as the blend ran it**: over the blend's date
-range, with the sleeve's own settings. That is the run the blend's returns
-come from, so it is what the blend holds.
+range, with the sleeve's own settings. That run is authoritative for the
+blend, because the blend's returns come from it.
 
-In one publish, a sleeve's row equals that sleeve's own Signals tab (same
-stance, holdings, periods and prices date) when the sleeve's own run has the
-same end date as the blend and no override beyond the date range. The latest
-decisions depend only on history before them, which Market Data's warmup
-supplies whatever the start date.
+**A different window can change a pick.** It is not true that the latest
+decisions depend only on the end date. Warmup is measured in calendar days and
+cannot guarantee a lookback's count of observations on a sparse calendar;
+membership and validity change which rows are available; coverage is checked
+inside the requested window; a mixed-cadence backfill can pass or fail
+validation depending on the imposed start. In a reproduced case the same
+monthly model, ending on the same day with the same last price date, selected
+an asset with a 2017 start and had no eligible asset with a 2020 start. Both
+runs are valid.
 
-The two can legitimately differ, and the page does not reconcile them:
+**What is guaranteed.** A sleeve's row equals the matching card of that
+sleeve's own Signals tab (same stance, holdings, `period_end`, `target_end`
+and `prices_through`) when the two runs have identical effective inputs: the
+same date range, the same settings and the same as-of date, and the sleeve's
+own card is a started signal for the same month.
 
-- the sleeve's own config pins it to a different end date than the blend's;
+**What is not reconciled.** The page shows the blend's run and does not
+compare it with the sleeve's own report. They can differ when:
+
+- the blend imposes a different start or end date than the sleeve's own run;
 - a `[publish] set` entry other than the date range changes the sleeve's own
-  run but not the sleeve inside the blend.
+  run but not the sleeve inside the blend;
+- the two runs are stamped on different dates (separate timestamps can cross
+  midnight);
+- the sleeve's own final card is for a different month (a lagging sleeve), or
+  its own card in progress is the no-row message, which has no row on the
+  blend.
 
-Both are documented limits, not defects.
+These are documented limits, not defects. In a publish whose `[publish] set`
+gives every model the same start date, a blend and its sleeves share their
+date range and the guarantee applies.
 
 ## Implementation
 
@@ -351,29 +416,46 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   a month-end (`is_upcoming` true).
 - Rows follow the blend's ticker order and carry its weights, including a
   plain ticker between two sleeves.
-- Kinds: a monthly tactical sleeve (`signal`), a sleeve that is a blend
-  (`blend`), an `ASSET` sleeve and a fixed `PORTFOLIO` sleeve (`fixed`), a
-  weekly tactical sleeve and a `MODEL` ticker with no `SleeveRun`
-  (`tactical`), a plain ticker (`fixed`).
-- Matching: a current sleeve gives its two signals; a sleeve whose latest
-  decision is one period old gives `final`/`current` of `None` where its
-  period does not equal the card's, and never another month's signal.
-- `final_through` and `current_through`: set when all rows agree; `None` when
-  two sleeves have different dates; `current_through` `None` when one signal
-  has `prices_ahead`.
+- Kinds: a monthly tactical sleeve (`signal`), an `ASSET` sleeve and a fixed
+  `PORTFOLIO` sleeve (`fixed`), a weekly tactical sleeve and a `MODEL` ticker
+  with no `SleeveRun` (`tactical`), a plain ticker (`fixed`).
+- A monthly tactical sleeve with no eligible decision label is kind `signal`
+  with `final` and `current` `None`, and a blend whose only tactical sleeve
+  is that one still has `blend_signals`.
+- A ticker that is also the benchmark has one row; a benchmark-only `MODEL`
+  reference has none.
+- Matching: a current sleeve gives its two signals; a sleeve one month behind
+  fills the final card mid-month when its last decision label equals that
+  card's label and has no `current`; older periods match nothing; a
+  not-started signal never matches; a single unfinished decision row gives
+  `current` only.
+- `final_through` and `current_through`: set when all matched rows agree;
+  `None` with no matched row, with a missing date, and with two different
+  dates; `current_through` `None` when one signal has `prices_ahead`.
 - `compute` called without `sleeves` leaves `blend_signals` `None` and every
   existing result unchanged.
 
 **Orchestrator** (`tests/test_model_blend_integration.py`, with its existing
-CSV-backed fixtures, adding a monthly tactical sleeve):
+CSV-backed fixtures plus a monthly `XDM` sleeve over `CASH` and `SAVINGS`,
+month-unit lookbacks and `signal_close` execution). These go through the
+batch path, since the fixture's existing direct two-argument Analytics calls
+carry no sleeves by design:
 
-- A blend's metrics carry `blend_signals` with one row per ticker.
-- The sleeve-run helper reads the memo and logs nothing: running a blend
-  emits each sleeve's coverage warnings the same number of times as on `main`.
-- **Agreement (D9):** for a blend and one of its monthly tactical sleeves run
-  with the same end date, the blend row's `final` and `current` have the same
-  stance, holdings, `period_end`, `target_end` and `prices_through` as the
-  sleeve's own `trades_report.signals`.
+- A blend's record or rendered report carries `blend_signals` with one row
+  per ticker, in a serial run and in a spawned-worker run.
+- Two weight-sweep variants of one blend carry their own target weights, and
+  the existing return parity still holds.
+- Collecting the sleeve runs adds nothing: with a filename reference
+  (`MODEL|<file>.ini`), the count of reference resolutions, of strategy runs
+  and of replayed coverage warnings is the same as on `main`.
+- **Agreement (D9):** a blend and its monthly tactical sleeve run with the
+  same date range, settings and as-of date: the blend row's `final` and
+  `current` have the same stance, holdings, `period_end`, `target_end` and
+  `prices_through` as the sleeve's own `trades_report.signals`.
+- **A valid difference (D9):** the same sleeve under a blend whose imposed
+  start is later can give a different final pick; the blend's row shows the
+  imposed-window decision and the test asserts that it does, not that the two
+  agree.
 - A `MODEL` benchmark reference does not appear as a sleeve.
 
 **Web** (`tests/presentation/test_web.py`), on hand-built `BlendSignals`:
@@ -381,10 +463,12 @@ CSV-backed fixtures, adding a monthly tactical sleeve):
 - Every row of the titles table and both finished messages, with and without
   the "signals are the latest" sentence.
 - Every row of the rows table, for both cards, including unequal holding
-  weights.
+  weights. The "latest" sentence is absent when the only final rows are
+  waiting for prices.
 - Links: published `signal` sleeve (with `#signals`), published sleeve of
-  another kind (no fragment), unpublished sleeve and plain ticker (`None`);
-  the note present only with a `#signals` link.
+  another kind (no fragment), unpublished sleeve and plain ticker (`None`), a
+  sleeve published under a display name; the note present only when a row has
+  a link.
 - The payload has `blend_signals` `None` for a report without them, and a
   blend's `results.signals` is `None`.
 
@@ -398,10 +482,11 @@ is not required to drive a browser):
 1. The blend's report has a Signals tab directly after Summary; tactical
    reports keep their own Signals tab unchanged; other reports have none.
 2. Two cards side by side at full width, stacked when narrow.
-3. Titles and lines per D6; each sleeve row shows its weight, stance and
-   holding; a plain ticker and a weekly sleeve show their plain messages.
-4. Each published signal sleeve's name opens that sleeve's Signals tab, and
-   the row matches what that tab shows.
+3. Titles and lines per D6; each sleeve row shows its target weight, stance
+   and holding; a plain ticker and a weekly sleeve show their plain messages.
+4. Each published signal sleeve's name opens that sleeve's report on its
+   Signals tab. Where the blend and the sleeve share their date range and the
+   sleeve's card is for the same month, the row matches that card (D9).
 5. The "What it holds" card links to the tab.
 6. No script error on any report.
 
@@ -468,11 +553,22 @@ Left to `/close-issue` (Claude): the decision-log entry in
 ## Deferred
 
 - A combined holdings list for the whole blend, at target or actual weights.
-- Expanding nested blends; showing a fixed portfolio's weights.
+- Showing a fixed portfolio's weights in its row.
 - Signals for weekly and daily tactical sleeves (they have no signal surface).
-- Reconciling a sleeve's row with its own report when their end dates or
+- Reconciling a sleeve's row with its own report when their date ranges or
   overrides differ (D9).
+- Nested blends, which the engine does not support.
 
 ## Review log
 
-(none yet)
+**Review #1 (Codex, 2026-12-16): NO-GO, seven findings, all accepted.**
+
+| # | Finding | Outcome |
+|---|---------|---------|
+| 1 | D9 promised agreement for runs that can produce different picks: a shorter imposed window changed a real decision | Accepted. D9 now guarantees agreement only for identical effective inputs, lists the valid differences, and the tests assert both. The blend's imposed-window decision stays authoritative. |
+| 2 | The spec described a nested blend, which Model Store rejects | Accepted. The `blend` kind, its badge and its acceptance row are removed. A monthly tactical sleeve with no eligible decision is kind `signal` with no signals, and is tested. |
+| 3 | Looking the sleeve runs up again is not free: a filename reference parses the INI on each resolution | Accepted. D5 now carries the sleeve runs forward from price assembly and requires zero added resolutions, runs and warning replays. |
+| 4 | Memo contents and lifetime check out; a benchmark-only reference has no row | Accepted (D3, D4, D5). |
+| 5 | Periods and matching verified; define the shared date with zero matched rows; the "latest" sentence must be judged after the waiting rule | Accepted (D4, D6, Tests). |
+| 6 | A link cannot promise a Signals tab or scores; label the weight as the target | Accepted. The note is reworded, the link's limits are stated, and the column is "Target weight". A `#signals` fragment on a page without the tab opens its first tab (checked in `site.js`). |
+| 7 | The gate tests the `by_universe` mapping; the fixture is buildable; exercise the batch path, a spawned report and a sweep | Accepted (D4, Tests). |
