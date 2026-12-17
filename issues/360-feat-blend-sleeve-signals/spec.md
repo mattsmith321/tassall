@@ -8,7 +8,7 @@ and in-progress decision
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #357 (merged, PR #361, main `2d0579d`)
 **Branch:** feat/blend-sleeve-signals  (this PR closes #360)
-**Status:** draft v2 (review #1 folded; awaiting re-review)
+**Status:** draft v3 (review #2 folded; awaiting re-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -105,8 +105,9 @@ current_label = final_label + offset
 Each period's target is the label one period later.
 
 A sleeve's signal belongs on a card only when its `period_end` equals that
-card's label (D4). For a sleeve whose decisions are current this gives exactly
-the two signals its own report shows. A sleeve whose latest decision is for an
+card's label (D4). For a sleeve whose decisions are current this gives the
+two signals #357 builds from that same sleeve run. Whether they equal the
+sleeve's own separate report is a different question, answered in D9. A sleeve whose latest decision is for an
 older month has no signal for the card's month, and its row says so; an older
 month's pick is never shown under a newer month's title.
 
@@ -331,8 +332,10 @@ has a Signals tab or scores for the month on the card, and a sleeve whose own
 run failed has a placeholder page. A `#signals` fragment on a page with no
 such tab opens that page's first tab.
 
-**Note under the table:** `Open a sleeve's report for the scores behind its
-decision.` when at least one row has a link; otherwise `None`.
+**Note under the table:** `Select a linked sleeve to open its report.` when
+at least one row has a link; otherwise `None`. The note promises nothing
+about scores: the only linked row may be a fixed holding, and a linked
+tactical sleeve's own report may have no Signals tab.
 
 ### D7. Report page (`site.js`)
 
@@ -393,9 +396,10 @@ compare it with the sleeve's own report. They can differ when:
   its own card in progress is the no-row message, which has no row on the
   blend.
 
-These are documented limits, not defects. In a publish whose `[publish] set`
-gives every model the same start date, a blend and its sleeves share their
-date range and the guarantee applies.
+These are documented limits, not defects. A `[publish] set` start date shared
+by every model removes one source of difference, the start date. It does not
+by itself give the guarantee: the sleeve's own run can still be pinned to a
+different end date or receive an override the embedded sleeve does not.
 
 ## Implementation
 
@@ -439,24 +443,46 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
 CSV-backed fixtures plus a monthly `XDM` sleeve over `CASH` and `SAVINGS`,
 month-unit lookbacks and `signal_close` execution). These go through the
 batch path, since the fixture's existing direct two-argument Analytics calls
-carry no sleeves by design:
+carry no sleeves by design. A returned `RunSummaryRecord` has no
+`blend_signals`, so each test inspects a rendered report or captures the
+metrics inside the run.
 
-- A blend's record or rendered report carries `blend_signals` with one row
-  per ticker, in a serial run and in a spawned-worker run.
+- A blend's report carries `blend_signals` with one row per ticker, in a
+  serial run and in a spawned run of at least two submitted tasks.
 - Two weight-sweep variants of one blend carry their own target weights, and
-  the existing return parity still holds.
-- Collecting the sleeve runs adds nothing: with a filename reference
-  (`MODEL|<file>.ini`), the count of reference resolutions, of strategy runs
-  and of replayed coverage warnings is the same as on `main`.
-- **Agreement (D9):** a blend and its monthly tactical sleeve run with the
-  same date range, settings and as-of date: the blend row's `final` and
-  `current` have the same stance, holdings, `period_end`, `target_end` and
-  `prices_through` as the sleeve's own `trades_report.signals`.
-- **A valid difference (D9):** the same sleeve under a blend whose imposed
-  start is later can give a different final pick; the blend's row shows the
-  imposed-window decision and the test asserts that it does, not that the two
-  agree.
+  the existing return parity still holds. Give the variants distinct output
+  names if both write reports.
+- The existing sweep test spies on `_run_loaded_model` and counts host and
+  sleeve calls. If the host now takes an inner path, move the spy to the
+  common execution point and keep those counts as they are: one strategy run
+  and one frequency validation per model.
+- Collecting the sleeve runs adds nothing. Measured on the same batch or
+  publish path as on `main` (which already resolves links in
+  `_published_constituents`), with a filename reference
+  (`MODEL|<file>.ini`): the count of reference resolutions, of strategy runs
+  and of replayed coverage warnings is unchanged.
 - A `MODEL` benchmark reference does not appear as a sleeve.
+
+D9, with fixtures that actually reach the intended states:
+
+- **Agreement on both cards.** On these month-end CSV sources a run that ends
+  on December 31, 2022 has no started signal for the period in progress, and
+  pinning the end to December 15 leaves no started December row either. Use
+  an input window through December 31, 2022 with a `RunContext` dated
+  December 15, 2022: both signals are then started. The blend row's `final`
+  and `current` equal the sleeve's own `trades_report.signals` from a run
+  with the same window, settings and context (same stance, holdings,
+  `period_end`, `target_end` and `prices_through`).
+- **No row for a not-started signal.** With the report dated on the last day
+  of the window, the sleeve's own current signal has `is_started` false and
+  the blend stores `None` for that sleeve's `current`.
+- **A valid difference.** A later imposed start alone does not change the
+  pick on the dense `CASH` and `SAVINGS` histories, so do not use them for
+  this. Build a sparse fixture as in review #1: a source reported as daily
+  with weekly observations and a lookback counted in days, so that a late
+  start leaves too few observations. Assert that the two runs end on the same
+  day and give different final picks, and that the blend's row shows the
+  imposed-window decision.
 
 **Web** (`tests/presentation/test_web.py`), on hand-built `BlendSignals`:
 
@@ -469,6 +495,10 @@ carry no sleeves by design:
   another kind (no fragment), unpublished sleeve and plain ticker (`None`), a
   sleeve published under a display name; the note present only when a row has
   a link.
+- The note in the case that broke the earlier wording: an unpublished monthly
+  tactical sleeve beside a published `ASSET` sleeve. The tab is shown, the
+  only link opens the fixed holding's report, and the note says nothing about
+  scores.
 - The payload has `blend_signals` `None` for a report without them, and a
   blend's `results.signals` is `None`.
 
@@ -484,11 +514,14 @@ is not required to drive a browser):
 2. Two cards side by side at full width, stacked when narrow.
 3. Titles and lines per D6; each sleeve row shows its target weight, stance
    and holding; a plain ticker and a weekly sleeve show their plain messages.
-4. Each published signal sleeve's name opens that sleeve's report on its
-   Signals tab. Where the blend and the sleeve share their date range and the
-   sleeve's card is for the same month, the row matches that card (D9).
-5. The "What it holds" card links to the tab.
-6. No script error on any report.
+4. Navigation: each linked sleeve name opens the planned report. A report
+   with a Signals tab opens on it; a successful report without one opens on
+   Summary; a failed sleeve's link opens its placeholder page.
+5. Comparison, only where every D9 condition holds (same date range,
+   settings and as-of date, and the sleeve's card is a started signal for the
+   same month): the row matches that card.
+6. The "What it holds" card links to the tab.
+7. No script error on any report.
 
 **Real CLI run (Codex).** `tassall TDM` prints the same figures as on `main`,
 and engine-root `tassall --publish` exits 0. Publish once from a scratch run
@@ -572,3 +605,15 @@ Left to `/close-issue` (Claude): the decision-log entry in
 | 5 | Periods and matching verified; define the shared date with zero matched rows; the "latest" sentence must be judged after the waiting rule | Accepted (D4, D6, Tests). |
 | 6 | A link cannot promise a Signals tab or scores; label the weight as the target | Accepted. The note is reworded, the link's limits are stated, and the column is "Target weight". A `#signals` fragment on a page without the tab opens its first tab (checked in `site.js`). |
 | 7 | The gate tests the `by_universe` mapping; the fixture is buildable; exercise the batch path, a spawned report and a sweep | Accepted (D4, Tests). |
+
+**Review #2 (Codex, 2026-12-16): NO-GO, five findings, all accepted.** The D5
+route and the removal of nested sleeves were confirmed. The remaining issues
+were what the page promises and what the tests require.
+
+| # | Finding | Outcome |
+|---|---------|---------|
+| 1 | D9's last sentence, a sentence in D2 and browser check 4 gave different conditions for agreement | Accepted. The shared-start sentence now says it removes one difference and does not give the guarantee; D2 points to D9; the browser check is split into navigation and a comparison that requires every D9 condition. |
+| 2 | The note sent the reader to a linked report "for the scores" when the only link may be a fixed holding | Accepted. The note is "Select a linked sleeve to open its report.", with a test for that case. |
+| 3 | The two D9 tests did not reach their intended states on the CSV fixtures | Accepted. The agreement test uses a report date inside the window, a third test asserts `None` for a not-started signal, and the different-pick test uses a sparse fixture. |
+| 4 | D5 is workable; keep the sweep test's call counts, measure on the same path, use two spawned tasks, inspect a rendered report | Accepted (Tests). |
+| 5 | D1 to D4 are consistent on missing decisions | No change. |

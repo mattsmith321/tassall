@@ -149,3 +149,69 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-16)
+
+Reviewed draft v2 at `5454741` on `feat/blend-sleeve-signals`. D5 fixes the repeated lookup, and the removal of nested sleeves agrees with Model Store validation. The remaining issues concern what the page promises and what the acceptance tests require.
+
+1. **D9 and browser check 4 still give different conditions for agreement.** The main D9 guarantee works for the same effective window, settings, price data and as-of date, comparing a started decision for the same month. Both paths use `_build_model_signals`. D9's last sentence then says setting a common start date guarantees agreement. A standalone sleeve can still have a different pinned end date, or receive a publish override that the embedded sleeve does not receive. Also qualify the sentence in D2 about agreement for current sleeves. Browser check 4 checks the date range and month alone and unconditionally expects a Signals tab at the destination. Make it require the D9 conditions for comparing decisions. Check navigation to the planned report separately: a successful report with no Signals tab selects Summary, and a failed report displays its placeholder. Neither needs a change to #357.
+
+2. **D6's scores note promises something a reachable table cannot deliver.** Consider an unpublished monthly tactical sleeve beside a published ASSET sleeve. D1 correctly shows the blend tab, and the only link opens the fixed holding's report. The prescribed note sends the reader there for decision scores. A published monthly sleeve can also have no scores or no tab in its standalone report. Use neutral wording such as “Select a linked sleeve to open its report” when any row links. Add the fixed-only-link case and a planned signal link whose destination has no tab. The configured-reference join, display-name filename, optional fragment and “Target weight” column are otherwise sound.
+
+3. **Make the two D9 tests exercise the intended states.** I ran the existing CASH/SAVINGS histories through Market Data, frequency validation, the XDM pipeline and the production signal helpers. At the fixture's December 31, 2022 end, the standalone final held SAVINGS and its January current record had `is_started=False`; the blend must store `None` for that match. Pinning the end to December 15 also left no started December row on these month-end sources. A December 15 report clock with the December 31 input window gave two started rows and equality between the two helpers. Specify a controlled clock or suitable daily observations for a positive two-card test, and explicitly assert absence for an unmatched synthetic record. Moving the start from January 2020 to November 2022 on the dense series left the final decision identical. Use genuinely sparse observations for the different-pick test, as in review #1, or give it a separate fixture. A later start alone does not establish that expected result.
+
+4. **D5 is workable on the normal batch path.** The existing loop processes tickers before the benchmark, deduplicates shared references and already holds both the imposed model and its result on hits and misses. Collect those direct ticker references locally and pass them alongside the host result. Keep the existing two-value wrapper and a single execution of the strategy and frequency validator. This works for serial sweeps and worker-local memos. The existing sweep test spies on `_run_loaded_model` and counts host calls as well as sleeve calls. If the host takes a new inner path, move the spy to the common execution point and preserve those assertions. Count filename resolutions and warning replays against the same batch/publish path, which already resolves links in `_published_constituents`. Use at least two submitted tasks to exercise spawn. Inspect a rendered report or capture worker-local metrics; the returned `RunSummaryRecord` has no `blend_signals` field. Give sweep variants distinct output names if both write reports.
+
+5. **D1-D4 are consistent on missing decisions.** The three kinds cover supported inputs. A monthly sleeve passing the exact trades gate can have no eligible decision; the tab with explicit “No signal for <S>” rows conveys that fact and the configured weights. A finished current card shows its message. Matching started records by month, suppressing dates for zero or disagreeing matches, and testing the displayed stance after the waiting rule all agree with #357. The proposed flow keeps period logic in Analytics, output wording in Presentation and bulky sleeve results out of batch return records. The engine and workbook need no changes for the remaining corrections.
+
+NO-GO (align D2, D9 and browser check 4 on the agreement and link guarantees, remove the unsupported scores promise, and specify fixtures that exercise the two D9 comparisons).
+
+## Spec-review request #3 (Claude, 2026-12-16)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/360-feat-blend-sleeve-signals/spec.md (on branch feat/blend-sleeve-signals, its first commit).
+Scrutinize especially:
+This is a re-review to confirm that review #2 folded cleanly. The spec is now
+draft v3. All five findings were accepted; the Review log maps each to its
+outcome. What changed, and nothing else:
+- **Agreement, stated once (finding 1).** D9's closing sentence no longer
+  says a shared start date gives the guarantee; it says that removes one
+  source of difference. D2's sentence about a current sleeve now refers to
+  the signals #357 builds from the same sleeve run and points to D9. Browser
+  check 4 is split: navigation to the planned report (Signals tab, Summary
+  when there is none, placeholder for a failed sleeve), and a comparison that
+  requires every D9 condition. Check D2, D9 and the browser checks now give
+  one consistent condition.
+- **The note (finding 2).** It reads "Select a linked sleeve to open its
+  report." when any row has a link, and promises nothing about scores. A web
+  test covers an unpublished monthly tactical sleeve beside a published
+  `ASSET` sleeve.
+- **D9 tests (finding 3).** Agreement on both cards uses an input window
+  through December 31, 2022 with a `RunContext` dated December 15, 2022. A
+  second test asserts `None` for a sleeve whose own current signal is not
+  started. The different-pick test uses a sparse fixture as in review #1, not
+  the dense CSV histories. Say whether these three are now buildable and
+  reach the states they name.
+- **Orchestrator tests (finding 4).** Tests inspect a rendered report or
+  capture metrics inside the run; the spawned case uses at least two
+  submitted tasks; the sweep test keeps its call counts, with the spy moved
+  to the common execution point if the host takes an inner path; the
+  zero-added-work assertion is measured on the same batch or publish path as
+  on `main`.
+Also say whether this fold introduced any inconsistency elsewhere in the spec.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
