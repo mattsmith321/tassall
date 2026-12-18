@@ -2384,8 +2384,46 @@ class TestSeededPerUniverseLbp:
 
 
 class TestTrackedBaaLbpRegression:
-    def test_aggressive_no_default_configs_and_warmup_are_unchanged(self):
-        model = make_model_store().load("configs/baa.ini:BAA-Aggressive")
+    """Pin the shipped BAA examples to Keller's paper (SSRN 4166845), #356.
+
+    The paper's B=1 ("defensive when at least one canary is bad") is breadth
+    threshold 4 over four canaries here, because the engine's threshold counts
+    the canaries that must be positive. Threshold 1 is the opposite rule.
+    """
+
+    CANARY = ["SPY", "VWO", "VEA", "BND"]
+    DEFENSIVE = ["TIP", "DBC", "BIL", "IEF", "TLT", "LQD", "BND"]
+
+    @pytest.mark.parametrize(
+        ("key", "offensive", "held", "start"),
+        [
+            ("BAA-Aggressive", ["QQQ", "VWO", "VEA", "BND"], 1, date(2003, 8, 1)),
+            (
+                "BAA-Balanced",
+                "SPY QQQ IWM VGK EWJ VWO VNQ DBC GLD TLT HYG LQD".split(),
+                6,
+                date(2006, 4, 1),
+            ),
+        ],
+    )
+    def test_examples_follow_the_paper(self, key, offensive, held, start):
+        model = make_model_store().load(f"configs/baa.ini:{key}")
+        taa = model.taa_config
+
+        assert model.link.endswith("abstract_id=4166845")
+        assert taa.possession_mode == "BREADTH"
+        assert taa.possession_breadth_threshold == len(self.CANARY) == 4
+        assert [t.ticker for t in model.possession_tickers] == self.CANARY
+        assert [t.ticker for t in model.offensive_tickers] == offensive
+        assert [t.ticker for t in model.defensive_tickers] == self.DEFENSIVE
+        assert model.num_assets == held
+        assert model.num_defensive_assets == 3
+        # Each example starts at its earliest fully-clean window.
+        assert model.start_date == start
+
+    @pytest.mark.parametrize("key", ["BAA-Aggressive", "BAA-Balanced"])
+    def test_per_universe_lbp_configs_and_warmup(self, key):
+        model = make_model_store().load(f"configs/baa.ini:{key}")
 
         assert model.taa_config.default_lbp is None
         assert model.taa_config.possession_lbp == LbpConfig(
@@ -2406,20 +2444,6 @@ class TestTrackedBaaLbpRegression:
             weights=[100],
             weighting="PERF",
         )
-        assert model.warmup_days == 403
-
-    def test_balanced_default_config_and_warmup_are_unchanged(self):
-        model = make_model_store().load("configs/baa.ini:BAA-Balanced")
-
-        assert model.taa_config.default_lbp == LbpConfig(
-            lengths=[1, 3, 6, 12],
-            units=["M", "M", "M", "M"],
-            weights=[63, 21, 11, 5],
-            weighting="PERF",
-        )
-        assert model.taa_config.possession_lbp is None
-        assert model.taa_config.offensive_lbp is None
-        assert model.taa_config.defensive_lbp is None
         assert model.warmup_days == 403
 
 

@@ -154,6 +154,17 @@ that motivated this doc; full mechanism is in `docs/layers/signals.md`
 possession universe is rejected at load (`ModelError`) — a breadth count needs
 a performance-signed score, not a rank.
 
+**This threshold is not Keller's B.** In Keller's papers (VAA, DAA, BAA) the
+breadth parameter B counts the BAD canaries that trigger defence: with B=1
+the model goes defensive when at least one canary has negative momentum.
+`possession_breadth_threshold` counts the canaries that must be POSITIVE to
+stay offensive, so the two run in opposite directions. For N canaries the
+conversion is `threshold = N - B + 1`: B=1 over four canaries is threshold
+`4`, not `1`. Threshold `1` means "stay offensive while any one canary is
+positive", which is the opposite rule. The shipped `configs/baa.ini` examples
+carried that mistake until #356. The engine switches fully to defensive below
+the threshold; it has no partial switch.
+
 ---
 
 ## LBP indicator block — TAA strategies (XDM / BAA)
