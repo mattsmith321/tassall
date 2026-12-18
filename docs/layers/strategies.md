@@ -95,9 +95,16 @@ difference between them lives entirely in their INI configs:
 
 - **XDM** — 12M-style LBP scoring, `possession_mode=ABSOLUTE` (asset vs
   risk-free).
-- **BAA** — 13612W LBP scoring, `possession_mode=BREADTH` (canary count vs
-  0, threshold default 1). BAA-Balanced and BAA-Aggressive are two Models
-  pointing at the same class.
+- **BAA** — 13612W LBP scoring on the canary universe,
+  `possession_mode=BREADTH` (count of canaries with a score above 0 against
+  `possession_breadth_threshold`, default 1). BAA-Balanced and BAA-Aggressive
+  are two Models pointing at the same class. The threshold counts positive
+  canaries and is not Keller's B, which counts bad ones: his B=1 over four
+  canaries is threshold 4, as the `configs/baa.ini` examples set it (#356).
+  Conversion and warning: `docs/MODEL-CONFIG.md` -> "Possession gate". The
+  examples follow the paper's universes, canary rule and fund counts; they
+  rank on 12-month return where the paper uses SMA(12), and the engine has no
+  swap of a weak defensive pick for BIL.
 
 Gate/mode semantics: `signals.md`. Score computation: `indicators.md`.
 
