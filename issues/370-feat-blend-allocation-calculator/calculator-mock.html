@@ -307,8 +307,8 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
 </main><script>(function () {
   'use strict';
   /* What the engine would publish. Every share, tag, note and message is worked out and worded by the engine. */
-  var CALC = {"title": "Allocation calculator for December 2026", "intro": "From the final November 2026 signals, on prices through Nov 30, 2026. Type one account's balances at the end of November 2026. Nothing typed here is saved or added to the site.", "message": null, "rebalance": false, "rebalance_note": "December 2026 is not a rebalance month for this blend.", "balance_heading": "Balance at end of November 2026", "target_heading": "Target for December 2026", "copy_heading": "Example blend - allocation for December 2026", "expected_note": "Expected %: where the blend itself stood at the end of November 2026, from its target weights at the last rebalance and each sleeve's returns since.", "rebalance_notes": ["Rebalanced. The total, less cash, is split by the blend's target weights: TDM 50%, TDM (two assets) 20%, ADM 20%, BAA-Aggressive 10%."]};
-  var MONTHS = {"simple": {"funds": [{"name": "VEU", "tag": null, "expected": 0.61, "target": 0.6, "moves": [["VEU", 1]], "idle": false}, {"name": "SPY", "tag": null, "expected": 0.098, "target": 0.1, "moves": [["SPY", 1]], "idle": false}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]], "idle": false}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]], "idle": false}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]], "idle": false}], "follow_notes": ["Not rebalanced. The account keeps its own percentages, and only a sleeve whose holdings change trades.", "BAA-Aggressive moves from QQQ to DBC.", "TDM, TDM (two assets) and ADM keep their holdings."]}, "split": {"funds": [{"name": "VEU", "tag": null, "expected": 0.61, "target": 0.1, "moves": [["VEU", 0.1607], ["SPY", 0.8393]], "idle": false}, {"name": "SPY", "tag": null, "expected": 0.098, "target": 0.6, "moves": [["SPY", 1]], "idle": false}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]], "idle": false}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]], "idle": false}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]], "idle": false}], "follow_notes": ["Not rebalanced. The account keeps its own percentages, and only a sleeve whose holdings change trades.", "TDM moves from VEU to SPY.", "BAA-Aggressive moves from QQQ to DBC.", "TDM (two assets) and ADM keep their holdings.", "VEU was held by 2 sleeves. Its balance is counted as 83.9% TDM and 16.1% TDM (two assets), by the weights the sleeves had in the blend at the end of November 2026."]}};
+  var CALC = {"title": "Allocation calculator for December 2026", "intro": "From the final November 2026 signals, on prices through Nov 30, 2026. Type one account's balances at the end of November 2026. Nothing typed here is saved or added to the site.", "message": null, "rebalance": false, "rebalance_note": "December 2026 is not a rebalance month for this blend.", "balance_heading": "Balance at end of November 2026", "target_heading": "Target for December 2026", "copy_heading": "Example blend - allocation for December 2026", "expected_note": "Expected %: where the blend itself stood at the end of November 2026, from its target weights at the last rebalance and each sleeve's returns since.", "basis_notes": ["TDM (two assets) holds several funds. Expected % counts them at the weights it chose for November 2026."], "rebalance_notes": ["Rebalanced. The total, less cash, is split by the blend's target weights: TDM 50%, TDM (two assets) 20%, ADM 20%, BAA-Aggressive 10%."]};
+  var MONTHS = {"simple": {"funds": [{"name": "VEU", "tag": null, "expected": 0.61, "target": 0.6, "moves": [["VEU", 1]]}, {"name": "SPY", "tag": null, "expected": 0.098, "target": 0.1, "moves": [["SPY", 1]]}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]]}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]]}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]]}], "follow_notes": ["Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target.", "BAA-Aggressive moves from QQQ to DBC.", "TDM, TDM (two assets) and ADM keep their holdings."]}, "split": {"funds": [{"name": "SPY", "tag": null, "expected": 0.098, "target": 0.6, "moves": [["SPY", 1]]}, {"name": "VEU", "tag": null, "expected": 0.61, "target": 0.1, "moves": [["VEU", 0.16065573770491803], ["SPY", 0.839344262295082]]}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]]}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]]}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]]}], "follow_notes": ["Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target.", "TDM moves from VEU to SPY.", "BAA-Aggressive moves from QQQ to DBC.", "TDM (two assets) and ADM keep their holdings.", "VEU was held by 2 sleeves. Its balance is counted as 83.9% TDM and 16.1% TDM (two assets), by the weights the sleeves had in the blend at the end of November 2026."]}};
   var SWITCH = {"cell": "first-holds", "simple": "VEU", "split": "SPY", "to_split": "Show the month where TDM also moves, from VEU to SPY", "to_simple": "Show the month where only BAA-Aggressive moves"};
   var FILL = {"cash": "2,000", "cash_target": "", "funds": {"VEU": "21,500", "SPY": "3,600", "TLT": "7,300", "QQQ": "3,100"}};
   var WAITING = "No figures for December 2026. TDM (two assets) is waiting for prices for VEU.";
@@ -340,11 +340,15 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
     if (!isFinite(n) || n < 0) return { value: 0, blank: false, bad: true };
     return { value: Math.round(n), blank: false, bad: false };
   }
-  /* Whole dollars that add up: the largest line takes the rounding. */
+  /* Whole dollars that add up and are never negative: round each down, then hand the dollars still missing
+     to the lines with the largest fractions, the earlier line first on a tie. */
   function whole(values, sum) {
-    var out = values.map(Math.round), got = 0, top = 0;
-    out.forEach(function (v, i) { got += v; if (values[i] > values[top]) top = i; });
-    out[top] += sum - got; return out;
+    var clean = values.map(function (v) { var r = Math.round(v); return Math.abs(v - r) < 1e-6 ? r : v; });
+    var out = clean.map(Math.floor), left = sum, order = clean.map(function (v, i) { return i; });
+    out.forEach(function (v) { left -= v; });
+    order.sort(function (a, b) { return (clean[b] - out[b]) - (clean[a] - out[a]) || a - b; });
+    for (var k = 0; k < left && order.length; k++) out[order[k % order.length]] += 1;
+    return out;
   }
 
   /* The only arithmetic on the page: add what was typed, take off the cash, multiply by a published share, subtract,
@@ -375,15 +379,14 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
 
   /* The trades in order: sales, a wait, purchases. Only arranges figures already worked out. */
   function steps(funds, f) {
-    var sells = [], buys = [], idle = [];
+    var sells = [], buys = [];
     funds.forEach(function (fund, i) {
       var change = f.targets[i] - f.balances[i];
-      if (fund.idle) { if (f.targets[i] > 0) idle.push('Keep $' + dollars(f.targets[i]) + ' not invested'); return; }
       if (change < 0) sells.push(f.targets[i] === 0 ? 'Sell all of ' + fund.name + ' ($' + dollars(-change) + ')' : 'Sell $' + dollars(-change) + ' of ' + fund.name);
       if (change > 0) buys.push('Buy $' + dollars(change) + ' of ' + fund.name);
     });
     var wait = sells.length && buys.length ? [sells.length > 1 ? 'Wait for the sales to clear' : 'Wait for the sale to clear'] : [];
-    var list = sells.concat(wait, buys, idle);
+    var list = sells.concat(wait, buys);
     return { list: list, leaves: list.length ? 'This leaves about $' + dollars(f.cash) + ' in cash / money market.' : 'No trades.' };
   }
 
@@ -438,38 +441,50 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
     cells.todo = h('div'); host.appendChild(cells.todo);
     cells.note = h('ul', { class: 'foot' }); host.appendChild(cells.note);
     host.appendChild(h('p', { class: 'foot', text: 'Each percent is the dollar figure beside it as a share of the total less cash. ' + CALC.expected_note }));
+    CALC.basis_notes.forEach(function (line) { host.appendChild(h('p', { class: 'foot', text: line })); });
     draw();
+  }
+
+  /* Every cell's text, worked out once. The table and the copied text both use it, so they always agree. */
+  function texts(f) {
+    var ok = f.any && !f.bad;
+    var rows = month.funds.map(function (fund, i) {
+      var balance = f.balances[i];
+      return { name: fund.name, balance: dollars(balance),
+        actual: ok && f.held > 0 && balance > 0 ? share(balance / f.held) : '',
+        expected: fund.expected === null ? '' : share(fund.expected),
+        target: f.show ? dollars(f.targets[i]) : '',
+        goal: state.rebalance ? (fund.target > 0 ? share(fund.target) : '')
+          : (f.show && f.invest > 0 && f.targets[i] > 0 ? share(f.targets[i] / f.invest) : ''),
+        change: f.show ? signed(f.targets[i] - balance) : '' };
+    });
+    function some(key) { return rows.some(function (r) { return r[key] !== ''; }); }
+    return { rows: rows,
+      cash: { balance: dollars(f.cashNow), target: dollars(f.cash), change: f.show ? signed(f.cash - f.cashNow) : '' },
+      total: { balance: ok ? dollars(f.total) : '', actual: some('actual') ? '100.0%' : '', expected: '100.0%',
+        target: f.show ? dollars(f.total) : '', goal: some('goal') ? '100.0%' : '', change: f.show ? '0' : '' } };
   }
 
   function draw() {
     if (!cells) return;
-    var f = figures(month.funds, typed, state.rebalance), ok = f.any && !f.bad && f.cash <= f.total;
+    var f = figures(month.funds, typed, state.rebalance), t = texts(f);
     cells.cashNow.className = f.badCash ? 'bad' : ''; cells.cashTarget.className = f.badCashTarget ? 'bad' : '';
     cells.rows.forEach(function (r, i) {
-      var fund = month.funds[i], balance = f.balances[i];
       r.input.className = f.badFunds[i] ? 'bad' : '';
-      r.actual.textContent = ok && f.held > 0 && balance > 0 ? share(balance / f.held) : '';
-      r.target.textContent = f.show ? dollars(f.targets[i]) : '';
-      r.goal.textContent = state.rebalance ? (fund.target > 0 ? share(fund.target) : '')
-        : (f.show && f.invest > 0 && f.targets[i] > 0 ? share(f.targets[i] / f.invest) : '');
-      r.change.textContent = f.show ? signed(f.targets[i] - balance) : '';
+      r.actual.textContent = t.rows[i].actual; r.target.textContent = t.rows[i].target;
+      r.goal.textContent = t.rows[i].goal; r.change.textContent = t.rows[i].change;
     });
-    cells.cashChange.textContent = f.show ? signed(f.cash - f.cashNow) : '';
-    cells.total[0].textContent = f.any && !f.bad ? dollars(f.total) : '';
-    cells.total[1].textContent = ok && f.held > 0 ? '100.0%' : '';
-    cells.total[2].textContent = '100.0%';
-    cells.total[3].textContent = f.show ? dollars(f.total) : '';
-    cells.total[4].textContent = state.rebalance || f.show ? '100.0%' : '';
-    cells.total[5].textContent = f.show ? '0' : '';
+    cells.cashChange.textContent = t.cash.change;
+    ['balance', 'actual', 'expected', 'target', 'goal', 'change'].forEach(function (key, i) { cells.total[i].textContent = t.total[key]; });
     cells.problem.textContent = f.problem; cells.problem.hidden = !f.problem;
     cells.todo.textContent = '';
-    last = null;
+    last = null;   /* nothing to copy unless the figures below are valid */
     if (f.show) {
       var s = steps(month.funds, f);
       cells.todo.appendChild(h('h3', { text: 'What to do' }));
       if (s.list.length) cells.todo.appendChild(h('ol', { class: 'steps' }, s.list.map(function (line) { return h('li', { text: line }); })));
       cells.todo.appendChild(h('p', { class: 'leaves', text: s.leaves }));
-      last = { f: f, steps: s };
+      last = { t: t, steps: s };
     }
     cells.note.textContent = '';
     (state.rebalance ? CALC.rebalance_notes : month.follow_notes).forEach(function (line) { cells.note.appendChild(h('li', { text: line })); });
@@ -477,33 +492,32 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
 
   function pad(text, width, left) { text = String(text); while (text.length < width) text = left ? text + ' ' : ' ' + text; return text; }
   function asText() {
-    var f = last.f, lines = [CALC.copy_heading,
+    var t = last.t, lines = [CALC.copy_heading,
       state.rebalance ? 'Rebalanced to the target weights.' : 'Not rebalanced: the account keeps its own percentages.', ''];
-    function line(a, b, c, d, e, g, k) { lines.push(pad(a, 22, true) + pad(b, 12) + pad(c, 10) + pad(d, 12) + pad(e, 12) + pad(g, 10) + pad(k, 11)); }
-    line('Holding', 'Balance', 'Actual %', 'Expected %', 'Target', 'Target %', 'Change');
-    line('Cash / money market', dollars(f.cashNow), '', '', dollars(f.cash), '', signed(f.cash - f.cashNow));
-    month.funds.forEach(function (fund, i) {
-      var balance = f.balances[i];
-      line(fund.name, dollars(balance), balance > 0 ? share(balance / f.held) : '', fund.expected === null ? '' : share(fund.expected),
-        dollars(f.targets[i]), f.targets[i] > 0 ? share(state.rebalance ? fund.target : f.targets[i] / f.invest) : '', signed(f.targets[i] - balance));
-    });
-    line('Total', dollars(f.total), '100.0%', '100.0%', dollars(f.total), '100.0%', '0');
+    function line(a, r) { lines.push(pad(a, 22, true) + pad(r.balance, 12) + pad(r.actual || '', 10) + pad(r.expected || '', 12) + pad(r.target, 12) + pad(r.goal || '', 10) + pad(r.change, 11)); }
+    line('Holding', { balance: 'Balance', actual: 'Actual %', expected: 'Expected %', target: 'Target', goal: 'Target %', change: 'Change' });
+    line('Cash / money market', t.cash);
+    t.rows.forEach(function (r) { line(r.name, r); });
+    line('Total', t.total);
     lines.push('', 'What to do:');
     last.steps.list.forEach(function (text, i) { lines.push((i + 1) + '. ' + text); });
     lines.push(last.steps.leaves);
     lines.push('', CALC.balance_heading + '. ' + CALC.target_heading + '.');
     return lines.join('\n');
   }
+  /* Copies only on the reader's click, and says "Copied" only when the copy went through. */
   function copyText(button) {
-    if (!last) { button.textContent = 'Nothing to copy yet'; setTimeout(function () { button.textContent = 'Copy as text'; }, 1500); return; }
+    function reset() { button.textContent = 'Copy as text'; }
+    function say(text) { button.textContent = text; setTimeout(reset, 1500); }
+    if (!last) { say('Nothing to copy yet'); return; }
     var text = asText();
-    function done() { button.textContent = 'Copied'; setTimeout(function () { button.textContent = 'Copy as text'; }, 1500); }
     function fallback() {
-      var area = h('textarea'); area.value = text; document.body.appendChild(area); area.select();
-      try { document.execCommand('copy'); done(); } catch (e) { button.textContent = 'Copy failed'; }
+      var area = h('textarea'), ok = false; area.value = text; document.body.appendChild(area); area.select();
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
       document.body.removeChild(area);
+      say(ok ? 'Copied' : 'Copy failed');
     }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { say('Copied'); }, fallback); else fallback();
   }
 
   function fill(values) { typed = JSON.parse(JSON.stringify(values || FILL)); build(); }
