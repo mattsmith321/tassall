@@ -56,7 +56,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date
 from fractions import Fraction
-from typing import cast
+from typing import NamedTuple, cast
 
 import numpy as np
 import pandas as pd
@@ -71,9 +71,11 @@ from tassall.contracts import (
     TRADE_EXECUTION_NEXT_CLOSE,
     AllocationStats,
     BacktestResult,
+    BlendAllocation,
     BlendSignals,
     CurrentModelSignal,
     DrawdownEpisode,
+    FundAllocation,
     MetricsResult,
     Model,
     ModelSignals,
@@ -87,6 +89,7 @@ from tassall.contracts import (
     RunContext,
     SignalContextTable,
     SignalScoreRow,
+    SleeveMove,
     SleeveRun,
     SleeveSignal,
     TickerConfig,
@@ -337,7 +340,7 @@ class AnalyticsLayer:
         # --- Model Trades surface (monthly TAA only) ---
         as_of = min(model.end_date, run_context.timestamp.date())
         metrics.trades_report = _compute_gated_trades_report(result, model, as_of=as_of)
-        metrics.blend_signals = _build_blend_signals(model, sleeves, as_of)
+        metrics.blend_signals = _build_blend_report(result, model, sleeves, as_of)
 
         logger.debug(
             "AnalyticsLayer.compute() complete — CAGR=%.4f, Sharpe=%.4f, MaxDD=%.4f, "
@@ -521,6 +524,227 @@ def _blend_cards(
             [row.current for row in rows if row.current is not None], current=True
         ),
         sleeves=rows,
+    )
+
+
+class _SleevePosition(NamedTuple):
+    move: SleeveMove
+    closing_weight: float
+    held: dict[str, float]
+    target: dict[str, float]
+
+
+def _build_blend_report(
+    result: BacktestResult, model: Model, sleeves: Sequence[SleeveRun], as_of: date
+) -> BlendSignals | None:
+    signals = _build_blend_signals(model, sleeves, as_of)
+    if signals is None:
+        return None
+    allocation = _build_blend_allocation(result, model, sleeves, signals)
+    return replace(signals, allocation=allocation)
+
+
+def _has_closing_weights(closing: pd.DataFrame | None, signals: BlendSignals) -> bool:
+    balance = pd.Timestamp(signals.final_end)
+    if closing is None or balance not in closing.index:
+        return False
+    row = closing.loc[balance]
+    included = [s.reference for s in signals.sleeves if s.weight]
+    return not row.isna().any() and bool(row.reindex(included).gt(0).all())
+
+
+def _host_block(
+    result: BacktestResult, model: Model, signals: BlendSignals, card: BlendAllocation
+) -> BlendAllocation | None:
+    if any(s.weight < 0 for s in signals.sleeves):
+        return replace(card, blocked_reason="unsupported_weights")
+    if any(t.membership is not None for t in model.tickers):
+        return replace(card, blocked_reason="membership")
+    if not _has_closing_weights(result.allocations.closing_weights, signals):
+        return replace(
+            card, blocked_reason="no_weights", blocked_month=card.balance_end
+        )
+    schedule = result.allocations.rebalance_due
+    if schedule is None or pd.Timestamp(card.target_end) not in schedule.index:
+        return replace(
+            card, blocked_reason="no_schedule", blocked_month=card.target_end
+        )
+    return None
+
+
+def _tactical_holdings(
+    row: SleeveSignal, run: SleeveRun, previous: pd.Timestamp, card: BlendAllocation
+) -> tuple[dict[str, float], dict[str, float]] | BlendAllocation:
+    final = row.final
+    if final is not None and final.awaiting:
+        return replace(card, blocked_reason="waiting", blocked_tickers=final.awaiting)
+    if final is None or final.stance is None:
+        return replace(card, blocked_reason="no_signal", blocked_month=card.balance_end)
+    decision = run.result.decision_data
+    if pd.isna(decision.final_possession.get(previous)):
+        return replace(card, blocked_reason="no_signal", blocked_month=previous.date())
+    if not final.holdings:
+        return replace(card, blocked_reason="no_holding", blocked_month=card.target_end)
+    slots = decision.final_assets.reindex(index=[previous]).loc[previous].tolist()
+    held = _canonicalize_holdings(slots)
+    if held is None:
+        return replace(
+            card, blocked_reason="no_holding", blocked_month=card.balance_end
+        )
+    return dict(held[1]), dict(final.holdings)
+
+
+def _sleeve_position(
+    ticker: TickerConfig,
+    row: SleeveSignal,
+    run: SleeveRun | None,
+    closing: float,
+    previous: pd.Timestamp,
+    card: BlendAllocation,
+) -> _SleevePosition | BlendAllocation:
+    execution = "signal_close"
+    if ticker.source != "MODEL":
+        held = target = {ticker.ticker: 1.0}
+    elif run is None:
+        return replace(card, blocked_reason="no_run")
+    elif run.model.strategy == "PORTFOLIO":
+        return replace(card, blocked_reason="nested_blend")
+    elif row.kind == "tactical":
+        return replace(card, blocked_reason="not_monthly")
+    else:
+        execution = run.model.trade_execution
+        if run.model.strategy == "ASSET":
+            held = target = {run.model.tickers[0].ticker: 1.0}
+        else:
+            holdings = _tactical_holdings(row, run, previous, card)
+            if isinstance(holdings, BlendAllocation):
+                return holdings
+            held, target = holdings
+    move = SleeveMove(
+        row.title, row.weight, execution, tuple(held), tuple(target), held != target
+    )
+    return _SleevePosition(move, closing, held, target)
+
+
+def _block_priority(card: BlendAllocation) -> tuple[int, int]:
+    reasons = (
+        "no_run",
+        "nested_blend",
+        "not_monthly",
+        "waiting",
+        "no_signal",
+        "no_holding",
+    )
+    assert card.blocked_reason is not None
+    # For each decision check the newer label has precedence.
+    ordinal = card.blocked_month.toordinal() if card.blocked_month else 0
+    return reasons.index(card.blocked_reason), -ordinal
+
+
+def _balance_distribution(
+    fund: str, positions: list[_SleevePosition], expected: float
+) -> tuple[tuple[tuple[str, float], ...], tuple[tuple[str, float], ...]]:
+    moves: dict[str, float] = {}
+    owners = []
+    for position in positions:
+        share = position.closing_weight * position.held[fund] / expected
+        owners.append((position.move.title, share))
+        destinations = position.target if position.move.changed else {fund: 1.0}
+        for dest, weight in destinations.items():
+            moves[dest] = moves.get(dest, 0.0) + share * weight
+    if not any(p.move.changed for p in positions):
+        return ((fund, 1.0),), ()
+    return tuple(moves.items()), tuple(owners) if len(owners) > 1 else ()
+
+
+def _fund_allocations(positions: list[_SleevePosition]) -> tuple[FundAllocation, ...]:
+    targets: dict[str, float] = {}
+    holders: dict[str, list[_SleevePosition]] = {}
+    for position in positions:
+        for fund, weight in position.target.items():
+            targets[fund] = targets.get(fund, 0.0) + position.move.weight / 100 * weight
+        for fund in position.held:
+            holders.setdefault(fund, []).append(position)
+    rows = []
+    for fund in dict.fromkeys((*targets, *holders)):
+        owners = holders.get(fund, [])
+        expected = sum(p.closing_weight * p.held[fund] for p in owners)
+        moves, split = (
+            _balance_distribution(fund, owners, expected)
+            if owners
+            else (((fund, 1.0),), ())
+        )
+        rows.append(
+            FundAllocation(
+                fund,
+                expected if owners else None,
+                targets.get(fund, 0.0),
+                bool(owners),
+                moves,
+                split,
+            )
+        )
+    return tuple(rows)
+
+
+def _calculator_price_day(signals: BlendSignals) -> tuple[str, date | None]:
+    stamps = {
+        s.final.prices_through
+        for s in signals.sleeves
+        if s.weight and s.kind == "signal" and s.final is not None
+    }
+    if not stamps:
+        return "none", None
+    if len(stamps) == 1 and None not in stamps:
+        return "shared", stamps.pop()
+    return "mixed", None
+
+
+def _build_blend_allocation(
+    result: BacktestResult,
+    model: Model,
+    sleeves: Sequence[SleeveRun],
+    signals: BlendSignals,
+) -> BlendAllocation:
+    card = BlendAllocation(
+        signals.final_end, signals.final_target, False, "none", None, (), ()
+    )
+    blocked = _host_block(result, model, signals, card)
+    if blocked is not None:
+        return blocked
+    balance = pd.Timestamp(card.balance_end)
+    previous = balance - to_offset(model.trading_frequency)
+    closing = result.allocations.closing_weights
+    schedule = result.allocations.rebalance_due
+    assert closing is not None and schedule is not None
+    runs = {run.reference: run for run in sleeves}
+    positions = []
+    blocks = []
+    for ticker, row in zip(model.tickers, signals.sleeves, strict=True):
+        if not row.weight:
+            continue
+        position = _sleeve_position(
+            ticker,
+            row,
+            runs.get(row.reference),
+            float(closing.at[balance, row.reference]),
+            previous,
+            card,
+        )
+        if isinstance(position, BlendAllocation):
+            blocks.append(replace(position, blocked_sleeve=row.title))
+        else:
+            positions.append(position)
+    if blocks:
+        return min(blocks, key=_block_priority)
+    basis, day = _calculator_price_day(signals)
+    return replace(
+        card,
+        funds=_fund_allocations(positions),
+        sleeves=tuple(p.move for p in positions),
+        prices_basis=basis,
+        prices_through=day,
+        rebalance_due=bool(schedule.at[pd.Timestamp(card.target_end)]),
     )
 
 

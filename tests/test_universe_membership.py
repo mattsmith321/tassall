@@ -478,9 +478,11 @@ def test_quarterly_taa_and_membership_portfolio_rotate_on_same_period(
             weights=[], rebalance_frequency=rebalance_frequency
         ),
     )
-    ew = _build_portfolio_allocation(
+    allocation = _build_portfolio_allocation(
         ["OLD", "NEW"], [], periods, ew_model, prices
-    ).weights
+    )
+    assert allocation.closing_weights is None
+    ew = allocation.weights
 
     assert taa.loc[periods[1] :, ["OLD", "NEW"]].equals(ew.iloc[1:])
 
