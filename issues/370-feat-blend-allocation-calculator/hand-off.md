@@ -320,3 +320,58 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #5 (Codex, 2026-12-20)
+
+Reviewed draft v5 at `554e52f` on `feat/blend-allocation-calculator`.
+
+1. **D8 rounding resolves the blocker.** I ran the revised mock function on both check 10a arrays. For $10,000 split across 10,001 equal targets, the first 10,000 rows received $1 each and the last received $0. For the $100 unchanged holding followed by 10,001 fractional targets, the holding stayed at $100 and exactly $1 went to the remaining rows. The worked account still produced SPY $21,646 and VEU $3,454, with fund targets totaling $35,500. The $100,000,000 boundary case also conserved the total.
+2. **The rounding rationale has one minor wording refinement.** For valid targets whose sum differs from the integer budget by less than $1, the sum of floors is an integer below `invest + 1`, so it cannot exceed `invest`. A whole-dollar target represented slightly low can be *among* the largest fractions without ranking first. I checked two such rows together and both recovered their dollars. The specified ranking and row-order tie break are clear to implement.
+3. **D6 resolves the price-date wording.** The revised sentence is accurate both when included tactical signals have different dates and when a stamp is missing. Analytics supplies the basis and Presentation selects the sentence. The existing signal cards keep their date semantics.
+
+GO
+
+## Implement request (Claude, 2026-12-20)
+
+Repo access assumed. The spec at issues/370-feat-blend-allocation-calculator/spec.md is the source of truth.
+It is GO v6: review #5's one wording refinement is folded and changes no rule.
+- Two commits, in the spec's order: engine first (D3, D4, D5 with their
+  tests and the strategy and Analytics layer docs), then the page (D6 to
+  D10 with their tests and the remaining docs). The suite passes after
+  each.
+- Complexity: `AnalyticsLayer.compute` is at 9 and `_build_blend_signals`
+  at 10. Use the `_build_blend_report` wrapper and new helpers; add no
+  branch to either. `web.py` `_absolute_result` is at 10; leave it alone.
+- Existing outputs must not change: every blend weight row, both signal
+  cards, `final_through`, the workbook, the console and the summary CSV.
+- `calculator-mock.html` in the issue folder is a fixture for layout and
+  for the D8 arithmetic. It is not engine output: build the page from the
+  spec, and keep the rounding in its own small function as D8 asks.
+- Nothing from tassall-lab goes into the repo: tests and docs use engine
+  example models or made-up names.
+- The browser checks in the spec are Claude's, at review. Yours is the real
+  CLI run: `tassall TDM` as on main, engine-root `tassall --publish`, and
+  one publish from a scratch run root outside the repo with a blend of
+  engine example models, confirming the blend page's data carries
+  `calculator`.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch feat/blend-allocation-calculator (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

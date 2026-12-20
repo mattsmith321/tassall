@@ -9,7 +9,7 @@ balances into next month's dollar targets and trades
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #360 (merged, PR #362, main `c724e0f`)
 **Branch:** feat/blend-allocation-calculator  (this PR closes #370)
-**Status:** draft v5 (review #4 folded); awaiting re-review
+**Status:** GO v6 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -608,10 +608,10 @@ The targets are used as computed. Nothing is snapped to a whole number
 first: snapping can overspend when there are very many rows, and it erases
 the fractions that break ties. A target that is exactly whole keeps its
 value. If float noise leaves a whole-dollar target a hair below its value,
-it rounds down by one, then has the largest fraction and gets that dollar
-back. Within the amount limit the unrounded targets sum to `invest` to well
-within a dollar, so the rounded-down targets never sum to more than
-`invest`.
+it rounds down by one and is then among the largest fractions, so it gets
+that dollar back. Within the amount limit the unrounded targets sum to
+`invest` to well within a dollar. The rounded-down targets sum to a whole
+number below `invest` + 1, so they never sum to more than `invest`.
 
 Keep the rounding in its own small function of (targets, `invest`), so it
 can be checked on plain arrays.
@@ -1034,3 +1034,6 @@ Update in this change:
      Two array checks cover the review's cases.
   2. The `mixed` price sentence says a common day is not available, which
      covers both different and missing days.
+- v6 (2026-12-20): review #5, GO. One wording refinement folded in the
+  rounding rationale: a whole-dollar target left slightly low is among the
+  largest fractions, not necessarily the largest. No change to the rule.
