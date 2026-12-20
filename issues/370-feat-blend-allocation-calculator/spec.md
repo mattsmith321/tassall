@@ -9,7 +9,7 @@ balances into next month's dollar targets and trades
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #360 (merged, PR #362, main `c724e0f`)
 **Branch:** feat/blend-allocation-calculator  (this PR closes #370)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (pre-Codex-review)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -38,6 +38,15 @@ It has two ways of setting the targets, chosen by one checkbox:
   target weights. The box starts ticked when the target month is a rebalance
   month for the blend.
 
+Beside the reader's own percentages the card shows an **Expected %** for
+each fund: where the blend itself stood at the end of the finished month,
+from its target weights at the last rebalance and each sleeve's returns
+since. It is a check on how far an account has wandered from the model. It
+is never a target.
+
+Under the table the card lists the trades in plain steps: the sales, a wait,
+then the purchases.
+
 The engine publishes every share the page needs. The page does arithmetic
 only on the figures the reader typed (D8). That is a named exception to the
 rule that Presentation computes nothing, and this change writes it down
@@ -53,11 +62,11 @@ data layout or behaviour, this spec wins.
 In scope:
 
 - The PORTFOLIO strategy publishes its rebalance schedule, one period past
-  its last row (D3).
+  its last row, and its weights at the close of each period (D3).
 - Analytics publishes a `BlendAllocation` on every `BlendSignals` (D4, D5).
 - `web.py` composes the calculator's text and data (D6).
-- `site.js` draws the card and does the reader arithmetic (D7, D8), with a
-  "Copy as text" button and a "Clear" button.
+- `site.js` draws the card, does the reader arithmetic and lists the trades
+  as steps (D7, D8), with a "Copy as text" button and a "Clear" button.
 - The written exception to the zero-computation rule (D10).
 
 Out of scope (see Deferred): a calculator for the provisional month, keeping
@@ -114,7 +123,7 @@ page.
 A sleeve is **unchanged** when `dict(held) == dict(target)`. Both lists come
 from the same helper, so equal weights are equal floats.
 
-### D3. Strategy: the rebalance schedule (`buy_and_hold.py`, `contracts.py`)
+### D3. Strategy: the rebalance schedule and closing weights (`buy_and_hold.py`, `contracts.py`)
 
 The PORTFOLIO strategy owns the rebalance rule. Today it builds
 `rebal_dates` inside `_build_portfolio_allocation` and discards it. On the
@@ -122,13 +131,14 @@ last day of a month the report's target month has no row in the blend's
 index yet, so Analytics cannot read whether that month rebalances. The
 strategy publishes it.
 
-`AllocationSeries` gains one optional field, last, with a default:
+`AllocationSeries` gains two optional fields, last, with defaults:
 
 ```python
 rebalance_due: pd.Series | None = None  # label -> bool; PORTFOLIO only
+closing_weights: pd.DataFrame | None = None  # date x ticker; PORTFOLIO only
 ```
 
-For a PORTFOLIO run it is a bool Series indexed by the strategy's trading
+**Rebalance schedule.** For a PORTFOLIO run `rebalance_due` is a bool Series indexed by the strategy's trading
 index **plus one label**: `index[-1] + to_offset(model.trading_frequency)`.
 A label is `True` when it is a scheduled rebalance label.
 
@@ -148,7 +158,19 @@ The Series is the schedule only. It does not record the reset a composite
 makes when its sleeves become live again, and it says nothing for
 membership-file portfolios (D5 blocks those).
 
-`BuyAndHoldAsset` and the Allocation layer leave the field `None`.
+**Closing weights.** `weights[t]` is the blend's weights at the start of
+period `t`, after any rebalance. `_portfolio_weight_rows` already drifts each
+row through the period's returns with `_drift_portfolio_weights` to get the
+next row, and a rebalance then overwrites the result. `closing_weights[t]`
+keeps it: the weights at the close of period `t`, before any rebalance. It
+has the same index and columns as `weights`. A row is all-NaN where the
+`weights` row is all-NaN. Where a period's returns have a NaN the existing
+drift helper returns the row unchanged, and the closing row is that value.
+`_portfolio_weight_rows` returns the closing rows along with the weight
+rows; the weight rows do not change. The membership path
+(`_membership_weight_rows`) leaves `closing_weights` `None`.
+
+`BuyAndHoldAsset` and the Allocation layer leave both fields `None`.
 Simulation already passes the `AllocationSeries` through to
 `BacktestResult.allocations` unchanged, so no Simulation change is needed.
 
@@ -175,6 +197,8 @@ class FundAllocation:
     """One row of a blend's allocation calculator."""
 
     fund: str  # ticker, or FUND_NOT_INVESTED
+    expected_weight: float | None  # share of the blend at the close of the
+    # balance month; None if not held then
     target_weight: float  # share of the blend in the target month; 0.0 if none
     held: bool  # a sleeve held it in the balance month
     moves: tuple[tuple[str, float], ...]  # (fund, share of this balance)
@@ -225,7 +249,7 @@ checks, sleeves are taken in the blend's ticker order.
 | `blocked_reason` | When | Extra fields |
 |------------------|------|--------------|
 | `membership` | any blend ticker has `membership` set | none |
-| `no_weights` | `result.allocations.weights` has no row at `B`, or that row has a NaN, or `result.allocations.rebalance_due` is `None` or has no label `T` | `blocked_month` = `B` |
+| `no_weights` | `result.allocations.closing_weights` is `None`, has no row at `B`, or that row has a NaN; or `result.allocations.rebalance_due` is `None` or has no label `T` | `blocked_month` = `B` |
 | `no_run` | a `MODEL` ticker with no `SleeveRun` | sleeve |
 | `nested_blend` | the sleeve's model has strategy `PORTFOLIO` | sleeve |
 | `not_monthly` | sleeve kind `tactical` with a run | sleeve |
@@ -235,27 +259,32 @@ checks, sleeves are taken in the blend's ticker order.
 
 `blocked_sleeve` is the sleeve's `SleeveSignal.title`.
 
-**Sleeve weights.** `w_s` is the sleeve's column of
-`result.allocations.weights` at label `B`: its share of the blend at the
-start of the balance month, after that month's rebalance if there was one.
-The columns are the blend's ticker strings, which are the `SleeveSignal`
-references. `n_s` is the sleeve's configured weight divided by 100 (Model
-Store requires the weights to total 100).
+**Sleeve weights.** `c_s` is the sleeve's column of
+`result.allocations.closing_weights` at label `B`: its share of the blend at
+the close of the balance month, before any rebalance. The columns are the
+blend's ticker strings, which are the `SleeveSignal` references. `n_s` is
+the sleeve's configured weight divided by 100 (Model Store requires the
+weights to total 100).
+
+**Expected weights.** For a fund held in `B`:
+
+```
+expected_weight(f) = sum over sleeves s of c_s * held_s(f)
+```
+
+where `held_s(f)` is the fund's weight in the sleeve's held list, 0 when
+absent. A fund held only in `T` has `None`. The expected weights sum to 1
+across the held funds. A sleeve that holds several funds is counted at its
+recorded holding weights; drift between its funds inside the month is not
+tracked. That is accepted and stated in the layer doc. A fund whose expected
+weight is 0 is not held.
 
 **Who owns a fund's balance.** Sleeve `s` owns this share of fund `f`'s
 balance at the close of `B`:
 
 ```
-own(s, f) = w_s * held_s(f) / sum over sleeves s' of w_s' * held_s'(f)
+own(s, f) = c_s * held_s(f) / expected_weight(f)
 ```
-
-where `held_s(f)` is the fund's weight in the sleeve's held list, 0 when
-absent. This uses start-of-month weights for a month-end split. It is exact
-when every sleeve that held the fund earned the same return on it during
-`B`, because then each sleeve's dollars in the fund grow by the same factor.
-Sleeves on different `trade_execution` bases can differ slightly; that is
-accepted and stated in the layer doc. A fund whose denominator is 0 is not
-held.
 
 **Moves.** For a fund `f` held in `B`, the share of its balance that goes to
 fund `g` is:
@@ -278,7 +307,7 @@ types against it stays where it is.
 They sum to 1 across the funds.
 
 **Owners.** `owners` is filled for a fund that was held in `B` by two or more
-sleeves with `w_s > 0`, at least one of which changed. It lists
+sleeves with `c_s > 0`, at least one of which changed. It lists
 `(sleeve title, own(s, f))` in the blend's ticker order. Otherwise it is
 `()`.
 
@@ -295,8 +324,9 @@ unchanged in D2).
 
 Worked example (the mock's second month). Sleeves A 50%, B 20%, C 20%,
 D 10%. Held: A VEU; B VEU and SPY, half each; C TLT; D QQQ. Target: A SPY;
-B VEU and SPY, half each; C TLT; D DBC. With `w` = 0.512, 0.196, 0.201,
-0.091: VEU is owned 0.512 / (0.512 + 0.098) = 83.9% by A and 16.1% by B.
+B VEU and SPY, half each; C TLT; D DBC. With `c` = 0.512, 0.196, 0.201,
+0.091: the expected weights are VEU 0.610, SPY 0.098, TLT 0.201 and QQQ
+0.091, and VEU is owned 0.512 / 0.610 = 83.9% by A and 16.1% by B.
 A changed and B did not, so `moves(VEU)` is SPY 0.839 and VEU 0.161.
 `moves(QQQ)` is DBC 1.0. Target weights: VEU 0.10, SPY 0.60, TLT 0.20,
 DBC 0.10, QQQ 0.
@@ -325,7 +355,8 @@ Keys:
 | `balance_heading` | `Balance at end of {Bm}` |
 | `target_heading` | `Target for {Tm}` |
 | `copy_title` | `allocation for {Tm}` |
-| `funds` | list of `dict(name, tag, target, moves)` in the contract's order; `moves` is a list of `[name, share]` |
+| `expected_note` | `Expected %: where the blend itself stood at the end of {Bm}, from its target weights at the last rebalance and each sleeve's returns since.` |
+| `funds` | list of `dict(name, tag, expected, target, moves, idle)` in the contract's order; `expected` is `expected_weight` (a number or `None`); `moves` is a list of `[name, share]`; `idle` is `True` for the pseudo-fund only |
 | `follow_notes` | list of sentences, below |
 | `rebalance_notes` | list of sentences, below |
 
@@ -352,7 +383,7 @@ Block sentences:
 3. One sentence for the unchanged sleeves, when there are any:
    `{titles} keep their holdings.`, or `{title} keeps its holdings.` for one.
 4. One sentence per fund with `owners`:
-   `{fund} was held by {count} sleeves. Its balance is counted as {share} {title}, ... and {share} {title}, by the weights the sleeves had in the blend at the start of {Bm}.`
+   `{fund} was held by {count} sleeves. Its balance is counted as {share} {title}, ... and {share} {title}, by the weights the sleeves had in the blend at the end of {Bm}.`
    Shares are percentages with one decimal.
 
 `rebalance_notes` is one sentence:
@@ -376,18 +407,20 @@ mock:
 - Controls row: a checkbox labelled "Rebalance to the target weights",
   initially `rebalance`; the `rebalance_note` beside it; on the right the
   buttons "Copy as text" and "Clear".
-- Table columns: `Holding`, `balance_heading`, `Actual %`, `target_heading`,
-  `Target %`, `Change`.
+- Table columns: `Holding`, `balance_heading`, `Actual %`, `Expected %`,
+  `target_heading`, `Target %`, `Change`.
 - First row "Cash / money market" with the small line "outside the model":
   a text input for the balance and a text input for the target whose
   placeholder is "unchanged".
 - One row per fund: name, its `tag` as a small line, a text input for the
-  balance. A blank input counts as 0.
+  balance, and its published `expected` as a percentage with one decimal
+  (blank when `None`). A blank input counts as 0.
 - A Total row.
-- Under the table: a problem line (D8), the notes as a list
-  (`follow_notes` when the box is unticked, `rebalance_notes` when ticked),
-  and the fixed line "Each percent is the dollar figure beside it as a share
-  of the total less cash."
+- Under the table, in this order: a problem line (D8); the steps under the
+  heading "What to do" (D8); the notes as a list (`follow_notes` when the
+  box is unticked, `rebalance_notes` when ticked); and one line made of the
+  fixed sentence "Each percent is the dollar figure beside it as a share of
+  the total less cash." followed by `expected_note`.
 
 Every input has an `aria-label` naming its row and column. Inputs use
 `inputmode="decimal"`.
@@ -400,14 +433,22 @@ Every input has an `aria-label` naming its row and column. Inputs use
 Example blend - allocation for December 2026
 Not rebalanced: the account keeps its own percentages.
 
-Holding                    Balance  Actual %      Target  Target %     Change
-Cash / money market          2,000                 2,000                    0
-VEU                         21,500     60.6%      21,500     60.6%          0
-SPY                          3,600     10.1%       3,600     10.1%          0
-TLT                          7,300     20.6%       7,300     20.6%          0
-DBC                              0                 3,100      8.7%     +3,100
-QQQ                          3,100      8.7%           0               -3,100
-Total                       37,500    100.0%      37,500    100.0%          0
+Holding                    Balance  Actual %  Expected %      Target  Target %     Change
+Cash / money market          2,000                             2,000                    0
+VEU                         21,500     60.6%       61.0%       3,455      9.7%    -18,045
+SPY                          3,600     10.1%        9.8%      21,645     61.0%    +18,045
+TLT                          7,300     20.6%       20.1%       7,300     20.6%          0
+DBC                              0                             3,100      8.7%     +3,100
+QQQ                          3,100      8.7%        9.1%           0               -3,100
+Total                       37,500    100.0%      100.0%      37,500    100.0%          0
+
+What to do:
+1. Sell $18,045 of VEU
+2. Sell all of QQQ ($3,100)
+3. Wait for the sales to clear
+4. Buy $18,045 of SPY
+5. Buy $3,100 of DBC
+This leaves about $2,000 in cash / money market.
 
 Balance at end of November 2026. Target for December 2026.
 ```
@@ -415,7 +456,9 @@ Balance at end of November 2026. Target for December 2026.
 - Line 1 is the report's model name (the page's existing `M.name`), ` - `,
   and `copy_title`.
 - Line 2 is `Rebalanced to the target weights.` when the box is ticked.
-- Column widths: 22 left-aligned, then 12, 10, 12, 10, 11 right-aligned.
+- Column widths: 22 left-aligned, then 12, 10, 12, 12, 10, 11 right-aligned.
+- After the table, a blank line, `What to do:`, the numbered steps and the
+  closing line from D8.
 - The last line is `balance_heading`, `. `, `target_heading`, `.`.
 - It uses `navigator.clipboard.writeText` when present and falls back to a
   temporary `textarea` with `document.execCommand('copy')`. The button reads
@@ -465,15 +508,35 @@ unrounded target (the first such row on a tie). The targets then sum to
 **Shown figures.**
 
 - `Actual %` = `balance / held`, one decimal; blank when the balance is 0.
+- `Expected %` is the published `expected`, shown at all times; blank when
+  `None`.
 - `Target %`: ticked, the published `target`, blank when 0, shown even
   before anything is typed; unticked, `target dollars / invest`, blank when
   the target is 0 or `invest` is 0.
 - `Change` = target - balance, written `+1,234`, `-1,234` or `0`. For the
   cash row it is `cash_target` - cash balance.
 - Dollars use `toLocaleString('en-US')` on whole numbers.
-- Total row: `total`; `100.0%`; `total`; `100.0%`; `0`. The two dollar
-  totals show once something valid is typed; the `Actual %` total shows when
-  `held` > 0.
+- Total row: `total`; `100.0%`; `100.0%` (expected, always shown); `total`;
+  `100.0%`; `0`. The two dollar totals show once something valid is typed;
+  the `Actual %` total shows when `held` > 0.
+
+**Steps.** Shown under the heading "What to do" whenever targets are shown.
+They only arrange the changes already worked out and add no arithmetic.
+
+1. One line per fund row with a negative change, in row order:
+   `Sell ${amount} of {name}`, or `Sell all of {name} (${amount})` when the
+   row's target is 0.
+2. When there is at least one sale and at least one purchase:
+   `Wait for the sale to clear`, or `Wait for the sales to clear` for two or
+   more sales.
+3. One line per fund row with a positive change, in row order:
+   `Buy ${amount} of {name}`.
+4. The `idle` row gives no sale or purchase line. When its target is above
+   0 it gives `Keep ${target} not invested`, after the purchases.
+
+The lines are numbered. Under them, not numbered:
+`This leaves about ${cash_target} in cash / money market.` When there is no
+line at all, the block is the heading and `No trades.`
 
 Expected results for the mock's data are in the Tests section.
 
@@ -492,7 +555,8 @@ exception and writes it into the guardrails (see Docs):
 > The blend allocation calculator (#370) is the one place the report page
 > does arithmetic. It adds, subtracts, multiplies and divides only figures
 > the reader typed, using shares the engine published. It computes no model
-> figure, and nothing typed is stored or leaves the page.
+> figure, and nothing typed is stored or leaves the page. It also lists the
+> resulting trades in words.
 
 Everything that depends on the model stays in the engine: holdings, target
 weights, who owns a shared fund, the moves and the rebalance flag. `web.py`
@@ -518,15 +582,23 @@ Follow `docs/AGENTS.md` -> Testing Conventions.
   `False`. With `none` only the first label is `True`.
 - The weight rows of every existing PORTFOLIO test are unchanged (the
   existing assertions pass untouched), including a composite with a gap.
-- `BuyAndHoldAsset` and a TAA model leave `rebalance_due` `None`.
+- `closing_weights` has the index and columns of `weights`. Where the next
+  label is not a rebalance, a closing row equals the next `weights` row. On
+  a rebalance boundary it differs from the next row and equals its own
+  `weights` row drifted by its period's returns. The last row is present.
+  NaN rows match those of `weights`. The membership path leaves it `None`.
+- `BuyAndHoldAsset` and a TAA model leave both fields `None`.
 
 **Analytics** (`tests/analytics/test_analytics.py`), on hand-built sleeve
 runs in the style of the #360 tests:
 
 - A blend of single-fund sleeves where one sleeve changes: target weights,
   moves, order of funds, `SleeveMove` rows, `rebalance_due` read at `T`.
-- A fund shared by three sleeves where two leave: `own` matches the weights
-  row at `B`, `moves` splits the balance, and `owners` lists the three in
+- Expected weights for single-fund and two-fund sleeves, read from the
+  closing weights row at `B`: they sum to 1 across the held funds, and a
+  fund held only in `T` has `None`.
+- A fund shared by three sleeves where two leave: `own` matches the closing
+  weights row at `B`, `moves` splits the balance, and `owners` lists the three in
   ticker order. The same fund with no sleeve leaving has `owners` `()` and
   `moves` of itself at 1.0.
 - The worked example in D5, to four decimals.
@@ -555,7 +627,8 @@ strategy-run count is unchanged.
 
 - Every key of the D6 table for an available allocation, with and without
   `final_through`.
-- Tags: new, held only, neither.
+- Tags: new, held only, neither. `expected` as a number and as `None`.
+  `idle` true only for the pseudo-fund. `expected_note`.
 - `follow_notes` for no changed sleeve, one, several; one and several
   unchanged sleeves; a fund with `owners`; the pseudo-fund in a sentence and
   as a row name.
@@ -565,8 +638,8 @@ strategy-run count is unchanged.
   report without `blend_signals` is unchanged.
 
 **Contracts** (`tests/test_contracts.py`): the three new dataclasses are
-frozen; `BlendSignals.allocation` and `AllocationSeries.rebalance_due`
-default to `None`.
+frozen; `BlendSignals.allocation` `AllocationSeries.rebalance_due` and
+`AllocationSeries.closing_weights` default to `None`.
 
 **Browser checks** (Claude at `/review-implementation`, headless Edge, light
 and dark; Codex is not required to drive a browser). There is no JavaScript
@@ -580,21 +653,26 @@ Balances: cash 2,000; VEU 21,500; SPY 3,600; TLT 7,300; QQQ 3,100; DBC blank.
 1. Unticked, with the moves from the D5 worked example (VEU to VEU 0.1607
    and SPY 0.8393): targets VEU 3,455, SPY 21,645, TLT 7,300, DBC 3,100,
    QQQ 0; changes -18,045, +18,045, 0, +3,100, -3,100; `Actual %` 60.6,
-   10.1, 20.6, blank, 8.7; `Target %` 9.7, 61.0, 20.6, 8.7, blank.
+   10.1, 20.6, blank, 8.7; `Expected %` 61.0, 9.8, 20.1, blank, 9.1;
+   `Target %` 9.7, 61.0, 20.6, 8.7, blank. The steps are the five in the D7
+   sample, then "This leaves about $2,000 in cash / money market."
 2. Ticked: targets 3,550, 21,300, 7,100, 3,550, 0, summing to 35,500.
-3. Cash target 5,000 ticked: `invest` 32,500 and the targets sum to it; cash
-   change +3,000.
-4. Each problem line, and that a bad input shows no targets.
-5. Nothing typed: no figures; ticking the box shows the published
-   `Target %` only.
-6. Clear empties the inputs and keeps the box.
-7. Copy as text on a real click in a visible Edge window pastes the D7
-   layout.
-8. A blocked card shows only its message.
-9. On a scratch run root with a blend of engine example models: the card
-   sits under the two signal cards, reads correctly in light and dark, and
-   no report has a script error. Tactical and other reports are unchanged.
-10. After typing, the page's `localStorage` and `sessionStorage` are empty.
+3. Cash target 5,000, ticked: targets 3,250, 19,500, 6,500, 3,250, 0; cash
+   change +3,000. Steps: Sell $18,250 of VEU; Sell $800 of TLT; Sell all of
+   QQQ ($3,100); Wait for the sales to clear; Buy $15,900 of SPY; Buy $3,250
+   of DBC; then "This leaves about $5,000 in cash / money market."
+4. Only TLT 7,300 typed, unticked: the block reads "No trades."
+5. Each problem line, and that a bad input shows no targets and no steps.
+6. Nothing typed: no figures and no steps; `Expected %` is shown; ticking
+   the box shows the published `Target %`.
+7. Clear empties the inputs and keeps the box.
+8. Copy as text on a real click in a visible Edge window pastes the D7
+   layout, steps included.
+9. A blocked card shows only its message.
+10. On a scratch run root with a blend of engine example models: the card
+    sits under the two signal cards, reads correctly in light and dark, and
+    no report has a script error. Tactical and other reports are unchanged.
+11. After typing, the page's `localStorage` and `sessionStorage` are empty.
 
 **Real CLI run (Codex).** `tassall TDM` prints the same figures as on
 `main`, and engine-root `tassall --publish` exits 0. Publish once from a
@@ -637,13 +715,13 @@ Update in this change:
   the PORTFOLIO strategy.
 - `docs/layers/presentation.md`: the Responsibility paragraph and the
   "Zero computation, one exception" bullet name the second exception; the
-  static-site section describes the card, its text, the D8 arithmetic and
-  that nothing is stored.
+  static-site section describes the card, its text, the D8 arithmetic, the
+  steps and that nothing is stored.
 - `docs/layers/analytics.md`, "Monthly blend signals": `BlendAllocation`,
-  the months, held and target, ownership and its same-return assumption,
-  moves, the blocks.
+  the months, held and target, expected weights and their limit for a
+  sleeve holding several funds, ownership, moves, the blocks.
 - `docs/layers/strategies.md`: PORTFOLIO publishes `rebalance_due` one label
-  ahead.
+  ahead and `closing_weights`.
 - `docs/ARCHITECTURE.md`: only if its Presentation box or invariants need
   the exception noted.
 - `docs/decisions/2026-12.md`: a new entry, with its line in
@@ -679,8 +757,8 @@ Update in this change:
 - **Share counts.** The card works in dollars.
 - **Choosing which fund a cash change comes from.** A cash target spreads
   across all funds in proportion.
-- **The model's drifted weights as a target.** They are used only to split a
-  shared fund.
+- **The model's drifted weights as a target.** They are shown as Expected %
+  and used to split a shared fund. They are never a target.
 - **A row for a fund the model does not list.**
 - **Blends with a nested blend sleeve or a non-monthly tactical sleeve.**
   The card is blocked for them.
@@ -689,3 +767,7 @@ Update in this change:
 
 - v1 (2026-12-20): first draft, from the design agreed on the issue and the
   approved mock.
+- v2 (2026-12-20): before any review, at the owner's request: the Expected %
+  column, with closing weights published by the strategy (they also replace
+  start-of-month weights in the ownership split), and the list of steps on
+  the card and in the copied text.
