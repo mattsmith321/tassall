@@ -24,8 +24,10 @@ import pandas as pd
 from tassall.contracts import (
     COL_KEY_MODEL,
     BacktestResult,
+    BlendAllocation,
     BlendSignals,
     Constituent,
+    FundAllocation,
     MetricsResult,
     Model,
     ModelTrade,
@@ -36,6 +38,7 @@ from tassall.contracts import (
     RollingReturnWindow,
     RunSummaryRecord,
     SiteRequest,
+    SleeveMove,
     SleeveSignal,
 )
 from tassall.presentation import excel
@@ -505,7 +508,141 @@ def _blend_signals(
         rows=rows,
         note=_sleeve_note(rows),
     )
-    return dict(final=final, current=_current_blend_card(signals, links, rows))
+    return dict(
+        final=final,
+        current=_current_blend_card(signals, links, rows),
+        calculator=_blend_calculator(signals),
+    )
+
+
+_CALCULATOR_BLOCKS = {
+    "unsupported_weights": "This blend has a negative weight.",
+    "membership": "This blend's weights follow a membership file.",
+    "no_weights": "The blend has no weights for {month}.",
+    "no_schedule": "The blend has no rebalance schedule for {month}.",
+    "no_run": "{sleeve} was not run for this report.",
+    "nested_blend": "{sleeve} is a blend, and its holdings are not listed.",
+    "not_monthly": "{sleeve} has no monthly signal.",
+    "waiting": "{sleeve} is waiting for prices for {tickers}.",
+    "no_signal": "{sleeve} has no signal for {month}.",
+    "no_holding": "{sleeve} holds nothing in {month}.",
+}
+
+
+def _calculator_message(card: BlendAllocation) -> str | None:
+    if not card.blocked_reason:
+        return None
+    detail = _CALCULATOR_BLOCKS[card.blocked_reason].format(
+        month=card.blocked_month.strftime("%B %Y") if card.blocked_month else "",
+        sleeve=card.blocked_sleeve,
+        tickers=_word_list(card.blocked_tickers),
+    )
+    return f"No figures for {card.target_end:%B %Y}. {detail}"
+
+
+def _calculator_intro(card: BlendAllocation) -> str:
+    month = card.balance_end.strftime("%B %Y")
+    sentences = [f"From the final {month} signals."]
+    if card.prices_basis == "shared":
+        assert card.prices_through is not None
+        sentences.append(
+            f"The tactical sleeves' prices run through {_signal_day(card.prices_through)}."
+        )
+    elif card.prices_basis == "mixed":
+        sentences.append(
+            "A common price day is not available for the tactical sleeves."
+        )
+    sentences.append(
+        f"Type one account's balances at the end of {month}. Nothing typed here is saved or added to the site."
+    )
+    return " ".join(sentences)
+
+
+def _calculator_fund(row: FundAllocation, card: BlendAllocation) -> dict[str, Any]:
+    tag = None
+    if not row.held:
+        tag = f"new for {card.target_end:%B}"
+    elif row.target_weight == 0:
+        tag = f"held in {card.balance_end:%B} only"
+    return dict(
+        name=row.fund,
+        tag=tag,
+        expected=row.expected_weight,
+        target=row.target_weight,
+        moves=list(row.moves),
+    )
+
+
+def _sleeve_change_note(move: SleeveMove) -> str:
+    if set(move.held) == set(move.target):
+        return f"{move.title} changes its weights in {_word_list(move.target)}."
+    return (
+        f"{move.title} moves from {_word_list(move.held)} to {_word_list(move.target)}."
+    )
+
+
+def _follow_notes(card: BlendAllocation) -> list[str]:
+    notes = [
+        "Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target."
+    ]
+    notes.extend(_sleeve_change_note(move) for move in card.sleeves if move.changed)
+    unchanged = tuple(move.title for move in card.sleeves if not move.changed)
+    if unchanged:
+        action = "keeps its" if len(unchanged) == 1 else "keep their"
+        notes.append(f"{_word_list(unchanged)} {action} holdings.")
+    for row in card.funds:
+        if row.owners:
+            owners = _word_list(
+                tuple(f"{share:.1%} {title}" for title, share in row.owners)
+            )
+            notes.append(
+                f"{row.fund} was held by {len(row.owners)} sleeves. Its balance is counted as {owners}, by the weights the sleeves had in the blend at the end of {card.balance_end:%B %Y}."
+            )
+    return notes
+
+
+def _calculator_basis_notes(card: BlendAllocation) -> list[str]:
+    month = card.balance_end.strftime("%B %Y")
+    estimate = f"Expected % and the split of a shared fund are estimates for the end of {month}."
+    notes = [
+        f"{s.title} trades at the next close, so its return for {month} can run to a close after the month ends. {estimate}"
+        for s in card.sleeves
+        if s.execution != "signal_close"
+    ]
+    notes.extend(
+        f"{s.title} holds several funds, counted at the weights it chose for {month}. {estimate}"
+        for s in card.sleeves
+        if len(s.held) > 1
+    )
+    return notes
+
+
+def _blend_calculator(signals: BlendSignals) -> dict[str, Any] | None:
+    card = signals.allocation
+    if card is None:
+        return None
+    month = card.target_end.strftime("%B %Y")
+    status = "is" if card.rebalance_due else "is not"
+    weights = ", ".join(f"{s.title} {s.weight}%" for s in card.sleeves)
+    return dict(
+        title=f"Allocation calculator for {month}",
+        intro=_calculator_intro(card),
+        message=_calculator_message(card),
+        rebalance=card.rebalance_due,
+        rebalance_note=f"{month} {status} a rebalance month for this blend.",
+        balance_heading=f"Balance at end of {card.balance_end:%B %Y}",
+        target_heading=f"Target for {month}",
+        copy_title=f"allocation for {month}",
+        expected_note=f"Expected %: where the blend itself stood at the end of {card.balance_end:%B %Y}, from its target weights at the last rebalance and each sleeve's returns since.",
+        funds=[_calculator_fund(row, card) for row in card.funds],
+        follow_notes=[] if card.blocked_reason else _follow_notes(card),
+        rebalance_notes=[]
+        if card.blocked_reason
+        else [
+            f"Rebalanced. The total, less cash, is split by the blend's target weights: {weights}."
+        ],
+        basis_notes=_calculator_basis_notes(card),
+    )
 
 
 def _current_blend_card(

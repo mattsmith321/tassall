@@ -375,3 +375,77 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation report (Claude, 2026-12-20)
+
+Codex implemented the engine half and committed it as `076b1c6`, then hit
+its usage limit with the page half drafted in the working tree. At the
+owner's direction Claude finished the page half. This entry covers both.
+
+**Engine (Codex, `076b1c6`).** D3, D4 and D5: `AllocationSeries.rebalance_due`
+and `closing_weights` from the PORTFOLIO strategy; `SleeveMove`,
+`FundAllocation`, `BlendAllocation` and `BlendSignals.allocation`; the
+Analytics builder behind `_build_blend_report`; the strategy and Analytics
+layer docs. Claude did not change this commit. Its tests (8 functions, some
+parametrised) have not yet been checked one by one against the spec's list;
+that is left for the review.
+
+**Page (Claude, this commit).** D6 to D10.
+
+- `web.py`: Codex's draft of `_blend_calculator` and its helpers, kept as
+  written, formatted and with its import order fixed.
+- `site.js`, `site.css`: Codex's draft of the card (`apportionDollars`,
+  `calculatorFigures`, `calculatorText`, `copyCalculatorText`,
+  `calculatorCard`), kept as written after a read against D7 and D8 and
+  after the browser checks below passed.
+- `tests/presentation/test_web.py`: 19 new test cases for the calculator
+  data (every key, tags, the notes for each kind of sleeve change, the
+  owners sentence, the estimate notes including a signal-close tactical
+  sleeve beside a next-close buy-and-hold sleeve, the intro for each price
+  basis, unrounded shares, every block sentence, and no calculator without
+  an allocation).
+- Docs: the named exception in `CLAUDE.md`, `docs/AGENTS.md`,
+  `docs/ARCHITECTURE.md` and `docs/layers/presentation.md`; the calculator
+  described in `docs/layers/presentation.md`; a 2026-12-20 decision entry
+  with its `docs/DECISIONS.md` line.
+
+**Gates, on the finished tree.** `ruff format --check` clean, `ruff check`
+clean, `mypy src/` clean, `xenon --max-absolute B` clean
+(`AnalyticsLayer.compute` 9, `_build_blend_signals` 10,
+`_build_blend_allocation` 9, `_blend_calculator` 7), `pytest tests/`
+2937 passed and 1 skipped, `pip-audit -r requirements.txt` no known
+vulnerabilities.
+
+**Real CLI runs.**
+
+- `tassall TDM` prints the same summary line on this branch and on a `main`
+  source tree run with the same cache.
+- Engine-root `tassall --publish` exits 0 and builds 11 reports. The
+  engine's own catalog has no blend, so none carries a calculator.
+- A publish from a scratch run root outside the repo, with a blend of
+  `MODEL|TDM`, `MODEL|TDM-NC`, `MODEL|BAA-Aggressive` and `BND` at 40/20/30/10
+  rebalanced each quarter, exits 0. The blend page's data carries
+  `calculator` with five funds whose target weights sum to 1, whose expected
+  weights sum to 1 and whose moves each sum to 1, both estimate notes (a
+  next-close sleeve and a sleeve holding several funds), and the box
+  unticked for December.
+
+**Browser checks (headless Edge, a clean profile).** A harness swaps a
+fixture into that published page's data, types into the real inputs and
+reads the page back. All of the spec's checks 1 to 16 pass, including the
+D5 worked example to the dollar, each state in the D8 table, both rounding
+fixtures, the amount limit, the copied text against the D7 sample, the four
+clipboard paths, a blocked card, nothing left in browser storage, and the
+page's dollars on the real engine payload against a separate calculation of
+the D8 rules. The card reads correctly in light and dark. Not done: a real
+click on Copy in a visible window (the clipboard was stubbed), and check
+10a's array run against the committed `apportionDollars` (the same rule was
+run on the mock's function during spec review).
+
+**Notes for the review.**
+
+- `nested_blend` and `membership` are defensive blocks: Model Store rejects
+  a nested blend, and a membership portfolio has no `BlendSignals`.
+- No file outside the spec's list changed, and nothing from tassall-lab is
+  in the repo.
+
