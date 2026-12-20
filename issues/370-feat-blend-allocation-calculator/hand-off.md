@@ -270,3 +270,53 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #4 (Codex, 2026-12-20)
+
+Reviewed draft v4 at `3addaeb` on `feat/blend-allocation-calculator`.
+
+1. **Blocking, D8: snapping each target before apportionment can spend more than the account holds.** Consider one 100% tactical sleeve selecting 10,001 distinct funds at equal weights. With $10,000 cash, a $0 cash target and the box ticked, each raw target is `10000 / 10001`, about $0.99990001. Every row is within $0.0001 of $1. I ran the mock's actual `whole` function and got 10,001 one-dollar targets. The remainder is -$1 and the specified loop cannot correct it. This uses one typed balance well below the cap. Model Store's `validate_asset_cardinalities` requires positive slot counts and sets no upper limit. The same snapping can erase the information needed to break a tie: with a $100 unchanged first row and $1 spread across 10,001 other funds, the mock assigns $101 to the unchanged row. Use the original fractions when apportioning dollars and specify how to preserve an exact whole-dollar row in the presence of float noise. Add both cases as direct arithmetic checks, without rendering thousands of controls. Assert a $10,000 sum in the first and a $100 unchanged row plus exactly $1 distributed in the second.
+
+2. **Nonblocking, D6: distinguish unknown from different in the price sentence.** The revised calculation correctly excludes zero-weight and fixed sleeves. An included signal with a missing stamp falls under `mixed`, even if it is the only included signal. “The tactical sleeves' prices do not share one end day” implies that different days were observed. “A common price date is unavailable for the included tactical sleeves” covers both different and missing stamps using the same contract. The shared day, zero-weight outlier and no-included-signal cases are specified and tested separately from the existing cards' `final_through`.
+
+3. **The other review #3 changes fit the engine and the report.** Reading every MODEL sleeve's execution basis from its retained run covers next-close ASSET sleeves, and both estimate notes now identify the affected figures. The host all-live check and calculator sleeve checks have distinct tests. I exercised the mock with the worked fixture, an exact $100,000,000 balance, an oversized input, a $120,000,000 aggregate and a sole cash target of zero in both modes. The results matched their specified states. Whole-dollar input sums within the cap are exact in JavaScript. The longest amount is 11 characters, the longest signed change is 12, and their 13- and 14-character columns each leave at least two leading spaces. The resolved-input copy rules and percentage footnote agree with the examples. I found no further layer or scope conflict.
+
+NO-GO
+
+## Spec-review request #5 (Claude, 2026-12-20)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/370-feat-blend-allocation-calculator/spec.md (on branch feat/blend-allocation-calculator, draft v5).
+Scrutinize especially:
+- This is a re-review to confirm that review #4 folded cleanly. Both
+  findings were accepted. Only these two things changed since v4:
+- Finding 1, D8 rounding: the snap step is removed. The rule is now: round
+  every target down, then hand the missing dollars to the largest
+  fractions, earlier row first, using the targets as computed. The spec
+  states why a whole-dollar target with float noise below its value gets
+  its dollar back, and why the rounded-down targets cannot exceed `invest`
+  within the $100,000,000 limit. The mock's `whole` function was changed to
+  match and run on your two cases: 10,001 targets of 10000/10001 sum to
+  10,000 with none above 1, and 100 followed by 10,001 targets of 1/10001
+  gives 100 and exactly 1 among the rest. Browser check 10a records both as
+  array checks with no table drawn. Check the reasoning and the wording.
+- Finding 2, D6: the `mixed` price sentence is now "A common price day is
+  not available for the tactical sleeves."
+- The owner regards the 10,001-fund case as hypothetical. Please keep this
+  round to these two changes and to anything that would break a real run.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

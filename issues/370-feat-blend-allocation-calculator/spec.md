@@ -9,7 +9,7 @@ balances into next month's dollar targets and trades
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #360 (merged, PR #362, main `c724e0f`)
 **Branch:** feat/blend-allocation-calculator  (this PR closes #370)
-**Status:** draft v4 (review #3 folded); awaiting re-review
+**Status:** draft v5 (review #4 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -410,7 +410,7 @@ Keys:
 | Key | Value |
 |-----|-------|
 | `title` | `Allocation calculator for {Tm}` |
-| `intro` | `From the final {Bm} signals.` then the price sentence, then `Type one account's balances at the end of {Bm}. Nothing typed here is saved or added to the site.` The price sentence follows `allocation.prices_basis`: `shared` gives `The tactical sleeves' prices run through {day}.`; `mixed` gives `The tactical sleeves' prices do not share one end day.`; `none` gives no sentence. |
+| `intro` | `From the final {Bm} signals.` then the price sentence, then `Type one account's balances at the end of {Bm}. Nothing typed here is saved or added to the site.` The price sentence follows `allocation.prices_basis`: `shared` gives `The tactical sleeves' prices run through {day}.`; `mixed` gives `A common price day is not available for the tactical sleeves.`, which covers days that differ and a day that is missing; `none` gives no sentence. |
 | `message` | `None` when available; otherwise `No figures for {Tm}. ` plus the block sentence below |
 | `rebalance` | `allocation.rebalance_due` |
 | `rebalance_note` | `{Tm} is a rebalance month for this blend.` or `{Tm} is not a rebalance month for this blend.` |
@@ -600,13 +600,21 @@ With nothing typed at all, there is no problem line and no figures.
 
 **Rounding.** Whole dollars that are never negative and sum to `invest`:
 
-1. A target within 0.0001 of a whole number is taken as that whole number.
-2. Round every target down.
-3. Hand the dollars still missing from `invest`, one each, to the rows with
+1. Round every target down.
+2. Hand the dollars still missing from `invest`, one each, to the rows with
    the largest fractional parts, the earlier row first on a tie.
 
-A target that is already a whole number is unchanged, so an unchanged fund
-is never asked to trade a dollar to make the total fit.
+The targets are used as computed. Nothing is snapped to a whole number
+first: snapping can overspend when there are very many rows, and it erases
+the fractions that break ties. A target that is exactly whole keeps its
+value. If float noise leaves a whole-dollar target a hair below its value,
+it rounds down by one, then has the largest fraction and gets that dollar
+back. Within the amount limit the unrounded targets sum to `invest` to well
+within a dollar, so the rounded-down targets never sum to more than
+`invest`.
+
+Keep the rounding in its own small function of (targets, `invest`), so it
+can be checked on plain arrays.
 
 **Shown figures.**
 
@@ -853,6 +861,11 @@ Rounding fixtures:
    target of 0, ticked: 1, 1, 0, 0. No target is negative.
 10. Funds X, Y, A, B where X stays and Y moves half to A and half to B; X
     100 and Y 1 typed, unticked: X 100 with a change of 0, A 1, B 0, Y 0.
+10a. The rounding function, lifted into a scratch page and run on plain
+     arrays with no table drawn. 10,001 targets of `10000 / 10001` with
+     10,000 to invest: they sum to exactly 10,000 and none is above 1. A
+     first target of 100 followed by 10,001 targets of `1 / 10001`, with 101
+     to invest: the first stays 100 and exactly 1 goes to the rest.
 
 Card:
 
@@ -1014,3 +1027,10 @@ Update in this change:
      are the values read; the footnote says what each percent is.
   5. Amounts and totals are limited to $100,000,000; the copied columns
      are widened to fit.
+- v5 (2026-12-20): review #4 (NO-GO, one blocking and one minor finding),
+  both accepted.
+  1. Rounding no longer snaps a target to a whole number first. It rounds
+     down and hands out the missing dollars by the targets' own fractions.
+     Two array checks cover the review's cases.
+  2. The `mixed` price sentence says a common day is not available, which
+     covers both different and missing days.

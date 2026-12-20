@@ -343,12 +343,11 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
     return { value: Math.round(n), blank: false, bad: false };
   }
   /* Whole dollars that add up and are never negative: round each down, then hand the dollars still missing
-     to the lines with the largest fractions, the earlier line first on a tie. */
+     to the lines with the largest fractions, the earlier line first on a tie. Nothing is snapped first. */
   function whole(values, sum) {
-    var clean = values.map(function (v) { var r = Math.round(v); return Math.abs(v - r) < 1e-4 ? r : v; });
-    var out = clean.map(Math.floor), left = sum, order = clean.map(function (v, i) { return i; });
+    var out = values.map(Math.floor), left = sum, order = values.map(function (v, i) { return i; });
     out.forEach(function (v) { left -= v; });
-    order.sort(function (a, b) { return (clean[b] - out[b]) - (clean[a] - out[a]) || a - b; });
+    order.sort(function (a, b) { return (values[b] - out[b]) - (values[a] - out[a]) || a - b; });
     for (var k = 0; k < left && order.length; k++) out[order[k % order.length]] += 1;
     return out;
   }
