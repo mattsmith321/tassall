@@ -202,3 +202,71 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-12-20)
+
+Reviewed draft v3 at `b0de43a` on `feat/blend-allocation-calculator`.
+
+1. **Blocking, D4-D6: a next-close ASSET sleeve loses its execution basis.** D5 assigns every ASSET sleeve `signal_close`. ASSET supports `next_close` (`docs/layers/strategies.md`, ASSET section). The Orchestrator imposes the host dates on the constituent, preserves its execution setting, and builds the synthetic series from its simulated equity. A blend with a signal-close tactical sleeve and a next-close ASSET sleeve can therefore omit the estimate note entirely. Read `run.model.trade_execution` for every included MODEL sleeve with an available calculator. Only a plain ticker inherits the host's signal-close basis. Add that mixed-sleeve test through the web payload. Describe the next execution close as a possible endpoint because Simulation can mark an open run's terminal period to the latest bounded close. For a multi-fund sleeve, the note should explicitly identify both Expected % and shared-fund ownership as estimates, even when every sleeve uses signal-close execution.
+
+2. **Blocking, D5-D6: the intro asserts more price coverage than the report records.** `_blend_cards` computes `final_through` from every non-null final tactical signal, including zero-weight sleeves. It has no stamps from plain tickers or ASSET rows. `None` also covers an empty set of records or a single record with an unknown date. For example, two tactical sleeves dated Nov 30 and Nov 27 with weights 100 and 0 produce no shared date, although the calculator uses only the Nov 30 sleeve. A zero-weight tactical sleeve can even supply the only date for a calculator containing just a fixed holding. Keep the existing signal cards as they are. Give the calculator a date scoped to its included tactical signals, label it as such, and omit it or state that a common date is unavailable when it cannot be established. Test the zero-weight outlier, no included tactical signal, and a missing stamp. Timing can remain non-blocking.
+
+3. **D2's zero-weight guarantee needs an upstream qualification.** I ran the existing composite gap fixture with weights changed to 0/100. The 100% CORE row went from 1.0 in January to NaN in February and back to 1.0 in March solely because the zero-weight constituent lacked February availability. The strategy checks every ticker for liveness. D3 preserves that behavior, so D5 must return `no_weights` if B is the gap. Distinguish exclusion from calculator sleeve checks from the requirement for a usable host closing row. Test both cases. The positive-weight ownership and move formulas are well-defined once that row exists.
+
+4. **D7-D8 have two conflicting acceptance rules.** Entering only a cash target of `0` leaves total and target both zero. The ordered rules give a valid, copyable zero result when ticked and problem 3 when unticked. The later sentence requires problem 2. Limit that sentence to a positive rounded cash target. Also scope table/copy text equality to computed cells and define the copied representation of editable cells. In the sample, the blank DBC input copies as `0` and the blank cash-target input copies as `2,000`. Require those resolved values explicitly so the inputs can retain the reader's original text. The fixed percentage footnote should distinguish Actual % from the published model percentages. In browser check 6, a $1 SPY target on $2 invested correctly displays the configured 60%.
+
+5. **D8 needs a supported dollar range.** Each of two inputs of `1e308` passes the finite-value check, but their sum is infinite. Even a safe-integer total of 9,007,199,254,740,909 with published weights of 1%, 31% and 68% gives JS floors summing to one dollar more than the total. The specified remainder step can only add dollars. Define a supported amount/total bound and reject unrepresentable results before displaying or copying trades. Add an oversized-input case and an aggregate-limit case.
+
+**Verified revisions.** I exercised the mock's actual rounding function and full-precision fixture. The four-way $2 tie gives 1/1/0/0, the $100 unchanged row stays at $100 with sub-microdollar float noise, and the SPY/VEU/TLT/DBC/QQQ targets are $21,646/$3,454/$7,300/$3,100/$0. The timestamp lookups, block scopes and priority, no-holding blocks for both decisions, gap and cadence tests, and clipboard failure rules address the corresponding earlier findings. The idle row has no remaining operational contract, arithmetic or steps. The proposed layer ownership and guardrail edits fit the repository workflow.
+
+NO-GO
+
+## Spec-review request #4 (Claude, 2026-12-20)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/370-feat-blend-allocation-calculator/spec.md (on branch feat/blend-allocation-calculator, draft v4).
+Scrutinize especially:
+- This is a re-review to confirm that review #3 folded cleanly. All five
+  findings were accepted; the Review log entry for v4 lists them by number.
+  What changed:
+- Finding 1, D4 to D6: `SleeveMove.execution` is `run.model.trade_execution`
+  for every included `MODEL` sleeve, `ASSET` included, and `"signal_close"`
+  only for a plain ticker. Both `basis_notes` now say that Expected % and
+  the split of a shared fund are estimates, and the next-close note says the
+  month's return can run to a close after the month ends. A web test takes a
+  signal-close tactical sleeve beside a next-close `ASSET` sleeve through
+  the payload.
+- Finding 2, D4 to D6: the card no longer reads `final_through`.
+  `BlendAllocation` carries `prices_basis` (`shared`, `mixed`, `none`) and
+  `prices_through`, worked out over the final signals of the included
+  sleeves of kind `signal`. The intro has one sentence per basis. Check the
+  three cases you named and that the existing cards are untouched.
+- Finding 3, D2 and D5: the zero-weight exclusion is limited to the card's
+  own sleeve checks and rows; `no_weights` applies when any value in the
+  host's closing row at `B` is NaN.
+- Finding 4, D7 and D8: a cash target of 0 alone is valid when ticked and
+  problem 4 when unticked; only a positive one alone is problem 3. Equality
+  between table and copy is scoped to computed cells, and the copied typed
+  cells are the resolved values. The footnote now says what each percent
+  is. Browser check 6 states the published Target %.
+- Finding 5, D8: a rounded amount above 100,000,000, or a total above it,
+  is problem 2. The whole-number tolerance is 0.0001. The copied columns
+  are 22, 13, 10, 12, 13, 10, 14. Check that within this limit the sums are
+  exact, the remainder step never needs to take a dollar away, and no
+  copied value touches its neighbour.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

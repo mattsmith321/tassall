@@ -307,7 +307,7 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
 </main><script>(function () {
   'use strict';
   /* What the engine would publish. Every share, tag, note and message is worked out and worded by the engine. */
-  var CALC = {"title": "Allocation calculator for December 2026", "intro": "From the final November 2026 signals, on prices through Nov 30, 2026. Type one account's balances at the end of November 2026. Nothing typed here is saved or added to the site.", "message": null, "rebalance": false, "rebalance_note": "December 2026 is not a rebalance month for this blend.", "balance_heading": "Balance at end of November 2026", "target_heading": "Target for December 2026", "copy_heading": "Example blend - allocation for December 2026", "expected_note": "Expected %: where the blend itself stood at the end of November 2026, from its target weights at the last rebalance and each sleeve's returns since.", "basis_notes": ["TDM (two assets) holds several funds. Expected % counts them at the weights it chose for November 2026."], "rebalance_notes": ["Rebalanced. The total, less cash, is split by the blend's target weights: TDM 50%, TDM (two assets) 20%, ADM 20%, BAA-Aggressive 10%."]};
+  var CALC = {"title": "Allocation calculator for December 2026", "intro": "From the final November 2026 signals. The tactical sleeves' prices run through Nov 30, 2026. Type one account's balances at the end of November 2026. Nothing typed here is saved or added to the site.", "message": null, "rebalance": false, "rebalance_note": "December 2026 is not a rebalance month for this blend.", "balance_heading": "Balance at end of November 2026", "target_heading": "Target for December 2026", "copy_heading": "Example blend - allocation for December 2026", "expected_note": "Expected %: where the blend itself stood at the end of November 2026, from its target weights at the last rebalance and each sleeve's returns since.", "basis_notes": ["TDM (two assets) holds several funds, counted at the weights it chose for November 2026. Expected % and the split of a shared fund are estimates for the end of November 2026."], "rebalance_notes": ["Rebalanced. The total, less cash, is split by the blend's target weights: TDM 50%, TDM (two assets) 20%, ADM 20%, BAA-Aggressive 10%."]};
   var MONTHS = {"simple": {"funds": [{"name": "VEU", "tag": null, "expected": 0.61, "target": 0.6, "moves": [["VEU", 1]]}, {"name": "SPY", "tag": null, "expected": 0.098, "target": 0.1, "moves": [["SPY", 1]]}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]]}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]]}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]]}], "follow_notes": ["Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target.", "BAA-Aggressive moves from QQQ to DBC.", "TDM, TDM (two assets) and ADM keep their holdings."]}, "split": {"funds": [{"name": "SPY", "tag": null, "expected": 0.098, "target": 0.6, "moves": [["SPY", 1]]}, {"name": "VEU", "tag": null, "expected": 0.61, "target": 0.1, "moves": [["VEU", 0.16065573770491803], ["SPY", 0.839344262295082]]}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]]}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]]}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]]}], "follow_notes": ["Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target.", "TDM moves from VEU to SPY.", "BAA-Aggressive moves from QQQ to DBC.", "TDM (two assets) and ADM keep their holdings.", "VEU was held by 2 sleeves. Its balance is counted as 83.9% TDM and 16.1% TDM (two assets), by the weights the sleeves had in the blend at the end of November 2026."]}};
   var SWITCH = {"cell": "first-holds", "simple": "VEU", "split": "SPY", "to_split": "Show the month where TDM also moves, from VEU to SPY", "to_simple": "Show the month where only BAA-Aggressive moves"};
   var FILL = {"cash": "2,000", "cash_target": "", "funds": {"VEU": "21,500", "SPY": "3,600", "TLT": "7,300", "QQQ": "3,100"}};
@@ -329,6 +329,7 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
     }
     return e;
   }
+  var LIMIT = 100000000;   /* the largest amount, and the largest total, the card works with */
   function dollars(v) { return Math.round(v).toLocaleString('en-US'); }
   function signed(v) { return v > 0 ? '+' + dollars(v) : v < 0 ? '-' + dollars(-v) : '0'; }
   function share(v) { return (v * 100).toFixed(1) + '%'; }
@@ -338,12 +339,13 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
     if (t === '') return { value: 0, blank: true, bad: false };
     var n = Number(t);
     if (!isFinite(n) || n < 0) return { value: 0, blank: false, bad: true };
+    if (Math.round(n) > LIMIT) return { value: 0, blank: false, bad: false, big: true };
     return { value: Math.round(n), blank: false, bad: false };
   }
   /* Whole dollars that add up and are never negative: round each down, then hand the dollars still missing
      to the lines with the largest fractions, the earlier line first on a tie. */
   function whole(values, sum) {
-    var clean = values.map(function (v) { var r = Math.round(v); return Math.abs(v - r) < 1e-6 ? r : v; });
+    var clean = values.map(function (v) { var r = Math.round(v); return Math.abs(v - r) < 1e-4 ? r : v; });
     var out = clean.map(Math.floor), left = sum, order = clean.map(function (v, i) { return i; });
     out.forEach(function (v) { left -= v; });
     order.sort(function (a, b) { return (clean[b] - out[b]) - (clean[a] - out[a]) || a - b; });
@@ -355,16 +357,17 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
      and show a dollar figure as a percent of the typed total. Takes the published funds, the typed text and the box. */
   function figures(funds, typed, rebalance) {
     var cashNow = amount(typed.cash), cashTarget = amount(typed.cash_target);
-    var f = { badCash: cashNow.bad, badCashTarget: cashTarget.bad, bad: cashNow.bad || cashTarget.bad, any: !cashNow.blank,
-      held: 0, cashNow: cashNow.value, balances: [], badFunds: [] };
+    var f = { badCash: cashNow.bad || !!cashNow.big, badCashTarget: cashTarget.bad || !!cashTarget.big, bad: cashNow.bad || cashTarget.bad,
+      big: !!cashNow.big || !!cashTarget.big, any: !cashNow.blank || !cashTarget.blank, held: 0, cashNow: cashNow.value, balances: [], badFunds: [] };
     funds.forEach(function (fund) {
       var a = amount(typed.funds[fund.name]);
-      f.balances.push(a.value); f.badFunds.push(a.bad); f.held += a.value; f.bad = f.bad || a.bad; f.any = f.any || !a.blank;
+      f.balances.push(a.value); f.badFunds.push(a.bad || !!a.big); f.held += a.value; f.bad = f.bad || a.bad; f.big = f.big || !!a.big; f.any = f.any || !a.blank;
     });
     f.total = f.cashNow + f.held;
     f.cash = cashTarget.blank ? f.cashNow : cashTarget.value;
     f.invest = f.total - f.cash;
-    f.problem = f.bad ? 'Enter amounts as plain dollar figures.' : f.cash > f.total ? 'The cash target is more than the total.'
+    f.big = f.big || f.total > LIMIT;
+    f.problem = f.bad ? 'Enter amounts as plain dollar figures.' : f.big ? 'Amounts above $100,000,000 are not supported.' : f.cash > f.total ? 'The cash target is more than the total.'
       : (f.any && !rebalance && f.held === 0) ? 'There are no fund balances to carry forward. Tick the box to split the total by the target weights.' : '';
     f.show = f.any && !f.problem;
     var raw = funds.map(function (fund, g) {
@@ -440,14 +443,14 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
     cells.problem = h('p', { class: 'foot' }); host.appendChild(cells.problem);
     cells.todo = h('div'); host.appendChild(cells.todo);
     cells.note = h('ul', { class: 'foot' }); host.appendChild(cells.note);
-    host.appendChild(h('p', { class: 'foot', text: 'Each percent is the dollar figure beside it as a share of the total less cash. ' + CALC.expected_note }));
+    host.appendChild(h('p', { class: 'foot', text: 'Actual % is each balance as a share of the fund balances typed. ' + CALC.expected_note + ' Target % is the blend\'s target weight when the box is ticked; otherwise it is each target as a share of the amount invested.' }));
     CALC.basis_notes.forEach(function (line) { host.appendChild(h('p', { class: 'foot', text: line })); });
     draw();
   }
 
   /* Every cell's text, worked out once. The table and the copied text both use it, so they always agree. */
   function texts(f) {
-    var ok = f.any && !f.bad;
+    var ok = f.any && !f.bad && !f.big;
     var rows = month.funds.map(function (fund, i) {
       var balance = f.balances[i];
       return { name: fund.name, balance: dollars(balance),
@@ -494,7 +497,7 @@ table.calc-table th.used { text-decoration: underline; text-underline-offset: 3p
   function asText() {
     var t = last.t, lines = [CALC.copy_heading,
       state.rebalance ? 'Rebalanced to the target weights.' : 'Not rebalanced: the account keeps its own percentages.', ''];
-    function line(a, r) { lines.push(pad(a, 22, true) + pad(r.balance, 12) + pad(r.actual || '', 10) + pad(r.expected || '', 12) + pad(r.target, 12) + pad(r.goal || '', 10) + pad(r.change, 11)); }
+    function line(a, r) { lines.push(pad(a, 22, true) + pad(r.balance, 13) + pad(r.actual || '', 10) + pad(r.expected || '', 12) + pad(r.target, 13) + pad(r.goal || '', 10) + pad(r.change, 14)); }
     line('Holding', { balance: 'Balance', actual: 'Actual %', expected: 'Expected %', target: 'Target', goal: 'Target %', change: 'Change' });
     line('Cash / money market', t.cash);
     t.rows.forEach(function (r) { line(r.name, r); });

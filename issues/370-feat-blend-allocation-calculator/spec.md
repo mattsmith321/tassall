@@ -9,7 +9,7 @@ balances into next month's dollar targets and trades
 `src/tassall/presentation/site_assets/site.css`, tests, docs (see Docs)
 **Prerequisite:** #360 (merged, PR #362, main `c724e0f`)
 **Branch:** feat/blend-allocation-calculator  (this PR closes #370)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** draft v4 (review #3 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -107,6 +107,12 @@ the calculator altogether: it cannot block the card, has no `SleeveMove`,
 appears in no note and adds no fund. Everything below is about the included
 sleeves.
 
+That exclusion is about the calculator's own sleeve checks and rows. The
+blend's run still needs every ticker live, a zero-weight one included: the
+strategy leaves the whole weight row NaN in a month where any constituent
+is not live, and D3 keeps that. If `B` is such a month the card is blocked
+with `no_weights` (D5).
+
 Each sleeve has two holdings lists, each a tuple of `(fund, weight)` whose
 weights sum to 1:
 
@@ -196,7 +202,8 @@ class SleeveMove:
 
     title: str
     weight: int  # configured weight in the blend
-    execution: str  # a signal sleeve's trade_execution; else "signal_close"
+    execution: str  # the sleeve model's trade_execution; a plain ticker
+    # is "signal_close"
     held: tuple[str, ...]  # funds held in the balance month, display order
     target: tuple[str, ...]  # funds held in the target month, display order
     changed: bool
@@ -222,6 +229,8 @@ class BlendAllocation:
     balance_end: date
     target_end: date
     rebalance_due: bool
+    prices_basis: str  # "shared" | "mixed" | "none"
+    prices_through: date | None  # set only when prices_basis is "shared"
     funds: tuple[FundAllocation, ...]
     sleeves: tuple[SleeveMove, ...]
     blocked_reason: str | None = None  # None = figures available
@@ -231,8 +240,9 @@ class BlendAllocation:
 ```
 
 `BlendSignals` gains `allocation: BlendAllocation | None = None` as its last
-field. A blocked `BlendAllocation` has empty `funds` and `sleeves` and
-`rebalance_due` `False`.
+field. A blocked `BlendAllocation` has empty `funds` and `sleeves`,
+`rebalance_due` `False`, `prices_basis` `"none"` and `prices_through`
+`None`.
 
 ### D5. Analytics (`src/tassall/analytics/analytics.py`)
 
@@ -262,7 +272,7 @@ reported ahead of an earlier sleeve with no signal.
 |------------------|-------|------|--------------|
 | `unsupported_weights` | blend | any configured weight is below 0 (Model Store accepts signed weights) | none |
 | `membership` | blend | any blend ticker has `membership` set | none |
-| `no_weights` | blend | `result.allocations.closing_weights` is `None`, or has no row at `B`, or an included sleeve's value in that row is NaN or not above 0 | `blocked_month` = `B` |
+| `no_weights` | blend | `result.allocations.closing_weights` is `None`, or has no row at `B`, or any value in that row is NaN, or an included sleeve's value in it is not above 0 | `blocked_month` = `B` |
 | `no_schedule` | blend | `result.allocations.rebalance_due` is `None` or has no label `T` | `blocked_month` = `T` |
 | `no_run` | `MODEL` tickers | no `SleeveRun` | sleeve |
 | `nested_blend` | `MODEL` tickers with a run | the sleeve's model has strategy `PORTFOLIO` | sleeve |
@@ -306,9 +316,9 @@ absent. A fund held only in `T` has `None`. The expected weights sum to 1
 across the held funds. A sleeve that holds several funds is counted at its
 recorded holding weights; drift between its funds inside the month is not
 tracked. That is accepted, stated in the layer doc and said on the card
-(D6). A sleeve that trades at the next close earns its `B` return through
-the first close of `T`, so its closing weight is an estimate of where it
-stood at the end of `B`; that too is said on the card. Every included sleeve
+(D6). A sleeve that trades at the next close can earn its `B` return
+through a close after the end of `B`, so its closing weight is an estimate
+of where it stood at the end of `B`; that too is said on the card. Every included sleeve
 has `c_s` above 0, so a held fund's expected weight is above 0.
 
 **Who owns a fund's balance.** Sleeve `s` owns this share of fund `f`'s
@@ -350,11 +360,26 @@ held lists the same way.
 
 **`sleeves`.** One `SleeveMove` per included sleeve, in ticker order, with
 its configured weight, the fund names of its held and target lists and
-`changed` (the opposite of unchanged in D2). `execution` is the sleeve
-model's `trade_execution` for a sleeve of kind `signal`, and
-`"signal_close"` for a plain ticker and an `ASSET` sleeve.
+`changed` (the opposite of unchanged in D2). `execution` is
+`run.model.trade_execution` for every included `MODEL` sleeve, an `ASSET`
+sleeve included: ASSET supports `next_close`, and the Orchestrator keeps the
+constituent's own execution setting when it builds the synthetic series. A
+plain ticker has `"signal_close"`, the host's own basis.
 
 **`rebalance_due`.** `bool(result.allocations.rebalance_due.at[T])`.
+
+**Price day.** `BlendSignals.final_through` is not used for the card. It is
+worked out over every sleeve with a final signal, a zero-weight sleeve
+included, and it cannot tell "no date" from "dates differ". The card has
+its own, over the final signals of the included sleeves of kind `signal`
+only (plain tickers and `ASSET` sleeves carry no price stamp):
+
+- `prices_basis` is `"none"` when there is no such signal.
+- It is `"shared"` when every such signal has the same `prices_through` and
+  that value is not `None`; `prices_through` is then that day.
+- Otherwise it is `"mixed"`: the days differ, or one is missing.
+
+The two existing signal cards and `final_through` are unchanged.
 
 Worked example (the mock's second month). Sleeves A 50%, B 20%, C 20%,
 D 10%. Held: A VEU; B VEU and SPY, half each; C TLT; D QQQ. Target: A SPY;
@@ -385,7 +410,7 @@ Keys:
 | Key | Value |
 |-----|-------|
 | `title` | `Allocation calculator for {Tm}` |
-| `intro` | `From the final {Bm} signals, on prices through {day}. Type one account's balances at the end of {Bm}. Nothing typed here is saved or added to the site.` When `signals.final_through` is `None` the first sentence is `From the final {Bm} signals. The sleeves' prices do not all end on the same day.` |
+| `intro` | `From the final {Bm} signals.` then the price sentence, then `Type one account's balances at the end of {Bm}. Nothing typed here is saved or added to the site.` The price sentence follows `allocation.prices_basis`: `shared` gives `The tactical sleeves' prices run through {day}.`; `mixed` gives `The tactical sleeves' prices do not share one end day.`; `none` gives no sentence. |
 | `message` | `None` when available; otherwise `No figures for {Tm}. ` plus the block sentence below |
 | `rebalance` | `allocation.rebalance_due` |
 | `rebalance_note` | `{Tm} is a rebalance month for this blend.` or `{Tm} is not a rebalance month for this blend.` |
@@ -437,9 +462,9 @@ with each included sleeve's title and configured weight from
 `basis_notes`, in order, each only when it applies:
 
 1. One sentence per sleeve whose `execution` is not `signal_close`:
-   `{title} trades at the next close, so Expected % and the split of a shared fund are estimates for the end of {Bm}.`
+   `{title} trades at the next close, so its return for {Bm} can run to a close after the month ends. Expected % and the split of a shared fund are estimates for the end of {Bm}.`
 2. One sentence per sleeve that held more than one fund in `B`:
-   `{title} holds several funds. Expected % counts them at the weights it chose for {Bm}.`
+   `{title} holds several funds, counted at the weights it chose for {Bm}. Expected % and the split of a shared fund are estimates for the end of {Bm}.`
 
 When blocked, `funds` and the three note lists are empty and `rebalance` is
 `False`.
@@ -470,9 +495,11 @@ mock:
 - Under the table, in this order: a problem line (D8); the steps under the
   heading "What to do" (D8); the notes as a list (`follow_notes` when the
   box is unticked, `rebalance_notes` when ticked); one line made of the
-  fixed sentence "Each percent is the dollar figure beside it as a share of
-  the total less cash." followed by `expected_note`; and each of the
-  `basis_notes` as its own line.
+  fixed sentence "Actual % is each balance as a share of the fund balances
+  typed.", then `expected_note`, then the fixed sentence "Target % is the
+  blend's target weight when the box is ticked; otherwise it is each target
+  as a share of the amount invested."; and each of the `basis_notes` as its
+  own line.
 
 Every input has an `aria-label` naming its row and column. Inputs use
 `inputmode="decimal"`.
@@ -485,14 +512,14 @@ Every input has an `aria-label` naming its row and column. Inputs use
 Example blend - allocation for December 2026
 Not rebalanced: the account keeps its own percentages.
 
-Holding                    Balance  Actual %  Expected %      Target  Target %     Change
-Cash / money market          2,000                             2,000                    0
-SPY                          3,600     10.1%        9.8%      21,646     61.0%    +18,046
-VEU                         21,500     60.6%       61.0%       3,454      9.7%    -18,046
-TLT                          7,300     20.6%       20.1%       7,300     20.6%          0
-DBC                              0                             3,100      8.7%     +3,100
-QQQ                          3,100      8.7%        9.1%           0               -3,100
-Total                       37,500    100.0%      100.0%      37,500    100.0%          0
+Holding                     Balance  Actual %  Expected %       Target  Target %        Change
+Cash / money market           2,000                              2,000                       0
+SPY                           3,600     10.1%        9.8%       21,646     61.0%       +18,046
+VEU                          21,500     60.6%       61.0%        3,454      9.7%       -18,046
+TLT                           7,300     20.6%       20.1%        7,300     20.6%             0
+DBC                               0                              3,100      8.7%        +3,100
+QQQ                           3,100      8.7%        9.1%            0                  -3,100
+Total                        37,500    100.0%      100.0%       37,500    100.0%             0
 
 What to do:
 1. Sell $18,046 of VEU
@@ -508,12 +535,17 @@ Balance at end of November 2026. Target for December 2026.
 - Line 1 is the report's model name (the page's existing `M.name`), ` - `,
   and `copy_title`.
 - Line 2 is `Rebalanced to the target weights.` when the box is ticked.
-- Column widths: 22 left-aligned, then 12, 10, 12, 12, 10, 11 right-aligned.
+- Column widths: 22 left-aligned, then 13, 10, 12, 13, 10, 14 right-aligned.
+  With the D8 limit on amounts no value touches the one before it.
 - After the table, a blank line, `What to do:`, the numbered steps and the
   closing line from D8.
 - The last line is `balance_heading`, `. `, `target_heading`, `.`.
-- Every cell of the copied table is the text the table on the page shows
-  (D8), so the two always agree.
+- Every computed cell of the copied table (`Actual %`, `Expected %`, target
+  dollars, `Target %`, `Change` and the totals) is the text the table on
+  the page shows (D8). The typed cells are copied as the values they were
+  read as: a balance as its whole-dollar value, so a blank input copies as
+  `0`, and the cash target as `cash_target`, so a blank one copies as the
+  cash balance. The inputs on the page keep the reader's own text.
 
 Copying happens only when the reader clicks the button. The page tries
 `navigator.clipboard.writeText` when that function exists. If it does not
@@ -536,8 +568,9 @@ returns the figures, so the drawing code holds no arithmetic.
 
 **Reading an input.** Remove `$`, commas and white space. Empty is 0 and
 counts as blank. Otherwise take `Number(text)`: a value that is not finite
-or is negative is **bad**; a good value is rounded to whole dollars. A typed
-`0` is a typed value, not a blank.
+or is negative is **bad**; a good value is rounded to whole dollars. A
+rounded value above 100,000,000 is **oversized**. A typed `0` is a typed
+value, not a blank.
 
 **Sums.** `held` = sum of the fund balances. `total` = cash balance + `held`.
 `cash_target` = the cash balance when the cash target is blank, otherwise
@@ -548,8 +581,12 @@ target or change is shown:
 
 1. Any bad input: `Enter amounts as plain dollar figures.` The input gets
    the `bad` class.
-2. `cash_target` > `total`: `The cash target is more than the total.`
-3. Box unticked, something typed, and `held` is 0:
+2. Any oversized input, or `total` above 100,000,000:
+   `Amounts above $100,000,000 are not supported.` An oversized input gets
+   the `bad` class. Within this limit every sum is exact and the rounding
+   below cannot overshoot.
+3. `cash_target` > `total`: `The cash target is more than the total.`
+4. Box unticked, something typed, and `held` is 0:
    `There are no fund balances to carry forward. Tick the box to split the total by the target weights.`
 
 With nothing typed at all, there is no problem line and no figures.
@@ -563,8 +600,7 @@ With nothing typed at all, there is no problem line and no figures.
 
 **Rounding.** Whole dollars that are never negative and sum to `invest`:
 
-1. A target within 0.000001 of a whole number is taken as that whole
-   number.
+1. A target within 0.0001 of a whole number is taken as that whole number.
 2. Round every target down.
 3. Hand the dollars still missing from `invest`, one each, to the rows with
    the largest fractional parts, the earlier row first on a tie.
@@ -588,8 +624,8 @@ blank.
 | State | Balance total | `Actual %` | Target dollars, `Change`, steps | `Target %` | Copy |
 |-------|---------------|------------|---------------------------------|------------|------|
 | Nothing typed | blank | blank | blank | ticked: published; unticked: blank | nothing to copy |
-| A bad input (problem 1) | blank | blank | blank | as above | nothing to copy |
-| Problem 2 or 3 | shown | shown | blank | as above | nothing to copy |
+| Problem 1 or 2 | blank | blank | blank | as above | nothing to copy |
+| Problem 3 or 4 | shown | shown | blank | as above | nothing to copy |
 | Valid | shown | shown | shown | ticked: published; unticked: from the targets | copies |
 
 `Expected %` and its total of `100.0%` are always shown. The `Actual %` and
@@ -597,13 +633,16 @@ blank.
 a value, and are blank otherwise. In the valid state the target total is
 `total` and the change total is `0`.
 
-Work out every cell's text once, in one function, and use it for both the
-table and the copied text. The figures kept for copying are discarded as
+Work out every computed cell's text once, in one function, and use it for
+both the table and the copied text (D7 says how the typed cells are
+copied). The figures kept for copying are discarded as
 soon as an input or the box puts the card in any state but valid.
 
 Cases this settles:
 
-- Only a cash target typed: problem 2.
+- Only a cash target above 0 typed: problem 3.
+- Only a cash target of 0 typed: ticked, a valid result of zeros that reads
+  `No trades.`; unticked, problem 4.
 - Zeros typed, box ticked: every target is 0 and the steps read `No trades.`
 - Cash only, box ticked, cash target blank: nothing is invested and the
   steps read `No trades.` A cash target of 0 invests it all.
@@ -724,9 +763,17 @@ runs in the style of the #360 tests:
   date is used against the index).
 - A membership portfolio still has no `blend_signals`; the `membership`
   block is exercised by calling the builder directly.
+- Zero weight and gaps: a zero-weight sleeve with no signal does not block;
+  a zero-weight constituent that is not live in `B` leaves the host row NaN
+  and blocks with `no_weights`.
+- Price day: `shared` with its day; `mixed` when two included signals
+  differ and when one has no stamp; `none` when the only tactical sleeve
+  has weight 0; a zero-weight sleeve with a different day does not turn
+  `shared` into `mixed`. `final_through` is unchanged in each.
 - Timing: a blend with a `next_close` sleeve beside `signal_close` sleeves
-  is available and carries the `execution` values; a month-end run whose
-  prices stop a day short is available and `final_through` is that day; a
+  is available and carries the `execution` values, for a tactical sleeve
+  and for a `next_close` `ASSET` sleeve; a month-end run whose
+  prices stop a day short is available and `prices_through` is that day; a
   month whose last trading day is before its last calendar day is
   available; a pinned run ending on a month-end is available with `T` the
   appended label. In each, both existing signal cards are unchanged.
@@ -744,16 +791,17 @@ strategy-run count is unchanged.
 
 **Web** (`tests/presentation/test_web.py`), on hand-built `BlendAllocation`:
 
-- Every key of the D6 table for an available allocation, with and without
-  `final_through`.
+- Every key of the D6 table for an available allocation.
 - Tags: new, held only, neither. `expected` as a number and as `None`.
   `expected_note`.
 - `follow_notes` for no changed sleeve, one, several; one and several
   unchanged sleeves; a sleeve that keeps its funds and changes its weights;
   a fund with `owners`.
 - `rebalance_notes`, from `allocation.sleeves`.
-- `basis_notes`: empty; a next-close sleeve; a sleeve that held two funds.
-- The intro with and without a shared price day.
+- `basis_notes`: empty; a next-close tactical sleeve; a sleeve that held two
+  funds; and, through the whole payload, a signal-close tactical sleeve
+  beside a next-close `ASSET` sleeve, which must carry the next-close note.
+- The intro for each `prices_basis`.
 - Shares reach the payload unrounded.
 - Every block sentence.
 - `calculator` is `None` when `allocation` is `None`, and the payload of a
@@ -789,10 +837,15 @@ blank.
    no wait line; "This leaves about $37,500 in cash / money market."
 5. Only TLT 7,300 typed, unticked: "No trades."
 6. Only cash 2 with a cash target of 0, ticked: SPY 1 and TLT 1, the others
-   0.
+   0. `Target %` still reads the published 60.0, 10.0, 20.0, 10.0.
 7. Each row of the D8 state table, and each case listed under it.
-8. In every valid state above, the copied text's cells equal the table's
-   cells. After a valid state, typing a bad value leaves nothing to copy.
+8. In every valid state above, the copied text's computed cells equal the
+   table's cells, a blank balance copies as `0` and a blank cash target as
+   the cash balance, while the inputs keep what was typed. After a valid
+   state, typing a bad value leaves nothing to copy.
+8a. An input of `1e308` shows problem 2 and no figures. Two balances of
+    60,000,000 show problem 2. One balance of 100,000,000, ticked, is valid
+    and its copied columns do not touch.
 
 Rounding fixtures:
 
@@ -949,3 +1002,15 @@ Update in this change:
   9. A sleeve that only changes its weights has its own sentence; two more
      docs name the exception; the copy button reports success only on a
      real copy.
+- v4 (2026-12-20): review #3 (NO-GO, five findings), all accepted.
+  1. `execution` is read from every included `MODEL` sleeve's run, `ASSET`
+     included; both estimate notes name Expected % and the shared-fund
+     split.
+  2. The card has its own price day over the included tactical signals
+     (`prices_basis`, `prices_through`); `final_through` is not used for it.
+  3. A zero-weight sleeve is left out of the card's checks, and the host's
+     closing row at `B` must still be whole.
+  4. A cash target of 0 alone is valid when ticked; the copied typed cells
+     are the values read; the footnote says what each percent is.
+  5. Amounts and totals are limited to $100,000,000; the copied columns
+     are widened to fit.
