@@ -139,3 +139,4 @@ this index.
 - 2026-12-16 [Report signals: a final and an in-progress decision, finished by the calendar (#357)](decisions/2026-12.md#2026-12-16-report-signals-a-final-and-an-in-progress-decision-finished-by-the-calendar-357)
 - 2026-12-16 [A blend's report shows each sleeve's decision, as the blend ran it (#360)](decisions/2026-12.md#2026-12-16-a-blends-report-shows-each-sleeves-decision-as-the-blend-ran-it-360)
 - 2026-12-20 [A blend's report has an allocation calculator, and the page may do the reader's arithmetic (#370)](decisions/2026-12.md#2026-12-20-a-blends-report-has-an-allocation-calculator-and-the-page-may-do-the-readers-arithmetic-370)
+- 2026-12-21 [The example catalog grows, shares a July 2008 start, and a sample of its site is committed (#373)](decisions/2026-12.md#2026-12-21-the-example-catalog-grows-shares-a-july-2008-start-and-a-sample-of-its-site-is-committed-373)
