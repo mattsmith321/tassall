@@ -425,7 +425,11 @@ def test_same_window_blend_signals(signal_catalog, tmp_path, day):
     row, signals, allocation = _capture_signals(
         _orchestrator(tmp_path), signal_catalog, datetime(2022, 12, day), tmp_path
     )
-    assert allocation.blocked_reason is None
+    assert allocation.blocked_reason is None and allocation.rebalance_due
+    assert allocation.target_end == (
+        date(2023, 1, 31) if day == 31 else date(2022, 12, 31)
+    )
+    assert allocation.funds[-1].fund == "CASH"
     assert np.isclose(sum(row.target_weight for row in allocation.funds), 1)
     for fund in allocation.funds:
         assert np.isclose(sum(share for _, share in fund.moves), 1)

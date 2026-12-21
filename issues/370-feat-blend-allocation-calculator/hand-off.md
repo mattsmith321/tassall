@@ -449,3 +449,57 @@ run on the mock's function during spec review).
 - No file outside the spec's list changed, and nothing from tassall-lab is
   in the repo.
 
+
+## Implementation review (Claude, 2026-12-20)
+
+Reviewed `main...HEAD` against spec GO v6: the engine commit `076b1c6`
+(Codex) and the page commit `429dabb` (Codex's drafts, finished by Claude).
+
+**Verdict: ready to merge, after small test and doc additions made here.**
+No source file changed in this review.
+
+**Verified again on the final tree.** `ruff format --check`, `ruff check`,
+`mypy src/`, `xenon --max-absolute B` and `pip-audit -r requirements.txt`
+are clean. `pytest tests/` is 2957 passed and 1 skipped. `tassall TDM`
+prints the same summary line as `main`. The scratch-root publish exits 0
+with 12 reports and the browser harness passes every check again.
+
+**Check 10a, now run on the committed function.** `apportionDollars` was
+lifted out of `site.js` into a scratch page and run in headless Edge.
+10,001 targets of `10000 / 10001` with 10,000 to invest sum to exactly
+10,000 and none is above 1. A first target of 100 with 10,001 targets of
+`1 / 10001` and 101 to invest keeps 100 and hands exactly 1 to the rest.
+
+**Review of the engine commit.** It matches D3, D4 and D5: one copy of the
+rebalance rule with the weight rows unchanged, closing rows kept before the
+reset, lookups by `pd.Timestamp`, block reasons in the table's order with
+the first sleeve in ticker order named, zero-weight sleeves left out, and
+shares at full precision. Analytics imports no strategy or Simulation
+helper, and no sleeve is run again.
+
+**Tests added (the engine tests were thinner than the spec's list).**
+
+- Strategy: the appended label's flag as literal values for `ME`, `QE`,
+  `YE` and `none`; the appended label across a weekend and the end of
+  February in a leap and a non-leap year; a real PORTFOLIO run whose
+  `closing_weights` share the index and columns of `weights`, equal the next
+  row where the next label is not a rebalance and differ where it is.
+- Analytics: the full `SleeveMove` rows with a next-close tactical sleeve
+  and `rebalance_due` read as `False`; `no_weights` for a missing frame, a
+  missing row and a zero share, against `no_schedule` for a missing label;
+  the named sleeve and the empty fields on every block; a zero-weight
+  sleeve that shares a fund; the first blocked sleeve in ticker order; the
+  values of a three-owner split.
+- Integration: the target month is the appended label on a month-end run,
+  and the rebalance flag is read from it.
+
+**Doc added.** `docs/layers/analytics.md` now names `BlendAllocation` and
+the two months.
+
+**Left as written, noted for the owner.**
+
+- A blocked card still shows the intro's "Type one account's balances ..."
+  sentence above its message, with no inputs under it. That is what D6 and
+  D7 specify.
+- Not verified here: a real click on Copy in a visible Edge window. The
+  four clipboard paths pass with the clipboard stubbed.

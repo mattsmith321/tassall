@@ -195,6 +195,10 @@ only a started tactical signal whose period label matches its own. A shared
 price date appears when all matching signals carry that date. A price stamp
 ahead of the as-of date also suppresses the current card's shared date.
 
+Every `BlendSignals` carries a `BlendAllocation` in its `allocation` field
+(#370): the shares behind the report's allocation calculator, or one reason
+the card is blocked. The balance month is `final_end` and the target month is
+`final_target`.
 The calculator on each blend report reads the held decision one monthly label
 before the balance month and the target decision at the balance label.
 It uses the host's closing sleeve weights for Expected % and to divide each
