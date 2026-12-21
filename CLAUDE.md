@@ -139,7 +139,10 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An
   unregistered key must fail fast.
 - **`.tassall_cache/` and `output/`** are fully gitignored — never commit
-  their contents. **`data/`** is the
+  their contents. The one tracked copy of publish output is
+  **`examples/site/`** (#373): a snapshot of the engine examples' report
+  site, refreshed on purpose by the steps in `examples/README.md`. Build it
+  from the engine root only, never from a research workspace. **`data/`** is the
   tracked home of CSV return-series files under `data/CSV/` (user-source data
   lives in workspaces, not here).
 - **Naming** — `snake_case` source files/functions, `PascalCase` dataclasses,
