@@ -418,8 +418,10 @@ configs/
   riskfree.ini      ← RISKFREE source-to-token overrides (committed; never
                        scanned as a model file)
   *.ini             ← committed; purpose-scoped multi-section model files
-                       (assets.ini, portfolios.ini, tdm.ini, adm.ini,
-                        baa.ini) plus standalone single-model files
+                       (assets.ini, lazy-portfolios.ini, tdm.ini, adm.ini,
+                        baa.ini, blends.ini) plus standalone
+                        single-model files (sector.ini, classic.ini,
+                        vanguard.ini, fidelity-select.ini)
   test/             ← committed {STRATEGY}-TEST.ini; EXCLUDED from default
                        resolution scope; loaded via tests/fixtures.py
 ```

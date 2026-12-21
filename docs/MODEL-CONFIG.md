@@ -202,7 +202,8 @@ equity curve as an asset. References are flat-only. Composite/constituent
 frequencies are restricted to D/B, one matching weekly alias, or ME, with the
 composite cadence no finer than a constituent. Model section names must also be
 safe, non-colliding Excel sheet names. See the Model Store layer doc for the
-full validation matrix.
+full validation matrix. The shipped `configs/blends.ini` defines
+`[Example-Blend]`, five example models at 20% each.
 
 On any strategy, `benchmark_ticker` may also be `MODEL|Section-Name`. The
 referenced model's simulated equity curve becomes the benchmark price column.

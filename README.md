@@ -31,6 +31,13 @@ tassall TDM --excel-results
 See [docs/USAGE.md](docs/USAGE.md) for targets, flags, overrides, sweeps,
 and required API keys.
 
+## Example Output
+
+`tassall --publish` builds a static report site from the example models. A
+committed copy is in [examples/site/](examples/site/): clone the repository
+and open `examples/site/index.html` in a browser. See
+[examples/README.md](examples/README.md).
+
 ## Documentation
 
 | Document | Contents |

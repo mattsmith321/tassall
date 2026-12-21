@@ -2395,7 +2395,7 @@ class TestTrackedBaaLbpRegression:
     DEFENSIVE = ["TIP", "DBC", "BIL", "IEF", "TLT", "LQD", "BND"]
 
     @pytest.mark.parametrize(
-        ("key", "offensive", "held", "start"),
+        ("key", "offensive", "held", "clean_from"),
         [
             ("BAA-Aggressive", ["QQQ", "VWO", "VEA", "BND"], 1, date(2003, 8, 1)),
             (
@@ -2406,7 +2406,7 @@ class TestTrackedBaaLbpRegression:
             ),
         ],
     )
-    def test_examples_follow_the_paper(self, key, offensive, held, start):
+    def test_examples_follow_the_paper(self, key, offensive, held, clean_from):
         model = make_model_store().load(f"configs/baa.ini:{key}")
         taa = model.taa_config
 
@@ -2418,8 +2418,10 @@ class TestTrackedBaaLbpRegression:
         assert [t.ticker for t in model.defensive_tickers] == self.DEFENSIVE
         assert model.num_assets == held
         assert model.num_defensive_assets == 3
-        # Each example starts at its earliest fully-clean window.
-        assert model.start_date == start
+        # Every published example starts on the catalog's common baseline
+        # (#373), which must not be earlier than this model's own fully-clean
+        # window: a canary with no score would force the model defensive.
+        assert model.start_date == date(2008, 7, 1) >= clean_from
 
     @pytest.mark.parametrize("key", ["BAA-Aggressive", "BAA-Balanced"])
     def test_per_universe_lbp_configs_and_warmup(self, key):

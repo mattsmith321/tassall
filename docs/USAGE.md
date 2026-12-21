@@ -145,8 +145,11 @@ destination copy when a destination is configured, otherwise the local
 site readers see was updated. Publish never opens Excel: a summary workbook
 is still written when asked for, or at 50 or more runs, and its path is
 printed. The engine
-root has no `[publish]` table, so each example uses its own dates and the
-site stays local. The models page lists the start years when they differ.
+root has no `[publish]` table, so each example uses the dates in its own
+config and the site stays local. The published examples share a July 2008
+start, set in their configs. The models page lists the start years when they
+differ. A committed copy of the engine examples' site is in `examples/site/`
+(see `examples/README.md`).
 Every page's header shows when the run started, for example "Run of December
 17, 2026 at 7:16 AM Central Standard Time": the build machine's local time
 and its zone name.
