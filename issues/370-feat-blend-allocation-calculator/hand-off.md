@@ -503,3 +503,17 @@ the two months.
   D7 specify.
 - Not verified here: a real click on Copy in a visible Edge window. The
   four clipboard paths pass with the clipboard stubbed.
+
+## Post-review change (Claude, 2026-12-21)
+
+Two items from the implementation review are closed.
+
+- **Blocked card intro.** At the owner's request a blocked card's intro is
+  now its first sentence only ("From the final {month} signals."). The
+  sentences about typing balances are left off a card with no inputs.
+  Changed: `_calculator_intro` in `web.py`, one assertion in
+  `test_calculator_block_sentences`, the D6 `intro` row and the review log
+  in the spec, and one sentence in `docs/layers/presentation.md`.
+- **Copy on a real click.** The owner clicked "Copy as text" in a visible
+  browser window on the published scratch page and confirmed it works. That
+  completes browser check 12.

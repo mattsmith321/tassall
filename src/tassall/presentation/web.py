@@ -552,9 +552,10 @@ def _calculator_intro(card: BlendAllocation) -> str:
         sentences.append(
             "A common price day is not available for the tactical sleeves."
         )
-    sentences.append(
-        f"Type one account's balances at the end of {month}. Nothing typed here is saved or added to the site."
-    )
+    if not card.blocked_reason:
+        sentences.append(
+            f"Type one account's balances at the end of {month}. Nothing typed here is saved or added to the site."
+        )
     return " ".join(sentences)
 
 

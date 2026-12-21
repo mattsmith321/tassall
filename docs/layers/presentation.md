@@ -476,8 +476,9 @@ of the amount invested when it is not.
 `BlendSignals.allocation`. It composes every sentence (title, intro, the
 rebalance note, the notes for each box state, the estimate notes and the
 block message) and passes the engine's shares through unrounded. It does no
-arithmetic. A blocked allocation gives a card with one sentence and no
-table.
+arithmetic. A blocked allocation gives a card with a one-sentence intro, the
+block message and no table; the intro's sentences about typing balances are
+left off.
 
 This card is the one place the report page does arithmetic. It is a named
 exception to the zero-computation rule and is limited to the following, all

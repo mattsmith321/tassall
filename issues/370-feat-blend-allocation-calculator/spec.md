@@ -410,7 +410,7 @@ Keys:
 | Key | Value |
 |-----|-------|
 | `title` | `Allocation calculator for {Tm}` |
-| `intro` | `From the final {Bm} signals.` then the price sentence, then `Type one account's balances at the end of {Bm}. Nothing typed here is saved or added to the site.` The price sentence follows `allocation.prices_basis`: `shared` gives `The tactical sleeves' prices run through {day}.`; `mixed` gives `A common price day is not available for the tactical sleeves.`, which covers days that differ and a day that is missing; `none` gives no sentence. |
+| `intro` | `From the final {Bm} signals.` then the price sentence, then `Type one account's balances at the end of {Bm}. Nothing typed here is saved or added to the site.` The price sentence follows `allocation.prices_basis`: `shared` gives `The tactical sleeves' prices run through {day}.`; `mixed` gives `A common price day is not available for the tactical sleeves.`, which covers days that differ and a day that is missing; `none` gives no sentence. A blocked card has only the first sentence: it has nothing to type into. |
 | `message` | `None` when available; otherwise `No figures for {Tm}. ` plus the block sentence below |
 | `rebalance` | `allocation.rebalance_due` |
 | `rebalance_note` | `{Tm} is a rebalance month for this blend.` or `{Tm} is not a rebalance month for this blend.` |
@@ -1037,3 +1037,6 @@ Update in this change:
 - v6 (2026-12-20): review #5, GO. One wording refinement folded in the
   rounding rationale: a whole-dollar target left slightly low is among the
   largest fractions, not necessarily the largest. No change to the rule.
+- After the implementation review (2026-12-21), at the owner's request: a
+  blocked card's intro is its first sentence only. The sentences about
+  typing balances are left off a card that has no inputs.

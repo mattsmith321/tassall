@@ -1337,6 +1337,8 @@ def test_calculator_block_sentences(reason, fields, sentence):
     )
     data = _calculator(card)
     assert data["message"] == f"No figures for December 2026. {sentence}"
+    # A blocked card has nothing to type into, so the intro does not ask.
+    assert data["intro"] == "From the final November 2026 signals."
     assert data["title"] == "Allocation calculator for December 2026"
     assert data["rebalance"] is False
     assert data["funds"] == []
