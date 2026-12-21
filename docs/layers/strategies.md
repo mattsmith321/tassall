@@ -172,6 +172,11 @@ Weight mechanics (PV-verified):
   disagree.
 - `rebalance_frequency = "none"` → start at target, drift forever.
 - Weights renormalize to sum to 1.0 every period.
+- `AllocationSeries.rebalance_due` records the scheduled resets on the trading
+  index plus one label. An eligibility reset on re-entry is separate.
+  `closing_weights` records each period after drift and before the next reset,
+  including the last row. A composite gap is all-NaN. Membership portfolios
+  leave closing weights unset.
 
 PORTFOLIO tickers may be flat model references written as
 `MODEL|Section-Name`, mixed with ordinary tickers. Orchestrator runs each

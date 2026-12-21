@@ -144,7 +144,9 @@ live in the layer docs. These are the rules that apply everywhere:
 - **Layer boundaries** — no layer skips a contract or reaches across
   boundaries; `shift(1)` in Allocation only; warmup truncation in
   Simulation only; resampling owned by Indicator; Presentation does zero
-  computation. Full invariant statements:
+  computation, with one named exception: the blend allocation calculator
+  (#370) does arithmetic on figures the reader typed, using shares the
+  engine published. Full invariant statements:
   `docs/ARCHITECTURE.md` → "Cross-Layer Invariants".
 - **`validate_frequency_compatibility(prices, model)`** stays immediately
   after `market_data.fetch()` in the Orchestrator — do not move or remove

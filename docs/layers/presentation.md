@@ -17,7 +17,10 @@ Render backtest results for human consumption. **Zero computation** — all
 values come from `MetricsResult` / `BacktestResult`; if something must be
 calculated to render it, it belongs in Analytics. One sanctioned exception:
 resampling period returns to annual rows for a table is presentational
-grouping, not business logic.
+grouping, not business logic. One named exception on the static site: the
+blend allocation calculator (#370) does arithmetic on figures the reader
+typed, using shares the engine published. It computes no model figure. See
+"The allocation calculator" under Product 3.
 
 Every figure displayed on the static site comes from a run result or a shared
 workbook table. The site arranges, formats, colours and scales those values.
@@ -449,6 +452,62 @@ different publish overrides. Either can change the pick.
 Fixed-weight portfolios show their configured holdings. The Orchestrator
 resolves each model sleeve through Model Store and supplies its report link.
 
+**The allocation calculator (#370).** Under the two cards, the same blends show an allocation calculator for the
+month the final signals apply to. The reader types one account's balances at
+the end of the finished month: a cash or money market amount that sits
+outside the model, with an optional target, and one balance per fund. The
+card shows each fund's dollar target and change, and lists the trades as
+steps: the sales, a wait for them to clear, the purchases, and the cash left
+over.
+
+One checkbox picks how the targets are set. Unticked, the account keeps its
+own percentages: each fund's balance goes where the engine's `moves` send
+it, so only a sleeve whose holdings change trades. Ticked, the total less
+cash is split by the blend's target weights. The box starts ticked when the
+target month is a rebalance month for the blend.
+
+The table has three percent columns. Actual % is each typed balance as a
+share of the fund balances typed. Expected % is published by the engine: the
+blend's own fund mix at the end of the finished month. Target % is the
+published target weight when the box is ticked, and each target as a share
+of the amount invested when it is not.
+
+`web.py` builds the card's data in `_blend_calculator` from
+`BlendSignals.allocation`. It composes every sentence (title, intro, the
+rebalance note, the notes for each box state, the estimate notes and the
+block message) and passes the engine's shares through unrounded. It does no
+arithmetic. A blocked allocation gives a card with a one-sentence intro, the
+block message and no table; the intro's sentences about typing balances are
+left off.
+
+This card is the one place the report page does arithmetic. It is a named
+exception to the zero-computation rule and is limited to the following, all
+on figures the reader typed:
+
+- Reading an input: `$`, commas and spaces are dropped, a blank is 0, and a
+  value is rounded to whole dollars. A value that is not a number or is
+  negative, and an amount or a total above $100,000,000, is a problem and no
+  target is shown.
+- Sums: the fund balances, the total, and the amount to invest (the total
+  less the cash target).
+- Targets: the amount to invest times a published target weight, or the
+  typed balances carried along the published `moves`.
+- Rounding in `apportionDollars`: every target is rounded down, and the
+  dollars still missing go to the largest fractions, the earlier row first.
+  Targets are whole, never negative, and sum to the amount to invest.
+- Percentages of the typed figures, and each change as target less balance.
+
+`calculatorFigures` holds all of it and returns every cell's text, which the
+table and the copied text both use. The page computes no model figure: the
+holdings, target weights, expected weights, the split of a shared fund, the
+moves and the rebalance flag all come from Analytics.
+
+The page stores and sends nothing: no `localStorage`, `sessionStorage`,
+cookie or request, and a reload clears the inputs. "Copy as text" is the
+reader's own export, made on their click. It reports "Copied" only when the
+clipboard write resolved or the `execCommand` fallback returned true.
+"Clear" empties the inputs and keeps the checkbox.
+
 Monthly tactical reports with eligible decisions show a Signals tab after
 Summary. The Summary card links to it. The two cards show the final decision
 and the provisional decision for their respective target months. `web.py`
@@ -751,8 +810,10 @@ step and resolves model arity during preflight.
 Condensed from `docs/DECISIONS.md` (full rationale there) plus decisions
 that so far live only in code/spec docs:
 
-- **Zero computation, one exception** — annual resampling for display is
-  grouping, not calculation; everything else comes precomputed.
+- **Zero computation, two exceptions** - annual resampling for display is
+  grouping, not calculation; the blend allocation calculator (#370) does
+  arithmetic on the reader's own typed figures with engine-published shares;
+  everything else comes precomputed.
 - **`render()` receives `Model`** — supersedes the original "never receives
   Model" rule; the Parameters tab and rf-tab gating made it unavoidable.
 - **`xlsxwriter` only** — no `openpyxl` in src.

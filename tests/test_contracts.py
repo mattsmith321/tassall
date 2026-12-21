@@ -4,9 +4,12 @@ from datetime import date
 import pytest
 
 from tassall.contracts import (
+    AllocationSeries,
+    BlendAllocation,
     BlendSignals,
     CurrentModelSignal,
     DecisionReason,
+    FundAllocation,
     LbpConfig,
     MetricsResult,
     Model,
@@ -19,6 +22,7 @@ from tassall.contracts import (
     RunSummaryRecord,
     SignalContextTable,
     SignalScoreRow,
+    SleeveMove,
     SleeveSignal,
     TaaConfig,
     TickerConfig,
@@ -195,3 +199,10 @@ def test_blend_signal_contracts():
     assert fields(MetricsResult)[-1].default is None
     assert SleeveSignal.__dataclass_params__.frozen
     assert BlendSignals.__dataclass_params__.frozen
+    for record in (BlendAllocation, FundAllocation, SleeveMove):
+        assert record.__dataclass_params__.frozen
+    assert fields(BlendSignals)[-1].default is None
+    assert {f.name: f.default for f in fields(AllocationSeries)[-2:]} == {
+        "closing_weights": None,
+        "rebalance_due": None,
+    }

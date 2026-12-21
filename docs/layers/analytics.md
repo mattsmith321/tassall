@@ -195,6 +195,26 @@ only a started tactical signal whose period label matches its own. A shared
 price date appears when all matching signals carry that date. A price stamp
 ahead of the as-of date also suppresses the current card's shared date.
 
+Every `BlendSignals` carries a `BlendAllocation` in its `allocation` field
+(#370): the shares behind the report's allocation calculator, or one reason
+the card is blocked. The balance month is `final_end` and the target month is
+`final_target`.
+The calculator on each blend report reads the held decision one monthly label
+before the balance month and the target decision at the balance label.
+It uses the host's closing sleeve weights for Expected % and to divide each
+shared balance between its owners. An unchanged sleeve retains each fund.
+A changed sleeve pools its share and distributes it by its new holdings.
+Rebalanced targets use configured sleeve weights. Next-close returns and
+within-month drift of a multi-fund sleeve make the closing estimates approximate.
+The price day comes only from included tactical signals.
+
+A negative weight, membership portfolio, unusable closing weights or missing
+target-month schedule blocks the calculator. Zero-weight sleeves contribute
+no funds or decision checks. The host still needs every constituent live.
+A missing run, portfolio sleeve, unsupported tactical cadence, pending prices,
+missing stance or empty holdings also blocks the entire calculation. Analytics
+publishes the first reason in that order, with the affected sleeve and month.
+
 ## Compute pipeline for `AnalyticsLayer.compute(result, model, run_context, *, sleeves=())`
 
 1. **Annualisation factor** from `trading_frequency`

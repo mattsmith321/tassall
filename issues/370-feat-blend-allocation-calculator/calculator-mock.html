@@ -1,0 +1,556 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Allocation calculator mock (#370)</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+/* Tassall report prototype - shared style. No outside files: opens from a synced Drive folder. */
+.viz-root {
+  color-scheme: light;
+  --page: #e9ecef;
+  --surface-1: #ffffff;
+  --text-primary: #172D3D;   /* the logo's navy */
+  --text-secondary: #5d6b76;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --series-1: #2878D0;   /* the model: the logo's blue line */
+  --series-2: #D65A47;   /* the benchmark: the logo's red line */
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --pole-good: #008a17;  /* heat maps: green = better / gain */
+  --pole-bad: #ec4647;   /*            red   = worse / loss */
+  --neutral: #efefef;
+  --link: #1757ac;
+  --wash: rgba(40, 120, 208, 0.10);
+  --head: #eaeef2;       /* table header band: solid, because the models header pins over scrolling rows */
+  --stripe: #f5f7f9;     /* every second table row */
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface-1: #191919;
+    --text-primary: #E7EDF3;
+    --text-secondary: #9aa6b0;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    --series-1: #338ced;
+    --series-2: #eb6263;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --pole-good: #0aac23;
+    --pole-bad: #eb6263;
+    --neutral: #383838;
+    --link: #84b9f3;
+    --wash: rgba(51, 140, 237, 0.14);
+    --head: #262a2e;
+    --stripe: #1f2123;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--text-primary);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+main { max-width: 1280px; margin: 0 auto; padding: 8px 20px 40px; }
+header.site {
+  max-width: 1280px; margin: 0 auto; padding: 14px 20px 6px;
+  display: flex; align-items: center; gap: 22px; flex-wrap: wrap;
+}
+header.site .brand { display: block; line-height: 0; }
+header.site .brand picture, header.site .brand img { display: block; height: 36px; width: auto; }
+header.site nav { display: flex; gap: 4px; flex-wrap: wrap; }
+header.site nav a { color: var(--link); padding: 5px 10px; border-radius: 8px; font-size: 14px; }
+header.site nav a:hover { text-decoration: none; background: var(--surface-1); }
+header.site nav a.on { color: var(--text-primary); background: var(--surface-1); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
+header.site .asof { margin-left: auto; }
+header.site .asof, footer.site { color: var(--text-secondary); font-size: 12.5px; }
+footer.site { max-width: 1280px; margin: 0 auto; padding: 0 20px 32px; }
+
+h1 { font-size: 26px; line-height: 1.2; margin: 10px 0 4px; font-weight: 650; letter-spacing: -0.01em; }
+h2 { font-size: 16px; margin: 0 0 2px; font-weight: 650; }
+.lede { color: var(--text-secondary); margin: 0 0 14px; max-width: 80ch; }
+.sub { color: var(--text-secondary); font-size: 12.5px; margin: 0 0 10px; }
+.crumb { font-size: 13px; margin-top: 4px; display: inline-block; }
+
+.card {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px 18px; margin: 0 0 16px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+.grid2 > .card { margin: 0; min-width: 0; }
+.stack { margin-bottom: 16px; }
+
+/* tags and filters */
+.tag {
+  display: inline-block; font-size: 11.5px; line-height: 1; padding: 4px 7px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; vertical-align: middle;
+}
+.tag.solid { background: var(--text-primary); color: var(--surface-1); border-color: transparent; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 16px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+select.pick {
+  font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px;
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+}
+input.search {
+  font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 8px; min-width: 200px; margin-left: auto;
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+}
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button {
+  font: inherit; font-size: 12px; padding: 3px 9px; border: 0; cursor: pointer;
+  background: transparent; color: var(--text-secondary);
+}
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+
+/* stat tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); }
+.tile .label { color: var(--text-secondary); font-size: 12.5px; }
+.tile .value { font-size: 25px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; }
+.tile .vs { color: var(--text-secondary); font-size: 12.5px; }
+
+/* tables */
+.scroll { overflow-x: auto; }
+/* A scroll area stops a sticky header reaching the window, so the models table drops it while it fits. */
+.scroll.fits { overflow-x: visible; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 9px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child, th.l, td.l { text-align: left; }
+thead th { font-weight: 600; font-size: 12.5px; color: var(--text-primary); background: var(--head); border-bottom: 1px solid var(--axis); vertical-align: bottom; }
+tbody tr:last-child td { border-bottom: 0; }
+/* Stripe every second row, but not the heat grid (every cell is coloured) or a group heading row.
+   :where() keeps the rule weak, so a heat colour or a row highlight always wins over the stripe. */
+:where(table:not(.heatgrid) tbody tr:nth-child(even):not(.group)) > td { background: var(--stripe); }
+tr.group td { font-weight: 650; padding-top: 14px; color: var(--text-primary); border-bottom: 1px solid var(--axis); }
+td.note { white-space: normal; color: var(--text-secondary); text-align: left; min-width: 28ch; }
+table.kv td:first-child { color: var(--text-secondary); width: 40%; white-space: normal; }
+table.kv td { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+
+table.master { font-size: 13px; }
+table.master th, table.master td { padding: 6px 8px; }
+/* The rule under the header is a shadow, not a border: a collapsed border stays behind when the header pins. */
+table.master thead th { position: sticky; top: 0; background: var(--head); z-index: 1; cursor: pointer; user-select: none; white-space: normal; min-width: 62px; border-bottom: 0; box-shadow: inset 0 -1px 0 var(--axis); }
+table.master thead th .arrow { display: inline-block; width: 10px; color: var(--text-primary); }
+table.master td.name { white-space: normal; min-width: 200px; max-width: 290px; }
+table.master td.name a { font-weight: 600; }
+table.master td.name .tag { white-space: normal; line-height: 1.25; }
+table.master td.fam { white-space: normal; min-width: 96px; max-width: 150px; }
+table.master td.none { text-align: left; color: var(--text-secondary); white-space: normal; }
+table.master td.heat, table.heatgrid td.heat { border-bottom: 2px solid var(--surface-1); border-right: 2px solid var(--surface-1); }
+table.heatgrid { font-size: 12.5px; }
+table.heatgrid th, table.heatgrid td { padding: 4px 6px; text-align: center; }
+table.heatgrid td.yr, table.heatgrid th.yr { text-align: left; font-weight: 600; }
+table.heatgrid td.yr { color: var(--text-secondary); }
+table.heatgrid td.tot { font-weight: 650; }
+td.heat { color: var(--text-primary); }
+.scale { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 12px; margin: 8px 0 0; }
+.scale .ramp { display: inline-flex; }
+.scale .ramp i { width: 18px; height: 10px; display: block; }
+
+/* small in-row meter */
+.meter { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: var(--wash); vertical-align: middle; margin-right: 8px; overflow: hidden; }
+.meter b { display: block; height: 100%; background: var(--series-1); border-radius: 3px; }
+
+/* whole split into parts (blend constituents) */
+.parts { display: flex; height: 28px; gap: 2px; margin: 10px 0 8px; }
+.parts span { display: flex; align-items: center; padding-left: 7px; color: #fff; font-size: 12.5px; font-weight: 600; border-radius: 4px; min-width: 0; overflow: hidden; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--text-secondary); font-size: 12.5px; margin: 6px 0 0; }
+.legend .k { display: inline-flex; align-items: center; gap: 6px; }
+.legend .sw { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.legend .sw.box { height: 10px; width: 10px; }
+
+/* charts */
+figure.chart { margin: 0 0 16px; }
+.grid2 > figure.chart { margin: 0; }
+.chart-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.plot { position: relative; margin-top: 6px; }
+.plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+.plot text { fill: var(--text-secondary); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.plot .endlabel { fill: var(--text-primary); font-weight: 600; }
+.tip {
+  position: absolute; pointer-events: none; z-index: 5; min-width: 130px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14); padding: 8px 10px; font-size: 12.5px; white-space: nowrap;
+}
+.tip .t { color: var(--text-secondary); margin-bottom: 4px; }
+.tip .r { display: flex; align-items: center; gap: 8px; }
+.tip .r b { font-weight: 650; margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; }
+.tip .r i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
+
+details { margin-top: 10px; }
+details > summary { cursor: pointer; color: var(--link); font-size: 13px; }
+details[open] > summary { margin-bottom: 8px; }
+.signal { font-size: 16px; font-weight: 650; margin: 6px 0 2px; }
+.sigcard h3 { font-size: 13.5px; font-weight: 650; margin: 18px 0 6px; display: flex; align-items: center; gap: 8px; }
+.sigcard h3 .step { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; align-items: center; justify-content: center; font-size: 12px; background: var(--text-primary); color: var(--surface-1); }
+.sigcard h3.unused { color: var(--text-secondary); font-weight: 600; } .sigcard h3.unused span { font-weight: 400; }
+.call { display: flex; align-items: center; gap: 12px; margin: 12px 0 4px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--wash); }
+.call .stance { font-size: 12.5px; font-weight: 700; letter-spacing: .02em; padding: 5px 10px; border-radius: 999px; color: #fff; }
+.call.offensive .stance { background: var(--pole-good); } .call.defensive .stance { background: var(--series-4); color: #0b0b0b; }
+.call .what { font-size: 17px; } .call .what b { font-weight: 700; }
+table.sig td.num, table.sig th.num { width: 34px; color: var(--text-secondary); }
+table.sig tr.win td { background: var(--wash); font-weight: 650; }
+table.sig .pick { font-size: 11px; font-weight: 600; margin-left: 8px; padding: 2px 7px; border-radius: 999px; background: var(--series-1); color: #fff; }
+table.sig.dim { opacity: .6; }
+.result { margin: 8px 0 0; font-size: 13.5px; }
+.nodata { margin: 18px 0 6px; padding: 14px; border-radius: 10px; border: 1px dashed var(--axis); color: var(--text-secondary); }
+/* The "Show all" control under a long score table reads as a link, not a browser button. */
+.sigcard button.more { font: inherit; font-size: 12.5px; margin: 6px 0 0; padding: 0; border: 0; background: none; color: var(--link); cursor: pointer; }
+.sigcard button.more:hover { text-decoration: underline; }
+
+
+/* page tabs on a model report */
+.tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--axis); margin: 4px 0 16px; }
+.tabs button {
+  font: inherit; font-size: 14px; padding: 8px 13px; border: 0; background: transparent; cursor: pointer;
+  color: var(--text-secondary); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 6px 6px 0 0;
+}
+.tabs button:hover { color: var(--text-primary); background: var(--surface-1); }
+.tabs button[aria-selected="true"] { color: var(--text-primary); font-weight: 650; border-bottom-color: var(--series-1); background: var(--surface-1); }
+.panel[hidden] { display: none; }
+
+/* home and catalog pages */
+.notice {
+  border: 1px solid var(--border); border-left: 3px solid var(--series-4); background: var(--surface-1);
+  border-radius: 8px; padding: 8px 12px; color: var(--text-secondary); font-size: 13px; margin: 0 0 16px;
+}
+h2.section { font-size: 19px; margin: 26px 0 10px; }
+.deploy-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 14px; margin-bottom: 4px; }
+.deploy-head .name { font-size: 21px; font-weight: 650; }
+.deploy-head .vec { font-size: 17px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; font-size: 11.5px; font-weight: 600; line-height: 1; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.pill.live { background: var(--pole-good); color: #fff; border-color: transparent; }
+td.wrapcell { white-space: normal; text-align: left; min-width: 22ch; }
+td .small, .small { color: var(--text-secondary); font-size: 12px; }
+tr.traded td { background: var(--wash); }
+tr.total td { font-weight: 650; border-top: 1px solid var(--axis); }
+.linkcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.linkcards a { display: block; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); }
+.linkcards a:hover { text-decoration: none; border-color: var(--series-1); }
+.linkcards a b { display: block; font-size: 15px; margin-bottom: 2px; color: var(--link); }
+.linkcards a:hover b { text-decoration: underline; }
+.linkcards a span { color: var(--text-secondary); font-size: 13px; }
+.qa h2 { margin-bottom: 4px; }
+.qa p { margin: 0; max-width: 90ch; }
+.metricline { display: block; white-space: nowrap; }
+table.families { table-layout: fixed; min-width: 1080px; font-size: 13px; }
+table.families th, table.families td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
+table.families td.wrapcell { min-width: 0; }
+table.families th:nth-child(1) { width: 15%; } table.families th:nth-child(2) { width: 17%; }
+table.families th:nth-child(3) { width: 9%; }  table.families th:nth-child(4) { width: 17%; }
+table.families th:nth-child(5) { width: 7%; }  table.families th:nth-child(6) { width: 11%; }
+table.families th:nth-child(7) { width: 11%; } table.families th:nth-child(8) { width: 13%; }
+table.families tr.group td { white-space: normal; }
+
+@media (max-width: 700px) {
+  main { padding: 6px 12px 32px; }
+  .grid2 { grid-template-columns: 1fr; }
+  input.search { margin-left: 0; width: 100%; }
+}
+@media print {
+  .filters, details > summary { display: none; }
+  .card { break-inside: avoid; }
+}
+
+.call .stance { text-transform: capitalize; }
+
+table.sleeves td, table.sleeves th { white-space: normal; vertical-align: middle; }
+table.sleeves .stance { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px; color: #fff; text-transform: capitalize; }
+table.sleeves .stance.offensive { background: var(--pole-good); } table.sleeves .stance.defensive { background: var(--series-4); color: #0b0b0b; }
+table.sleeves td.held { font-weight: 650; }
+
+/* ---- #370 mock ---- */
+.mocknote { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin: 14px 0 6px; font-size: 13px; color: var(--text-secondary); }
+.mocknote button { font: inherit; font-size: 12.5px; padding: 0; border: 0; background: none; color: var(--link); cursor: pointer; }
+.calc { margin-top: 16px; }
+.calc .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 10px 0 12px; }
+.calc .seg button { font-size: 13px; padding: 6px 12px; }
+.calc label.check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
+.calc .hint { color: var(--text-secondary); font-size: 12.5px; }
+.calc button.clear { font: inherit; font-size: 12.5px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); cursor: pointer; }
+.calc button.clear:hover { color: var(--text-primary); }
+table.calc-table { max-width: 960px; }
+table.calc-table td, table.calc-table th { vertical-align: middle; }
+table.calc-table input { font: inherit; font-size: 13.5px; font-variant-numeric: tabular-nums; text-align: right; width: 124px; padding: 5px 8px; border-radius: 7px; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--axis); }
+table.calc-table input.bad { border-color: var(--pole-bad); }
+table.calc-table td.fund { font-weight: 650; }
+table.calc-table td.muted { color: var(--text-secondary); font-weight: 400; }
+table.calc-table tr.total td { font-weight: 650; border-top: 1px solid var(--axis); }
+.calc .prov { font-size: 11px; font-weight: 600; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--series-4); color: #0b0b0b; white-space: nowrap; }
+.calc .warn { border: 1px solid var(--border); border-left: 3px solid var(--series-4); border-radius: 8px; padding: 8px 12px; font-size: 13px; margin: 0 0 12px; max-width: 760px; }
+.calc .warn.plain { border-left-color: var(--series-1); }
+.calc .foot { color: var(--text-secondary); font-size: 12.5px; margin: 10px 0 0; max-width: 960px; }
+.calc ul.foot { padding-left: 18px; }
+.calc ul.foot li { margin: 2px 0; }
+.calc h3 { font-size: 13.5px; margin: 14px 0 4px; }
+.calc ol.steps { margin: 0; padding-left: 22px; font-size: 13.5px; }
+.calc ol.steps li { margin: 2px 0; }
+.calc p.leaves { font-size: 13.5px; margin: 4px 0 0; }
+.calc .buttons { margin-left: auto; display: flex; gap: 8px; }
+table.calc-table td.pct { color: var(--text-secondary); }
+table.calc-table td.pct.used { color: var(--text-primary); font-weight: 650; }
+table.calc-table th.used { text-decoration: underline; text-underline-offset: 3px; }
+</style></head><body class="viz-root"><main>
+<p class="mocknote">Mock for issue #370: the allocation calculator on a blend's Signals tab. A made-up blend of four engine example models, rebalanced each quarter, with made-up shares, as it would be published on December 16. The two cards above the calculator are the existing Signals tab. November's holdings (not on the page today) were TDM in VEU, TDM (two assets) in VEU and SPY, ADM in TLT and BAA-Aggressive in QQQ. Type in the balance column to try it.
+<button type="button" id="mock-fill">Fill in example balances</button> &middot; <button type="button" id="mock-split">Show the month where TDM also moves, from VEU to SPY</button> &middot; <button type="button" id="mock-wait">Show the state where a sleeve is waiting for prices</button></p>
+<h1 style="margin:14px 0 2px">Example blend</h1>
+<div class="tabs" role="tablist"><button>Summary</button><button aria-selected="true">Signals</button><button>Active Returns</button><button>Metrics</button><button>Annual Returns</button><button>Monthly Returns</button><button>Drawdowns</button><button>Rolling Returns</button><button>Settings</button></div>
+<div class="grid2"><div class="card sigcard"><h2>November 2026 signals for December 2026</h2><p class="sub">Final. Prices through Nov 30, 2026.</p><div class="scroll"><table class="sleeves"><thead><tr><th class="l">Sleeve</th><th>Target weight</th><th class="l">Stance</th><th class="l">Holds</th></tr></thead><tbody><tr><td class="l"><a href="#">TDM</a></td><td>50%</td><td class="l"><span class="stance offensive">offensive</span></td><td class="l held" id="first-holds">VEU</td></tr><tr><td class="l"><a href="#">TDM (two assets)</a></td><td>20%</td><td class="l"><span class="stance offensive">offensive</span></td><td class="l held">VEU and SPY</td></tr><tr><td class="l"><a href="#">ADM</a></td><td>20%</td><td class="l"><span class="stance defensive">defensive</span></td><td class="l held">TLT</td></tr><tr><td class="l"><a href="#">BAA-Aggressive</a></td><td>10%</td><td class="l"><span class="stance defensive">defensive</span></td><td class="l held">DBC</td></tr></tbody></table></div><p class="result">Select a linked sleeve to open its report.</p></div><div class="card sigcard"><h2>Current data (as of Dec 16, 2026) for January 2027</h2><p class="sub">Provisional until December 2026 is finished.</p><div class="scroll"><table class="sleeves"><thead><tr><th class="l">Sleeve</th><th>Target weight</th><th class="l">Stance</th><th class="l">Leaning to</th></tr></thead><tbody><tr><td class="l"><a href="#">TDM</a></td><td>50%</td><td class="l"><span class="stance defensive">defensive</span></td><td class="l held">BND</td></tr><tr><td class="l"><a href="#">TDM (two assets)</a></td><td>20%</td><td class="l"><span class="stance defensive">defensive</span></td><td class="l held">BND</td></tr><tr><td class="l"><a href="#">ADM</a></td><td>20%</td><td class="l"><span class="stance defensive">defensive</span></td><td class="l held">TLT</td></tr><tr><td class="l"><a href="#">BAA-Aggressive</a></td><td>10%</td><td class="l"><span class="stance offensive">offensive</span></td><td class="l held">QQQ</td></tr></tbody></table></div><p class="result">Select a linked sleeve to open its report.</p></div></div>
+<div class="card calc" id="calc"></div>
+</main><script>(function () {
+  'use strict';
+  /* What the engine would publish. Every share, tag, note and message is worked out and worded by the engine. */
+  var CALC = {"title": "Allocation calculator for December 2026", "intro": "From the final November 2026 signals. The tactical sleeves' prices run through Nov 30, 2026. Type one account's balances at the end of November 2026. Nothing typed here is saved or added to the site.", "message": null, "rebalance": false, "rebalance_note": "December 2026 is not a rebalance month for this blend.", "balance_heading": "Balance at end of November 2026", "target_heading": "Target for December 2026", "copy_heading": "Example blend - allocation for December 2026", "expected_note": "Expected %: where the blend itself stood at the end of November 2026, from its target weights at the last rebalance and each sleeve's returns since.", "basis_notes": ["TDM (two assets) holds several funds, counted at the weights it chose for November 2026. Expected % and the split of a shared fund are estimates for the end of November 2026."], "rebalance_notes": ["Rebalanced. The total, less cash, is split by the blend's target weights: TDM 50%, TDM (two assets) 20%, ADM 20%, BAA-Aggressive 10%."]};
+  var MONTHS = {"simple": {"funds": [{"name": "VEU", "tag": null, "expected": 0.61, "target": 0.6, "moves": [["VEU", 1]]}, {"name": "SPY", "tag": null, "expected": 0.098, "target": 0.1, "moves": [["SPY", 1]]}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]]}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]]}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]]}], "follow_notes": ["Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target.", "BAA-Aggressive moves from QQQ to DBC.", "TDM, TDM (two assets) and ADM keep their holdings."]}, "split": {"funds": [{"name": "SPY", "tag": null, "expected": 0.098, "target": 0.6, "moves": [["SPY", 1]]}, {"name": "VEU", "tag": null, "expected": 0.61, "target": 0.1, "moves": [["VEU", 0.16065573770491803], ["SPY", 0.839344262295082]]}, {"name": "TLT", "tag": null, "expected": 0.201, "target": 0.2, "moves": [["TLT", 1]]}, {"name": "DBC", "tag": "new for December", "expected": null, "target": 0.1, "moves": [["DBC", 1]]}, {"name": "QQQ", "tag": "held in November only", "expected": 0.091, "target": 0, "moves": [["DBC", 1]]}], "follow_notes": ["Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target.", "TDM moves from VEU to SPY.", "BAA-Aggressive moves from QQQ to DBC.", "TDM (two assets) and ADM keep their holdings.", "VEU was held by 2 sleeves. Its balance is counted as 83.9% TDM and 16.1% TDM (two assets), by the weights the sleeves had in the blend at the end of November 2026."]}};
+  var SWITCH = {"cell": "first-holds", "simple": "VEU", "split": "SPY", "to_split": "Show the month where TDM also moves, from VEU to SPY", "to_simple": "Show the month where only BAA-Aggressive moves"};
+  var FILL = {"cash": "2,000", "cash_target": "", "funds": {"VEU": "21,500", "SPY": "3,600", "TLT": "7,300", "QQQ": "3,100"}};
+  var WAITING = "No figures for December 2026. TDM (two assets) is waiting for prices for VEU.";
+  var month = MONTHS.simple;
+
+  function h(tag, props) {
+    var e = document.createElement(tag), i;
+    if (props) for (var k in props) {
+      if (k === 'class') { if (props[k]) e.className = props[k]; }
+      else if (k === 'text') e.textContent = props[k];
+      else if (k === 'on') for (var ev in props.on) e.addEventListener(ev, props.on[ev]);
+      else if (props[k] !== null && props[k] !== undefined) e.setAttribute(k, props[k]);
+    }
+    for (i = 2; i < arguments.length; i++) {
+      var c = arguments[i];
+      if (Array.isArray(c)) c.forEach(function (x) { if (x) e.appendChild(typeof x === 'string' ? document.createTextNode(x) : x); });
+      else if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    }
+    return e;
+  }
+  var LIMIT = 100000000;   /* the largest amount, and the largest total, the card works with */
+  function dollars(v) { return Math.round(v).toLocaleString('en-US'); }
+  function signed(v) { return v > 0 ? '+' + dollars(v) : v < 0 ? '-' + dollars(-v) : '0'; }
+  function share(v) { return (v * 100).toFixed(1) + '%'; }
+  /* Blank is zero. Anything that is not a plain amount is flagged and left out. */
+  function amount(text) {
+    var t = String(text || '').replace(/[$,\s]/g, '');
+    if (t === '') return { value: 0, blank: true, bad: false };
+    var n = Number(t);
+    if (!isFinite(n) || n < 0) return { value: 0, blank: false, bad: true };
+    if (Math.round(n) > LIMIT) return { value: 0, blank: false, bad: false, big: true };
+    return { value: Math.round(n), blank: false, bad: false };
+  }
+  /* Whole dollars that add up and are never negative: round each down, then hand the dollars still missing
+     to the lines with the largest fractions, the earlier line first on a tie. Nothing is snapped first. */
+  function whole(values, sum) {
+    var out = values.map(Math.floor), left = sum, order = values.map(function (v, i) { return i; });
+    out.forEach(function (v) { left -= v; });
+    order.sort(function (a, b) { return (values[b] - out[b]) - (values[a] - out[a]) || a - b; });
+    for (var k = 0; k < left && order.length; k++) out[order[k % order.length]] += 1;
+    return out;
+  }
+
+  /* The only arithmetic on the page: add what was typed, take off the cash, multiply by a published share, subtract,
+     and show a dollar figure as a percent of the typed total. Takes the published funds, the typed text and the box. */
+  function figures(funds, typed, rebalance) {
+    var cashNow = amount(typed.cash), cashTarget = amount(typed.cash_target);
+    var f = { badCash: cashNow.bad || !!cashNow.big, badCashTarget: cashTarget.bad || !!cashTarget.big, bad: cashNow.bad || cashTarget.bad,
+      big: !!cashNow.big || !!cashTarget.big, any: !cashNow.blank || !cashTarget.blank, held: 0, cashNow: cashNow.value, balances: [], badFunds: [] };
+    funds.forEach(function (fund) {
+      var a = amount(typed.funds[fund.name]);
+      f.balances.push(a.value); f.badFunds.push(a.bad || !!a.big); f.held += a.value; f.bad = f.bad || a.bad; f.big = f.big || !!a.big; f.any = f.any || !a.blank;
+    });
+    f.total = f.cashNow + f.held;
+    f.cash = cashTarget.blank ? f.cashNow : cashTarget.value;
+    f.invest = f.total - f.cash;
+    f.big = f.big || f.total > LIMIT;
+    f.problem = f.bad ? 'Enter amounts as plain dollar figures.' : f.big ? 'Amounts above $100,000,000 are not supported.' : f.cash > f.total ? 'The cash target is more than the total.'
+      : (f.any && !rebalance && f.held === 0) ? 'There are no fund balances to carry forward. Tick the box to split the total by the target weights.' : '';
+    f.show = f.any && !f.problem;
+    var raw = funds.map(function (fund, g) {
+      if (rebalance) return f.invest * fund.target;
+      var sum = 0;
+      funds.forEach(function (from, i) { from.moves.forEach(function (m) { if (m[0] === fund.name) sum += f.balances[i] * m[1]; }); });
+      return f.held > 0 ? sum * f.invest / f.held : 0;
+    });
+    f.targets = whole(raw, f.invest);
+    return f;
+  }
+
+  /* The trades in order: sales, a wait, purchases. Only arranges figures already worked out. */
+  function steps(funds, f) {
+    var sells = [], buys = [];
+    funds.forEach(function (fund, i) {
+      var change = f.targets[i] - f.balances[i];
+      if (change < 0) sells.push(f.targets[i] === 0 ? 'Sell all of ' + fund.name + ' ($' + dollars(-change) + ')' : 'Sell $' + dollars(-change) + ' of ' + fund.name);
+      if (change > 0) buys.push('Buy $' + dollars(change) + ' of ' + fund.name);
+    });
+    var wait = sells.length && buys.length ? [sells.length > 1 ? 'Wait for the sales to clear' : 'Wait for the sale to clear'] : [];
+    var list = sells.concat(wait, buys);
+    return { list: list, leaves: list.length ? 'This leaves about $' + dollars(f.cash) + ' in cash / money market.' : 'No trades.' };
+  }
+
+  function blank() { return { cash: '', cash_target: '', funds: {} }; }
+  var typed = blank();
+  var host = document.getElementById('calc');
+  var state = { rebalance: CALC.rebalance };
+  var cells, last = null;
+
+  function field(get, set, label, placeholder) {
+    var input = h('input', { type: 'text', inputmode: 'decimal', 'aria-label': label, placeholder: placeholder || '', value: get() });
+    input.addEventListener('input', function () { set(input.value); draw(); });
+    return input;
+  }
+
+  function build() {
+    host.textContent = '';
+    host.appendChild(h('h2', { text: CALC.title }));
+    host.appendChild(h('p', { class: 'sub', text: CALC.intro }));
+    var box = h('input', { type: 'checkbox' }); box.checked = state.rebalance;
+    box.addEventListener('change', function () { state.rebalance = box.checked; draw(); });
+    var copy = h('button', { type: 'button', class: 'clear', text: 'Copy as text' });
+    copy.addEventListener('click', function () { copyText(copy); });
+    var clear = h('button', { type: 'button', class: 'clear', text: 'Clear', on: { click: function () { typed = blank(); build(); } } });
+    host.appendChild(h('div', { class: 'controls' },
+      CALC.message ? null : h('label', { class: 'check' }, box, 'Rebalance to the target weights'),
+      CALC.message ? null : h('span', { class: 'hint', text: CALC.rebalance_note }),
+      CALC.message ? null : h('span', { class: 'buttons' }, copy, clear)));
+    if (CALC.message) { host.appendChild(h('p', { class: 'nodata', text: CALC.message })); cells = null; return; }
+
+    cells = { rows: [] };
+    var head = h('tr', null, h('th', { class: 'l', text: 'Holding' }), h('th', { text: CALC.balance_heading }), h('th', { text: 'Actual %' }),
+      h('th', { text: 'Expected %' }), h('th', { text: CALC.target_heading }), h('th', { text: 'Target %' }), h('th', { text: 'Change' }));
+    var body = h('tbody');
+    cells.cashNow = field(function () { return typed.cash; }, function (v) { typed.cash = v; }, 'Cash or money market balance');
+    cells.cashTarget = field(function () { return typed.cash_target; }, function (v) { typed.cash_target = v; }, 'Cash or money market target', 'unchanged');
+    cells.cashChange = h('td');
+    body.appendChild(h('tr', null, h('td', { class: 'l fund' }, 'Cash / money market', h('div', { class: 'small', text: 'outside the model' })),
+      h('td', null, cells.cashNow), h('td'), h('td'), h('td', null, cells.cashTarget), h('td'), cells.cashChange));
+    month.funds.forEach(function (fund) {
+      var row = { actual: h('td', { class: 'pct' }), target: h('td'), goal: h('td', { class: 'pct' }), change: h('td') };
+      row.input = field(function () { return typed.funds[fund.name] || ''; }, function (v) { typed.funds[fund.name] = v; }, fund.name + ' balance');
+      cells.rows.push(row);
+      body.appendChild(h('tr', null, h('td', { class: 'l fund' }, fund.name, fund.tag ? h('div', { class: 'small', text: fund.tag }) : null),
+        h('td', null, row.input), row.actual, h('td', { class: 'pct', text: fund.expected === null ? '' : share(fund.expected) }),
+        row.target, row.goal, row.change));
+    });
+    cells.total = [h('td'), h('td'), h('td'), h('td'), h('td'), h('td')];
+    body.appendChild(h('tr', { class: 'total' }, h('td', { class: 'l', text: 'Total' }), cells.total));
+    host.appendChild(h('div', { class: 'scroll' }, h('table', { class: 'calc-table' }, h('thead', null, head), body)));
+    cells.problem = h('p', { class: 'foot' }); host.appendChild(cells.problem);
+    cells.todo = h('div'); host.appendChild(cells.todo);
+    cells.note = h('ul', { class: 'foot' }); host.appendChild(cells.note);
+    host.appendChild(h('p', { class: 'foot', text: 'Actual % is each balance as a share of the fund balances typed. ' + CALC.expected_note + ' Target % is the blend\'s target weight when the box is ticked; otherwise it is each target as a share of the amount invested.' }));
+    CALC.basis_notes.forEach(function (line) { host.appendChild(h('p', { class: 'foot', text: line })); });
+    draw();
+  }
+
+  /* Every cell's text, worked out once. The table and the copied text both use it, so they always agree. */
+  function texts(f) {
+    var ok = f.any && !f.bad && !f.big;
+    var rows = month.funds.map(function (fund, i) {
+      var balance = f.balances[i];
+      return { name: fund.name, balance: dollars(balance),
+        actual: ok && f.held > 0 && balance > 0 ? share(balance / f.held) : '',
+        expected: fund.expected === null ? '' : share(fund.expected),
+        target: f.show ? dollars(f.targets[i]) : '',
+        goal: state.rebalance ? (fund.target > 0 ? share(fund.target) : '')
+          : (f.show && f.invest > 0 && f.targets[i] > 0 ? share(f.targets[i] / f.invest) : ''),
+        change: f.show ? signed(f.targets[i] - balance) : '' };
+    });
+    function some(key) { return rows.some(function (r) { return r[key] !== ''; }); }
+    return { rows: rows,
+      cash: { balance: dollars(f.cashNow), target: dollars(f.cash), change: f.show ? signed(f.cash - f.cashNow) : '' },
+      total: { balance: ok ? dollars(f.total) : '', actual: some('actual') ? '100.0%' : '', expected: '100.0%',
+        target: f.show ? dollars(f.total) : '', goal: some('goal') ? '100.0%' : '', change: f.show ? '0' : '' } };
+  }
+
+  function draw() {
+    if (!cells) return;
+    var f = figures(month.funds, typed, state.rebalance), t = texts(f);
+    cells.cashNow.className = f.badCash ? 'bad' : ''; cells.cashTarget.className = f.badCashTarget ? 'bad' : '';
+    cells.rows.forEach(function (r, i) {
+      r.input.className = f.badFunds[i] ? 'bad' : '';
+      r.actual.textContent = t.rows[i].actual; r.target.textContent = t.rows[i].target;
+      r.goal.textContent = t.rows[i].goal; r.change.textContent = t.rows[i].change;
+    });
+    cells.cashChange.textContent = t.cash.change;
+    ['balance', 'actual', 'expected', 'target', 'goal', 'change'].forEach(function (key, i) { cells.total[i].textContent = t.total[key]; });
+    cells.problem.textContent = f.problem; cells.problem.hidden = !f.problem;
+    cells.todo.textContent = '';
+    last = null;   /* nothing to copy unless the figures below are valid */
+    if (f.show) {
+      var s = steps(month.funds, f);
+      cells.todo.appendChild(h('h3', { text: 'What to do' }));
+      if (s.list.length) cells.todo.appendChild(h('ol', { class: 'steps' }, s.list.map(function (line) { return h('li', { text: line }); })));
+      cells.todo.appendChild(h('p', { class: 'leaves', text: s.leaves }));
+      last = { t: t, steps: s };
+    }
+    cells.note.textContent = '';
+    (state.rebalance ? CALC.rebalance_notes : month.follow_notes).forEach(function (line) { cells.note.appendChild(h('li', { text: line })); });
+  }
+
+  function pad(text, width, left) { text = String(text); while (text.length < width) text = left ? text + ' ' : ' ' + text; return text; }
+  function asText() {
+    var t = last.t, lines = [CALC.copy_heading,
+      state.rebalance ? 'Rebalanced to the target weights.' : 'Not rebalanced: the account keeps its own percentages.', ''];
+    function line(a, r) { lines.push(pad(a, 22, true) + pad(r.balance, 13) + pad(r.actual || '', 10) + pad(r.expected || '', 12) + pad(r.target, 13) + pad(r.goal || '', 10) + pad(r.change, 14)); }
+    line('Holding', { balance: 'Balance', actual: 'Actual %', expected: 'Expected %', target: 'Target', goal: 'Target %', change: 'Change' });
+    line('Cash / money market', t.cash);
+    t.rows.forEach(function (r) { line(r.name, r); });
+    line('Total', t.total);
+    lines.push('', 'What to do:');
+    last.steps.list.forEach(function (text, i) { lines.push((i + 1) + '. ' + text); });
+    lines.push(last.steps.leaves);
+    lines.push('', CALC.balance_heading + '. ' + CALC.target_heading + '.');
+    return lines.join('\n');
+  }
+  /* Copies only on the reader's click, and says "Copied" only when the copy went through. */
+  function copyText(button) {
+    function reset() { button.textContent = 'Copy as text'; }
+    function say(text) { button.textContent = text; setTimeout(reset, 1500); }
+    if (!last) { say('Nothing to copy yet'); return; }
+    var text = asText();
+    function fallback() {
+      var area = h('textarea'), ok = false; area.value = text; document.body.appendChild(area); area.select();
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(area);
+      say(ok ? 'Copied' : 'Copy failed');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { say('Copied'); }, fallback); else fallback();
+  }
+
+  function fill(values) { typed = JSON.parse(JSON.stringify(values || FILL)); build(); }
+  function setMonth(split) {
+    month = split ? MONTHS.split : MONTHS.simple;
+    document.getElementById(SWITCH.cell).textContent = split ? SWITCH.split : SWITCH.simple;
+    document.getElementById('mock-split').textContent = split ? SWITCH.to_simple : SWITCH.to_split;
+    build();
+  }
+  document.getElementById('mock-fill').addEventListener('click', function () { fill(); });
+  if (SWITCH) document.getElementById('mock-split').addEventListener('click', function () { setMonth(month === MONTHS.simple); });
+  document.getElementById('mock-wait').addEventListener('click', function () {
+    CALC.message = CALC.message ? null : WAITING;
+    this.textContent = CALC.message ? 'Show the normal state again' : 'Show the state where a sleeve is waiting for prices';
+    build();
+  });
+  build();
+  /* Mock-only shortcuts for screenshots: #demo, #demo-follow, #demo-rebalance, #demo-split, #text, #try=cash,cashtarget,fund... */
+  var hash = location.hash;
+  if (hash.indexOf('demo') > -1 || hash.indexOf('try=') > -1) {
+    if (hash.indexOf('rebalance') > -1) state.rebalance = true;
+    if (hash.indexOf('follow') > -1) state.rebalance = false;
+    if (SWITCH && hash.indexOf('split') > -1) setMonth(true);
+    var given = /try=([^&]*)/.exec(hash), values = null;
+    if (given) {
+      var parts = given[1].split(',');
+      values = { cash: parts[0], cash_target: parts[1], funds: {} };
+      month.funds.forEach(function (fund, i) { values.funds[fund.name] = parts[i + 2] || ''; });
+    }
+    fill(values);
+  }
+  if (hash.indexOf('text') > -1 && last) { document.body.appendChild(h('pre', { id: 'astext', text: asText() })); }
+})();
+</script></body></html>

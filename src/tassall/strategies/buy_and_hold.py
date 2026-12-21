@@ -216,17 +216,9 @@ def _build_portfolio_allocation(
         _all_live_periods(tickers, index, model, prices) if is_composite else None
     )
 
-    if model.portfolio_config.rebalance_frequency.lower() == "none":
-        rebal_dates = {index[0]}
-    else:
-        rebal_dates = set(
-            index.to_series()
-            .resample(model.portfolio_config.rebalance_frequency)
-            .first()
-            .dropna()
-            .values
-        )
-        rebal_dates.add(index[0])  # always start at target weights
+    schedule = _rebalance_schedule(index, model)
+    rebal_dates = set(schedule.index[schedule])
+    closing_weights = None
 
     if membership_mode:
         eligibility = _membership_eligibility(tickers, index, prices)
@@ -234,13 +226,14 @@ def _build_portfolio_allocation(
             asset_returns, tickers, rebal_dates, eligibility
         )
     else:
-        weights_rows = _portfolio_weight_rows(
+        weights_rows, closing_rows = _portfolio_weight_rows(
             asset_returns,
             tickers,
             weights_frac,
             rebal_dates,
             all_live,
         )
+        closing_weights = pd.DataFrame(closing_rows, index=index, columns=tickers)
 
     weights = pd.DataFrame(weights_rows, index=index, columns=tickers)
     possession = pd.Series("offensive", index=index, dtype=object)
@@ -256,7 +249,23 @@ def _build_portfolio_allocation(
         chosen_assets=chosen_assets,
         chosen_universe_assets={},
         signal_period=signal_period,
+        rebalance_due=schedule,
+        closing_weights=closing_weights,
     )
+
+
+def _rebalance_schedule(index: pd.DatetimeIndex, model: Model) -> pd.Series:
+    """Mark the first trading label of each rebalance bucket, one label ahead."""
+    assert model.portfolio_config is not None
+    if index.empty:
+        return pd.Series(index=index, dtype=bool)
+    next_label = index[-1] + pd.tseries.frequencies.to_offset(model.trading_frequency)
+    extended = index.append(pd.DatetimeIndex([next_label]))
+    frequency = model.portfolio_config.rebalance_frequency
+    dates = {index[0]}
+    if frequency.lower() != "none":
+        dates.update(extended.to_series().resample(frequency).first().dropna())
+    return pd.Series(extended.isin(dates), index=extended)
 
 
 def _portfolio_weight_rows(
@@ -265,8 +274,9 @@ def _portfolio_weight_rows(
     target_weights: list[float],
     rebal_dates: set[object],
     all_live: pd.Series | None,
-) -> list[list[float]]:
-    """Evolve beginning-period weights, respecting composite cash gaps."""
+) -> tuple[list[list[float]], list[list[float]]]:
+    """Record opening and closing weights, respecting composite cash gaps."""
+    closing: list[list[float]] = []
     rows: list[list[float]] = []
     current = target_weights.copy()
     was_eligible = False
@@ -274,14 +284,16 @@ def _portfolio_weight_rows(
         eligible = all_live is None or bool(all_live.loc[period])
         if not eligible:
             rows.append([float("nan")] * len(tickers))
+            closing.append(rows[-1].copy())
             was_eligible = False
             continue
         if period in rebal_dates or (all_live is not None and not was_eligible):
             current = target_weights.copy()
         rows.append(current.copy())
         current = _drift_portfolio_weights(current, returns, tickers)
+        closing.append(current.copy())
         was_eligible = True
-    return rows
+    return rows, closing
 
 
 def _drift_portfolio_weights(

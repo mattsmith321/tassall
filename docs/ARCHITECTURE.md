@@ -215,6 +215,11 @@ rather than a contract-transforming stage.
 └─────────────────────────────────────────────────────────────┘
 ```
 
+Presentation's "zero computation" has one named exception on the static
+site: the blend allocation calculator (#370) does arithmetic on figures the
+reader typed, using shares the engine published. It computes no model
+figure. See `docs/layers/presentation.md`.
+
 Per-layer deep dives — responsibility, files, contracts, pipeline, layer
 decisions, deferred items, debugging — live in `docs/layers/`, one doc per
 box in stack order: `model-store.md`, `market-data.md`, `strategies.md`,

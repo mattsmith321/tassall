@@ -83,7 +83,9 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   `trading_calendar=None` for W configs before its legacy fallback), and
   relabels every bucket to its last canonical row (#222).
   **Presentation does zero
-  computation** — anything that needs calculating belongs in Analytics.
+  computation** — anything that needs calculating belongs in Analytics. The
+  one named exception is the blend allocation calculator (#370), stated in
+  the publish bullet below.
 - **`validate_frequency_compatibility(prices, model)`** is called immediately
   after `market_data.fetch()` or the composite `fetch_composite()` assembly
   seam in the Orchestrator — never move or remove it.
@@ -109,7 +111,12 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   reorder or drop these steps; the full list is in
   `docs/layers/presentation.md` -> "Folder safety". The site pages obey the
   zero-computation rule too: `web.py` and `site.js` only arrange, format,
-  colour and scale.
+  colour and scale. One named exception: the blend allocation calculator
+  (#370) is the one place the report page does arithmetic. It adds,
+  subtracts, multiplies and divides only figures the reader typed, using
+  shares the engine published, and lists the resulting trades in words. It
+  computes no model figure. The page stores and sends nothing; the reader can
+  copy the result as text with a button. `web.py` still computes nothing.
 - **Report signals (#357)** - a period is finished by the calendar, judged
   against the as-of date (the earlier of the model's end date and the run
   date), and the Signals tab and the Model Trades tab share that one test
@@ -121,8 +128,12 @@ current `docs/decisions/YYYY-MM.md` shard and add its line to
   sleeve rows (#360) are built from the sleeve runs the blend already made,
   carried forward from price assembly: never resolve or run a sleeve again
   for the report. The blend shows each sleeve as the blend ran it and does
-  not reconcile that with the sleeve's own report. Details:
-  `docs/layers/analytics.md` and the two 2026-12-16 decision entries.
+  not reconcile that with the sleeve's own report. The calculator's shares
+  (#370) come from Analytics, built from those same sleeve runs, and the
+  rebalance schedule and closing weights come from the PORTFOLIO strategy's
+  own output: never work either out again in Analytics or on the page.
+  Details: `docs/layers/analytics.md`, the two 2026-12-16 decision entries
+  and the 2026-12-20 entry.
 - **Registry keys are stable external contracts** — strategy keys
   (`"XDM"`, `"BAA"`, `"ASSET"`, `"PORTFOLIO"`) and source keys (`"YF"`,
   `"FRED"`, `"PV"`, ...) are never renamed; class names are internal. An

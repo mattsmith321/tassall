@@ -11,9 +11,11 @@ import pytest
 
 from tassall.contracts import (
     COL_KEY_MODEL,
+    BlendAllocation,
     BlendSignals,
     Constituent,
     DrawdownEpisode,
+    FundAllocation,
     ModelSignals,
     PeriodSignal,
     PeriodSignalRow,
@@ -21,6 +23,7 @@ from tassall.contracts import (
     PortfolioConfig,
     RollingReturnWindow,
     SiteRequest,
+    SleeveMove,
     SleeveSignal,
     TickerConfig,
     UpDownMarketRow,
@@ -1059,3 +1062,290 @@ def test_finished_blend_message(upcoming, waiting):
     )
     assert card["rows"] == [] and card["note"] is None
     assert card["title"] == "Current data for January 2027"
+
+
+def _move(title, weight, held, target, execution="signal_close"):
+    held, target = tuple(held.split()), tuple(target.split())
+    return SleeveMove(title, weight, execution, held, target, held != target)
+
+
+def _allocation(**changes):
+    """The spec's worked example: A leaves VEU, B keeps VEU and SPY."""
+    veu_moves = (("SPY", 0.512 / 0.610), ("VEU", 0.098 / 0.610))
+    owners = (("A", 0.512 / 0.610), ("B", 0.098 / 0.610))
+    card = BlendAllocation(
+        balance_end=date(2026, 11, 30),
+        target_end=date(2026, 12, 31),
+        rebalance_due=False,
+        prices_basis="shared",
+        prices_through=date(2026, 11, 30),
+        funds=(
+            FundAllocation("SPY", 0.098, 0.60, True, (("SPY", 1.0),), ()),
+            FundAllocation("VEU", 0.610, 0.10, True, veu_moves, owners),
+            FundAllocation("TLT", 0.201, 0.20, True, (("TLT", 1.0),), ()),
+            FundAllocation("DBC", None, 0.10, False, (("DBC", 1.0),), ()),
+            FundAllocation("QQQ", 0.091, 0.0, True, (("DBC", 1.0),), ()),
+        ),
+        sleeves=(
+            _move("A", 50, "VEU", "SPY"),
+            _move("B", 20, "VEU SPY", "VEU SPY"),
+            _move("C", 20, "TLT", "TLT"),
+            _move("D", 10, "QQQ", "DBC"),
+        ),
+    )
+    return replace(card, **changes)
+
+
+def _calculator(card):
+    sleeve = SleeveSignal("a", "A", 100, "signal", _period_signal(), None)
+    blend = _blend_cards([sleeve], allocation=card, final_through=date(2026, 11, 27))
+    return web._blend_signals(blend, ())["calculator"]
+
+
+def test_calculator_payload_for_an_available_allocation():
+    data = _calculator(_allocation())
+    assert set(data) == {
+        "title",
+        "intro",
+        "message",
+        "rebalance",
+        "rebalance_note",
+        "balance_heading",
+        "target_heading",
+        "copy_title",
+        "expected_note",
+        "funds",
+        "follow_notes",
+        "rebalance_notes",
+        "basis_notes",
+    }
+    assert data["title"] == "Allocation calculator for December 2026"
+    # The card states its own price day, not the signal cards' final_through.
+    assert data["intro"] == (
+        "From the final November 2026 signals. The tactical sleeves' prices run "
+        "through Nov 30, 2026. Type one account's balances at the end of "
+        "November 2026. Nothing typed here is saved or added to the site."
+    )
+    assert data["message"] is None
+    assert data["rebalance"] is False
+    assert data["rebalance_note"] == (
+        "December 2026 is not a rebalance month for this blend."
+    )
+    assert data["balance_heading"] == "Balance at end of November 2026"
+    assert data["target_heading"] == "Target for December 2026"
+    assert data["copy_title"] == "allocation for December 2026"
+    assert data["expected_note"] == (
+        "Expected %: where the blend itself stood at the end of November 2026, "
+        "from its target weights at the last rebalance and each sleeve's returns "
+        "since."
+    )
+    assert [f["name"] for f in data["funds"]] == ["SPY", "VEU", "TLT", "DBC", "QQQ"]
+    assert [f["tag"] for f in data["funds"]] == [
+        None,
+        None,
+        None,
+        "new for December",
+        "held in November only",
+    ]
+    assert [f["expected"] for f in data["funds"]] == [0.098, 0.610, 0.201, None, 0.091]
+    assert [f["target"] for f in data["funds"]] == [0.60, 0.10, 0.20, 0.10, 0.0]
+    # Shares reach the page unrounded.
+    assert data["funds"][1]["moves"] == [
+        ("SPY", 0.512 / 0.610),
+        ("VEU", 0.098 / 0.610),
+    ]
+    assert data["follow_notes"] == [
+        "Not rebalanced. The account keeps its own percentages. Only a sleeve "
+        "whose holdings change trades, unless you change the cash target.",
+        "A moves from VEU to SPY.",
+        "D moves from QQQ to DBC.",
+        "B and C keep their holdings.",
+        "VEU was held by 2 sleeves. Its balance is counted as 83.9% A and 16.1% B, "
+        "by the weights the sleeves had in the blend at the end of November 2026.",
+    ]
+    assert data["rebalance_notes"] == [
+        "Rebalanced. The total, less cash, is split by the blend's target weights: "
+        "A 50%, B 20%, C 20%, D 10%."
+    ]
+    assert data["basis_notes"] == [
+        "B holds several funds, counted at the weights it chose for November 2026. "
+        "Expected % and the split of a shared fund are estimates for the end of "
+        "November 2026."
+    ]
+
+
+def test_calculator_rebalance_month_and_json_round_trip():
+    data = _calculator(_allocation(rebalance_due=True))
+    assert data["rebalance"] is True
+    assert data["rebalance_note"] == (
+        "December 2026 is a rebalance month for this blend."
+    )
+    assert json.loads(json.dumps(data))["funds"][1]["moves"] == [
+        ["SPY", 0.512 / 0.610],
+        ["VEU", 0.098 / 0.610],
+    ]
+
+
+@pytest.mark.parametrize(
+    "basis, day, sentence",
+    [
+        (
+            "shared",
+            date(2026, 11, 27),
+            " The tactical sleeves' prices run through Nov 27, 2026.",
+        ),
+        (
+            "mixed",
+            None,
+            " A common price day is not available for the tactical sleeves.",
+        ),
+        ("none", None, ""),
+    ],
+)
+def test_calculator_intro_follows_the_price_basis(basis, day, sentence):
+    data = _calculator(_allocation(prices_basis=basis, prices_through=day))
+    assert data["intro"] == (
+        f"From the final November 2026 signals.{sentence} Type one account's "
+        "balances at the end of November 2026. Nothing typed here is saved or "
+        "added to the site."
+    )
+
+
+def test_calculator_follow_notes_by_sleeve_change():
+    first = (
+        "Not rebalanced. The account keeps its own percentages. Only a sleeve "
+        "whose holdings change trades, unless you change the cash target."
+    )
+    one_fund = (FundAllocation("VEU", 1.0, 1.0, True, (("VEU", 1.0),), ()),)
+
+    def notes(*sleeves):
+        return _calculator(_allocation(funds=one_fund, sleeves=sleeves))["follow_notes"]
+
+    assert notes(_move("A", 100, "VEU", "VEU")) == [first, "A keeps its holdings."]
+    assert notes(_move("A", 60, "VEU", "VEU"), _move("B", 40, "VEU", "VEU")) == [
+        first,
+        "A and B keep their holdings.",
+    ]
+    assert notes(_move("A", 100, "VEU", "SPY")) == [first, "A moves from VEU to SPY."]
+    assert notes(
+        _move("A", 50, "VEU SPY", "TLT DBC"),
+        _move("B", 30, "QQQ", "QQQ"),
+        _move("C", 20, "QQQ", "BIL"),
+    ) == [
+        first,
+        "A moves from VEU and SPY to TLT and DBC.",
+        "C moves from QQQ to BIL.",
+        "B keeps its holdings.",
+    ]
+    # Same funds, different weights: the sleeve changed without moving.
+    reweighted = replace(_move("A", 100, "VEU SPY", "VEU SPY"), changed=True)
+    assert notes(reweighted) == [first, "A changes its weights in VEU and SPY."]
+
+
+def test_calculator_owners_sentence_lists_every_owner():
+    owners = (("One", 0.4377), ("Two", 0.28115), ("Three", 0.28115))
+    fund = FundAllocation(
+        "PANW", 0.19, 0.10, True, (("PANW", 0.4377), ("BIL", 0.5623)), owners
+    )
+    data = _calculator(_allocation(funds=(fund,)))
+    assert data["follow_notes"][-1] == (
+        "PANW was held by 3 sleeves. Its balance is counted as 43.8% One, "
+        "28.1% Two and 28.1% Three, by the weights the sleeves had in the blend "
+        "at the end of November 2026."
+    )
+
+
+def test_calculator_basis_notes():
+    def notes(*sleeves):
+        return _calculator(_allocation(sleeves=sleeves))["basis_notes"]
+
+    estimate = (
+        "Expected % and the split of a shared fund are estimates for the end of "
+        "November 2026."
+    )
+    late = (
+        " trades at the next close, so its return for November 2026 can run to a "
+        "close after the month ends. "
+    )
+    several = (
+        " holds several funds, counted at the weights it chose for November 2026. "
+    )
+    assert notes(_move("A", 100, "VEU", "SPY")) == []
+    assert notes(_move("A", 100, "VEU", "SPY", "next_close")) == ["A" + late + estimate]
+    # A signal-close tactical sleeve beside a next-close buy-and-hold sleeve:
+    # the buy-and-hold sleeve's execution must still reach the page.
+    assert notes(
+        _move("Tactical", 60, "VEU", "SPY"),
+        _move("Held", 40, "BND", "BND", "next_close"),
+    ) == ["Held" + late + estimate]
+    assert notes(
+        _move("A", 50, "VEU SPY", "VEU SPY", "next_close"),
+        _move("B", 50, "TLT", "TLT"),
+    ) == ["A" + late + estimate, "A" + several + estimate]
+
+
+@pytest.mark.parametrize(
+    "reason, fields, sentence",
+    [
+        ("unsupported_weights", {}, "This blend has a negative weight."),
+        ("membership", {}, "This blend's weights follow a membership file."),
+        (
+            "no_weights",
+            {"blocked_month": date(2026, 11, 30)},
+            "The blend has no weights for November 2026.",
+        ),
+        (
+            "no_schedule",
+            {"blocked_month": date(2026, 12, 31)},
+            "The blend has no rebalance schedule for December 2026.",
+        ),
+        ("no_run", {"blocked_sleeve": "TDM"}, "TDM was not run for this report."),
+        (
+            "nested_blend",
+            {"blocked_sleeve": "Inner"},
+            "Inner is a blend, and its holdings are not listed.",
+        ),
+        ("not_monthly", {"blocked_sleeve": "Weekly"}, "Weekly has no monthly signal."),
+        (
+            "waiting",
+            {"blocked_sleeve": "TDM", "blocked_tickers": ("VEU", "SPY")},
+            "TDM is waiting for prices for VEU and SPY.",
+        ),
+        (
+            "no_signal",
+            {"blocked_sleeve": "TDM", "blocked_month": date(2026, 10, 31)},
+            "TDM has no signal for October 2026.",
+        ),
+        (
+            "no_holding",
+            {"blocked_sleeve": "TDM", "blocked_month": date(2026, 12, 31)},
+            "TDM holds nothing in December 2026.",
+        ),
+    ],
+)
+def test_calculator_block_sentences(reason, fields, sentence):
+    card = BlendAllocation(
+        date(2026, 11, 30),
+        date(2026, 12, 31),
+        False,
+        "none",
+        None,
+        (),
+        (),
+        blocked_reason=reason,
+        **fields,
+    )
+    data = _calculator(card)
+    assert data["message"] == f"No figures for December 2026. {sentence}"
+    # A blocked card has nothing to type into, so the intro does not ask.
+    assert data["intro"] == "From the final November 2026 signals."
+    assert data["title"] == "Allocation calculator for December 2026"
+    assert data["rebalance"] is False
+    assert data["funds"] == []
+    assert data["follow_notes"] == []
+    assert data["rebalance_notes"] == []
+    assert data["basis_notes"] == []
+
+
+def test_blend_signals_without_an_allocation_have_no_calculator():
+    assert _calculator(None) is None

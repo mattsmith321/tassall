@@ -750,6 +750,10 @@ class AllocationSeries:
     chosen_universe_assets: dict[str, pd.DataFrame]
     # Per-sleeve widths: offensive num_assets, defensive num_defensive_assets
     signal_period: pd.Series  # date → date (audit trail: which signal drove this)
+    # PORTFOLIO schedule extends one trading label past weights.
+    rebalance_due: pd.Series | None = None
+    # Post-return, pre-rebalance weights. Unavailable for membership portfolios.
+    closing_weights: pd.DataFrame | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1114,6 +1118,49 @@ class SleeveSignal:
 
 
 @dataclass(frozen=True)
+class SleeveMove:
+    """One sleeve's holdings in the balance month and the target month."""
+
+    title: str
+    weight: int  # configured weight in the blend
+    execution: str  # the sleeve model's trade_execution; a plain ticker
+    # is "signal_close"
+    held: tuple[str, ...]  # funds held in the balance month, display order
+    target: tuple[str, ...]  # funds held in the target month, display order
+    changed: bool
+
+
+@dataclass(frozen=True)
+class FundAllocation:
+    """One row of a blend's allocation calculator."""
+
+    fund: str  # ticker
+    expected_weight: float | None  # share of the blend at the close of the
+    # balance month; None if not held then
+    target_weight: float  # share of the blend in the target month; 0.0 if none
+    held: bool  # a sleeve held it in the balance month
+    moves: tuple[tuple[str, float], ...]  # (fund, share of this balance)
+    owners: tuple[tuple[str, float], ...]  # (sleeve title, share of balance)
+
+
+@dataclass(frozen=True)
+class BlendAllocation:
+    """What a blend's report needs to turn typed balances into targets."""
+
+    balance_end: date
+    target_end: date
+    rebalance_due: bool
+    prices_basis: str  # "shared" | "mixed" | "none"
+    prices_through: date | None  # set only when prices_basis is "shared"
+    funds: tuple[FundAllocation, ...]
+    sleeves: tuple[SleeveMove, ...]
+    blocked_reason: str | None = None  # None = figures available
+    blocked_sleeve: str | None = None  # sleeve title, when one sleeve blocks
+    blocked_month: date | None = None  # label of the missing decision
+    blocked_tickers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class BlendSignals:
     """Each sleeve's final and in-progress decision for a blend's report."""
 
@@ -1126,6 +1173,7 @@ class BlendSignals:
     final_through: date | None
     current_through: date | None
     sleeves: tuple[SleeveSignal, ...]
+    allocation: BlendAllocation | None = None
 
 
 @dataclass(frozen=True)

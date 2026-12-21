@@ -40,6 +40,7 @@ import pytest
 from tassall.analytics.analytics import (
     AnalyticsLayer,
     _align_benchmark_frame,
+    _build_blend_allocation,
     _build_blend_signals,
     _calendar_window,
     _classify_inflation_coverage,
@@ -92,6 +93,7 @@ from tassall.contracts import (
     PriceData,
     RunContext,
     SignalData,
+    SleeveMove,
     SleeveRun,
     TaaConfig,
     TickerConfig,
@@ -5257,3 +5259,319 @@ def test_shared_blend_price_dates():
         )
         is None
     )
+
+
+def _calculator_case():
+    index = pd.date_range("2026-10-31", periods=2, freq="ME")
+    host, seed = _blend_case(index)
+    holdings = [
+        (["VEU"], ["SPY"]),
+        (["VEU", "SPY"], ["VEU", "SPY"]),
+        (["TLT"], ["TLT"]),
+        (["QQQ"], ["DBC"]),
+    ]
+    runs = []
+    for title, (held, target) in zip("ABCD", holdings, strict=True):
+        result = _signal_result(index)
+        result.decision_data.final_assets = pd.DataFrame([held, target], index=index)
+        runs.append(
+            replace(
+                seed,
+                reference=title,
+                model=replace(seed.model, title=title),
+                result=result,
+            )
+        )
+    host = replace(
+        host,
+        tickers=[TickerConfig(r.reference, "MODEL") for r in runs],
+        portfolio_config=PortfolioConfig([50, 20, 20, 10]),
+    )
+    signals = _build_blend_signals(host, runs, index[-1].date())
+    result = _signal_result(index)
+    result.allocations.closing_weights = pd.DataFrame(
+        [[0.512, 0.196, 0.201, 0.091]], index=index[-1:], columns=list("ABCD")
+    )
+    result.allocations.rebalance_due = pd.Series(
+        True, index=[pd.Timestamp(signals.final_target)]
+    )
+    return result, host, runs, signals
+
+
+def test_blend_calculator_worked_example():
+    card = _build_blend_allocation(*_calculator_case())
+    assert card.blocked_reason is None and card.rebalance_due
+    assert [r.fund for r in card.funds] == ["SPY", "VEU", "TLT", "DBC", "QQQ"]
+    assert np.allclose(
+        [r.target_weight for r in card.funds], [0.60, 0.10, 0.20, 0.10, 0]
+    )
+    assert np.allclose(
+        [r.expected_weight for r in card.funds if r.held], [0.098, 0.610, 0.201, 0.091]
+    )
+    assert card.funds[3].expected_weight is None and card.funds[3].moves == (
+        ("DBC", 1.0),
+    )
+    assert card.funds[4].moves == (("DBC", 1.0),)
+    veu = card.funds[1]
+    assert [name for name, _ in veu.owners] == ["A", "B"]
+    assert np.allclose(
+        list(dict(veu.moves).values()),
+        [0.512 / 0.610, 0.098 / 0.610],
+        atol=1e-12,
+        rtol=0,
+    )
+    assert [s.changed for s in card.sleeves] == [True, False, False, True]
+    assert np.allclose([sum(dict(r.moves).values()) for r in card.funds], 1)
+
+
+@pytest.mark.parametrize(
+    "reason,month",
+    [
+        ("unsupported_weights", None),
+        ("membership", None),
+        ("no_weights", 11),
+        ("no_schedule", 12),
+        ("no_run", None),
+        ("nested_blend", None),
+        ("not_monthly", None),
+        ("waiting", None),
+        ("no_signal", 11),
+        ("no_signal", 10),
+        ("no_holding", 12),
+        ("no_holding", 11),
+    ],
+)
+def test_calculator_block_details(reason, month):
+    result, host, runs, signals = _calculator_case()
+    row, *others = signals.sleeves
+    prev = pd.Timestamp("2026-10-31")
+    if reason == "unsupported_weights":
+        row = replace(row, weight=-1)
+    elif reason == "membership":
+        host.tickers[0] = replace(host.tickers[0], membership=((prev.date(), None),))
+    elif reason == "no_weights":
+        result.allocations.closing_weights.loc[:, "A"] = np.nan
+    elif reason == "no_schedule":
+        result.allocations.rebalance_due = None
+    elif reason == "no_run":
+        runs.pop(0)
+    elif reason == "nested_blend":
+        runs[0] = replace(runs[0], model=replace(runs[0].model, strategy="PORTFOLIO"))
+    elif reason == "not_monthly":
+        row = replace(row, kind="tactical")
+    elif reason == "waiting":
+        others[0] = replace(
+            others[0], final=replace(others[0].final, awaiting=("LATE",))
+        )
+        runs[0].result.decision_data.final_possession.loc[prev] = np.nan
+    elif reason == "no_signal" and month == 11:
+        row = replace(row, final=None)
+    elif reason == "no_signal":
+        runs[0].result.decision_data.final_possession = pd.Series(dtype=object)
+    elif month == 12:
+        row = replace(row, final=replace(row.final, holdings=()))
+    else:
+        runs[0].result.decision_data.final_assets.loc[prev] = None
+    card = _build_blend_allocation(
+        result, host, runs, replace(signals, sleeves=(row, *others))
+    )
+    assert card.blocked_reason == reason and card.funds == card.sleeves == ()
+    assert (card.blocked_month.month if card.blocked_month else None) == month
+    host_reasons = {"unsupported_weights", "membership", "no_weights", "no_schedule"}
+    sleeve = None if reason in host_reasons else "B" if reason == "waiting" else "A"
+    assert card.blocked_sleeve == sleeve
+    assert card.blocked_tickers == (("LATE",) if reason == "waiting" else ())
+    assert (card.rebalance_due, card.prices_basis, card.prices_through) == (
+        False,
+        "none",
+        None,
+    )
+
+
+def test_calculator_fixed_sleeves_and_zero_weight_price_scope():
+    result, host, runs, signals = _calculator_case()
+    a, b, c, d = signals.sleeves
+    day = date(2026, 11, 27)
+    a = replace(a, weight=70, final=replace(a.final, prices_through=day))
+    b = replace(b, weight=0, final=None)
+    c = replace(c, kind="fixed", final=None)
+    d = replace(d, kind="fixed", final=None)
+    host.tickers[2] = TickerConfig("C", "CSV")
+    runs[3] = replace(
+        runs[3],
+        model=replace(
+            runs[3].model,
+            strategy="ASSET",
+            tickers=[TickerConfig("FIXED", "CSV")],
+            trade_execution="next_close",
+        ),
+    )
+    signals = replace(signals, sleeves=(a, b, c, d))
+    result.allocations.closing_weights.loc[:, list("ABCD")] = [0.7, 0, 0.2, 0.1]
+    card = _build_blend_allocation(result, host, runs, signals)
+    assert (card.prices_basis, card.prices_through) == ("shared", day)
+    assert [s.title for s in card.sleeves] == ["A", "C", "D"]
+    assert (
+        card.sleeves[-1].held == ("FIXED",)
+        and card.sleeves[-1].execution == "next_close"
+    )
+    assert card.sleeves[-2].held == ("C",)
+    result.allocations.closing_weights.loc[:, "B"] = np.nan
+    assert (
+        _build_blend_allocation(result, host, runs, signals).blocked_reason
+        == "no_weights"
+    )
+
+
+@pytest.mark.parametrize(
+    "last_day,zero,basis",
+    [
+        (date(2026, 11, 27), False, "shared"),
+        (date(2026, 11, 25), False, "mixed"),
+        (None, False, "mixed"),
+        (date(2026, 11, 25), True, "shared"),
+    ],
+)
+def test_calculator_price_day_uses_included_signals(last_day, zero, basis):
+    result, host, runs, signals = _calculator_case()
+    day = date(2026, 11, 27)
+    rows = [
+        replace(row, final=replace(row.final, prices_through=day))
+        for row in signals.sleeves
+    ]
+    rows[0] = replace(
+        rows[0],
+        weight=0 if zero else 50,
+        final=replace(rows[0].final, prices_through=last_day),
+    )
+    if zero:
+        rows[1] = replace(rows[1], weight=70)
+        result.allocations.closing_weights.loc[:, list("ABCD")] = [0, 0.7, 0.2, 0.1]
+    card = _build_blend_allocation(
+        result, host, runs, replace(signals, sleeves=tuple(rows))
+    )
+    assert (card.prices_basis, card.prices_through) == (
+        basis,
+        day if basis == "shared" else None,
+    )
+
+
+def test_shared_balance_pools_changed_sleeves_and_preserves_unchanged():
+    result, host, runs, signals = _calculator_case()
+    previous = pd.Timestamp("2026-10-31")
+    runs[2].result.decision_data.final_assets.at[previous, 0] = "VEU"
+    card = _build_blend_allocation(result, host, runs, signals)
+    veu = next(row for row in card.funds if row.fund == "VEU")
+    assert [name for name, _ in veu.owners] == ["A", "B", "C"]
+    assert np.allclose(
+        [w for _, w in veu.owners], np.array([0.512, 0.098, 0.201]) / 0.811
+    )
+    assert set(dict(veu.moves)) == {"VEU", "SPY", "TLT"}
+    assert np.allclose(
+        [dict(veu.moves)[fund] for fund in ("SPY", "VEU", "TLT")],
+        np.array([0.512, 0.098, 0.201]) / 0.811,
+    )
+    rows = list(signals.sleeves)
+    for i in (0, 2):
+        rows[i] = replace(
+            rows[i], final=replace(rows[i].final, holdings=(("VEU", 1.0),))
+        )
+    card = _build_blend_allocation(
+        result, host, runs, replace(signals, sleeves=tuple(rows))
+    )
+    veu = next(row for row in card.funds if row.fund == "VEU")
+    assert veu.owners == () and veu.moves == (("VEU", 1.0),)
+    rows[1] = replace(
+        rows[1], final=replace(rows[1].final, holdings=(("SPY", 0.5), ("NEW", 0.5)))
+    )
+    card = _build_blend_allocation(
+        result, host, runs, replace(signals, sleeves=tuple(rows))
+    )
+    spy = next(row for row in card.funds if row.fund == "SPY")
+    assert spy.moves == (("SPY", 0.5), ("NEW", 0.5))
+
+
+def test_calculator_with_only_fixed_included_holdings_has_no_price_day():
+    result, host, runs, signals = _calculator_case()
+    a, *fixed = signals.sleeves
+    host.tickers[1:] = [TickerConfig(row.reference, "CSV") for row in fixed]
+    rows = (
+        replace(a, weight=0),
+        *(
+            replace(row, kind="fixed", weight=w, final=None)
+            for row, w in zip(fixed, [60, 30, 10], strict=True)
+        ),
+    )
+    result.allocations.closing_weights.loc[:, list("ABCD")] = [0, 0.6, 0.3, 0.1]
+    card = _build_blend_allocation(result, host, runs, replace(signals, sleeves=rows))
+    assert card.prices_basis == "none" and card.prices_through is None
+    assert [row.fund for row in card.funds] == ["B", "C", "D"]
+    host.portfolio_config = PortfolioConfig([])
+    assert _build_blend_signals(host, runs, signals.final_end) is None
+
+
+def test_calculator_sleeve_rows_months_and_schedule_flag():
+    result, host, runs, signals = _calculator_case()
+    result.allocations.rebalance_due.iloc[:] = False
+    runs[0] = replace(
+        runs[0], model=replace(runs[0].model, trade_execution="next_close")
+    )
+    card = _build_blend_allocation(result, host, runs, signals)
+    assert card.blocked_reason is None and not card.rebalance_due
+    assert (card.balance_end, card.target_end) == (
+        date(2026, 11, 30),
+        date(2026, 12, 31),
+    )
+    assert card.sleeves == (
+        SleeveMove("A", 50, "next_close", ("VEU",), ("SPY",), True),
+        SleeveMove("B", 20, "signal_close", ("VEU", "SPY"), ("VEU", "SPY"), False),
+        SleeveMove("C", 20, "signal_close", ("TLT",), ("TLT",), False),
+        SleeveMove("D", 10, "signal_close", ("QQQ",), ("DBC",), True),
+    )
+    assert [row.held for row in card.funds] == [True, True, True, False, True]
+    assert signals.allocation is None
+
+
+@pytest.mark.parametrize("case", ["no_frame", "no_row", "zero_share", "no_label"])
+def test_calculator_tells_missing_weights_from_a_missing_schedule(case):
+    result, host, runs, signals = _calculator_case()
+    allocations = result.allocations
+    if case == "no_frame":
+        allocations.closing_weights = None
+    elif case == "no_row":
+        allocations.closing_weights.index = [pd.Timestamp("2026-10-31")]
+    elif case == "zero_share":
+        allocations.closing_weights.loc[:, "D"] = 0.0
+    else:
+        allocations.rebalance_due.index = [pd.Timestamp("2026-11-30")]
+    card = _build_blend_allocation(result, host, runs, signals)
+    expected = (
+        ("no_schedule", date(2026, 12, 31))
+        if case == "no_label"
+        else ("no_weights", date(2026, 11, 30))
+    )
+    assert (card.blocked_reason, card.blocked_month) == expected
+    assert card.blocked_sleeve is None
+
+
+def test_calculator_leaves_out_a_zero_weight_sleeve_that_shares_a_fund():
+    result, host, runs, signals = _calculator_case()
+    a, b, c, d = signals.sleeves
+    rows = (replace(a, weight=70), replace(b, weight=0, final=None), c, d)
+    result.allocations.closing_weights.loc[:, list("ABCD")] = [0.7, 0, 0.2, 0.1]
+    card = _build_blend_allocation(result, host, runs, replace(signals, sleeves=rows))
+    assert card.blocked_reason is None
+    assert [s.title for s in card.sleeves] == ["A", "C", "D"]
+    assert [row.fund for row in card.funds] == ["SPY", "TLT", "DBC", "VEU", "QQQ"]
+    veu = card.funds[3]
+    assert veu.owners == () and veu.moves == (("SPY", 1.0),)
+    assert np.isclose(veu.expected_weight, 0.7) and veu.target_weight == 0.0
+    assert np.isclose(sum(row.target_weight for row in card.funds), 1)
+
+
+def test_calculator_names_the_first_blocked_sleeve_in_ticker_order():
+    result, host, runs, signals = _calculator_case()
+    a, b, c, d = signals.sleeves
+    rows = (a, b, replace(c, final=None), replace(d, final=None))
+    card = _build_blend_allocation(result, host, runs, replace(signals, sleeves=rows))
+    assert (card.blocked_reason, card.blocked_sleeve) == ("no_signal", "C")

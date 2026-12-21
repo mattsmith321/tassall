@@ -29,7 +29,12 @@ from tassall.contracts import (
 )
 from tassall.simulation.simulation import SimulationLayer
 from tassall.strategies import STRATEGY_REGISTRY
-from tassall.strategies.buy_and_hold import BuyAndHoldAsset, BuyAndHoldPortfolio
+from tassall.strategies.buy_and_hold import (
+    BuyAndHoldAsset,
+    BuyAndHoldPortfolio,
+    _portfolio_weight_rows,
+    _rebalance_schedule,
+)
 
 # ===========================================================================
 # Shared helpers
@@ -124,6 +129,8 @@ class TestStructure:
         )
 
     def test_weights_single_column(self):
+        assert self.result.allocations.rebalance_due is None
+        assert self.result.allocations.closing_weights is None
         assert list(self.result.allocations.weights.columns) == ["VFINX"]
 
     def test_weights_all_one(self):
@@ -726,3 +733,105 @@ class TestUnifiedDataFramesIncludeTradedTickers:
         result = _make_portfolio_strategy().run(prices=prices, model=model)
         assert "A" in result.period_returns_df.columns
         assert "B" in result.period_returns_df.columns
+
+
+@pytest.mark.parametrize(
+    "cadence", ["D", "B", "W-MON", "W-TUE", "W-WED", "W-THU", "W-FRI", "ME"]
+)
+@pytest.mark.parametrize("rule", ["ME", "QE", "YE", "NoNe"])
+def test_published_schedule_preserves_existing_labels(cadence, rule):
+    index = pd.date_range("2023-12-01", "2024-02-29", freq=cadence)
+    model = _make_portfolio_model(trading_frequency=cadence, rebalance_frequency=rule)
+    schedule = _rebalance_schedule(index, model)
+    extended = pd.date_range(index[0], periods=len(index) + 1, freq=cadence)
+    expected = {index[0]}
+    if rule != "NoNe":
+        expected.update(extended.to_series().resample(rule).first().dropna())
+    assert schedule.index.equals(extended)
+    assert set(schedule.index[schedule]) == expected
+    assert _rebalance_schedule(index[:0], model).empty
+
+
+def test_closing_weights_span_rebalance_gap_and_missing_return():
+    index = pd.date_range("2024-01-31", periods=7, freq="ME")
+    returns = pd.DataFrame({"A": [1, 0, 1, 0, 0, np.nan, 1], "B": 0}, index=index)
+    opens, closes = _portfolio_weight_rows(
+        returns,
+        ["A", "B"],
+        [0.5, 0.5],
+        {index[2]},
+        pd.Series([True, True, True, False, True, True, True], index=index),
+    )
+    assert np.allclose(closes[0], opens[1])
+    assert np.allclose(closes[1], [2 / 3, 1 / 3])
+    assert np.allclose(opens[2], [0.5, 0.5]) and np.allclose(closes[2], closes[1])
+    assert np.isnan([opens[3], closes[3]]).all()
+    assert np.allclose(opens[4], [0.5, 0.5])
+    assert np.allclose(closes[5], opens[5])
+    assert np.allclose(closes[-1], [2 / 3, 1 / 3])
+
+
+@pytest.mark.parametrize(
+    "last,rule,due",
+    [
+        ("2023-12-31", "ME", True),
+        ("2023-12-31", "QE", True),
+        ("2024-01-31", "QE", False),
+        ("2023-12-31", "YE", True),
+        ("2024-01-31", "YE", False),
+        ("2023-12-31", "none", False),
+    ],
+)
+def test_rebalance_schedule_flags_the_appended_label(last, rule, due):
+    index = pd.date_range(end=last, periods=6, freq="ME")
+    model = _make_portfolio_model(rebalance_frequency=rule)
+    schedule = _rebalance_schedule(index, model)
+    assert schedule.index[-1] == index[-1] + pd.offsets.MonthEnd()
+    assert bool(schedule.iloc[0]) and bool(schedule.iloc[-1]) is due
+    if rule == "none":
+        assert schedule.sum() == 1
+
+
+@pytest.mark.parametrize(
+    "cadence,last,appended",
+    [
+        ("D", "2024-02-29", "2024-03-01"),
+        ("B", "2024-03-01", "2024-03-04"),
+        ("W-FRI", "2024-02-23", "2024-03-01"),
+        ("W-MON", "2024-02-26", "2024-03-04"),
+        ("ME", "2024-01-31", "2024-02-29"),
+        ("ME", "2023-01-31", "2023-02-28"),
+    ],
+)
+def test_rebalance_schedule_appends_the_next_trading_label(cadence, last, appended):
+    index = pd.date_range(end=last, periods=4, freq=cadence)
+    model = _make_portfolio_model(trading_frequency=cadence)
+    schedule = _rebalance_schedule(index, model)
+    assert schedule.index[:-1].equals(index)
+    assert schedule.index[-1] == pd.Timestamp(appended)
+
+
+def test_portfolio_run_publishes_schedule_and_closing_weights():
+    days = 400
+    values = {
+        "A": [100.0 * 1.002**i for i in range(days)],
+        "B": [100.0] * days,
+        "CASH": [100.0] * days,
+    }
+    prices = _make_prices(["A", "B", "CASH"], "2003-01-01", days, values)
+    model = _make_portfolio_model(rebalance_frequency="QE")
+    allocation = _make_portfolio_strategy().run(prices=prices, model=model).allocations
+    weights, closing = allocation.weights, allocation.closing_weights
+    due = allocation.rebalance_due
+    assert closing.index.equals(weights.index)
+    assert list(closing.columns) == list(weights.columns)
+    assert due.index[:-1].equals(weights.index) and len(due) == len(weights) + 1
+    assert not closing.iloc[-1].isna().any()
+    assert np.allclose(closing.sum(axis=1), 1.0)
+    reset = due.iloc[1:-1].to_numpy()
+    assert reset.any() and not reset.all()
+    carried_close, carried_open = closing.iloc[:-1][~reset], weights.iloc[1:][~reset]
+    assert np.allclose(carried_close, carried_open)
+    assert not np.isclose(
+        closing.iloc[:-1][reset]["A"], weights.iloc[1:][reset]["A"]
+    ).any()

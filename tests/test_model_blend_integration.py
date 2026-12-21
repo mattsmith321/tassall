@@ -414,16 +414,25 @@ def _capture_signals(orch, catalog, as_of, tmp_path):
             output_dir=tmp_path,
         )
     assert not any(r.failed for r in records), [r.error_msg for r in records]
+    allocation = metrics["Blend"].blend_signals.allocation
     embedded = metrics["Blend"].blend_signals.sleeves[0]
     standalone = metrics["Choice"].trades_report.signals
-    return embedded, standalone
+    return embedded, standalone, allocation
 
 
 @pytest.mark.parametrize("day", [15, 31])
 def test_same_window_blend_signals(signal_catalog, tmp_path, day):
-    row, signals = _capture_signals(
+    row, signals, allocation = _capture_signals(
         _orchestrator(tmp_path), signal_catalog, datetime(2022, 12, day), tmp_path
     )
+    assert allocation.blocked_reason is None and allocation.rebalance_due
+    assert allocation.target_end == (
+        date(2023, 1, 31) if day == 31 else date(2022, 12, 31)
+    )
+    assert allocation.funds[-1].fund == "CASH"
+    assert np.isclose(sum(row.target_weight for row in allocation.funds), 1)
+    for fund in allocation.funds:
+        assert np.isclose(sum(share for _, share in fund.moves), 1)
     assert row.final == signals.final and row.final.is_started
     if day == 15:
         assert row.current == signals.current and row.current.is_started
@@ -481,12 +490,13 @@ def test_blend_preserves_imposed_window_pick(signal_catalog, tmp_path):
 
     orch = _orchestrator(tmp_path)
     with patch.object(orch.market_data._fetcher, "fetch", side_effect=fetch):
-        row, signals = _capture_signals(
+        row, signals, allocation = _capture_signals(
             orch, signal_catalog, datetime(2020, 3, 31), tmp_path
         )
     assert row.final.period_end == signals.final.period_end == date(2020, 3, 31)
     assert row.final.prices_through == signals.final.prices_through == date(2020, 3, 27)
     assert row.final.stance == signals.final.stance == "offensive"
+    assert allocation.blocked_reason == "no_holding"
     assert row.final.holdings == () and signals.final.holdings == (("A", 1.0),)
 
 

@@ -772,7 +772,7 @@ class TestEdgeCases:
         )
 
     def test_allocation_series_contract_fields(self):
-        """AllocationSeries must have exactly the four contracted fields."""
+        """Tactical allocations carry their decision fields and no portfolio schedule."""
         decisions = _make_decisions(n=4, warmup=1)
         model = _make_model()
         layer = AllocationLayer()
@@ -783,6 +783,7 @@ class TestEdgeCases:
         assert isinstance(result.possession, pd.Series)
         assert isinstance(result.chosen_assets, pd.DataFrame)
         assert isinstance(result.signal_period, pd.Series)
+        assert result.rebalance_due is None and result.closing_weights is None
 
     def test_weights_columns_fixed_regardless_of_period(self):
         """

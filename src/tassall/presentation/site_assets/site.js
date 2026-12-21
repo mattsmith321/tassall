@@ -21,6 +21,197 @@
     }
     return e;
   }
+  function apportionDollars(targets, invest) {
+    const dollars = targets.map(Math.floor);
+    const remaining = invest - dollars.reduce((sum, value) => sum + value, 0);
+    const order = targets.map((value, index) => ({ index, fraction: value - dollars[index] }));
+    order.sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+    for (const row of order.slice(0, remaining)) dollars[row.index]++;
+    return dollars;
+  }
+
+  function calculatorFigures(funds, balances, cashText, cashTargetText, rebalance) {
+    const limit = 100000000;
+    function read(text) {
+      const cleaned = text.replace(/[$,\s]/g, '');
+      const number = Number(cleaned);
+      const bad = !Number.isFinite(number) || number < 0;
+      const value = bad ? 0 : Math.round(number);
+      return { value, blank: !cleaned, bad, oversized: value > limit };
+    }
+    const dollars = value => value.toLocaleString('en-US');
+    const percent = value => (value * 100).toFixed(1) + '%';
+    const signed = value => (value > 0 ? '+' : '') + dollars(value);
+    const cash = read(cashText), requested = read(cashTargetText);
+    const amounts = balances.map(read);
+    const inputs = [cash, requested, ...amounts];
+    const held = amounts.reduce((sum, a) => sum + a.value, 0);
+    const total = cash.value + held;
+    const cashTarget = requested.blank ? cash.value : requested.value;
+    const invest = total - cashTarget;
+    const typed = inputs.some(a => !a.blank);
+    const bad = inputs.some(a => a.bad);
+    const oversized = total > limit || inputs.some(a => a.oversized);
+    const showBalances = typed && !bad && !oversized;
+    let problem = '';
+    if (bad) problem = 'Enter amounts as plain dollar figures.';
+    else if (oversized) problem = 'Amounts above $100,000,000 are not supported.';
+    else if (cashTarget > total) problem = 'The cash target is more than the total.';
+    else if (typed && !rebalance && !held) problem = 'There are no fund balances to carry forward. Tick the box to split the total by the target weights.';
+    const valid = typed && !problem;
+    let targets = [];
+    if (valid) {
+      let raw;
+      if (rebalance) {
+        raw = funds.map(f => invest * f.target);
+      } else {
+        const moved = new Map(funds.map(f => [f.name, 0]));
+        funds.forEach((f, i) => {
+          for (const [dest, share] of f.moves) {
+            moved.set(dest, moved.get(dest) + amounts[i].value * share);
+          }
+        });
+        raw = funds.map(f => (invest / held) * moved.get(f.name));
+      }
+      targets = apportionDollars(raw, invest);
+    }
+    const sales = [], buys = [];
+    const rows = funds.map((fund, i) => {
+      const balance = amounts[i].value, target = targets[i];
+      const change = valid ? target - balance : 0;
+      if (change < 0) {
+        const amount = '$' + dollars(-change);
+        sales.push(target ? 'Sell ' + amount + ' of ' + fund.name : 'Sell all of ' + fund.name + ' (' + amount + ')');
+      } else if (change > 0) {
+        buys.push('Buy $' + dollars(change) + ' of ' + fund.name);
+      }
+      const goal = rebalance ? fund.target : (valid && invest ? target / invest : 0);
+      return { name: fund.name, balance: dollars(balance),
+        actual: showBalances && balance ? percent(balance / held) : '',
+        expected: fund.expected == null ? '' : percent(fund.expected),
+        target: valid ? dollars(target) : '', goal: goal ? percent(goal) : '',
+        change: valid ? signed(change) : '' };
+    });
+    const steps = sales.slice();
+    if (sales.length && buys.length) steps.push(sales.length === 1 ? 'Wait for the sale to clear' : 'Wait for the sales to clear');
+    steps.push(...buys);
+    return { valid, problem, rows, steps, invalidInputs: inputs.map(a => a.bad || a.oversized),
+      closing: steps.length ? 'This leaves about $' + dollars(cashTarget) + ' in cash / money market.' : 'No trades.',
+      cash: { name: 'Cash / money market', balance: dollars(cash.value), target: dollars(cashTarget),
+        change: valid ? signed(cashTarget - cash.value) : '' },
+      total: { name: 'Total', balance: showBalances ? dollars(total) : '',
+        actual: rows.some(r => r.actual) ? '100.0%' : '', expected: '100.0%',
+        target: valid ? dollars(total) : '', goal: rows.some(r => r.goal) ? '100.0%' : '', change: valid ? '0' : '' } };
+  }
+
+  function calculatorText(modelName, data, figures, rebalance) {
+    function line(row) {
+      return row.name.padEnd(22) + row.balance.padStart(13) + (row.actual || '').padStart(10)
+        + (row.expected || '').padStart(12) + row.target.padStart(13) + (row.goal || '').padStart(10) + row.change.padStart(14);
+    }
+    const header = { name: 'Holding', balance: 'Balance', actual: 'Actual %', expected: 'Expected %', target: 'Target', goal: 'Target %', change: 'Change' };
+    const lines = [modelName + ' - ' + data.copy_title,
+      rebalance ? 'Rebalanced to the target weights.' : 'Not rebalanced: the account keeps its own percentages.', '',
+      ...[header, figures.cash, ...figures.rows, figures.total].map(line), '', 'What to do:'];
+    figures.steps.forEach((step, index) => lines.push((index + 1) + '. ' + step));
+    lines.push(figures.closing, '', data.balance_heading + '. ' + data.target_heading + '.');
+    return lines.join('\n');
+  }
+
+  async function copyCalculatorText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { /* Local files and clipboard permissions can require the fallback. */ }
+    const area = h('textarea');
+    area.value = text;
+    document.body.appendChild(area);
+    try {
+      area.select();
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      area.remove();
+    }
+  }
+
+  function calculatorCard(modelName, data) {
+    const card = h('div', { class: 'card calc' }, h('h2', { text: data.title }), h('p', { class: 'sub', text: data.intro }));
+    if (data.message) {
+      card.appendChild(h('p', { class: 'nodata', text: data.message }));
+      return card;
+    }
+    const box = h('input', { type: 'checkbox' });
+    box.checked = data.rebalance;
+    const copy = h('button', { type: 'button', class: 'clear', text: 'Copy as text' });
+    const clear = h('button', { type: 'button', class: 'clear', text: 'Clear' });
+    card.appendChild(h('div', { class: 'controls' }, h('label', { class: 'check' }, box, 'Rebalance to the target weights'),
+      h('span', { class: 'hint', text: data.rebalance_note }), h('span', { class: 'buttons' }, copy, clear)));
+    function field(label, placeholder) {
+      return h('input', { type: 'text', inputmode: 'decimal', 'aria-label': label, placeholder });
+    }
+    const headings = ['Holding', data.balance_heading, 'Actual %', 'Expected %', data.target_heading, 'Target %', 'Change'];
+    const head = h('tr', null, headings.map((label, i) => h('th', { class: i ? null : 'l', text: label })));
+    const cash = field('Cash / money market balance'), cashTarget = field('Cash / money market target', 'unchanged');
+    const cashChange = h('td');
+    const body = h('tbody', null, h('tr', null,
+      h('td', { class: 'l fund' }, 'Cash / money market', h('div', { class: 'small', text: 'outside the model' })),
+      h('td', null, cash), h('td'), h('td'), h('td', null, cashTarget), h('td'), cashChange));
+    const keys = ['actual', 'expected', 'target', 'goal', 'change'];
+    function cells(columns) {
+      return Object.fromEntries(columns.map(key => [key, h('td', { class: ['actual','expected','goal'].includes(key) ? 'pct' : null })]));
+    }
+    const rows = data.funds.map(fund => {
+      const input = field(fund.name + ' balance'), output = cells(keys);
+      body.appendChild(h('tr', null, h('td', { class: 'fund l' }, fund.name, fund.tag ? h('div', { class: 'small', text: fund.tag }) : null),
+        h('td', null, input), Object.values(output)));
+      return { input, output };
+    });
+    const totals = cells(['balance', ...keys]);
+    body.appendChild(h('tr', { class: 'total' }, h('td', { class: 'l', text: 'Total' }), Object.values(totals)));
+    const problem = h('p', { class: 'foot', role: 'status' }), steps = h('div'), notes = h('ul', { class: 'foot' });
+    card.append(h('div', { class: 'scroll' }, h('table', { class: 'calc-table' }, h('thead', null, head), body)),
+      problem, steps, notes, h('p', { class: 'foot', text: 'Actual % is each balance as a share of the fund balances typed. ' + data.expected_note
+        + ' Target % is the blend\'s target weight when the box is ticked; otherwise it is each target as a share of the amount invested.' }));
+    data.basis_notes.forEach(note => card.appendChild(h('p', { class: 'foot', text: note })));
+    const inputs = [cash, cashTarget, ...rows.map(r => r.input)];
+    let copyText = '', timer;
+    function fill(output, values) {
+      Object.keys(output).forEach(key => { output[key].textContent = values[key]; });
+    }
+    function draw() {
+      const f = calculatorFigures(data.funds, rows.map(r => r.input.value), cash.value, cashTarget.value, box.checked);
+      inputs.forEach((input, i) => { input.classList.toggle('bad', f.invalidInputs[i]); });
+      rows.forEach((row, i) => fill(row.output, f.rows[i]));
+      cashChange.textContent = f.cash.change;
+      fill(totals, f.total);
+      problem.textContent = f.problem;
+      problem.hidden = !f.problem;
+      steps.replaceChildren();
+      if (f.valid) {
+        steps.appendChild(h('h3', { text: 'What to do' }));
+        if (f.steps.length) steps.appendChild(h('ol', { class: 'steps' }, f.steps.map(text => h('li', { text }))));
+        steps.appendChild(h('p', { class: 'leaves', text: f.closing }));
+      }
+      notes.replaceChildren(...(box.checked ? data.rebalance_notes : data.follow_notes).map(text => h('li', { text })));
+      copyText = f.valid ? calculatorText(modelName, data, f, box.checked) : '';
+    }
+    copy.addEventListener('click', async () => {
+      const label = !copyText ? 'Nothing to copy yet' : await copyCalculatorText(copyText) ? 'Copied' : 'Copy failed';
+      clearTimeout(timer);
+      copy.textContent = label;
+      timer = setTimeout(() => { copy.textContent = 'Copy as text'; }, 1500);
+    });
+    clear.addEventListener('click', () => { inputs.forEach(input => { input.value = ''; }); draw(); });
+    box.addEventListener('change', draw);
+    inputs.forEach(input => input.addEventListener('input', draw));
+    draw();
+    return card;
+  }
+
   function s(tag, attrs) {
     var e = document.createElementNS(SVGNS, tag);
     for (var k in attrs) e.setAttribute(k, attrs[k]);
@@ -566,6 +757,7 @@
     } });
     if (DATA.blend_signals) TABS.push({ id: 'signals', label: 'Signals', build: function (el) {
       el.appendChild(h('div', { class: 'grid2' }, sleeveCard(DATA.blend_signals.final), sleeveCard(DATA.blend_signals.current)));
+      if (DATA.blend_signals.calculator) el.appendChild(calculatorCard(M.name, DATA.blend_signals.calculator));
     } });
     if (!self && A.some(a => 'Active Return' in a)) TABS.push({ id: 'active', label: 'Active Returns', build: function (el) {
       var act = chartCard('Annual active return', M.name + ' minus ' + bname + ', year by year');
