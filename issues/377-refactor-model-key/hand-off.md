@@ -158,3 +158,59 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #3 (Codex, 2026-12-26)
+
+- D4 gives the correct dry-run outcomes for a single resolved target. Fixed key now passes coercion and reaches the preview before override application. A formerly valid numeric key sweep fails before preview. These are the two success/failure transitions for the individual inputs under review. The sweep transition includes numeric brace lists and stepped ranges. Inputs already rejected can still show the revised diagnostics listed in D4.
+- The sweep table agrees with dispatch order. For either spelling, tuple sets and EV forms retain their specific errors. Plain X, single-token brace lists and ranges reach the known-string guard after D3. Today only key can reach numeric expansion, and only successfully parsed integer globs can produce specs. This includes combinations of globs: cli.py:825 extracts tokens from the value. After D3 neither spelling can produce a RunSpec. The existing sweep parser suffices.
+- The unknown-field row correctly covers both fixed CLI and publish overrides. The proposed assertions check exact list elements on both paths. Tests cover the changed rows through coercion, runtime guards, publish handling and real CLI dispatch. For the brace-list cases, parameterize both {A,B} and {1,2} to exercise the two distinct baseline behaviors explicitly. Every sweep case requires the batch runner to remain uncalled. Capture argparse errors on stderr and preview output on stdout.
+- Editorial qualification in Constraints: D4 also changes normal (non-preview) failure timing. For example, a numeric key sweep previously printed failed batch summary rows and returned from main normally; after D3 argparse exits 2 before a summary exists. Conversely a fixed key now reaches runtime failure reporting. Read the output exception as covering the full D4 rows, including exit status and presence of a failure summary. D4 already specifies which stage handles each input, so this requires no design decision. Successful backtest output retains its existing acceptance criteria.
+- The requested docstring and receiver audits remain in scope. No unresolved implementation ambiguity, layer-boundary conflict or guardrail issue found.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-12-26)
+
+Repo access assumed. The spec at issues/377-refactor-model-key/spec.md is the source of truth.
+It is GO v4. Emphasis for this implementation:
+- Rename by type, never by text search. Rename the field in `contracts.py`
+  first and let `mypy src/` list the reads (the spec's D2 table has the 66
+  lines at `45c00af`). `.name` on anything that is not a `Model` must not
+  change, and no `model_name` field or parameter is renamed (D5).
+- `Model` gets no alias, property or fallback called `name`. `Model.title`,
+  the loader line that fills it and the INI files are not touched.
+- The sweep parser is not changed. The only edit on that path is the one
+  entry added to the map `_model_field_types()` returns (D3 item 3).
+  `_coerce_value` is at complexity 10 and must not gain a branch.
+- D4 is the contract for every override error. Each changed row needs a
+  test, as listed in the Tests section, driven through the entry point the
+  row names.
+- Tests are not type-checked. After the suite is green, inspect the
+  remaining `.name` reads and `name=` keywords in `tests` and `utilities` by
+  what they are called on, and report the count in your entry.
+- This is a refactor. The output of a successful run must be identical to
+  `main`: run `tassall TDM` and `tassall --publish` from the engine root and
+  compare the summary lines with `main` in your report.
+- This repository is public. Keep machine paths and personal details out of
+  the code, the commit message and your hand-off entry.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch refactor/model-key (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

@@ -5,7 +5,7 @@
 field, `src/tassall/presentation/cli.py` and `src/tassall/orchestrator.py`
 for the override refusals, tests, docs (see Files)
 **Branch:** refactor/model-key  (this PR closes #377)
-**Status:** draft v3 (review #2 folded); awaiting re-review
+**Status:** GO v4 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -294,14 +294,16 @@ implementation report how many were inspected and that none is a `Model`.
   because other field names contain those letters. Assert the same for an
   unknown name in `[publish] set`.
 - `--sweep`, through the CLI entry point and not only the parsing helper,
-  for both `name` and `key`: a plain value, a brace list and a numeric range
-  `[1-2]` each fail with the "not sweepable via the numeric glob grammar"
+  for both `name` and `key`: a plain value, a numeric range `[1-2]` and a
+  brace list each fail with the "not sweepable via the numeric glob grammar"
   error, and one special-syntax value (a tuple set or `EV(...)`) fails with
-  that syntax's own error. In every case assert that the batch runner was
-  never called.
+  that syntax's own error. Parameterize the brace list over both `{A,B}`
+  and `{1,2}`, because the two behave differently for `key` today. In every
+  case assert that the batch runner was never called.
 - `--dry-run`, through the CLI entry point, asserting stdout and the exit
   status: `--dry-run --set key=X` previews one run and exits 0;
   `--dry-run --sweep key=[1-2]` exits 2 with the "not sweepable" error.
+  Read the preview from stdout and the argparse error from stderr.
 - `tests/presentation/test_cli_publish.py`, beside the existing
   `[publish] set cannot override family` test: `key` and `name` are each
   refused.
@@ -320,8 +322,13 @@ identical:
 
 ## Constraints
 
-- **No output changes** other than the error texts and the two `--dry-run`
-  outcomes listed in D4.
+- **No output changes** other than what the D4 tables list. Read each row
+  in full: it covers the error text, the stage at which the input fails,
+  the exit status, and whether a failure summary is printed. For example a
+  numeric sweep of `key` used to print failed summary rows and return
+  normally, and now exits 2 before a summary exists; a fixed `--set key=X`
+  used to stop at the parser and now reaches the run-time failure report.
+  The output of a successful run is unchanged.
 - **The sweep parser is not changed.** No check is added to it.
 - **Rename by type, not by text.** No search-and-replace of `.name`.
 - **No shim.** `Model` gets no `name` alias, property or fallback.
@@ -428,3 +435,8 @@ entries that say `Model.name` are not edited.
   3. The unknown-field row covers `[publish] set` as well, and the test
      asserts on the list's elements.
   4. The sweep tests assert that the batch runner was never called.
+- v4 (2026-12-26): review #3, GO. Two refinements folded, with no change to
+  the design: the brace-list sweep tests are parameterized over `{A,B}` and
+  `{1,2}` and say which stream to read, and the output constraint says that
+  each D4 row covers the failure stage, the exit status and whether a
+  failure summary is printed.
