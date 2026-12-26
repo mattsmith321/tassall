@@ -160,6 +160,11 @@ live in the layer docs. These are the rules that apply everywhere:
   in `examples/README.md`, from the engine root only. **`data/`** is
   tracked: it holds CSV return-series files under `data/CSV/` (user-source
   data lives in workspaces).
+- **Public-ready text (#375)** - write home-folder paths as `~` (Bash) or
+  `$HOME` (PowerShell), never a machine's user folder. Keep personal drive
+  paths, which model the owner trades and other personal details out of
+  files, commit messages, issues and PRs. Do not commit third-party exports
+  or add links to outside portfolio sites.
 - **Naming (code)** — `snake_case` source files/functions, `PascalCase`
   dataclasses, `UPPER_CASE` constants/registry keys, no `camelCase` anywhere.
   Doc-filename casing is separate (see "Type Vocabulary & Naming"). Full
