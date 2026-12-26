@@ -55,3 +55,57 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-12-26)
+
+- **Blocking, sweep refusal (D3/D4).** In presentation/cli.py:770, both the compatibility entry for name and the real key field have type str. The integer check at line 906 returns false for both. An ordinary sweep such as --sweep name=X exits with the numeric-glob grammar error before a RunSpec exists. Some special syntax fails even earlier at line 767. Specify a field check before special grammar dispatch if D4 wording is required. Exercise both fields through the CLI sweep entry point, assert the reason and verify that no batch starts. Coercion tests alone miss this defect.
+- **Blocking, diagnostic compatibility.** An unrelated unknown --set parameter prints the real dataclass fields at cli.py:267. D1 changes its valid-fields list from name to key, even though key cannot be overridden. D3's synthetic hint does not preserve that list. Decide whether to preserve the existing diagnostic or accept the list change, and test the chosen behavior. Also account for the old unknown-field diagnostic for key on each input surface when describing observable changes.
+- **Other override paths.** Ordinary --set coercion accepts both as strings under D3. The explicit flat-override checks at orchestrator.py:1692-1718 precede unknown-field validation, protecting direct calls and hydrated CLI runs. Publish coerces first and checks forbidden names before target resolution (cli.py:1531-1541). Both names must survive coercion for the publish-specific refusal.
+- **Inventory and output.** The source reads and hydration keyword align with the eight-file inventory on inspection. I found no additional identity-dependent dynamic attribute lookup, serialized Model payload, workbook header or site key. The verify lookup uses file/section pairs, worker inputs use run specs, and output labels, memo identities and run IDs consume string values. None of the four D5 fields is always a bare section key. VerifyResult copies the summary name, MetricsResult also receives tickers, and RunSpec can carry an encoded target. I did not independently generate the 66 diagnostics by editing the checkout.
+- **Tests and documentation.** I found no defaulted getattr hiding a test read. An executed old read on a real Model fails, including reads through recorded mock call arguments. A green suite alone does not establish that every branch executed. Inspect remaining attribute uses and helper keywords by receiver. Include the stale identity references at analytics/analytics.py:167, orchestrator.py:1949 and tests/test_orchestrator.py:2887 in the docstring pass. The layer docs identified in the spec match current usage. No layer-boundary or scope conflict found.
+- **Complexity.** Radon confirms 10 for _coerce_value, 9 for _apply_overrides, 8 for _partition_overrides and 5 for _publish_specs. Updating the map and forbidden set adds no branches. One extra partition check gives 9. _parse_sweep_arg is 4, leaving room for an early refusal.
+
+NO-GO (resolve sweep refusal precedence and the unknown-field diagnostic contract).
+
+## Spec-review request #2 (Claude, 2026-12-26)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/377-refactor-model-key/spec.md (on branch refactor/model-key, its first commit).
+Scrutinize especially:
+This is a re-review to confirm that review #1 folded cleanly. The spec is now
+draft v2; its Review log lists the five changes. Both blocking findings and
+all four notes were accepted. Check in particular:
+- Sweeps (blocking item 1). The spec no longer claims the D4 wording for
+  `--sweep`. It keeps the sweep parser's existing "not sweepable via the
+  numeric glob grammar" error for `name` and for `key`, and adds no check to
+  the sweep path. Confirm that this is what the D3 map entry and the real
+  `key` field produce at `_parse_sweep_arg`, for a plain value and for a
+  brace list, including any value shape that `_parse_special_sweep` would
+  catch first. Say if any sweep input could still start a batch.
+- The diagnostic contract (blocking item 2). D4 now has a table of every
+  observable change by input surface, with a "Today" and an "After" column.
+  Each "Today" cell was run against `main` at `45c00af`. Check each "After"
+  cell against the design, and say if a surface or a row is missing.
+- The decision to accept `key` replacing `name` in the "Valid fields" list
+  of the unknown-field error, and not to add the synthetic `name` entry to
+  that list.
+- The new test items: the two sweep cases through the CLI sweep entry
+  point, the "Valid fields" assertion, and the inspection of remaining
+  `.name` reads and `name=` keywords in tests by receiver.
+- The three stale docstring references added to the Docs list.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

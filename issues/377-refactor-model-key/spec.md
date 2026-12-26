@@ -5,7 +5,7 @@
 field, `src/tassall/presentation/cli.py` and `src/tassall/orchestrator.py`
 for the override refusals, tests, docs (see Files)
 **Branch:** refactor/model-key  (this PR closes #377)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -47,8 +47,8 @@ In scope:
 - The field rename on `Model` (D1).
 - Every read of that field in `src`, `tests` and `utilities` (D2).
 - The three places that reach the field by its name as text (D3).
-- The wording of two `--set` refusals (D4). This is the only thing a user
-  can see change.
+- The text of a few override errors (D4). These are the only things a user
+  can see change, and D4 lists every one.
 - Docstrings, comments and docs that name the field (see Docs).
 
 Out of scope:
@@ -129,17 +129,25 @@ its required end state.
    #378 removes the entry when `name` becomes a real field. `_coerce_value`
    is at cyclomatic complexity 10 and must not gain a branch.
 
+   The same map is read on the sweep path, by `_parse_sweep_arg` and
+   `_is_scalar_int_sweep_field`. The entry keeps `--sweep name=...` on the
+   path it takes today (D4). Both `name` and `key` must survive coercion as
+   plain strings, because `[publish] set` coerces first and applies its
+   `forbidden` check afterwards.
+
 No other code reads `Model`'s field names as text in a way that depends on
 `name`: `dataclasses.fields(Model)` in `cli.py` and `orchestrator.py` builds
 the list of valid override names, which will now list `key`.
 
-### D4. The `--set` refusals
+### D4. Override errors: what changes and what does not
 
 Today `--set name=...` is refused with "Model field 'name' is the model's
 identity and cannot be overridden; rename the INI section instead." After the
 rename that sentence would be wrong.
 
-In `_partition_overrides`:
+**The two refusals in `_partition_overrides`.** They fire for `--set` and
+for an override dict passed to the Orchestrator directly. The explicit checks
+already run before the unknown-field check, and that order is kept.
 
 | Override | Refusal |
 |----------|---------|
@@ -151,12 +159,39 @@ The `name` wording is the one `title` already uses. It is loosely worded for
 the short time between this change and #378, when `name` is an INI key and
 not yet a field, and exactly right afterwards, so it is written once.
 
-Both refusals apply to `--set`, to `--sweep` and to an override dict passed
-to the Orchestrator directly. `[publish] set` refuses both through the
-`forbidden` set in D3, with its existing message form:
-`[publish] set cannot override key`.
-
 `_partition_overrides` is at complexity 8 and gains one branch.
+
+**Sweeps are not given the D4 wording.** `--sweep` never reaches
+`_partition_overrides` for these parameters. `_parse_sweep_arg` stops any
+field that is not a scalar integer with "`--sweep '<param>' is not sweepable
+via the numeric glob grammar; use --set for a single value.`", before a run
+spec exists. That is what `--sweep name=...`, `--sweep title=...` and
+`--sweep family=...` print today, and it stays. No check is added to the
+sweep path.
+
+**Every observable change, by surface** (verified against `main` at
+`45c00af`):
+
+| Input | Today | After |
+|-------|-------|-------|
+| `--set name=X` | parses; refused at run time, identity wording | parses; refused at run time, annotation wording |
+| `--set key=X` | `Unknown Model field: 'key'` at parse time | parses; refused at run time, identity wording |
+| `--set <unknown>=X` | `Unknown Model field`, and its "Valid fields" list includes `name` | same error; the list shows `key` where it showed `name` |
+| `--sweep name=...` | "not sweepable via the numeric glob grammar" | unchanged |
+| `--sweep key=...` | falls to the numeric parser and fails there ("No glob tokens found" for a plain value, `invalid literal for int()` for a brace list) | "not sweepable via the numeric glob grammar" |
+| `[publish] set` with `name` | `[publish] set cannot override name` | unchanged |
+| `[publish] set` with `key` | `Unknown Model field: 'key'` | `[publish] set cannot override key` |
+| override dict with `name` | refused, identity wording | refused, annotation wording |
+| override dict with `key` | refused as an unknown field | refused, identity wording |
+
+The "Valid fields" list is built from the dataclass's fields and already
+includes fields that cannot be overridden (`title`, `family`, `open_run`,
+`warmup_days`). Showing `key` there in place of `name` is accepted; the
+synthetic `name` entry from D3 is not added to that list.
+
+In every row no run starts with the override applied, before or after.
+`--dry-run` does not apply overrides, so it reports the run count for a
+`--set` that parses; that is today's behaviour and it is unchanged.
 
 ### D5. What deliberately keeps the word "name"
 
@@ -209,9 +244,14 @@ check:
 - Parameters and fields called `model_name` are not touched (D5).
 
 A missed read raises `AttributeError` and a missed keyword raises
-`TypeError`, so the suite fails loudly. There is no `getattr(model, "name",
-...)` with a default anywhere in `src` or `tests` that could hide one; do not
-add one.
+`TypeError`, so an executed miss fails loudly. There is no `getattr(model,
+"name", ...)` with a default anywhere in `src` or `tests` that could hide
+one; do not add one.
+
+A green suite does not prove that every line ran. After the suite passes,
+search `tests` and `utilities` for the remaining `.name` reads and `name=`
+keywords and check each one by what it is called on. List in the
+implementation report how many were inspected and that none is a `Model`.
 
 **Changed and new tests.**
 
@@ -221,10 +261,16 @@ add one.
   `test_name_override_is_rejected_as_identity` is replaced by two tests. An
   override of `key` is refused with the identity wording. An override of
   `name` is refused with the "display annotation" wording.
-- CLI level (`tests/presentation/test_cli_sweep.py` or the file that already
-  holds the `--set` parsing tests): `name=X` coerces to the string `X` and
-  does not raise "Unknown Model field"; a genuinely unknown parameter still
-  does; `key=X` coerces to a string.
+- `--set` parsing (`tests/presentation/test_cli_sweep.py` or the file that
+  already holds the `--set` parsing tests): `name=X` coerces to the string
+  `X` and does not raise "Unknown Model field"; `key=X` coerces to a string;
+  a genuinely unknown parameter still raises "Unknown Model field", and its
+  "Valid fields" list contains `key` and does not contain `name`.
+- `--sweep`, through the CLI sweep entry point and not only the coercion
+  helper: `--sweep name=X` and `--sweep key=X` each fail with the "not
+  sweepable via the numeric glob grammar" error, for a plain value and for
+  a brace list, and no batch starts (no run spec is produced and the
+  Orchestrator is not called).
 - `tests/presentation/test_cli_publish.py`, beside the existing
   `[publish] set cannot override family` test: `key` and `name` are each
   refused.
@@ -243,7 +289,8 @@ identical:
 
 ## Constraints
 
-- **No output changes** other than the two refusal texts in D4.
+- **No output changes** other than the error texts listed in D4.
+- **No check is added to the sweep path.**
 - **Rename by type, not by text.** No search-and-replace of `.name`.
 - **No shim.** `Model` gets no `name` alias, property or fallback.
 - **`model_name` is left alone** everywhere (D5).
@@ -264,6 +311,11 @@ Update in this change:
 
 - `src/tassall/contracts.py`: the `Model` field comment (D1), and the
   `RunSpec` docstring line "Empty string means use the hydrated Model.name."
+- Three more stale references to the identity field, in docstrings:
+  `src/tassall/analytics/analytics.py` near line 167 ("synthesised from
+  model.name"), `src/tassall/orchestrator.py` near line 1949 ("Empty =
+  config.name") and `tests/test_orchestrator.py` near line 2887 ("the
+  hydrated config.name").
 - `docs/layers/model-store.md`: the five places that say `Model.name`
   (the identity paragraph near the top, the two in the resolution and
   override sections, and the two notes on identifiers and file names). Each
@@ -315,3 +367,19 @@ entries that say `Model.name` are not edited.
 ## Review log
 
 - v1 (2026-12-26): first draft, from the direction agreed on the issue.
+- v2 (2026-12-26): review #1 (NO-GO, two blocking findings and four notes),
+  all accepted.
+  1. Sweeps. v1 said the D4 refusals also apply to `--sweep`. They do not:
+     the sweep parser stops a non-integer field before a run spec exists.
+     D4 now keeps that generic "not sweepable" error for `name` and `key`
+     and adds no check to the sweep path. Tests exercise both through the
+     CLI sweep entry point.
+  2. The unknown-field diagnostic. Its "Valid fields" list shows `key` where
+     it showed `name`. Accepted and tested. D4 now has a table of every
+     observable change by input surface, including what `key` printed
+     before.
+  3. Both names must survive coercion for the `[publish] set` refusal
+     (stated in D3).
+  4. A green suite does not prove every line ran: remaining `.name` reads
+     and `name=` keywords in tests are inspected by receiver and reported.
+  5. Three more stale docstring references are in the Docs list.
