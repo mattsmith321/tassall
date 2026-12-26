@@ -222,3 +222,59 @@ Git / GH boundary - Claude owns all of this, not you:
 - After the suite passed, inspected the remaining Python attribute reads and call keywords by receiver. Tests contain 33 .name reads and 44 name= arguments. Utilities contain two reads and zero such arguments. None targets a Model. Also checked 14 pandas name assignments in tests.
 - Full engine and utility suites: 3005 passed, one skipped, six warnings. Ruff format and lint passed. Strict mypy passed for 49 source files. Xenon passed at absolute B, modules B and average A. pip-audit reported no known vulnerabilities in requirements.txt.
 - Compared successful engine-root CLI runs before and after using the warm cache. The baseline branch differed from main only in issue artifacts. The TDM summary matched exactly. Publish exited 0 with 35 reports in each run, and all 35 summary rows matched exactly.
+
+## Implementation review (Claude, 2026-12-26)
+
+Reviewed `main...HEAD` (implementation commit `9e9adb8`) against spec GO v4.
+
+**Verdict: ready to merge. No fixes were needed.**
+
+**Verified independently.**
+
+- Gates: `ruff format --check`, `ruff check`, `mypy src/`, `xenon` and
+  `pip-audit -r requirements.txt` are clean. `pytest tests/` is 2977 passed
+  and 1 skipped; `pytest utilities` is 28 passed.
+- Complexity: `_coerce_value` 10 (unchanged), `_partition_overrides` 9,
+  `_apply_overrides` 9, `_publish_specs` 5.
+- No output change. `main`'s `src` was exported to a scratch folder and run
+  from the same run root with the same warm cache. `tassall TDM` prints the
+  same summary line. `tassall --publish` exits 0 with 35 reports on both;
+  all 35 summary rows are identical; all 36 pages carry identical data and
+  an identical page shell apart from the run-time stamp; the ten asset
+  files are byte-identical.
+- D4, through the real command line on the branch: `--set key=X` and
+  `--set name=X` each run and are refused with the specified wording;
+  `--dry-run --set key=X` previews one run and exits 0; `--sweep key=[1-2]`
+  (with and without `--dry-run`), `--sweep key={1,2}` and `--sweep name=X`
+  exit 2 with the "not sweepable" error; a tuple-set value keeps its own
+  error; the unknown-field list contains `key` and not `name`.
+
+**Review of the diff.**
+
+- The 66 typed reads and the one constructor keyword are renamed and nothing
+  else on those lines changed. `model_name` fields and parameters,
+  `Model.title`, the loader's `name:` line, the INI files and the sweep
+  parser are untouched.
+- The three text-based uses match D3: the `non_overridable_fields` set, the
+  `forbidden` set for `[publish] set`, and the `name` entry in the map
+  `_model_field_types()` returns, with its comment pointing at #378.
+- Tests: every changed D4 row has a test at the entry point the row names,
+  and the sweep and publish tests assert the batch runner was not called.
+  I repeated the receiver inspection: the remaining `.name` reads in
+  `tests` and `utilities` are on paths, pandas objects, dataclass fields,
+  fonts and `os`; none is on a `Model`.
+- The one new test that uses the real catalog
+  (`test_cli_refuses_fixed_identity_and_label`) passes with the network
+  blocked and writes no file: the refusal fires before any fetch.
+- Docs: the spec's list landed, including the three stale docstrings.
+
+**Not checked.** A cell-by-cell workbook comparison with `main`. The only
+workbook change is `_model_display` returning `model.key`, which holds the
+same value, and the workbook tests pass.
+
+**Found during verification, not part of this change.** A publish from the
+engine root builds 35 reports, not the 37 in `examples/site/`. On `main`
+both sections of `configs/universe-demo.ini` carry `status: excluded`, so
+the Universe-Demo pair is no longer published, while `examples/README.md`,
+`docs/USAGE.md` and the sample site still describe and include it. That
+came in with #373 and needs its own decision.
