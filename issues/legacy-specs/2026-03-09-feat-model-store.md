@@ -20,12 +20,12 @@ No implementation work has started yet — that begins next session.
 - Machine: Windows 11
 - Python: 3.12.10 (system), venv at `.venv/`
 - Editor: VS Code with PowerShell terminal
-- Repo location: `C:\Users\matts\Projects\tassall`
+- Repo location: `$HOME\Projects\tassall`
 
 ### To Resume Work
 
 ```powershell
-cd C:\Users\matts\Projects\tassall
+cd $HOME\Projects\tassall
 .venv\Scripts\Activate.ps1
 ```
 

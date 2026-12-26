@@ -38,7 +38,7 @@ the issue via `Closes #N`.
 ## Step 1: Locate the branch and confirm it is ready
 
 ```bash
-cd /c/Users/matts/Projects/tassall
+cd ~/Projects/tassall
 gh issue view <n> --json body -q '.body'     # find Branch:
 git checkout <branch>
 git diff --stat main...HEAD                    # confirm this is the intended change

@@ -48,3 +48,9 @@ and open `examples/site/index.html` in a browser. See
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Architectural decision log with rationale |
 | [docs/AGENTS.md](docs/AGENTS.md) | Build status and guardrails for AI coding agents |
 | [docs/CHEATSHEET.md](docs/CHEATSHEET.md) | Personal PowerShell / tooling command reference |
+
+## License
+
+[MIT](LICENSE). TASSALL is a research and backtesting tool. Nothing in this
+repository is investment advice, and a backtest says nothing certain about
+future returns.

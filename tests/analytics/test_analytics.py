@@ -322,8 +322,8 @@ def _make_stub_backtest_result(
 # _TDM_BM_RETURNS      : YF:VFINX monthly returns aligned to same index
 #                        (first period filled from prior price; matches Simulation layer)
 #
-# All PV golden values taken directly from Model_Backtest_20260319202543.xlsx
-# (archived in docs/reference/ alongside the PV PDF export).
+# All PV golden values were taken directly from a PortfolioVisualizer
+# backtest export of 2026-03-19. The export itself is not kept in the repo.
 # Do not edit these constants — they are the immutable verification baseline.
 # ===========================================================================
 
@@ -3087,8 +3087,8 @@ class TestPVVerification:
     (Jan 1998 – Feb 2026, n=338 monthly periods).
 
     Inputs are hardcoded Python literals extracted from the Tassall debug Excel
-    (TDM_debug_20260319T165027.xlsx) and verified against PV output
-    (Model_Backtest_20260319202543.xlsx).
+    (TDM_debug_20260319T165027.xlsx) and verified against a PV backtest
+    export of the same day. Neither file is kept in the repo.
 
     These tests are the immutable verification baseline. A failure here means
     a formula change has broken PV alignment — not a test problem.

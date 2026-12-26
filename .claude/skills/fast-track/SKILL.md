@@ -37,7 +37,7 @@ State-machine note: read the issue's `## Plan` (must route fast-track). Record t
 ## Step 1: Confirm the route and the scope
 
 ```bash
-cd /c/Users/matts/Projects/tassall
+cd ~/Projects/tassall
 gh issue view <n> --json number,title,labels,body -q '"#\(.number) \(.title)\nLABELS: \([.labels[].name]|join(","))\n\n\(.body)"'
 ```
 

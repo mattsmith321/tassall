@@ -78,11 +78,11 @@ Private helpers (all independently testable):
 - Machine: Windows 11
 - Python: 3.12.10, venv at `.venv/`
 - Editor: VS Code with PowerShell terminal
-- Repo: `C:\Users\matts\Projects\tassall`
+- Repo: `$HOME\Projects\tassall`
 
 ### To Resume
 ```powershell
-cd C:\Users\matts\Projects\tassall
+cd $HOME\Projects\tassall
 .venv\Scripts\Activate.ps1
 python -m pytest tests/ -v   # should show 30 passed
 ```

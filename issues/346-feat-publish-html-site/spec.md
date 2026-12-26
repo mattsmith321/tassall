@@ -123,10 +123,10 @@ error does not fire.
 
 ```toml
 [publish]
-dir = "G:/My Drive/Tassall/Reports"
+dir = "D:/Published/Reports"
 set = ["start_date=1996-01-01"]
 pages = "site-pages"
-trading = ["MJS-Superfecta"]
+trading = ["Example-Blend"]
 ```
 
 All four keys are optional, and so is the table.
@@ -495,7 +495,7 @@ reported and the open has been requested.
 
 ```
 Site built: output\site (26 reports)
-Site published: G:\My Drive\Tassall\Reports
+Site published: D:\Published\Reports
 ```
 
 on a model failure:
@@ -509,7 +509,7 @@ on a copy failure:
 
 ```
 Site built: output\site (26 reports)
-Site NOT fully published: copying to G:\My Drive\Tassall\Reports failed (<error>).
+Site NOT fully published: copying to D:\Published\Reports failed (<error>).
 The local site is complete. Run publish again to finish the copy.
 ```
 

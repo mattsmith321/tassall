@@ -50,7 +50,7 @@ Two-persona model (design frame, goes in the DECISIONS entry):
 
 **In:**
 - Create the private GitHub repo `tassall-lab`, sibling clone at
-  `C:\Users\matts\Projects\tassall-lab`, seeded with the layout below.
+  `$HOME\Projects\tassall-lab`, seeded with the layout below.
 - Migrate: `configs/private/*` (as-is, no renames), `data/custom/PV`,
   `data/custom/LZP`, the personal items among the workbench files (inventory
   below, adjudicated live with Matt), promoted baselines from

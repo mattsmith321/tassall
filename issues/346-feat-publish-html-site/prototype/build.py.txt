@@ -34,7 +34,7 @@ warnings.filterwarnings('ignore')
 HERE = Path(__file__).resolve().parent
 OUT_DIR = Path('output')
 CONFIGS = Path('configs')
-DEPLOYED = 'MJS-Superfecta'          # the traded portfolio shown on the home page (lab-side setting for now)
+DEPLOYED = 'Example-Blend'           # the model tagged as trading on the home page (a run-root setting for now)
 NAV = [('index.html', 'Home'), ('models.html', 'Models'), ('families.html', 'Families'), ('faq.html', 'Questions')]
 
 
