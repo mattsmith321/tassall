@@ -50,7 +50,7 @@ case the issue itself carries enough to implement from.
 ## Step 1: Read the issue
 
 ```bash
-cd /c/Users/matts/Projects/tassall
+cd ~/Projects/tassall
 gh issue view <n> --json number,title,labels,body,state -q '"[\(.state)] #\(.number) \(.title)\nLABELS: \([.labels[].name]|join(","))\n\n\(.body)"'
 ```
 

@@ -39,7 +39,7 @@ review; leave it ready to merge for `/close-issue`.
 ## Step 1: Locate the branch and the change
 
 ```bash
-cd /c/Users/matts/Projects/tassall
+cd ~/Projects/tassall
 gh issue view <n> --json body -q '.body'     # find Branch: and Folder:
 git checkout <branch>
 git log --oneline main..HEAD                  # the implementation commits

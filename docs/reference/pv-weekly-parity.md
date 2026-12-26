@@ -119,5 +119,5 @@ years - expected, attributed, and one-sided by construction.
   offensive-gate margins.
 - PV exports used: Model_Backtest_20260825020642.xlsx (monthly golden),
   Model_Backtest_20260825124712.xlsx (weekly golden), in
-  `C:\Users\matts\Downloads`.
-- Upload files: `C:\Users\matts\Documents\Tassall\clean\TAS*-Prices.csv`.
+  `$HOME\Downloads`.
+- Upload files: `$HOME\Documents\Tassall\clean\TAS*-Prices.csv`.

@@ -174,7 +174,7 @@ non-trading rows removed) and re-uploaded. Results:
 
 PV is therefore a to-the-dollar validator for daily-unit models, exactly as it
 already was for monthly-unit models. Cleaned upload files:
-`C:\Users\matts\Documents\Tassall\clean\MJS*-Prices.csv`.
+`$HOME\Documents\Tassall\clean\MJS*-Prices.csv`.
 
 ## 8. Errors made during the investigation (calibration)
 

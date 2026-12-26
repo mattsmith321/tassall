@@ -47,7 +47,7 @@ Read the issue for the `Folder:` and `Branch:` pointers, then make sure the
 working tree is on that branch:
 
 ```bash
-cd /c/Users/matts/Projects/tassall
+cd ~/Projects/tassall
 gh issue view <n> --json body -q '.body'          # find Folder: and Branch:
 git branch --show-current                          # should be the recorded branch
 git checkout <branch>                              # if not already on it

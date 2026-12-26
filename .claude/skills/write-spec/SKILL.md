@@ -45,7 +45,7 @@ and branch back on the issue so later stages can find them.
 ## Step 1: Read the issue and confirm the path
 
 ```bash
-cd /c/Users/matts/Projects/tassall
+cd ~/Projects/tassall
 gh issue view <n> --json number,title,labels,body -q '"#\(.number) \(.title)\nLABELS: \([.labels[].name]|join(","))\n\n\(.body)"'
 ```
 

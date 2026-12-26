@@ -198,7 +198,7 @@ Feature-doc workflow (write the spec first, then hand it to Claude Code):
 2. In a standalone (non-admin) PowerShell window, start Claude Code in
    plan mode from the repo root:
 ```powershell
-cd C:\Users\matts\Projects\tassall
+cd $HOME\Projects\tassall
 claude --permission-mode plan --verbose
 ```
 
