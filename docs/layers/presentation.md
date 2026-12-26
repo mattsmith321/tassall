@@ -101,7 +101,7 @@ a contract type.
 
 Written when the CLI runs with `--excel-results`. File:
 `output/{run_context.run_id}.xlsx` (run_id is built from the hydrated
-`Model.name` and ends with the one-based batch submission index, so repeated
+`Model.key` and ends with the one-based batch submission index, so repeated
 same-model submissions cannot overwrite one another; it is a filename/log
 label, not a stable identifier).
 

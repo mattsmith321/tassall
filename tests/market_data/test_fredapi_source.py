@@ -112,7 +112,7 @@ def test_cpi_chain_splices_at_month_end_without_snap(tmp_path) -> None:
         backfill=TickerConfig(ticker="CPIAUCNS", source="FRED"),
     )
     model = Model(
-        name="CPI-CHAIN",
+        key="CPI-CHAIN",
         description="Synthetic CPI chain",
         strategy="ASSET",
         source="FRED",

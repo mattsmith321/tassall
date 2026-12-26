@@ -111,12 +111,12 @@ class IndicatorLayer:
         logger.debug(
             "[%s] IndicatorLayer.compute — source_frequency=%s, "
             "trading_frequency=%s, indicators=%s",
-            model.name,
+            model.key,
             source_frequency,
             model.trading_frequency,
             model.indicators,
         )
-        _debug_df(f"[{model.name}] prices.prices (input)", prices.prices)
+        _debug_df(f"[{model.key}] prices.prices (input)", prices.prices)
 
         membership_model = any(
             config.membership is not None
@@ -147,7 +147,7 @@ class IndicatorLayer:
                     trading_calendar=prices.trading_calendar,
                 )
                 _debug_df(
-                    f"[{model.name}] lbp_scores [{universe.value}] (pre-mask)",
+                    f"[{model.key}] lbp_scores [{universe.value}] (pre-mask)",
                     lbp_scores,
                 )
 
@@ -159,7 +159,7 @@ class IndicatorLayer:
                     canonical_projection=membership_model,
                 )
                 _debug_df(
-                    f"[{model.name}] lbp_scores [{universe.value}] (post-mask)",
+                    f"[{model.key}] lbp_scores [{universe.value}] (post-mask)",
                     lbp_scores,
                 )
                 frames[LBP_SCORE_COL] = lbp_scores
@@ -169,7 +169,7 @@ class IndicatorLayer:
 
             # Build MultiIndex columns: (ticker, indicator_name)
             df = self._build_multiindex_df(frames)
-            _debug_df(f"[{model.name}] IndicatorData [{universe.value}]", df)
+            _debug_df(f"[{model.key}] IndicatorData [{universe.value}]", df)
             by_universe[universe.value] = df
 
         return IndicatorData(

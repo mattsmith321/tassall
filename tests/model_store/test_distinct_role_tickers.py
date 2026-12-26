@@ -81,7 +81,7 @@ def test_cross_role_reuse(tmp_path):
         "offensive_tickers: SPY\ndefensive_tickers: SPY BIL\n"
         "possession_tickers: BIL SPY\nbenchmark_ticker: SPY\nrisk_free_ticker: BIL",
     )
-    assert model.name == "Host"
+    assert model.key == "Host"
 
 
 @pytest.mark.parametrize(
@@ -126,7 +126,7 @@ def test_every_shipped_section_hydrates():
     sections = store.resolve_all(root, with_excluded=True)
     assert sections
     for path, name in sections:
-        assert store.load_section(path, name, config_dir=root).name == name
+        assert store.load_section(path, name, config_dir=root).key == name
 
 
 @pytest.mark.parametrize(
@@ -143,7 +143,7 @@ def test_every_shipped_section_hydrates():
 def test_final_overrides_reject_repeat(model, role, other_overrides):
     with pytest.raises(ModelError) as exc:
         _apply_overrides(model, {role: ["spy", "SPY"], **other_overrides}, ModelStore())
-    assert str(exc.value) == expected_error(model.name, f"'{role}' repeats spy")
+    assert str(exc.value) == expected_error(model.key, f"'{role}' repeats spy")
 
 
 def test_clean_ticker_override():

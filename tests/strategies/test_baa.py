@@ -50,7 +50,7 @@ def _make_baa_model(possession_mode: str = "BREADTH") -> Model:
         default_lbp=lbp_cfg,
     )
     return Model(
-        name="BAA-SYNTH",
+        key="BAA-SYNTH",
         description="BAA synthetic test",
         strategy="BAA",
         start_date=date(2010, 1, 1),

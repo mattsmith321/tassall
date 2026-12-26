@@ -64,7 +64,7 @@ def basic_model() -> Model:
     """
     lbp_cfg = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
     return Model(
-        name="test_model",
+        key="test_model",
         description="Minimal test model",
         strategy="XDM",
         link=None,

@@ -214,7 +214,7 @@ class MarketData:
         logger.info(
             "MarketData: fetching %d unique tickers for model '%s'",
             len(all_configs),
-            model.name,
+            model.key,
         )
 
         # Fetch full history for each ticker (deduplicated by ticker+source key)
@@ -366,7 +366,7 @@ class MarketData:
         if cached is not None:
             logger.debug(
                 "MarketData: reusing composite PriceData for model '%s'",
-                model.name,
+                model.key,
             )
             return cached
 
@@ -466,7 +466,7 @@ class MarketData:
         cached = self._pricedata_cache.get(cache_key) if enabled else None
         if cached is not None:
             logger.debug(
-                "MarketData: reusing assembled PriceData for model '%s'", model.name
+                "MarketData: reusing assembled PriceData for model '%s'", model.key
             )
         return cached
 
@@ -827,7 +827,7 @@ def _build_trading_calendar(
 
     if _requires_clean_calendar(model):
         raise TradingCalendarError(
-            f"Model '{model.name}': no clean trading calendar could be determined "
+            f"Model '{model.key}': no clean trading calendar could be determined "
             "for calendar-dependent indicators; add a clean-calendar asset or adjust "
             "off_calendar_sources"
         )

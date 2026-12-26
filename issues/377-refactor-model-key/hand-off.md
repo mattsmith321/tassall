@@ -214,3 +214,11 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-12-26)
+
+- Renamed the Model identity field to key, keeping its position and string value. The initial mypy run identified the expected 66 diagnostics across eight files. Updated hydration, typed consumers, fixtures and documentation. The INI name annotation still supplies Model.title.
+- Implemented the identity and annotation override refusals. Added coverage for fixed overrides, publish preflight, unknown-field list elements, ordinary and special sweep syntax, and both dry-run transitions. The sweep grammar is unchanged.
+- After the suite passed, inspected the remaining Python attribute reads and call keywords by receiver. Tests contain 33 .name reads and 44 name= arguments. Utilities contain two reads and zero such arguments. None targets a Model. Also checked 14 pandas name assignments in tests.
+- Full engine and utility suites: 3005 passed, one skipped, six warnings. Ruff format and lint passed. Strict mypy passed for 49 source files. Xenon passed at absolute B, modules B and average A. pip-audit reported no known vulnerabilities in requirements.txt.
+- Compared successful engine-root CLI runs before and after using the warm cache. The baseline branch differed from main only in issue artifacts. The TDM summary matched exactly. Publish exited 0 with 35 reports in each run, and all 35 summary rows matched exactly.

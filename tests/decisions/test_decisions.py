@@ -113,7 +113,7 @@ def _make_model(
 ) -> Model:
     """Minimal Model for decision layer tests."""
     return Model(
-        name="TEST",
+        key="TEST",
         description="test model",
         strategy="XDM",
         offensive_tickers=[

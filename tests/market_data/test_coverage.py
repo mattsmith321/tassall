@@ -50,7 +50,7 @@ def _model(
     from tassall.contracts import LbpConfig, TaaConfig
 
     return Model(
-        name="cov_test",
+        key="cov_test",
         description="",
         strategy="XDM",
         start_date=start,
@@ -73,7 +73,7 @@ def _asset_model(
     """ASSET/PORTFOLIO-shaped Model — traded list on Model.tickers, empty
     universe lists."""
     return Model(
-        name="cov_asset_test",
+        key="cov_asset_test",
         description="",
         strategy=strategy,
         start_date=start,

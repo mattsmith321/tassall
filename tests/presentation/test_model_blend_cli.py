@@ -33,7 +33,7 @@ class TestPortfolioWeightOverrides:
 
     def test_application_rebuilds_portfolio_config(self) -> None:
         model = Model(
-            name="BLEND",
+            key="BLEND",
             description="blend",
             strategy="PORTFOLIO",
             tickers=[
@@ -57,7 +57,7 @@ class TestPortfolioWeightOverrides:
         assert model.portfolio_config.weights == [50, 50]
 
     def test_application_rejects_non_portfolio_model(self) -> None:
-        model = Model(name="ASSET", description="asset", strategy="ASSET")
+        model = Model(key="ASSET", description="asset", strategy="ASSET")
 
         with pytest.raises(ValueError, match="not PORTFOLIO"):
             _apply_overrides(
@@ -68,7 +68,7 @@ class TestPortfolioWeightOverrides:
 
     def _two_ticker_portfolio(self) -> Model:
         return Model(
-            name="BLEND",
+            key="BLEND",
             description="blend",
             strategy="PORTFOLIO",
             source="CSV",
@@ -107,7 +107,7 @@ class TestPortfolioWeightOverrides:
 
     def test_ticker_override_revalidates_model_reference(self, tmp_path: Path) -> None:
         model = Model(
-            name="BLEND",
+            key="BLEND",
             description="blend",
             strategy="PORTFOLIO",
             source="CSV",

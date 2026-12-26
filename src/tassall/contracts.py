@@ -226,7 +226,7 @@ class RunSpec:
         Set by the CLI when a bare model name resolved ambiguously across
         files, folding the source file into the name (e.g.
         "VFINX (assets.ini)"). Publish sets this on every spec. Empty string
-        means use the hydrated Model.name.
+        means use the hydrated Model.key.
     """
 
     model_name: str
@@ -527,7 +527,7 @@ class Model:
     """
 
     # Identity — all strategies
-    name: str
+    key: str  # the INI section key
     description: str
     strategy: str  # registry key e.g. "XDM" — resolves to a strategy class
     link: str | None = None

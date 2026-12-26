@@ -45,7 +45,7 @@ def test_ticker_config_defaults():
 
 def test_model_defaults():
     model = Model(
-        name="TEST",
+        key="TEST",
         description="Test model",
         strategy="XDM",
     )
@@ -78,7 +78,7 @@ def test_model_max_asset_slots(
     expected: int,
 ) -> None:
     model = Model(
-        name="TEST",
+        key="TEST",
         description="Test model",
         strategy="XDM",
         num_assets=num_assets,
@@ -89,7 +89,10 @@ def test_model_max_asset_slots(
 
 
 def test_model_config_with_fixture(basic_model):
-    assert basic_model.name == "test_model"
+    field_names = [field.name for field in fields(Model)]
+    assert field_names[0] == "key"
+    assert "name" not in field_names
+    assert basic_model.key == "test_model"
     assert basic_model.strategy == "XDM"
     assert len(basic_model.offensive_tickers) == 2
     assert basic_model.offensive_tickers[0].ticker == "SPY"
@@ -118,13 +121,13 @@ def test_taa_config_lbp_override_wins_over_default():
 
 
 def test_indicator_config_returns_none_without_taa_config():
-    model = Model(name="T", description="", strategy="ASSET")
+    model = Model(key="T", description="", strategy="ASSET")
     assert model.indicator_config(Universe.OFFENSIVE, "LBP") is None
 
 
 def test_indicator_config_returns_none_for_unknown_indicator():
     taa = TaaConfig(default_lbp=LbpConfig(lengths=[12], units=["M"], weights=[100]))
-    model = Model(name="T", description="", strategy="XDM", taa_config=taa)
+    model = Model(key="T", description="", strategy="XDM", taa_config=taa)
     assert model.indicator_config(Universe.OFFENSIVE, "MACD") is None
 
 

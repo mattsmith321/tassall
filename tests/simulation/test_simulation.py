@@ -99,7 +99,7 @@ def _make_model(
     off = offensive or ["SPY"]
     dfn = defensive or ["AGG"]
     return Model(
-        name="test",
+        key="test",
         description="test model",
         strategy="XDM",
         start_date=start_date,

@@ -114,7 +114,7 @@ def validate_distinct_role_tickers(model: Model) -> None:
             violations.append(f"'{role}' repeats {', '.join(repeated)}")
     if violations:
         raise ModelError(
-            f"Model '{model.name}': a ticker may appear only once in a list - "
+            f"Model '{model.key}': a ticker may appear only once in a list - "
             + "; ".join(violations)
         )
 
@@ -149,7 +149,7 @@ def validate_universe_role_disjointness(model: Model) -> None:
         )
         if collision is not None:
             raise ModelError(
-                f"Model '{model.name}': universe_file ticker '{collision}' "
+                f"Model '{model.key}': universe_file ticker '{collision}' "
                 f"also appears in role '{role}'"
             )
 
@@ -236,7 +236,7 @@ def validate_period_loss_threshold(model: Model) -> None:
     threshold = model.period_loss_threshold
     if threshold is None:
         return
-    prefix = f"Model '{model.name}': period_loss_threshold"
+    prefix = f"Model '{model.key}': period_loss_threshold"
     if type(threshold) is not int:
         raise ModelError(f"{prefix} must be a whole number (got {threshold!r})")
     if not 1 <= threshold <= 99:
@@ -822,7 +822,7 @@ class ModelStore:
 
             model = _finalize_open_run(
                 Model(
-                    name=model_name,
+                    key=model_name,
                     description=description,
                     strategy=strategy,
                     link=raw.get("link") or None,
@@ -1792,12 +1792,12 @@ class ModelStore:
 
         if model.trade_execution != TRADE_EXECUTION_SIGNAL_CLOSE:
             raise ModelError(
-                f"Model '{model.name}': MODEL references require "
+                f"Model '{model.key}': MODEL references require "
                 f"trade_execution '{TRADE_EXECUTION_SIGNAL_CLOSE}' "
                 f"(got '{model.trade_execution}')"
             )
 
-        self._validate_composite_frequency(model.name, model.trading_frequency)
+        self._validate_composite_frequency(model.key, model.trading_frequency)
         self._validate_reference_names(model, model_refs)
 
         for reference in model_refs:
@@ -1822,7 +1822,7 @@ class ModelStore:
             return
         fields = ", ".join(invalid_fields)
         raise ModelError(
-            f"Model '{model.name}': MODEL references are legal only in "
+            f"Model '{model.key}': MODEL references are legal only in "
             "'tickers' on a PORTFOLIO model or 'benchmark_ticker' on any model "
             f"(offending field(s): {fields})"
         )
@@ -1834,15 +1834,15 @@ class ModelStore:
         config_dir: Path | None,
     ) -> None:
         """Resolve one flat constituent and validate its cadence."""
-        if reference.ticker.casefold() == model.name.casefold():
+        if reference.ticker.casefold() == model.key.casefold():
             raise ModelError(
-                f"Model '{model.name}': cannot reference itself as "
+                f"Model '{model.key}': cannot reference itself as "
                 f"MODEL|{reference.ticker}"
             )
         constituent = self._load_unvalidated_reference(reference.ticker, config_dir)
         if self._all_model_configs(constituent):
             raise ModelError(
-                f"Model '{model.name}': constituent '{reference.ticker}' contains "
+                f"Model '{model.key}': constituent '{reference.ticker}' contains "
                 "a MODEL reference; nested blends are not supported"
             )
         self._validate_constituent_frequency(model, constituent)
@@ -1906,12 +1906,12 @@ class ModelStore:
         for name in (reference.ticker for reference in model_refs):
             if name.casefold() in reserved:
                 raise ModelError(
-                    f"Model '{model.name}': MODEL reference '{name}' collides "
+                    f"Model '{model.key}': MODEL reference '{name}' collides "
                     "with a reserved output name or real ticker"
                 )
             if not self._is_safe_excel_name(name):
                 raise ModelError(
-                    f"Model '{model.name}': MODEL reference '{name}' is not a "
+                    f"Model '{model.key}': MODEL reference '{name}' is not a "
                     "safe Excel worksheet name"
                 )
 
@@ -1930,7 +1930,7 @@ class ModelStore:
             for name in ticker_names
         ):
             raise ModelError(
-                f"Model '{model.name}': MODEL benchmark '{benchmark.ticker}' "
+                f"Model '{model.key}': MODEL benchmark '{benchmark.ticker}' "
                 "matches a MODEL constituent with different spelling; use the "
                 "exact same spelling in 'tickers' and 'benchmark_ticker'"
             )
@@ -1977,7 +1977,7 @@ class ModelStore:
     ) -> None:
         """Enforce the closed v1 composite cadence domain and ordering."""
         self._validate_composite_frequency(
-            constituent.name,
+            constituent.key,
             constituent.trading_frequency,
         )
         composite_frequency = _normalize_trading_frequency(composite.trading_frequency)
@@ -1990,18 +1990,18 @@ class ModelStore:
             and composite_frequency != constituent_frequency
         ):
             raise ModelError(
-                f"Model '{composite.name}': weekly frequency "
+                f"Model '{composite.key}': weekly frequency "
                 f"'{composite_frequency}' does not align with constituent "
-                f"'{constituent.name}' frequency '{constituent_frequency}'"
+                f"'{constituent.key}' frequency '{constituent_frequency}'"
             )
         if (
             _COMPOSITE_FREQUENCY_RANK[composite_frequency]
             < _COMPOSITE_FREQUENCY_RANK[constituent_frequency]
         ):
             raise ModelError(
-                f"Model '{composite.name}': trading_frequency "
+                f"Model '{composite.key}': trading_frequency "
                 f"'{composite_frequency}' is finer than constituent "
-                f"'{constituent.name}' frequency '{constituent_frequency}'"
+                f"'{constituent.key}' frequency '{constituent_frequency}'"
             )
 
     @staticmethod

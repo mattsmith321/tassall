@@ -66,7 +66,7 @@ def test_report_round_trip(tmp_path, navigation):
     metrics.trades_report = _make_trades_report(partial=True)
     result = _make_backtest_result()
     report = web.WebPresenter().render_report(
-        result, metrics, model, site, model.name, ()
+        result, metrics, model, site, model.key, ()
     )
     path = tmp_path / report
     data = read_page(path)
@@ -122,7 +122,7 @@ def test_normalize_missing_and_text():
 )
 def test_nonmonthly_report(frequency, label):
     model = replace(_make_model(), trading_frequency=frequency)
-    r = web._report_results(_make_backtest_result(), _make_metrics(), model, model.name)
+    r = web._report_results(_make_backtest_result(), _make_metrics(), model, model.key)
     assert r["model"]["grid"] is None
     assert r["model"]["period_label"] == label
     assert not r["trades"]
@@ -138,7 +138,7 @@ def test_partial_month_cells_and_year_total():
     ):
         frame.index = pd.DatetimeIndex([*frame.index[:-1], pd.Timestamp("1998-08-14")])
     model = _make_model()
-    r = web._report_results(result, _make_metrics(n=5), model, model.name)["model"]
+    r = web._report_results(result, _make_metrics(n=5), model, model.key)["model"]
     assert r["grid"]["1998"][:3] == [None] * 3
     assert r["grid"]["1998"][7] == r["periods"][-1]["r"]
     assert r["grid"]["1998"][8:] == [None] * 4
@@ -841,7 +841,7 @@ def test_metrics_holdings_and_signal_without_open_trade():
     metrics.trades_report.trades.clear()
     metrics.trades_report.signals = ModelSignals(None, _period_signal(is_final=False))
     model = _make_model()
-    payload = web._report_results(_make_backtest_result(), metrics, model, model.name)
+    payload = web._report_results(_make_backtest_result(), metrics, model, model.key)
     assert payload["signals"] and "signal" not in payload and not payload["trades"]
     assert payload["holdings"][0]["periods"] == 3 and COL_KEY_OFFENSIVE not in payload
     expected = excel.build_metrics_table(metrics, model)
@@ -867,9 +867,7 @@ def test_hard_link_detected_by_real_lstat(tmp_path):
 def _written_results(tmp_path, result, metrics, model):
     site = SiteRequest(tmp_path, "Today", (), (("Models", "index.html"),), "index.html")
     (tmp_path / "models").mkdir()
-    path = web.WebPresenter().render_report(
-        result, metrics, model, site, model.name, ()
-    )
+    path = web.WebPresenter().render_report(result, metrics, model, site, model.key, ())
     return read_page(tmp_path / path)["results"]
 
 

@@ -366,11 +366,11 @@ class Orchestrator:
                 config_dir=config_dir,
                 source_override=_source_override(spec.overrides),
             )
-            summary_name = spec.display_name or config.name
-            label = config.name + (f" [{variant}]" if variant else "")
+            summary_name = spec.display_name or config.key
+            label = config.key + (f" [{variant}]" if variant else "")
             timestamp = datetime.now().strftime(self._timestamp_format)
             width = len(str(total_runs))
-            run_id = f"{config.name}_Results_{timestamp}_{run_index:0{width}d}"
+            run_id = f"{config.key}_Results_{timestamp}_{run_index:0{width}d}"
             logger.info("[%s] run_id=%s", label, run_id)
 
             remaining = _post_load_overrides(spec.overrides)
@@ -614,7 +614,7 @@ class Orchestrator:
         if excel_dump:
             dump_path = _dump_debug_excel(
                 run_id=run_id,
-                model_name=config.name,
+                model_name=config.key,
                 prices=prices,
                 indicators=indicators,
                 signals=signals,
@@ -646,7 +646,7 @@ class Orchestrator:
                 metrics,
                 config,
                 site,
-                spec.display_name or config.name,
+                spec.display_name or config.key,
                 constituents,
             )
         return _build_summary_record(
@@ -985,7 +985,7 @@ class Orchestrator:
 
         if monthly_tickers and model.trading_frequency in _SUB_MONTHLY_FREQUENCIES:
             raise FrequencyCompatibilityError(
-                f"Model '{model.name}' uses trading_frequency='{model.trading_frequency}' "
+                f"Model '{model.key}' uses trading_frequency='{model.trading_frequency}' "
                 f"but the following tickers are from monthly-native sources and cannot "
                 f"support sub-monthly trading: {sorted(monthly_tickers)}. "
                 f"Set trading_frequency to 'ME' or switch to a daily data source."
@@ -994,7 +994,7 @@ class Orchestrator:
         bad_units = _monthly_incompatible_lbp_units(model)
         if monthly_tickers and bad_units:
             raise FrequencyCompatibilityError(
-                f"Model '{model.name}' uses LBP unit(s) {sorted(bad_units)} "
+                f"Model '{model.key}' uses LBP unit(s) {sorted(bad_units)} "
                 f"which require sub-monthly data resolution, but the following "
                 f"tickers are from monthly-native sources: {sorted(monthly_tickers)}. "
                 f"Use only 'M' (monthly) LBP units with monthly-native sources."
@@ -1027,7 +1027,7 @@ def _build_synthetic_series(
     live_index = pd.DatetimeIndex(result.portfolio_value.index)
     if live_index.empty:
         raise ValueError(
-            f"Constituent '{constituent.name}' produced an empty portfolio value series"
+            f"Constituent '{constituent.key}' produced an empty portfolio value series"
         )
     synthetic = (result.portfolio_value / constituent.start_balance).astype(float)
     first_live = live_index[0]
@@ -1315,7 +1315,7 @@ def _validate_ticker_execution_cadence(
     ]
     if len(pre_end) < EXECUTION_MIN_NATIVE_OBS:
         raise FrequencyCompatibilityError(
-            f"Model '{model.name}' requests next_close (daily) execution, but "
+            f"Model '{model.key}' requests next_close (daily) execution, but "
             f"ticker '{ticker}' has only {len(pre_end)} native observations "
             f"between {window_start.date()} and {model.end_date}; at least "
             f"{EXECUTION_MIN_NATIVE_OBS} are required to establish daily cadence."
@@ -1324,7 +1324,7 @@ def _validate_ticker_execution_cadence(
     if gap is not None:
         gap_start, gap_end, gap_days = gap
         raise FrequencyCompatibilityError(
-            f"Model '{model.name}' requests next_close (daily) execution, but "
+            f"Model '{model.key}' requests next_close (daily) execution, but "
             f"ticker '{ticker}' has a {gap_days}-day gap in its native data "
             f"from {gap_start.date()} to {gap_end.date()} (limit "
             f"{EXECUTION_MAX_NATIVE_GAP_DAYS} calendar days) - data at that "
@@ -1340,7 +1340,7 @@ def _validate_ticker_execution_cadence(
     tail_days = (proof - last_close).days
     if tail_days > EXECUTION_MAX_NATIVE_GAP_DAYS:
         raise FrequencyCompatibilityError(
-            f"Model '{model.name}' requests next_close (daily) execution, but "
+            f"Model '{model.key}' requests next_close (daily) execution, but "
             f"ticker '{ticker}'s first post-end native observation "
             f"({proof.date()}) is {tail_days} days after its last pre-end "
             f"close ({last_close.date()}), exceeding the "
@@ -1436,9 +1436,9 @@ def _resolve_trade_execution_value(model: Model, key: str, value: Any) -> Any:
         return value
     if not isinstance(value, str):
         raise ModelError(
-            f"Model '{model.name}': 'trade_execution' must be a string; got {value!r}"
+            f"Model '{model.key}': 'trade_execution' must be a string; got {value!r}"
         )
-    return validate_trade_execution(model.name, value)
+    return validate_trade_execution(model.key, value)
 
 
 def _resolve_string_override_value(model: Model, key: str, value: Any) -> Any:
@@ -1446,7 +1446,7 @@ def _resolve_string_override_value(model: Model, key: str, value: Any) -> Any:
     if not isinstance(value, str):
         return value
     if key == "status":
-        return validate_model_status(model.name, value)
+        return validate_model_status(model.key, value)
     if key == "trading_frequency":
         return _normalize_trading_frequency(value)
     return value
@@ -1455,7 +1455,7 @@ def _resolve_string_override_value(model: Model, key: str, value: Any) -> Any:
 def _validate_trade_execution_override(model: Model) -> Model:
     """Reject execution timing unsupported by the PORTFOLIO strategy."""
     validate_portfolio_trade_execution(
-        model.name,
+        model.key,
         model.trade_execution,
         model.portfolio_config,
     )
@@ -1468,7 +1468,7 @@ def _validate_weekly_unit_frequency_override(
     """Reject a final override combination with W units on a non-weekly grid."""
     if model.taa_config is not None:
         model_store._validate_weekly_unit_frequency(
-            model.name,
+            model.key,
             model.trading_frequency,
             model.taa_config,
         )
@@ -1503,7 +1503,7 @@ def _validate_model_overrides(
 ) -> Model:
     """Apply cross-field validators to one final override result."""
     validate_asset_cardinalities(
-        model.name,
+        model.key,
         model.num_assets,
         model.num_defensive_assets,
     )
@@ -1516,7 +1516,7 @@ def _validate_model_overrides(
     validate_universe_role_disjointness(validated)
     if validated.portfolio_config is not None:
         model_store.validate_portfolio_config(
-            validated.name,
+            validated.key,
             validated.tickers,
             validated.portfolio_config,
         )
@@ -1557,12 +1557,12 @@ def _rebuild_lbp_target(
     if current is None:
         if target_attr == "default_lbp":
             raise ValueError(
-                f"Model '{model.name}' has no default LBP config to override."
+                f"Model '{model.key}' has no default LBP config to override."
             )
         if fallback is None:
             universe = target_attr.removesuffix("_lbp")
             raise ValueError(
-                f"Model '{model.name}' has no LBP config for universe "
+                f"Model '{model.key}' has no LBP config for universe "
                 f"'{universe}' and no default LBP fallback."
             )
         current = fallback
@@ -1572,7 +1572,7 @@ def _rebuild_lbp_target(
         return model_store._seed_and_validate_lbp(
             current,
             group,
-            model.name,
+            model.key,
             f"{target_name} LBP override",
             weighting_field_label=_alias_for_target(target_attr, "weighting"),
         )
@@ -1581,7 +1581,7 @@ def _rebuild_lbp_target(
         assert isinstance(cause, ValueError)
         weights_alias = _alias_for_target(target_attr, "weights")
         raise ModelError(
-            f"Model '{model.name}': '{weights_alias}' symbol '{exc.symbol}': {cause}"
+            f"Model '{model.key}': '{weights_alias}' symbol '{exc.symbol}': {cause}"
         ) from cause
     except ModelError as exc:
         aliases = [
@@ -1600,7 +1600,7 @@ def _apply_lbp_overrides(
     """Rebuild and validate nested LBP configs from flat override aliases."""
     taa_config = model.taa_config
     if taa_config is None:
-        raise ValueError(f"Model '{model.name}' has no TAA/LBP config to override.")
+        raise ValueError(f"Model '{model.key}' has no TAA/LBP config to override.")
 
     groups = _group_lbp_overrides(lbp_overrides)
     replacements: dict[str, Any] = {}
@@ -1683,7 +1683,14 @@ def _partition_overrides(
     overrides: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Partition flat/LBP/TAA overrides and run pre-resolution guards."""
-    non_overridable_fields = {"name", "title", "family", "open_run", "warmup_days"}
+    non_overridable_fields = {
+        "key",
+        "name",
+        "title",
+        "family",
+        "open_run",
+        "warmup_days",
+    }
     valid_fields = {f.name for f in dataclasses.fields(model)} - non_overridable_fields
     flat_overrides, lbp_overrides, taa_overrides, portfolio_overrides = (
         _split_override_groups(overrides)
@@ -1710,7 +1717,11 @@ def _partition_overrides(
         )
     if "name" in flat_overrides:
         raise ValueError(
-            "Model field 'name' is the model's identity and cannot be overridden; "
+            "Model field 'name' is display annotation read from the INI 'name' key and cannot be overridden; edit the INI instead."
+        )
+    if "key" in flat_overrides:
+        raise ValueError(
+            "Model field 'key' is the model's identity and cannot be overridden; "
             "rename the INI section instead."
         )
 
@@ -1745,7 +1756,7 @@ def _apply_portfolio_overrides(
     current = model.portfolio_config
     if current is None:
         raise ValueError(
-            f"Model '{model.name}' is not PORTFOLIO; portfolio_weights cannot be overridden"
+            f"Model '{model.key}' is not PORTFOLIO; portfolio_weights cannot be overridden"
         )
     if any(ticker.membership is not None for ticker in model.tickers):
         raise ValueError(
@@ -1782,7 +1793,7 @@ def _apply_taa_scalar_overrides(
         taa_config.possession_breadth_threshold,
     )
     possession_mode, threshold = model_store._normalize_and_validate_possession_fields(
-        model.name,
+        model.key,
         possession_mode,
         threshold,
     )
@@ -1864,7 +1875,7 @@ def _apply_overrides(
         )
 
     if model.taa_config is None:
-        raise ValueError(f"Model '{model.name}' has no TAA/LBP config to override.")
+        raise ValueError(f"Model '{model.key}' has no TAA/LBP config to override.")
 
     new_taa = model.taa_config
     if lbp_overrides:
@@ -1878,7 +1889,7 @@ def _apply_overrides(
         )
 
     model_store._validate_breadth_not_rank(
-        model.name,
+        model.key,
         new_taa.possession_mode,
         new_taa.possession_lbp,
         new_taa.default_lbp,
@@ -1946,7 +1957,7 @@ def _build_summary_record(
         variant:        Sweep variant label (empty string for non-sweep runs).
         display_name:   Optional Model-column display override from
                         RunSpec.display_name (e.g. "VFINX (assets.ini)" for
-                        an ambiguous bare-name resolution). Empty = config.name.
+                        an ambiguous bare-name resolution). Empty = config.key.
 
     Returns:
         RunSummaryRecord ready for _print_summary_block().
@@ -1954,7 +1965,7 @@ def _build_summary_record(
     start_str, end_str = format_effective_window(config, result)
 
     return RunSummaryRecord(
-        model_name=display_name or config.name,
+        model_name=display_name or config.key,
         variant=variant,
         strategy=config.strategy,
         status=config.status,

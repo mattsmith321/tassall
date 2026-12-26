@@ -164,7 +164,7 @@ class AnalyticsLayer:
             risk_free_ticker, and benchmark_ticker.
         run_context : RunContext | None
             Execution metadata created by the Orchestrator. If None (e.g. in
-            tests), a minimal RunContext is synthesised from model.name.
+            tests), a minimal RunContext is synthesised from model.key.
         sleeves : Sequence[SleeveRun]
             MODEL ticker runs retained during composite price assembly.
 
@@ -174,7 +174,7 @@ class AnalyticsLayer:
         """
         logger.debug(
             "AnalyticsLayer.compute() starting — model=%s, periods=%d",
-            model.name,
+            model.key,
             len(result.portfolio_value),
         )
 
@@ -189,7 +189,7 @@ class AnalyticsLayer:
         rf_returns = result.rf_period_returns.reindex(result.portfolio_value.index)
         if rf_returns.isna().any():
             missing = [value.date() for value in rf_returns.index[rf_returns.isna()]]
-            logger.debug("Missing risk-free periods for %s: %s", model.name, missing)
+            logger.debug("Missing risk-free periods for %s: %s", model.key, missing)
             raise ValueError(
                 f"Risk-free execution returns contain missing periods: "
                 f"{len(missing)} periods, {missing[0]} to {missing[-1]}"
@@ -256,7 +256,7 @@ class AnalyticsLayer:
             benchmark_returns=bm_period_returns,
             periods_per_year=ppy,
             start_balance=model.start_balance,
-            model_name=model.name,
+            model_name=model.key,
             run_context=run_context,
             is_benchmark=False,
             monthly_inflation=monthly_inflation,
@@ -373,7 +373,7 @@ def _resolve_run_context(run_context: RunContext | None, model: Model) -> RunCon
 
     from datetime import datetime as _dt
 
-    return RunContext(run_id=f"{model.name}_Results", timestamp=_dt.now())
+    return RunContext(run_id=f"{model.key}_Results", timestamp=_dt.now())
 
 
 def _supports_activity_metrics(model: Model) -> bool:
@@ -439,7 +439,7 @@ def _sleeve_signal(
     if run is None:
         return SleeveSignal(reference, reference, weight, "tactical", None, None)
 
-    title = run.model.title or run.model.name
+    title = run.model.title or run.model.key
     if not _supports_trades_report(run.result, run.model):
         kind = "fixed" if run.model.strategy in {"ASSET", "PORTFOLIO"} else "tactical"
         return SleeveSignal(reference, title, weight, kind, None, None)

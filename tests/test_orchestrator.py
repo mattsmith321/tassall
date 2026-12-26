@@ -172,7 +172,7 @@ def make_model(
 ) -> Model:
     units = lbp_units or ["M"]
     return Model(
-        name="compat_test",
+        key="compat_test",
         description="",
         strategy="XDM",
         trading_frequency=trading_frequency,
@@ -642,12 +642,16 @@ class TestApplyOverrides:
         with pytest.raises(ValueError, match="display annotation"):
             _apply_overrides(make_model(), {"family": "Other"}, self._store())
 
-    def test_name_override_is_rejected_as_identity(self):
+    @pytest.mark.parametrize(
+        ("field", "reason"),
+        [("key", "the model's identity"), ("name", "display annotation")],
+    )
+    def test_identity_and_label_overrides_are_rejected(self, field, reason):
         with pytest.raises(
             ValueError,
-            match="Model field 'name' is the model's identity and cannot be overridden",
+            match=f"Model field '{field}' is {reason}",
         ):
-            _apply_overrides(make_model(), {"name": "=GEM"}, self._store())
+            _apply_overrides(make_model(), {field: "=GEM"}, self._store())
 
     @pytest.mark.parametrize(
         "overrides",
@@ -1848,7 +1852,7 @@ class TestApplyOverrides:
 
         config_dir = Path("configs/test")
         assert TDM_TEST.period_loss_threshold is None
-        specs = _expand_sweeps(TDM_TEST.name, [f"offensive_tickers={pool}"])
+        specs = _expand_sweeps(TDM_TEST.key, [f"offensive_tickers={pool}"])
         with (
             patch("tassall.orchestrator.build_registry", return_value={}),
             patch("tassall.orchestrator.build_fetcher", return_value=MagicMock()),
@@ -1857,7 +1861,7 @@ class TestApplyOverrides:
             successful = _make_summary_records()[0]
             orch._execute_loaded_run = MagicMock(
                 side_effect=lambda spec, config, _label, variant, *_args: replace(
-                    successful, model_name=config.name, variant=variant
+                    successful, model_name=config.key, variant=variant
                 )
             )
             records = orch.run_batch(specs, config_dir=config_dir, output_dir=tmp_path)
@@ -1902,7 +1906,7 @@ class TestApplyOverrides:
             orch._execute_loaded_run = MagicMock(
                 side_effect=lambda spec, config, _label, variant, *_args: replace(
                     successful,
-                    model_name=config.name,
+                    model_name=config.key,
                     variant=variant,
                 )
             )
@@ -2446,7 +2450,7 @@ class TestSummaryRecordFields:
         )
         assert record.strategy == "XDM"
         assert record.data_source == model.source
-        assert record.model_name == model.name
+        assert record.model_name == model.key
 
     def test_status_and_notes_populated_from_model(self):
         model = make_model()
@@ -2468,8 +2472,8 @@ class TestSummaryRecordFields:
             model, _make_mock_result(), _make_mock_metrics(), variant=""
         )
         assert record.family == "Core"
-        assert _build_failure_record(model, model.name, "", "error").family == "Core"
-        assert _build_failure_record(None, model.name, "", "error").family == ""
+        assert _build_failure_record(model, model.key, "", "error").family == "Core"
+        assert _build_failure_record(None, model.key, "", "error").family == ""
 
     def test_batch_display_family_override(self):
         (record,) = Orchestrator().run_batch(
@@ -2501,7 +2505,7 @@ class TestSummaryRecordFields:
             variant="",
             display_name="",
         )
-        assert record.model_name == model.name
+        assert record.model_name == model.key
 
     def test_no_shortfall_reports_config_dates_undecorated(self):
         model = make_model()
@@ -2884,7 +2888,7 @@ class TestRunIdFromHydratedModelName:
     """
     tassall vfinx --excel-results regression: spec.model_name carries the
     resolved "configs/assets.ini:VFINX" ModelStore lookup token —
-    run_id and output filenames must come from the hydrated config.name.
+    run_id and output filenames must come from the hydrated config.key.
     """
 
     _INI_BODY = "[VFINX]\nstrategy: ASSET\ndescription: test asset\ntickers: VFINX\n"
@@ -3851,9 +3855,9 @@ class TestPriceDataBatchCacheLifetime:
                 wraps=orch.market_data._build_price_matrix,
             ) as assemble,
         ):
-            orch.run_batch([RunSpec(model_name=model.name)], output_dir=tmp_path)
+            orch.run_batch([RunSpec(model_name=model.key)], output_dir=tmp_path)
             assert assemble.call_count == 1
-            orch.run_batch([RunSpec(model_name=model.name)], output_dir=tmp_path)
+            orch.run_batch([RunSpec(model_name=model.key)], output_dir=tmp_path)
 
         assert assemble.call_count == 2
 
@@ -3876,7 +3880,7 @@ class TestPriceDataBatchCacheLifetime:
 
         orch.model_store.load.side_effect = load
         _configure_fake_downstream(orch)
-        runs = [] if batch_kind == "empty" else [RunSpec(model_name=model.name)]
+        runs = [] if batch_kind == "empty" else [RunSpec(model_name=model.key)]
 
         with patch.object(Orchestrator, "validate_frequency_compatibility"):
             orch.run_batch(runs, output_dir=tmp_path)
@@ -3948,7 +3952,7 @@ class TestSpawnedParallelBatch:
 
         tasks = [
             (
-                RunSpec(model_name=PARALLEL_TEST.name, variant=f"worker={index}"),
+                RunSpec(model_name=PARALLEL_TEST.key, variant=f"worker={index}"),
                 Path("configs/test"),
                 False,
                 False,
@@ -4094,7 +4098,7 @@ trading_frequency: ME\n
         with patch("tassall.orchestrator._run_spec_in_worker", _kill_worker):
             with pytest.raises(RuntimeError, match="worker failed to start"):
                 orchestrator.run_batch(
-                    [RunSpec(model_name=PARALLEL_TEST.name)] * 2,
+                    [RunSpec(model_name=PARALLEL_TEST.key)] * 2,
                     config_dir=Path("configs/test"),
                     output_dir=tmp_path,
                     workers=2,
@@ -4108,7 +4112,7 @@ trading_frequency: ME\n
         ):
             with pytest.raises(RuntimeError, match="cache coordination failed"):
                 orchestrator.run_batch(
-                    [RunSpec(model_name=PARALLEL_TEST.name)] * 2,
+                    [RunSpec(model_name=PARALLEL_TEST.key)] * 2,
                     config_dir=Path("configs/test"),
                     output_dir=tmp_path,
                     workers=2,
@@ -4117,12 +4121,12 @@ trading_frequency: ME\n
     def test_non_picklable_task_has_clear_error(self, tmp_path):
         orchestrator = Orchestrator(cache_dir=tmp_path / "cache")
         spec = RunSpec(
-            model_name=PARALLEL_TEST.name,
+            model_name=PARALLEL_TEST.key,
             overrides={"start_balance": lambda: 10_000},
         )
         with pytest.raises(RuntimeError, match="must be picklable"):
             orchestrator.run_batch(
-                [spec, RunSpec(model_name=PARALLEL_TEST.name)],
+                [spec, RunSpec(model_name=PARALLEL_TEST.key)],
                 config_dir=Path("configs/test"),
                 output_dir=tmp_path,
                 workers=2,
@@ -4139,7 +4143,7 @@ trading_frequency: ME\n
             ).run_batch(
                 [
                     RunSpec(
-                        model_name=PARALLEL_TEST.name,
+                        model_name=PARALLEL_TEST.key,
                         overrides={"end_date": date(2026, 12, 31)},
                     )
                 ]
@@ -4317,7 +4321,7 @@ def test_publish_worker_reports(tmp_path, workers, invalid, capsys):
     assert pickle.loads(pickle.dumps(site)) == site
     second = "CON" if invalid else "Second"
     runs = [
-        RunSpec(model_name=PARALLEL_TEST.name, display_name=name)
+        RunSpec(model_name=PARALLEL_TEST.key, display_name=name)
         for name in ("First", second)
     ]
     records = Orchestrator(
