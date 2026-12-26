@@ -5,7 +5,7 @@
 field, `src/tassall/presentation/cli.py` and `src/tassall/orchestrator.py`
 for the override refusals, tests, docs (see Files)
 **Branch:** refactor/model-key  (this PR closes #377)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** draft v3 (review #2 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -47,8 +47,9 @@ In scope:
 - The field rename on `Model` (D1).
 - Every read of that field in `src`, `tests` and `utilities` (D2).
 - The three places that reach the field by its name as text (D3).
-- The text of a few override errors (D4). These are the only things a user
-  can see change, and D4 lists every one.
+- The text of a few override errors and, for the new field name `key`, when
+  they are raised (D4). These are the only things a user can see change, and
+  D4 lists every one.
 - Docstrings, comments and docs that name the field (see Docs).
 
 Out of scope:
@@ -161,37 +162,60 @@ not yet a field, and exactly right afterwards, so it is written once.
 
 `_partition_overrides` is at complexity 8 and gains one branch.
 
-**Sweeps are not given the D4 wording.** `--sweep` never reaches
-`_partition_overrides` for these parameters. `_parse_sweep_arg` stops any
-field that is not a scalar integer with "`--sweep '<param>' is not sweepable
-via the numeric glob grammar; use --set for a single value.`", before a run
-spec exists. That is what `--sweep name=...`, `--sweep title=...` and
-`--sweep family=...` print today, and it stays. No check is added to the
-sweep path.
+**Sweeps are not given the D4 wording, and the sweep parser is not
+changed.** `--sweep` never reaches `_partition_overrides` for these
+parameters. `_parse_sweep_arg` first hands the value to
+`_parse_special_sweep`, and then stops any known field that is not a scalar
+integer with "`--sweep '<param>' is not sweepable via the numeric glob
+grammar; use --set for a single value.`", before a run spec exists. `name`
+is a known string field today, so it already ends there. `key` is unknown
+today, so the parser treats it as a numeric sweep; after the rename it is a
+known string field and ends where `name` does.
 
-**Every observable change, by surface** (verified against `main` at
-`45c00af`):
+**Every observable change, by surface.** Each "Today" cell was run against
+`main` at `45c00af`.
+
+`--set`, `[publish] set` and a direct override dict:
 
 | Input | Today | After |
 |-------|-------|-------|
-| `--set name=X` | parses; refused at run time, identity wording | parses; refused at run time, annotation wording |
-| `--set key=X` | `Unknown Model field: 'key'` at parse time | parses; refused at run time, identity wording |
-| `--set <unknown>=X` | `Unknown Model field`, and its "Valid fields" list includes `name` | same error; the list shows `key` where it showed `name` |
-| `--sweep name=...` | "not sweepable via the numeric glob grammar" | unchanged |
-| `--sweep key=...` | falls to the numeric parser and fails there ("No glob tokens found" for a plain value, `invalid literal for int()` for a brace list) | "not sweepable via the numeric glob grammar" |
+| `--set name=X` | parses; a real run is refused with the identity wording | parses; a real run is refused with the annotation wording |
+| `--set key=X` | `Unknown Model field: 'key'` at parse time, exit 2 | parses; a real run is refused with the identity wording |
+| `--set <unknown>=X`, and an unknown name in `[publish] set` (both go through `_collect_base_overrides`) | `Unknown Model field`, and its "Valid fields" list includes `name` | same error; the list shows `key` where it showed `name` |
 | `[publish] set` with `name` | `[publish] set cannot override name` | unchanged |
 | `[publish] set` with `key` | `Unknown Model field: 'key'` | `[publish] set cannot override key` |
 | override dict with `name` | refused, identity wording | refused, annotation wording |
 | override dict with `key` | refused as an unknown field | refused, identity wording |
 
+`--sweep`, by the shape of the value:
+
+| Input | Today | After |
+|-------|-------|-------|
+| `name` with a plain value, a numeric range `[1-2]` or a brace list | "not sweepable via the numeric glob grammar", exit 2 | unchanged |
+| `key` with a numeric range `[1-2]` or a numeric brace list `{1,2}` | produces run specs: a real run starts the batch and every run fails with "Unknown Model field(s) in sweep overrides" | "not sweepable via the numeric glob grammar", exit 2, no run spec |
+| `key` with a plain value `X` | "No glob tokens found", exit 2 | "not sweepable via the numeric glob grammar", exit 2 |
+| `key` with a non-numeric brace list `{A,B}` | `invalid literal for int()`, exit 2 | "not sweepable via the numeric glob grammar", exit 2 |
+| `name` or `key` with a special syntax, such as a tuple set `{1 2,3 4}` or `EV(...)` | that syntax's own error, for example "explicit length tuple-set is supported only for lbp_lengths", exit 2 | unchanged for both: the special dispatch runs before the generic guard |
+
+After this change no value shape of `--sweep name=...` or `--sweep key=...`
+produces a run spec. In no row, before or after, does a run complete with
+the override applied.
+
+**`--dry-run`.** It does not apply overrides, so it previews any command
+line that parses. Two outcomes change as a result, and both are accepted:
+
+| Command | Today | After |
+|---------|-------|-------|
+| `--dry-run --set key=X` | parse error, exit 2 | previews "1 run(s) would be executed.", exit 0 |
+| `--dry-run --sweep key=[1-2]` | previews "2 run(s) would be executed.", exit 0 | "not sweepable" parse error, exit 2 |
+
+The first now behaves as `--dry-run --set name=X` already does: the preview
+succeeds and the real run is refused.
+
 The "Valid fields" list is built from the dataclass's fields and already
 includes fields that cannot be overridden (`title`, `family`, `open_run`,
 `warmup_days`). Showing `key` there in place of `name` is accepted; the
 synthetic `name` entry from D3 is not added to that list.
-
-In every row no run starts with the override applied, before or after.
-`--dry-run` does not apply overrides, so it reports the run count for a
-`--set` that parses; that is today's behaviour and it is unchanged.
 
 ### D5. What deliberately keeps the word "name"
 
@@ -264,13 +288,20 @@ implementation report how many were inspected and that none is a `Model`.
 - `--set` parsing (`tests/presentation/test_cli_sweep.py` or the file that
   already holds the `--set` parsing tests): `name=X` coerces to the string
   `X` and does not raise "Unknown Model field"; `key=X` coerces to a string;
-  a genuinely unknown parameter still raises "Unknown Model field", and its
-  "Valid fields" list contains `key` and does not contain `name`.
-- `--sweep`, through the CLI sweep entry point and not only the coercion
-  helper: `--sweep name=X` and `--sweep key=X` each fail with the "not
-  sweepable via the numeric glob grammar" error, for a plain value and for
-  a brace list, and no batch starts (no run spec is produced and the
-  Orchestrator is not called).
+  a genuinely unknown parameter still raises "Unknown Model field". Parse
+  the "Valid fields" list out of the message and assert on its elements:
+  `key` is one of them and `name` is not. A substring check is not enough,
+  because other field names contain those letters. Assert the same for an
+  unknown name in `[publish] set`.
+- `--sweep`, through the CLI entry point and not only the parsing helper,
+  for both `name` and `key`: a plain value, a brace list and a numeric range
+  `[1-2]` each fail with the "not sweepable via the numeric glob grammar"
+  error, and one special-syntax value (a tuple set or `EV(...)`) fails with
+  that syntax's own error. In every case assert that the batch runner was
+  never called.
+- `--dry-run`, through the CLI entry point, asserting stdout and the exit
+  status: `--dry-run --set key=X` previews one run and exits 0;
+  `--dry-run --sweep key=[1-2]` exits 2 with the "not sweepable" error.
 - `tests/presentation/test_cli_publish.py`, beside the existing
   `[publish] set cannot override family` test: `key` and `name` are each
   refused.
@@ -289,8 +320,9 @@ identical:
 
 ## Constraints
 
-- **No output changes** other than the error texts listed in D4.
-- **No check is added to the sweep path.**
+- **No output changes** other than the error texts and the two `--dry-run`
+  outcomes listed in D4.
+- **The sweep parser is not changed.** No check is added to it.
 - **Rename by type, not by text.** No search-and-replace of `.name`.
 - **No shim.** `Model` gets no `name` alias, property or fallback.
 - **`model_name` is left alone** everywhere (D5).
@@ -383,3 +415,16 @@ entries that say `Model.name` are not edited.
   4. A green suite does not prove every line ran: remaining `.name` reads
      and `name=` keywords in tests are inspected by receiver and reported.
   5. Three more stale docstring references are in the Docs list.
+- v3 (2026-12-26): review #2 (NO-GO, two blocking findings and two notes),
+  all accepted. No design change; D4 and the tests are corrected.
+  1. `--dry-run`. `--dry-run --set key=X` goes from a parse error to a
+     successful preview, and `--dry-run --sweep key=[1-2]` from a preview to
+     a parse error. Both are stated, accepted and tested on stdout and exit
+     status.
+  2. Sweeps by value shape. The sweep table is split: numeric shapes of
+     `key` produce run specs today and stop doing so; special syntaxes keep
+     their own errors for both fields. The acceptance wording no longer
+     says every shape gives the "not sweepable" error.
+  3. The unknown-field row covers `[publish] set` as well, and the test
+     asserts on the list's elements.
+  4. The sweep tests assert that the batch runner was never called.

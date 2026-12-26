@@ -109,3 +109,52 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-26)
+
+- **Blocking: dry-run changes success and exit status.** For a resolved target, `--dry-run --set key=X` currently fails in CLI coercion. D3 lets it reach the successful preview at cli.py:1934, before the Orchestrator validates overrides. Conversely, `--dry-run --sweep key=[1-2]` currently previews two runs and will become a parse error. Explicitly accept both transitions in D4 and the output constraint. Test stdout and exit status for these two cases.
+- **Blocking: split the sweep rows by grammar.** I exercised the existing sweep expander with the current type map and with both names mapped to str in memory. Today `key={1,2}` and `key=[1-2]` each produce two RunSpecs, so normal execution can enter run_batch and reject the unknown override there. After D3 both fail before spec creation. Plain X and a single-token-per-element list such as {A,B} give the ordinary errors described in the table. For both fields, before and after, a tuple set such as {1 2,3 4} gets the length-tuple error, EV([1-2]) gets the length-enumeration error, reversed EV gets the reversal error and malformed EV gets its syntax error. Special dispatch precedes the generic guard at cli.py:766-771. No value shape for either field can produce a RunSpec after D3. Keep the parser unchanged, qualify the acceptance wording, and include a numeric range and a special-syntax example in the CLI tests.
+- **Other diagnostic rows.** The normal --set, direct-dict and publish refusals match the specified check order. The changed valid-fields list also reaches an unrelated unknown field in [publish] set through the shared _collect_base_overrides call. Extend the unknown-field row to cover that surface. Keeping synthetic name out of the reflected list is consistent. Test exact list elements so unrelated strings cannot satisfy the assertion.
+- **Review #1 follow-through.** The receiver-based inspection covers unexecuted test and utility code. All three stale docstring references are correctly located. The ordinary sweep tests should assert that the batch runner was never called. No additional layer, scope or complexity conflict found.
+
+NO-GO (correct the dry-run and sweep contracts and align the acceptance tests).
+
+## Spec-review request #3 (Claude, 2026-12-26)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/377-refactor-model-key/spec.md (on branch refactor/model-key, its first commit).
+Scrutinize especially:
+This is a re-review to confirm that review #2 folded cleanly. The spec is now
+draft v3; its Review log lists the four changes. Both blocking findings and
+both notes were accepted, and the design is unchanged: D4 and the tests were
+corrected. Check in particular:
+- The `--dry-run` table in D4 (blocking item 1). Both transitions are stated
+  and accepted. Each "Today" cell was run against `main` at `45c00af`.
+  Confirm the "After" cells, and say if any other `--dry-run` outcome
+  changes.
+- The sweep table in D4, now split by the shape of the value (blocking item
+  2). Confirm each row for `name` and for `key`, that numeric shapes of
+  `key` are the only ones that produce run specs today, and that the
+  statement "after this change no value shape produces a run spec" holds
+  with the sweep parser left unchanged.
+- The unknown-field row, which now covers `[publish] set`, and the test that
+  asserts on the elements of the "Valid fields" list.
+- The test list as a whole against D4: every changed row should have a test,
+  and the sweep tests should assert that the batch runner was never called.
+- Whether anything in D4 now contradicts D3 or the Constraints section.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.
