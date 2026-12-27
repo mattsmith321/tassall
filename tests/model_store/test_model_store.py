@@ -112,7 +112,7 @@ class TestTDMTestLoad:
     def test_identity_fields(self):
         from tests.fixtures import TDM_TEST
 
-        assert TDM_TEST.name == "TDM-Test"
+        assert TDM_TEST.key == "TDM-Test"
         assert TDM_TEST.strategy == "XDM"
 
     def test_universe_tickers(self):
@@ -177,7 +177,7 @@ class TestSPYTestLoad:
     def test_identity_fields(self):
         from tests.fixtures import SPY_TEST
 
-        assert SPY_TEST.name == "SPY-Test"
+        assert SPY_TEST.key == "SPY-Test"
         assert SPY_TEST.strategy == "ASSET"
 
     def test_offensive_ticker(self):
@@ -525,7 +525,7 @@ class TestPortfolioTestLoad:
     def test_identity_fields(self):
         from tests.fixtures import PORTFOLIO_TEST
 
-        assert PORTFOLIO_TEST.name == "BH-Three-Funds-Test"
+        assert PORTFOLIO_TEST.key == "BH-Three-Funds-Test"
         assert PORTFOLIO_TEST.strategy == "PORTFOLIO"
 
     def test_portfolio_weights(self):
@@ -567,7 +567,7 @@ class TestBAATestLoad:
     def test_identity_fields(self):
         from tests.fixtures import BAA_TEST
 
-        assert BAA_TEST.name == "BAA-Aggressive-Test"
+        assert BAA_TEST.key == "BAA-Aggressive-Test"
         assert BAA_TEST.strategy == "BAA"
 
     def test_possession_mode(self):
@@ -2876,7 +2876,7 @@ class TestModelNameValidation:
     ) -> None:
         store, _ = self._write_model(tmp_path, name)
 
-        assert store.load(name).name == name
+        assert store.load(name).key == name
 
 
 class TestModelConstituentValidation:
@@ -3068,7 +3068,7 @@ class TestModelConstituentValidation:
         )
 
         if should_pass:
-            assert store.load("HOST").name == "HOST"
+            assert store.load("HOST").key == "HOST"
         else:
             with pytest.raises(ModelError, match="frequency|domain"):
                 store.load("HOST")
@@ -3287,7 +3287,7 @@ class TestModelConstituentValidation:
         )
 
         if should_pass:
-            assert store.load("BLEND").name == "BLEND"
+            assert store.load("BLEND").key == "BLEND"
         else:
             with pytest.raises(ModelError, match="frequency|domain"):
                 store.load("BLEND")
@@ -3304,7 +3304,7 @@ def test_title_inheritance(tmp_path, extra, title):
         encoding="utf-8",
     )
     model = make_model_store().load("STATUS-TEST", tmp_path)
-    assert (model.name, model.title) == ("STATUS-TEST", title)
+    assert (model.key, model.title) == ("STATUS-TEST", title)
 
 
 @pytest.mark.parametrize("global_family", ["", "Global"])

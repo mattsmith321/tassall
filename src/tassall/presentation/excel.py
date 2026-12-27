@@ -829,7 +829,7 @@ def _add_table(
 
 def _model_display(model: Model) -> str:
     """Return the model identity used on workbook display-name surfaces."""
-    return model.name
+    return model.key
 
 
 def _benchmark_display(model: Model) -> str:

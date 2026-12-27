@@ -62,7 +62,7 @@ def _make_model(
     off = offensive or ["SPY"]
     dfn = defensive or ["AGG"]
     return Model(
-        name="test",
+        key="test",
         description="test model",
         strategy="XDM",
         offensive_tickers=[TickerConfig(ticker=t, source="YF") for t in off],
@@ -821,7 +821,7 @@ class TestEdgeCases:
         """The benchmark is never held — it must not appear in the weights
         column set (unless it independently belongs to a universe)."""
         model = Model(
-            name="test",
+            key="test",
             description="test model",
             strategy="XDM",
             offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],

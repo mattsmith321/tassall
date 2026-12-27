@@ -180,7 +180,7 @@ def _make_cpi_price_data(
 
 
 def _make_model(
-    name: str = "TEST",
+    key: str = "TEST",
     trading_frequency: str = "ME",
     start_balance: float = 10_000.0,
     start_date: date = date(2000, 1, 1),
@@ -194,7 +194,7 @@ def _make_model(
 
     lbp_cfg = LbpConfig(lengths=[12], units=["M"], weights=[100])
     return Model(
-        name=name,
+        key=key,
         description="test",
         strategy="XDM",
         trading_frequency=trading_frequency,
@@ -355,7 +355,7 @@ def _make_trades_model(
 ) -> Model:
     lbp = LbpConfig(lengths=[12], units=["M"], weights=[100], weighting="PERF")
     return Model(
-        name="TRADES",
+        key="TRADES",
         description="trades test",
         strategy="XDM",
         start_date=date(2021, 1, 1),
@@ -4504,7 +4504,7 @@ class TestComputeAllocationStats:
         from tassall.contracts import LbpConfig, TaaConfig
 
         model = Model(
-            name="TEST",
+            key="TEST",
             description="test",
             strategy="XDM",
             trading_frequency="ME",
@@ -4749,7 +4749,7 @@ class TestRunContextFallback:
             ["CASH", "VFINX"], n_daily=800, start="1999-01-01"
         )
         result = _make_stub_backtest_result(pv, pr, price_data)
-        model = _make_model(name="FALLBACK")
+        model = _make_model(key="FALLBACK")
 
         metrics = AnalyticsLayer().compute(result, model)  # no run_context
 
@@ -4900,7 +4900,7 @@ class TestAllocationStatsMultiSlot:
             ),
         )
         model = Model(
-            name="TEST",
+            key="TEST",
             description="t",
             strategy="XDM",
             offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],

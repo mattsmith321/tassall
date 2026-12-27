@@ -83,7 +83,7 @@ def _with_monthly_backfill(ticker: str) -> TickerConfig:
 def _make_model() -> Model:
     offensive = _with_monthly_backfill("OFF")
     return Model(
-        name="DEEP-HISTORY-SYNTH",
+        key="DEEP-HISTORY-SYNTH",
         description="Synthetic monthly backfill in a daily-native chain",
         strategy="XDM",
         source="DAILY",
@@ -182,7 +182,7 @@ def test_monthly_and_weekly_runs_honor_their_requested_window() -> None:
 
     for frequency, first_live in (("ME", "1998-01-31"), ("W-FRI", "1998-01-02")):
         model = Model(
-            name=f"WINDOW-{frequency}",
+            key=f"WINDOW-{frequency}",
             description="Synthetic requested-window parity",
             strategy="XDM",
             source="DAILY",
@@ -249,7 +249,7 @@ def _make_foreign_tail_market_data(frames: dict[str, pd.DataFrame]) -> MarketDat
 
 def _make_stale_asset_model() -> Model:
     return Model(
-        name="STALE-ASSET",
+        key="STALE-ASSET",
         description="Synthetic stale single-asset model",
         strategy="ASSET",
         tickers=[TickerConfig(ticker="STALE", source="PV")],
@@ -265,7 +265,7 @@ def _make_stale_asset_model() -> Model:
 
 def _make_mixed_portfolio_model() -> Model:
     return Model(
-        name="MIXED-TAIL",
+        key="MIXED-TAIL",
         description="Synthetic mixed live/stale portfolio",
         strategy="PORTFOLIO",
         tickers=[
@@ -353,7 +353,7 @@ def _make_next_close_integration_case(
         native_observations={ticker: prices[ticker] for ticker in prices},
     )
     model = Model(
-        name="NEXT-CLOSE-INTEGRATION",
+        key="NEXT-CLOSE-INTEGRATION",
         description="Synthetic next-close integration model",
         strategy="ASSET",
         tickers=[TickerConfig(ticker="SPY", source="YF")],
@@ -423,7 +423,7 @@ def test_period_loss_screen_from_prices_to_holdings(n, gate, recovered, first_sl
     available = frame.notna()
     available.loc["2023-04-30", "A"] = False
     model = Model(
-        name="SCREEN",
+        key="SCREEN",
         description="",
         strategy="XDM",
         start_date=index[-1].date(),
@@ -505,7 +505,7 @@ def test_screen_repeats_on_a_terminal_label_with_no_trading_period():
     outer = calendar.union(pd.to_datetime(["2024-07-01"]))
     frame = frame.reindex(outer).ffill()
     model = Model(
-        name="SCREEN",
+        key="SCREEN",
         description="",
         strategy="XDM",
         start_date=date(2024, 5, 1),

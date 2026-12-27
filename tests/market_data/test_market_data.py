@@ -105,7 +105,7 @@ class TestCompositeAssembly:
     @staticmethod
     def _model(*, open_run: bool = False) -> Model:
         return Model(
-            name="BLEND",
+            key="BLEND",
             description="blend",
             strategy="PORTFOLIO",
             trading_frequency="ME",
@@ -240,7 +240,7 @@ class TestCompositeAssembly:
 
     def test_taa_composite_preserves_real_universe_trailing_gap(self) -> None:
         model = Model(
-            name="TAA-BENCHMARK",
+            key="TAA-BENCHMARK",
             description="taa with model benchmark",
             strategy="XDM",
             trading_frequency="ME",
@@ -277,7 +277,7 @@ class TestCompositeAssembly:
 
     def test_benchmark_only_column_does_not_define_open_frontier(self) -> None:
         model = Model(
-            name="ASSET-BENCHMARK",
+            key="ASSET-BENCHMARK",
             description="asset with model benchmark",
             strategy="ASSET",
             trading_frequency="ME",
@@ -537,7 +537,7 @@ class TestAvailabilityMask:
         TickerConfig.valid_from should mark dates before it as unavailable.
         """
         model = Model(
-            name="avail_test",
+            key="avail_test",
             description="",
             strategy="XDM",
             link=None,
@@ -580,7 +580,7 @@ class TestAvailabilityMask:
         TickerConfig.valid_to should mark dates after it as unavailable.
         """
         model = Model(
-            name="avail_test_to",
+            key="avail_test_to",
             description="",
             strategy="XDM",
             link=None,
@@ -682,7 +682,7 @@ def _make_model_with_rf(rf_ticker: str, rf_source: str) -> Model:
     rows that equity sources skip.
     """
     return Model(
-        name="ffill_test",
+        key="ffill_test",
         description="",
         strategy="XDM",
         link=None,
@@ -982,7 +982,7 @@ class TestSelectiveFfill:
             "SPY": make_daily_prices("SPY", "2017-12-01", "2018-04-30"),
         }
         model = Model(
-            name="valid_to_selective_fill",
+            key="valid_to_selective_fill",
             description="",
             strategy="ASSET",
             tickers=[
@@ -1102,7 +1102,7 @@ class TestSourceFrequencies:
         }
 
         model = Model(
-            name="mixed_freq_test",
+            key="mixed_freq_test",
             description="",
             strategy="XDM",
             offensive_tickers=[TickerConfig(ticker="SPY", source="YF")],
@@ -1149,7 +1149,7 @@ def _make_spliced_price_df(
 
 def _make_provenance_model() -> Model:
     return Model(
-        name="provenance_test",
+        key="provenance_test",
         description="",
         strategy="XDM",
         link=None,
@@ -1505,7 +1505,7 @@ class TestInflationWindowWidening:
             benchmark_returns=nominal,
             periods_per_year=_get_periods_per_year(frequency),
             start_balance=model.start_balance,
-            model_name=model.name,
+            model_name=model.key,
             run_context=RunContext(
                 run_id="inflation_window",
                 timestamp=datetime(2026, 7, 30),
@@ -1689,7 +1689,7 @@ class TestPriceDataBatchMemo:
             for ticker in ("A", "B", "C", "D")
         }
         common = {
-            "name": "role_collision",
+            "key": "role_collision",
             "description": "",
             "strategy": "ASSET",
             "start_date": date(2020, 1, 1),
@@ -1928,7 +1928,7 @@ def _calendar_test_model(
 ) -> Model:
     length = 30 if unit == "D" else 1
     return Model(
-        name=f"calendar-{unit}",
+        key=f"calendar-{unit}",
         description="calendar test",
         strategy="XDM",
         offensive_tickers=[offensive or TickerConfig(ticker="ASSET", source="YF")],
@@ -2118,19 +2118,17 @@ class TestCanonicalTradingCalendar:
         )
         first = market_data.fetch(first_model)
         second = market_data.fetch(second_model)
-        by_name = {first_model.name: first, second_model.name: second}
+        by_name = {first_model.key: first, second_model.key: second}
 
         assert first is not second
         expected = pd.bdate_range("2019-12-01", "2020-03-31")
-        assert by_name[dependent.name].trading_calendar.equals(expected)
-        assert by_name[monthly.name].trading_calendar.equals(expected)
-        assert by_name[monthly.name].trading_calendar.equals(
-            by_name[dependent.name].trading_calendar
+        assert by_name[dependent.key].trading_calendar.equals(expected)
+        assert by_name[monthly.key].trading_calendar.equals(expected)
+        assert by_name[monthly.key].trading_calendar.equals(
+            by_name[dependent.key].trading_calendar
         )
-        assert pd.Timestamp("2020-02-01") not in by_name[monthly.name].trading_calendar
-        assert (
-            pd.Timestamp("2020-02-01") not in by_name[dependent.name].trading_calendar
-        )
+        assert pd.Timestamp("2020-02-01") not in by_name[monthly.key].trading_calendar
+        assert pd.Timestamp("2020-02-01") not in by_name[dependent.key].trading_calendar
 
     @pytest.mark.parametrize("calendar_unit", ["D", "W"])
     @pytest.mark.parametrize("dependent_first", [True, False])

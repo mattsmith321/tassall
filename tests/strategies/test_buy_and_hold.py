@@ -49,7 +49,7 @@ def _make_model(
     trading_frequency: str = "ME",
 ) -> Model:
     return Model(
-        name="VFINX-TEST",
+        key="VFINX-TEST",
         description="test",
         strategy="ASSET",
         start_date=start_date,
@@ -253,7 +253,7 @@ def _make_portfolio_model(
     tickers = tickers or ["A", "B", "CASH"]
     weights = weights or [50, 30, 20]
     return Model(
-        name="PORTFOLIO-TEST",
+        key="PORTFOLIO-TEST",
         description="test",
         strategy="PORTFOLIO",
         start_date=start_date,
@@ -624,7 +624,7 @@ def _make_gap_prices() -> PriceData:
 class TestUnifiedDataFramesIncludeTradedTickers:
     def _run_asset(self) -> tuple[BacktestResult, Model]:
         model = Model(
-            name="GSG",
+            key="GSG",
             description="test",
             strategy="ASSET",
             start_date=date(2003, 1, 1),

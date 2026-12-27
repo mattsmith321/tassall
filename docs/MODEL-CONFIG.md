@@ -71,12 +71,13 @@ a field the strategy ignores, or missing one it requires. `Model.strategy`
 
 ## Identity and annotation — all strategies
 
-The INI section header is the model name. ModelStore rejects section names
+The INI section header is the model key. ModelStore rejects section names
 with leading or trailing whitespace and names xlsxwriter would dispatch as a
 formula: a leading `=`, a `{=...}` wrapper, or a chart cell-reference shape
 such as `GEM!A1`. This validation runs when the model is loaded, not when a
-target is merely resolved or shown by `--dry-run`. The name is identity, not a
-parameter: `--set name=...` is rejected, so rename the INI section instead.
+target is merely resolved or shown by `--dry-run`. To change the identity, rename the INI
+section. The engine rejects `--set key=...` for identity and `--set name=...`
+for display annotation. Edit the INI `name` entry to change the label.
 
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|

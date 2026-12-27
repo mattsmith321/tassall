@@ -107,6 +107,8 @@ def _model_field_types() -> dict[str, Any]:
     global _MODEL_FIELD_TYPES
     if not _MODEL_FIELD_TYPES:
         _MODEL_FIELD_TYPES = get_type_hints(Model)
+        # INI label key until #378 makes name a Model field.
+        _MODEL_FIELD_TYPES["name"] = str
     return _MODEL_FIELD_TYPES
 
 
@@ -1440,7 +1442,7 @@ def _lbp_length_count_for_ev(
     )
     if model.taa_config is None or model.taa_config.default_lbp is None:
         raise ModelError(
-            f"Model '{model.name}' has no default LBP config required by EV"
+            f"Model '{model.key}' has no default LBP config required by EV"
         )
     return len(model.taa_config.default_lbp.lengths)
 
@@ -1530,6 +1532,7 @@ def _publish_specs(
 ) -> tuple[list[RunSpec], list[tuple[str, str, str]], tuple[tuple[str, str, str], ...]]:
     overrides = _collect_base_overrides(list(app.publish.set_overrides), parser)
     forbidden = overrides.keys() & {
+        "key",
         "name",
         "title",
         "family",

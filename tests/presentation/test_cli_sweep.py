@@ -18,6 +18,7 @@ Config-dir tests use tmp_path fixtures; no network calls, no real Orchestrator.
 
 from __future__ import annotations
 
+import ast
 import logging
 import pickle
 import sys
@@ -1869,6 +1870,79 @@ def ev_invalid_source_config_dir(tmp_path):
 def _run_cli(monkeypatch, argv: list[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["tassall"] + argv)
     cli_module.main()
+
+
+@pytest.mark.parametrize("field", ["key", "name"])
+def test_identity_and_label_set_parse_as_strings(field):
+    assert _parse_set_arg(f"{field}=X") == (field, "X")
+
+
+def test_unknown_set_lists_real_fields(monkeypatch, multi_config_dir, capsys):
+    with pytest.raises(SystemExit) as error:
+        _run_cli(
+            monkeypatch,
+            ["SOLO", "--config-dir", str(multi_config_dir), "--set", "unknown=X"],
+        )
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert "Unknown Model field: 'unknown'" in message
+    valid = ast.literal_eval(message.split("Valid fields: ")[1])
+    assert "key" in valid and "name" not in valid
+
+
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [("key", "the model's identity"), ("name", "display annotation")],
+)
+def test_cli_refuses_fixed_identity_and_label(monkeypatch, capsys, field, reason):
+    _run_cli(monkeypatch, ["TDM", "--set", f"{field}=X"])
+    output = capsys.readouterr().out
+    assert "=== Run Summary ===" in output
+    assert f"Model field '{field}' is {reason}" in output
+
+
+@pytest.mark.parametrize("field", ["key", "name"])
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ("X", "not sweepable"),
+        ("{A,B}", "not sweepable"),
+        ("{1,2}", "not sweepable"),
+        ("[1-2]", "not sweepable"),
+        ("{1 2,3 4}", "explicit length tuple-set"),
+    ],
+)
+def test_cli_refuses_identity_and_label_sweeps(
+    monkeypatch, multi_config_dir, capsys, field, value, reason
+):
+    runner = MagicMock()
+    monkeypatch.setattr(cli_module.Orchestrator, "run_batch", runner)
+    with pytest.raises(SystemExit) as error:
+        _run_cli(
+            monkeypatch,
+            [
+                "SOLO",
+                "--config-dir",
+                str(multi_config_dir),
+                "--sweep",
+                f"{field}={value}",
+            ],
+        )
+    assert error.value.code == 2
+    assert reason in capsys.readouterr().err
+    runner.assert_not_called()
+
+
+def test_dry_run_key_override(monkeypatch, multi_config_dir, capsys):
+    args = ["SOLO", "--config-dir", str(multi_config_dir), "--dry-run"]
+    assert _run_cli(monkeypatch, args + ["--set", "key=X"]) is None
+    assert "1 run(s) would be executed." in capsys.readouterr().out
+    with pytest.raises(SystemExit) as error:
+        _run_cli(monkeypatch, args + ["--sweep", "key=[1-2]"])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert "not sweepable" in output.err
+    assert not output.out
 
 
 class TestLogLevelResolution:

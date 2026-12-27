@@ -62,7 +62,7 @@ class BuyAndHoldAsset(BaseStrategy):
         to SimulationLayer.run() to produce a standard BacktestResult.
         """
         ticker = model.tickers[0].ticker
-        logger.debug("BuyAndHoldAsset.run(): ticker=%s, model=%s", ticker, model.name)
+        logger.debug("BuyAndHoldAsset.run(): ticker=%s, model=%s", ticker, model.key)
 
         index = _build_trading_index(prices, model)
 
@@ -113,7 +113,7 @@ class BuyAndHoldPortfolio(BaseStrategy):
         tickers = [tc.ticker for tc in model.tickers]
         weights_frac = [w / 100.0 for w in model.portfolio_config.weights]
         logger.debug(
-            "BuyAndHoldPortfolio.run(): tickers=%s, model=%s", tickers, model.name
+            "BuyAndHoldPortfolio.run(): tickers=%s, model=%s", tickers, model.key
         )
 
         index = _build_trading_index(prices, model)
@@ -406,7 +406,7 @@ def _all_live_periods(
         else:
             spans.append(f"{ticker}={live_index[0].date()}..{live_index[-1].date()}")
     raise ValueError(
-        f"Model '{model.name}' has no all-live constituent period inside the "
+        f"Model '{model.key}' has no all-live constituent period inside the "
         f"requested window; live spans: {', '.join(spans)}"
     )
 

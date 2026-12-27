@@ -32,7 +32,7 @@ def _tc(
 def _model(*, frequency: str = "ME") -> Model:
     units = ["W"] if frequency.startswith("W") else ["M"]
     return Model(
-        name="PARTIAL",
+        key="PARTIAL",
         description="partial coverage fixture",
         strategy="XDM",
         start_date=date(2020, 1, 1),
@@ -254,7 +254,7 @@ def test_plain_fetch_emits_partial_and_inner_coverage_gate_suppresses_it() -> No
 
     emitted = market_data.fetch(model)
     suppressed = market_data.fetch(
-        replace(model, name="INNER"),
+        replace(model, key="INNER"),
         _emit_coverage=False,
         _use_batch_cache=False,
     )

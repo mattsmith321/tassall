@@ -1,5 +1,6 @@
 """Exercise publish through its normal argument parser and the batch boundary."""
 
+import ast
 import re
 import sys
 from dataclasses import replace
@@ -206,6 +207,23 @@ def test_preflight_stops_before_batch(publish_cli, issue, capsys):
     orch.run_batch.assert_not_called()
     opener.assert_not_called()
     assert not app.output_dir.exists()
+
+
+@pytest.mark.parametrize("field", ["key", "name", "unknown"])
+def test_publish_identity_and_unknown_overrides(publish_cli, capsys, field):
+    invoke, app, orch, _ = publish_cli
+    opts = replace(app.publish, set_overrides=(f"{field}=X",))
+    with pytest.raises(SystemExit) as error:
+        invoke("--publish", app=replace(app, publish=opts))
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    if field == "unknown":
+        assert "Unknown Model field: 'unknown'" in message
+        valid = ast.literal_eval(message.split("Valid fields: ")[1])
+        assert "key" in valid and "name" not in valid
+    else:
+        assert f"[publish] set cannot override {field}" in message
+    orch.run_batch.assert_not_called()
 
 
 @pytest.mark.parametrize("failure", ["marker", "mid-copy", "root"])

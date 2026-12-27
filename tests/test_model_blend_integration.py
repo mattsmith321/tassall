@@ -55,7 +55,7 @@ class TestModelBlendIntegration:
             portfolio_value=pd.Series(values, index=pd.DatetimeIndex(dates))
         )
         constituent = Model(
-            name="SLEEVE",
+            key="SLEEVE",
             description="sleeve",
             strategy="ASSET",
             start_balance=10_000.0,
@@ -95,7 +95,7 @@ class TestModelBlendIntegration:
         base = orchestrator.model_store.load("Cash-Parallel-Test", _CONFIG_DIR)
         host = replace(
             base,
-            name="Cash-With-Model-Benchmark",
+            key="Cash-With-Model-Benchmark",
             benchmark_ticker=TickerConfig("Savings-Sleeve-Test", source="MODEL"),
         )
 
@@ -104,14 +104,12 @@ class TestModelBlendIntegration:
             "validate_frequency_compatibility",
             wraps=Orchestrator.validate_frequency_compatibility,
         ) as validate:
-            prices, result = orchestrator._run_loaded_model(
-                host, host.name, _CONFIG_DIR
-            )
+            prices, result = orchestrator._run_loaded_model(host, host.key, _CONFIG_DIR)
 
         constituent, constituent_result = orchestrator._constituent_result(
             "Savings-Sleeve-Test",
             host,
-            host.name,
+            host.key,
             _CONFIG_DIR,
         )
         expected, _ = _build_synthetic_series(
@@ -144,7 +142,7 @@ class TestModelBlendIntegration:
         ) as constituent_result:
             prices, result = orchestrator._run_loaded_model(
                 host,
-                host.name,
+                host.key,
                 _CONFIG_DIR,
             )
 
@@ -170,13 +168,13 @@ class TestModelBlendIntegration:
         base = orchestrator.model_store.load("Cash-Parallel-Test", _CONFIG_DIR)
         host = replace(
             base,
-            name="Cash-With-Late-Benchmark",
+            key="Cash-With-Late-Benchmark",
             benchmark_ticker=TickerConfig("Savings-Sleeve-Test", source="MODEL"),
         )
         constituent, complete_result = orchestrator._constituent_result(
             "Savings-Sleeve-Test",
             host,
-            host.name,
+            host.key,
             _CONFIG_DIR,
         )
         late_result = replace(
@@ -189,7 +187,7 @@ class TestModelBlendIntegration:
             "_constituent_result",
             return_value=(constituent, late_result),
         ):
-            _, result = orchestrator._run_loaded_model(host, host.name, _CONFIG_DIR)
+            _, result = orchestrator._run_loaded_model(host, host.key, _CONFIG_DIR)
 
         assert result.period_returns_df is not None
         benchmark_returns = result.period_returns_df["Savings-Sleeve-Test"]
@@ -222,7 +220,7 @@ class TestModelBlendIntegration:
                 workers=1,
             )
 
-        names = [call.args[0].name for call in run_model.call_args_list]
+        names = [call.args[0].key for call in run_model.call_args_list]
         assert all(not record.failed for record in records)
         assert names.count("Cash-Sleeve-Test") == 1
         assert names.count("Savings-Sleeve-Test") == 1
@@ -381,7 +379,7 @@ def test_serial_sweep_work_counts(signal_catalog, tmp_path, caplog):
             _sweep_specs(), config_dir=signal_catalog, output_dir=tmp_path
         )
     assert not any(r.failed for r in records), [r.error_msg for r in records]
-    assert [c.args[0].name for c in run.call_args_list] == ["Blend", "Choice", "Blend"]
+    assert [c.args[0].key for c in run.call_args_list] == ["Blend", "Choice", "Blend"]
     assert validate.call_count == 3
     assert sum(c.args[0] == "choice.ini" for c in resolve.call_args_list) == 6
     # Includes one genuine memo hit for the second variant.
@@ -400,7 +398,7 @@ def _capture_signals(orch, catalog, as_of, tmp_path):
 
     def capture(result, model, context, **kwargs):
         value = compute(result, model, context, **kwargs)
-        metrics[model.name] = value
+        metrics[model.key] = value
         return value
 
     with (

@@ -142,7 +142,7 @@ def make_model(
     taa = TaaConfig(default_lbp=lbp_cfg)
 
     return Model(
-        name="test",
+        key="test",
         description="",
         strategy="XDM",
         offensive_tickers=tcs(offensive or ["SPY", "EFA"]),
@@ -1719,7 +1719,7 @@ class TestPerUniverseLBPOverrides:
             offensive_lbp=offensive_lbp,
         )
         return Model(
-            name="test-overrides",
+            key="test-overrides",
             description="",
             strategy="BAA",
             offensive_tickers=tcs(["SPY", "EFA", "IEF", "GLD", "QQQ"]),

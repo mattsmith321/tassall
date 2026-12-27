@@ -372,9 +372,9 @@ def _fixture_benchmark_returns(n: int) -> pd.Series:
     return pd.Series(values, index=_monthly_index(n), dtype=float)
 
 
-def _make_model(name: str = "Test Model", weighting: str = "PERF") -> Model:
+def _make_model(key: str = "Test Model", weighting: str = "PERF") -> Model:
     return Model(
-        name=name,
+        key=key,
         description="Test model for unit tests",
         strategy="XDM",
         start_date=date(1998, 1, 1),
@@ -805,7 +805,7 @@ class TestBuildSummaryRow:
 
 class TestDisplayNames:
     def test_model_display_uses_model_name(self):
-        assert _model_display(_make_model(name="TDM")) == "TDM"
+        assert _model_display(_make_model(key="TDM")) == "TDM"
 
     def test_benchmark_display_uses_bare_ticker(self):
         assert _benchmark_display(_make_model()) == "Benchmark (VFINX)"
@@ -818,7 +818,7 @@ class TestDisplayNames:
         assert _benchmark_display(model) == "Benchmark (MJS-Blended)"
 
     def test_tab_display_substitutes_only_model_sheet(self):
-        model = _make_model(name="TDM")
+        model = _make_model(key="TDM")
         assert _tab_display("Model", model) == "TDM"
         assert _tab_display("Offensive", model) == "Offensive"
 
@@ -934,7 +934,7 @@ class TestIdentitySurfaceWriters:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             _write_metrics_left_table(
-                worksheet, one_blank_row, _make_model(name=model_name), styles
+                worksheet, one_blank_row, _make_model(key=model_name), styles
             )
 
         string_by_index = {
@@ -1636,7 +1636,7 @@ class TestBuildParametersTable:
         assert "Reference Tickers" in sections
 
     def test_model_name_row_present(self):
-        rows = build_parameters_table(_make_model(name="MyModel"))
+        rows = build_parameters_table(_make_model(key="MyModel"))
         data_rows = {key: val for key, val, is_sec in rows if not is_sec}
         assert "Name" in data_rows
         assert data_rows["Name"] == "MyModel"
@@ -2798,7 +2798,7 @@ class TestAssetTabSelection:
                 for part in archive.namelist()
                 if part.startswith("xl/charts/chart") and part.endswith(".xml")
             ]
-        assert [model.name, "Benchmark (CORE)"] in series_orders
+        assert [model.key, "Benchmark (CORE)"] in series_orders
 
     @pytest.mark.parametrize("include_asset_tabs", [False, True])
     def test_benchmark_universe_identity_writes_one_tab(
@@ -2929,7 +2929,7 @@ class TestPossessionTickerOrder:
     def test_basic_order(self):
         """Derived possession is risk-free followed by offensive model order."""
         model = Model(
-            name="T",
+            key="T",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -2945,7 +2945,7 @@ class TestPossessionTickerOrder:
     def test_possession_tickers_after_risk_free(self):
         """Explicit possession universe tickers follow the risk-free ticker."""
         model = Model(
-            name="T",
+            key="T",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -2959,7 +2959,7 @@ class TestPossessionTickerOrder:
     def test_deduplication_rf_in_derived_possession(self):
         """Risk-free ticker appearing in offensive is not duplicated."""
         model = Model(
-            name="T",
+            key="T",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -2975,7 +2975,7 @@ class TestPossessionTickerOrder:
     def test_derived_possession_preserves_offensive_order(self):
         """Derived possession preserves offensive model order."""
         model = Model(
-            name="T",
+            key="T",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -2991,7 +2991,7 @@ class TestPossessionTickerOrder:
     def test_empty_universes(self):
         """Only risk-free ticker when all universes are empty."""
         model = Model(
-            name="T",
+            key="T",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -3224,7 +3224,7 @@ class TestBuildPossessionTable:
     def test_canary_columns_and_scores_come_only_from_possession(self):
         """Explicit possession excludes separate offensive and defensive scores."""
         model = Model(
-            name="Canary",
+            key="Canary",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -3268,7 +3268,7 @@ class TestBuildPossessionTable:
     def test_derived_possession_columns_preserve_offensive_order(self):
         """Blank possession_tickers derives rf plus offensive model order."""
         model = Model(
-            name="Derived",
+            key="Derived",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -3303,7 +3303,7 @@ class TestBuildPossessionTable:
     def test_missing_possession_score_renders_blank_configured_column(self):
         """A configured ticker dropped from IndicatorData remains a blank column."""
         model = Model(
-            name="Missing",
+            key="Missing",
             description="",
             strategy="XDM",
             risk_free_ticker=TickerConfig(ticker="CASH", source="PV"),
@@ -3669,7 +3669,7 @@ class TestWritePossessionSignalsSheet:
         openpyxl = pytest.importorskip("openpyxl")
         path = ExcelPresenter().render(
             result,
-            _make_metrics(model_name=model.name, n=len(result.period_returns)),
+            _make_metrics(model_name=model.key, n=len(result.period_returns)),
             model=model,
             output_dir=tmp_path,
         )
@@ -3946,7 +3946,7 @@ class TestWritePossessionSignalsSheet:
     @pytest.mark.parametrize("strategy", ["ASSET", "PORTFOLIO"])
     def test_non_taa_empty_indicators_have_no_sign_cf(self, tmp_path, strategy):
         model = Model(
-            name=f"{strategy} Test",
+            key=f"{strategy} Test",
             description="",
             strategy=strategy,
             tickers=[TickerConfig(ticker="VFINX", source="YF")],
@@ -3974,7 +3974,7 @@ class TestWritePossessionSignalsSheet:
             lengths=[1], units=["M"], weights=[100], weighting="RANK"
         )
         model = Model(
-            name="Model C",
+            key="Model C",
             description="",
             strategy="XDM",
             start_date=date(1998, 1, 1),

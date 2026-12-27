@@ -32,6 +32,14 @@ Model is the constructor arguments.* `Model.strategy` holds a registry key
 (e.g. `"XDM"`), not a class name; `STRATEGY_REGISTRY` in
 `src/tassall/strategies/__init__.py` maps keys to classes.
 
+**Model key** = the INI section header, held in `Model.key` (#377). It is
+the model's identity: lookups, `MODEL|` references, file names, run ids and
+page URLs use it. The label from the INI `name:` key is a different thing,
+held in `Model.title` until #378 renames that field to `Model.name`. Never
+use `name` for the identity again, and do not merge #378 before the owner's
+research workspace has been updated for #377. A sweep's label is
+`RunSpec.variant`.
+
 **App config** = non-secret operational settings in root `tassall.toml`
 (paths, cache policy, default logging, and the optional `[publish]` table). It is distinct from `configs/*.ini`,
 which define models. The CLI loads app config once and injects values inward.

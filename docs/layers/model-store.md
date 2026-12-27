@@ -19,7 +19,7 @@ downstream layer ever reads an INI file or applies a fallback.
 The INI `name` annotation hydrates `Model.title` after whitespace trimming.
 It uses the same section, file-local and global defaults cascade as `notes`.
 An explicit blank clears an inherited title. The section spelling supplies
-`Model.name` for resolution, execution and workbook identity.
+`Model.key` for resolution, execution and workbook identity.
 
 The INI `family` key hydrates `Model.family` using the same cascade.
 A section can override or clear its file's display family. The store trims
@@ -136,7 +136,7 @@ during resolution and hydration.
 **Lookup key vs. display:** the CLI encodes resolved matches into
 `RunSpec.model_name` as the explicit `file.ini:SECTION` token — that token is
 a ModelStore lookup key **only**. Filenames, run_ids, and log labels always
-come from the hydrated `Model.name` (the token contains `/` and `:`, invalid
+come from the hydrated `Model.key` (the token contains `/` and `:`, invalid
 in Windows filenames).
 
 ---
@@ -337,7 +337,7 @@ weighting-only, and combined changes without validating an intermediate state.
 
 ### Model section names
 
-An INI section header becomes the hydrated `Model.name`. At the start of
+An INI section header becomes the hydrated `Model.key`. At the start of
 `_hydrate()`, ModelStore rejects names with leading or trailing whitespace and
 the three forms xlsxwriter dispatches as formulas on workbook identity
 surfaces: a leading `=`, a `{=...}` wrapper, or a chart cell-reference shape
@@ -348,9 +348,9 @@ valid.
 
 This is a load-time validation gate, not a resolution-time rule. Target
 resolution, dry-run, and the raw `verify:` metadata scan do not hydrate a
-model and therefore do not run it. `Model.name` is also a non-overridable
-identity field: the Orchestrator rejects a `name` entry in an override dict and
-authors must rename the INI section instead.
+model and therefore do not run it. `Model.key` is also a non-overridable
+identity field: the Orchestrator rejects a `key` entry in an override dict and
+authors must rename the INI section instead. A `name` override is also refused because the display annotation is edited in the INI.
 
 ### `MODEL|Section-Name` pseudo-source
 
@@ -534,7 +534,7 @@ so far live only in code/spec docs:
   `end_date`, whose missing or empty effective value uses the store-scoped
   `today` fallback. `start_date` remains required.
 - **`RunSpec.model_name` is a lookup key only** — display and filesystem
-  identifiers always come from the hydrated `Model.name` (2026-07 bugfix:
+  identifiers always come from the hydrated `Model.key` (2026-07 bugfix:
   the raw token produced invalid Windows paths).
 - **`TickerConfig.source` resolved at parse time** — never None downstream;
   the Fetcher just does `registry[config.source]`.

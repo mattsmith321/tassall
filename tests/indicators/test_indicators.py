@@ -115,7 +115,7 @@ def make_model(
         lengths=lengths, units=units, weights=weights, weighting=lbp_weighting
     )
     return Model(
-        name="test",
+        key="test",
         description="",
         strategy="XDM",
         offensive_tickers=tcs(offensive or ["SPY", "EFA"]),
