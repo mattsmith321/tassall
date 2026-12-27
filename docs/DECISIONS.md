@@ -141,3 +141,4 @@ this index.
 - 2026-12-20 [A blend's report has an allocation calculator, and the page may do the reader's arithmetic (#370)](decisions/2026-12.md#2026-12-20-a-blends-report-has-an-allocation-calculator-and-the-page-may-do-the-readers-arithmetic-370)
 - 2026-12-21 [The example catalog grows, shares a July 2008 start, and a sample of its site is committed (#373)](decisions/2026-12.md#2026-12-21-the-example-catalog-grows-shares-a-july-2008-start-and-a-sample-of-its-site-is-committed-373)
 - 2026-12-26 [MIT licence, and the repository tidied for public release (#375)](decisions/2026-12.md#2026-12-26-mit-licence-and-the-repository-tidied-for-public-release-375)
+- 2026-12-27 [The section key is `Model.key`: first of three naming steps (#377)](decisions/2026-12.md#2026-12-27-the-section-key-is-modelkey-first-of-three-naming-steps-377)
