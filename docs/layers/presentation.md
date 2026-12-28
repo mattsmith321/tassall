@@ -517,15 +517,18 @@ Waiting cards keep the available scores visible and withhold the pick.
 Calendar month-end determines finality, including weekends. A source stamp
 does not establish whether an intraday observation was a closing price.
 
-The report heading and models table show `Model.name`. An unlabeled model
-shows its bare key, including when that key occurs in two files.
+The report heading and models table show `Model.name`, which is always
+filled: a model with no `name:` shows its key. When the same key occurs in
+two files and neither section has a `name:`, both show the bare key until
+each is given one. Their page addresses still differ, because those come
+from the summary name.
 
 The models table shows the display Family column after Type when any
 successful row has a model family. Type and Family dropdowns filter the rows
 together. Their counts refer to the full table. The Family dropdown appears
 with its column and includes a missing-family option when needed. Search
-matches the model name, summary name, type and display family. An empty selection
-reads "No model matches". The Max DD and Mkt corr headers expose their full
+matches the model name, summary name, type and display family. An empty
+selection reads "No model matches". The Max DD and Mkt corr headers expose their full
 names on hover and to assistive technology. Model notes appear on the
 individual report and in the Excel summary, and are omitted from the models
 page data. The display family has no effect on the run.

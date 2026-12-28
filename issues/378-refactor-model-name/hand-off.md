@@ -181,3 +181,48 @@ Git / GH boundary - Claude owns all of this, not you:
 - Full engine and utility suites: 3032 passed, one skipped, six warnings. Ruff formatting and lint, strict mypy (49 source files), and Xenon (absolute B, modules B, average A) passed. The pinned dependency audit found no known vulnerabilities.
 - Post-suite receiver audit in tests and utilities: zero remaining .title attribute reads, zero assignments and three title= keywords. All three construct SignalContextTable headings in tests. Utilities had no occurrences.
 - Compared warm-cache engine-root TDM and publish runs against the pre-change runtime at 75ba176. The TDM summary and all 35 publish summary rows matched exactly. Both publishes exited 0 with 35 reports. All 36 generated HTML pages matched the baseline after excluding the Run of stamp alone.
+
+## Implementation review (Claude, 2026-12-28)
+
+Reviewed commit `8f7c994` against the spec (GO v3). Outcome: all clear, with
+one small doc fix applied here. The branch is ready for close.
+
+Checks run on the branch, independently of the implementation report:
+
+- Gates: `ruff format --check` clean (97 files), `ruff check` clean,
+  `mypy src/` clean (49 files), `pytest tests/` 3004 passed and 1 skipped,
+  `pytest utilities` 28 passed, xenon exit 0, `pip-audit -r
+  requirements.txt` no known vulnerabilities.
+- Complexity readings: `_coerce_value` 10 (not touched),
+  `_partition_overrides` 8 (was 9), `_apply_overrides` 9,
+  `_publish_specs` 5, the two new hooks 2 each.
+- Parity with `main` at `75ba176`, both run from the engine root on a warm
+  cache: `tassall TDM` prints the same summary line. `tassall --publish`
+  exits 0 with 35 reports on both, and the two run summaries are identical.
+  All 36 pages (35 reports and the models page) have identical page data
+  and an identical shell once the "Run of ..." stamp is ignored, and the 10
+  asset files are byte-identical. The comparison was shown to detect a
+  one-character change to a page's data.
+- D5 through the real CLI: `--set title=X` and `--dry-run --set title=X`
+  exit 2 with "Unknown Model field: 'title'"; `--dry-run --sweep
+  title=[2-1]` previews zero runs, exit 0; `--sweep title={1,2}` returns
+  normally with two failure rows; `--set name=X`, `--set key=X` and
+  `--sweep name=X` behave as on `main`. The parse-time "Valid fields" list
+  has `key` and `name` and no `title`.
+- No display fallback is left: no `or` on any of the four fields in
+  `analytics.py` or `web.py`. No `.title` read or assignment on any of the
+  four types is left in `tests` or `utilities`.
+- `excel.py`, the site assets, `configs/` and `examples/` are not in the
+  diff. The test run left no new file in the output folder.
+
+Review of the diff: the four fields, the two hooks and the four text-based
+changes match D1 to D5 as written. The page data keeps its keys (D7). Every
+test the spec lists is present.
+
+Fix applied in this review (docs only): `docs/layers/model-store.md` now
+says that `Model` does the fill, and `docs/layers/presentation.md` states
+the duplicate-key consequence in full, as the spec's Docs section asks.
+
+Left for close: the decision-log entry and the "Model key" paragraph in
+`CLAUDE.md`. Not done: a cell-by-cell comparison of a workbook. `excel.py`
+is not in the diff and the workbook does not read the renamed fields.

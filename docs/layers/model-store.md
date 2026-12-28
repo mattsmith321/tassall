@@ -18,8 +18,10 @@ downstream layer ever reads an INI file or applies a fallback.
 
 The INI `name` annotation hydrates `Model.name` after whitespace trimming.
 It uses the same section, file-local and global defaults cascade as `notes`.
-An explicit blank clears an inherited label. A missing or blank label takes the model key. The section spelling supplies
-`Model.key` for resolution, execution and workbook identity.
+An explicit blank clears an inherited label. With no label, or a blank one,
+`Model` fills the name with the model key, so the name is never empty. The
+section spelling supplies `Model.key` for resolution, execution and workbook
+identity.
 
 The INI `family` key hydrates `Model.family` using the same cascade.
 A section can override or clear its file's display family. The store trims
