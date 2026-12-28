@@ -7,7 +7,7 @@ and `src/tassall/orchestrator.py` for the override handling, tests, docs
 (see Files)
 **Prerequisite:** #377 (merged as `75ba176`)
 **Branch:** refactor/model-name  (this PR closes #378)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -465,8 +465,12 @@ is one of the four fields.
     form of the existing `test_cli_refuses_fixed_identity_and_label`: it
     returns normally, prints the run summary, and the summary has two
     failure rows that each say "Unknown Model field(s) in sweep overrides"
-    and name `title`. This is the check on the failure stage and the summary
-    output, which the dry-run and the direct override-dict tests cannot see.
+    and name `title`. Run it with one worker (`--workers 1`), and count the
+    rows after the "=== Run Summary ===" marker: each run also prints its
+    own error line before the summary, and those lines must not be able to
+    satisfy the assertion. This is the check on the failure stage and the
+    summary output, which the dry-run and the direct override-dict tests
+    cannot see.
   - The existing tests for `key` and `name` (`--set`, `--sweep`,
     `--dry-run`) pass unedited. They are the proof that removing the entry
     from `_model_field_types()` changed nothing for `name`.
@@ -625,3 +629,7 @@ is updated then too. Earlier entries that say `Model.title` are not edited.
   record's label; the four text-based uses in D4 are complete; the one
   silent assignment in the tests is the only one; a unique key's summary
   name never differs from the key by spelling or case.
+- v3 (2026-12-28): review #2, GO. One refinement folded, with no change to
+  the design: the real-run sweep test uses one worker and counts failure
+  rows after the run summary marker, so a per-run error line cannot satisfy
+  it.

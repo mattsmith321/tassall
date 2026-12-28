@@ -108,3 +108,68 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2026-12-28)
+
+- D5 closes the empty-range gap. I exercised the real CLI against TDM with an unknown field, using one worker and an in-process guard against writes and network connections. The descending range returned 0 with a header-only run summary, and its dry run previewed zero runs. The malformed range and zero step each returned 2 with the specified argparse diagnostic. Removing title from the field map routes it through this same parser; special syntax is still dispatched first. The unknown-field parity rule covers the remaining shapes.
+- The two-row acceptance test is feasible offline. The numeric brace list returned 0 and produced two unknown-field failure rows, one per variant, under the same guard. Use the existing CLI test pattern with one worker and count rows after the Run Summary marker so per-run error lines cannot satisfy the assertion.
+- The parse-time valid-fields change applies to both CLI and publish through shared coercion. D6 now follows the report label through meta.name, the HTML title, and the Name column populated by build_summary_row, while the summary identity supplies the filename. The revised assertions cover these separate contracts.
+- Review #1 is resolved. No remaining ambiguity, scope change or repository guardrail conflict blocks implementation. The complete example-page comparison remains an implementation verification gate.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2026-12-28)
+
+Repo access assumed. The spec at issues/378-refactor-model-name/spec.md is the source of truth.
+It is GO v3. Emphasis for this implementation:
+- Rename by type, never by text search. Rename the four fields in
+  `contracts.py` first and let `mypy src/` list the reads (the spec's D3
+  table has the 19 lines at `75ba176`). `title` on anything that is not one
+  of the four fields must not change (D8).
+- The type check cannot see the four uses in D4. The first one is the
+  loader's keyword dict in `model_store.py`: if it is missed, every model
+  fails to load.
+- Both hooks are exactly as written in D1 and D2. None of the four types
+  gets a `title` alias, property or fallback.
+- No display fallback remains: no `or` on any of the four fields in
+  `analytics.py` or `web.py` (D6).
+- The page data keeps its shape (D7). Only the right-hand sides change.
+  `site.js`, `excel.py`, the INI files and `examples/site/` are not edited.
+  No `model_name` or `display_name` is renamed.
+- The sweep parser is not changed. `title` simply stops being a field, and
+  the `name` entry #377 added to `_model_field_types()` is removed. D5 is
+  the contract for every override outcome. Each changed row needs a test,
+  as listed in the Tests section, driven through the entry point the row
+  names.
+- Tests are not type-checked, and an assignment to `.title` on a plain
+  dataclass does not raise. Fix `tests/presentation/test_web.py` line 780.
+  After the suite is green, inspect the remaining `.title` reads, `.title =`
+  assignments and `title=` keywords in `tests` and `utilities` by what they
+  are called on, and report the count in your entry.
+- This is a refactor. The output of a successful run must be identical to
+  `main`: run `tassall TDM` and `tassall --publish` from the engine root and
+  compare the summary lines with `main` in your report. The page-by-page
+  comparison of the published site is done at review.
+- This repository is public. Keep machine paths and personal details out of
+  the code, the commit message and your hand-off entry.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch refactor/model-name (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.
