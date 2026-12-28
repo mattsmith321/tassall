@@ -34,10 +34,11 @@ Model is the constructor arguments.* `Model.strategy` holds a registry key
 
 **Model key** = the INI section header, held in `Model.key` (#377). It is
 the model's identity: lookups, `MODEL|` references, file names, run ids and
-page URLs use it. The label from the INI `name:` key is a different thing,
-held in `Model.title` until #378 renames that field to `Model.name`. Never
-use `name` for the identity again, and do not merge #378 before the owner's
-research workspace has been updated for #377. A sweep's label is
+page URLs use it. **Model name** = the label a person reads, held in
+`Model.name` (#378). It is the INI `name:` value, or the key when there is
+none, and is never empty: `Model` fills it when it is built. Show
+`Model.name` as it is and never work out a fallback for it. Never use
+`name` for the identity, or `title` for the label, again. A sweep's label is
 `RunSpec.variant`.
 
 **App config** = non-secret operational settings in root `tassall.toml`
