@@ -107,8 +107,6 @@ def _model_field_types() -> dict[str, Any]:
     global _MODEL_FIELD_TYPES
     if not _MODEL_FIELD_TYPES:
         _MODEL_FIELD_TYPES = get_type_hints(Model)
-        # INI label key until #378 makes name a Model field.
-        _MODEL_FIELD_TYPES["name"] = str
     return _MODEL_FIELD_TYPES
 
 
@@ -1534,7 +1532,6 @@ def _publish_specs(
     forbidden = overrides.keys() & {
         "key",
         "name",
-        "title",
         "family",
         "warmup_days",
         "open_run",

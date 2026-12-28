@@ -1,4 +1,4 @@
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import date
 
 import pytest
@@ -91,11 +91,32 @@ def test_model_max_asset_slots(
 def test_model_config_with_fixture(basic_model):
     field_names = [field.name for field in fields(Model)]
     assert field_names[0] == "key"
-    assert "name" not in field_names
+    assert "name" in field_names and "title" not in field_names
+    assert basic_model.name == basic_model.key
     assert basic_model.key == "test_model"
     assert basic_model.strategy == "XDM"
     assert len(basic_model.offensive_tickers) == 2
     assert basic_model.offensive_tickers[0].ticker == "SPY"
+
+
+def test_model_name_fill(basic_model):
+    assert replace(basic_model, name="   ").name == basic_model.key
+    assert replace(basic_model, name=" Label ").name == " Label "
+    assert replace(basic_model, key="Another").name == basic_model.key
+
+
+@pytest.mark.parametrize("contract", [RunSummaryRecord, SleeveSignal, SleeveMove])
+def test_record_name_field(contract):
+    names = {field.name for field in fields(contract)}
+    assert "name" in names and "title" not in names
+
+
+def test_summary_record_name_fill():
+    from tests.presentation.test_excel import _make_summary_record
+
+    record = _make_summary_record("Summary")
+    assert record.name == "Summary"
+    assert replace(record, name="Label").name == "Label"
 
 
 def test_decision_reason_values():

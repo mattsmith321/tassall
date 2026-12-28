@@ -142,3 +142,4 @@ this index.
 - 2026-12-21 [The example catalog grows, shares a July 2008 start, and a sample of its site is committed (#373)](decisions/2026-12.md#2026-12-21-the-example-catalog-grows-shares-a-july-2008-start-and-a-sample-of-its-site-is-committed-373)
 - 2026-12-26 [MIT licence, and the repository tidied for public release (#375)](decisions/2026-12.md#2026-12-26-mit-licence-and-the-repository-tidied-for-public-release-375)
 - 2026-12-27 [The section key is `Model.key`: first of three naming steps (#377)](decisions/2026-12.md#2026-12-27-the-section-key-is-modelkey-first-of-three-naming-steps-377)
+- 2026-12-28 [`Model.name` is the label and is always filled: second of three naming steps (#378)](decisions/2026-12.md#2026-12-28-modelname-is-the-label-and-is-always-filled-second-of-three-naming-steps-378)

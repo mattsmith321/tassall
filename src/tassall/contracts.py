@@ -302,6 +302,7 @@ class RunSummaryRecord:
     are 0.0, and defaulted real fields remain NaN. A failed record keeps
     the hydrated model's status, notes and display family. These fields
     default to empty when loading fails before a Model is available.
+    name holds the model label, or the summary name when loading failed.
     """
 
     model_name: str
@@ -333,10 +334,15 @@ class RunSummaryRecord:
     notes: str = ""  # freeform model annotation; Excel summary only
     failed: bool = False
     error_msg: str = ""
-    title: str = ""
+    name: str = ""
     constituents: tuple[Constituent, ...] = ()
     report_file: str = ""
     family: str = ""  # model display family for the static models page
+
+    def __post_init__(self) -> None:
+        """Fill the name from the summary name when none was given."""
+        if not self.name:
+            self.name = self.model_name
 
 
 @dataclass
@@ -495,6 +501,8 @@ class Model:
     strategy (strategy is the class; Model is the constructor arguments).
 
     Produced by: ModelStore (hydrated from INI). Read-only everywhere else.
+    A blank name takes the key at construction, so a copy with a new key
+    retains the filled name unless the caller also supplies a name.
 
     strategy holds a STRATEGY_REGISTRY key ("XDM", "ASSET", "PORTFOLIO",
     "BAA") — never a class name. status is a normalized optional model
@@ -577,8 +585,13 @@ class Model:
     # both are None for ASSET
     taa_config: TaaConfig | None = None
     portfolio_config: PortfolioConfig | None = None
-    title: str = ""  # display annotation from the INI name key
+    name: str = ""  # INI name value, or the model key when blank
     family: str = ""  # display family from the INI family key, with no runtime effect
+
+    def __post_init__(self) -> None:
+        """Fill the name from the key when no label was given."""
+        if not self.name.strip():
+            self.name = self.key
 
     @property
     def max_asset_slots(self) -> int:
@@ -1110,7 +1123,7 @@ class SleeveSignal:
     """One row of a blend's signal cards, with its target percentage."""
 
     reference: str
-    title: str
+    name: str
     weight: int
     kind: str
     final: PeriodSignal | None
@@ -1121,7 +1134,7 @@ class SleeveSignal:
 class SleeveMove:
     """One sleeve's holdings in the balance month and the target month."""
 
-    title: str
+    name: str
     weight: int  # configured weight in the blend
     execution: str  # the sleeve model's trade_execution; a plain ticker
     # is "signal_close"
@@ -1140,7 +1153,7 @@ class FundAllocation:
     target_weight: float  # share of the blend in the target month; 0.0 if none
     held: bool  # a sleeve held it in the balance month
     moves: tuple[tuple[str, float], ...]  # (fund, share of this balance)
-    owners: tuple[tuple[str, float], ...]  # (sleeve title, share of balance)
+    owners: tuple[tuple[str, float], ...]  # (sleeve name, share of balance)
 
 
 @dataclass(frozen=True)
@@ -1155,7 +1168,7 @@ class BlendAllocation:
     funds: tuple[FundAllocation, ...]
     sleeves: tuple[SleeveMove, ...]
     blocked_reason: str | None = None  # None = figures available
-    blocked_sleeve: str | None = None  # sleeve title, when one sleeve blocks
+    blocked_sleeve: str | None = None  # sleeve name, when one sleeve blocks
     blocked_month: date | None = None  # label of the missing decision
     blocked_tickers: tuple[str, ...] = ()
 

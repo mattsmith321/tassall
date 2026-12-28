@@ -3294,17 +3294,27 @@ class TestModelConstituentValidation:
 
 
 @pytest.mark.parametrize(
-    ("extra", "title"),
-    [("", "Inherited"), ("name:   Section title   ", "Section title"), ("name:", "")],
+    ("extra", "name"),
+    [
+        ("", "Inherited"),
+        ("name:   Section title   ", "Section title"),
+        ("name:", "STATUS-TEST"),
+    ],
 )
-def test_title_inheritance(tmp_path, extra, title):
+def test_name_inheritance(tmp_path, extra, name):
     ini = _write_status_model(tmp_path, extra)
     ini.write_text(
         "[DEFAULT]\nname: Inherited\n" + ini.read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     model = make_model_store().load("STATUS-TEST", tmp_path)
-    assert (model.key, model.title) == ("STATUS-TEST", title)
+    assert (model.key, model.name) == ("STATUS-TEST", name)
+
+
+def test_model_name_without_ini_annotation(tmp_path):
+    _write_status_model(tmp_path, "")
+    model = make_model_store().load("STATUS-TEST", tmp_path)
+    assert model.name == model.key == "STATUS-TEST"
 
 
 @pytest.mark.parametrize("global_family", ["", "Global"])

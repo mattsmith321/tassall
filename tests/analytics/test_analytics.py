@@ -5129,7 +5129,7 @@ def _blend_case(labels):
     model = _make_trades_model(date(2026, 12, 31))
     run = SleeveRun(
         "choice.ini",
-        replace(model, title="Choice"),
+        replace(model, name="Choice"),
         _signal_result(pd.DatetimeIndex(labels)),
     )
     host = replace(
@@ -5192,7 +5192,9 @@ def test_blend_rows_and_gate():
     host, run = _blend_case(["2026-11-30"])
     others = [
         replace(
-            run, reference=key, model=replace(run.model, strategy=key, taa_config=None)
+            run,
+            reference=key,
+            model=replace(run.model, key=key, name="", strategy=key, taa_config=None),
         )
         for key in ("ASSET", "PORTFOLIO")
     ]
@@ -5225,7 +5227,8 @@ def test_blend_rows_and_gate():
         "tactical",
         "tactical",
     ]
-    assert [rows[i].title for i in (0, 1, 5)] == ["Choice", "CASH", "missing"]
+    assert rows[2].name == "ASSET"
+    assert [rows[i].name for i in (0, 1, 5)] == ["Choice", "CASH", "missing"]
     for other in (
         replace(host, strategy="ASSET"),
         replace(host, trading_frequency="W-FRI"),
@@ -5271,14 +5274,14 @@ def _calculator_case():
         (["QQQ"], ["DBC"]),
     ]
     runs = []
-    for title, (held, target) in zip("ABCD", holdings, strict=True):
+    for name, (held, target) in zip("ABCD", holdings, strict=True):
         result = _signal_result(index)
         result.decision_data.final_assets = pd.DataFrame([held, target], index=index)
         runs.append(
             replace(
                 seed,
-                reference=title,
-                model=replace(seed.model, title=title),
+                reference=name,
+                model=replace(seed.model, name=name),
                 result=result,
             )
         )
@@ -5410,7 +5413,7 @@ def test_calculator_fixed_sleeves_and_zero_weight_price_scope():
     result.allocations.closing_weights.loc[:, list("ABCD")] = [0.7, 0, 0.2, 0.1]
     card = _build_blend_allocation(result, host, runs, signals)
     assert (card.prices_basis, card.prices_through) == ("shared", day)
-    assert [s.title for s in card.sleeves] == ["A", "C", "D"]
+    assert [s.name for s in card.sleeves] == ["A", "C", "D"]
     assert (
         card.sleeves[-1].held == ("FIXED",)
         and card.sleeves[-1].execution == "next_close"
@@ -5561,7 +5564,7 @@ def test_calculator_leaves_out_a_zero_weight_sleeve_that_shares_a_fund():
     result.allocations.closing_weights.loc[:, list("ABCD")] = [0.7, 0, 0.2, 0.1]
     card = _build_blend_allocation(result, host, runs, replace(signals, sleeves=rows))
     assert card.blocked_reason is None
-    assert [s.title for s in card.sleeves] == ["A", "C", "D"]
+    assert [s.name for s in card.sleeves] == ["A", "C", "D"]
     assert [row.fund for row in card.funds] == ["SPY", "TLT", "DBC", "VEU", "QQQ"]
     veu = card.funds[3]
     assert veu.owners == () and veu.moves == (("SPY", 1.0),)

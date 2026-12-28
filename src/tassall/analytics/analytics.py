@@ -439,10 +439,10 @@ def _sleeve_signal(
     if run is None:
         return SleeveSignal(reference, reference, weight, "tactical", None, None)
 
-    title = run.model.title or run.model.key
+    name = run.model.name
     if not _supports_trades_report(run.result, run.model):
         kind = "fixed" if run.model.strategy in {"ASSET", "PORTFOLIO"} else "tactical"
-        return SleeveSignal(reference, title, weight, kind, None, None)
+        return SleeveSignal(reference, name, weight, kind, None, None)
 
     signals = _build_model_signals(run.result, run.model, as_of)
     started = {}
@@ -454,7 +454,7 @@ def _sleeve_signal(
         }
     return SleeveSignal(
         reference,
-        title,
+        name,
         weight,
         "signal",
         started.get(final_end),
@@ -621,7 +621,7 @@ def _sleeve_position(
                 return holdings
             held, target = holdings
     move = SleeveMove(
-        row.title, row.weight, execution, tuple(held), tuple(target), held != target
+        row.name, row.weight, execution, tuple(held), tuple(target), held != target
     )
     return _SleevePosition(move, closing, held, target)
 
@@ -648,7 +648,7 @@ def _balance_distribution(
     owners = []
     for position in positions:
         share = position.closing_weight * position.held[fund] / expected
-        owners.append((position.move.title, share))
+        owners.append((position.move.name, share))
         destinations = position.target if position.move.changed else {fund: 1.0}
         for dest, weight in destinations.items():
             moves[dest] = moves.get(dest, 0.0) + share * weight
@@ -732,7 +732,7 @@ def _build_blend_allocation(
             card,
         )
         if isinstance(position, BlendAllocation):
-            blocks.append(replace(position, blocked_sleeve=row.title))
+            blocks.append(replace(position, blocked_sleeve=row.name))
         else:
             positions.append(position)
     if blocks:

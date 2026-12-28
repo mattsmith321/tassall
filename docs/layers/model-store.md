@@ -16,10 +16,12 @@ sections into `Model` dataclass instances. All ticker-token parsing (source
 prefixes, date bounds, backfill chains) happens here at parse time — no
 downstream layer ever reads an INI file or applies a fallback.
 
-The INI `name` annotation hydrates `Model.title` after whitespace trimming.
+The INI `name` annotation hydrates `Model.name` after whitespace trimming.
 It uses the same section, file-local and global defaults cascade as `notes`.
-An explicit blank clears an inherited title. The section spelling supplies
-`Model.key` for resolution, execution and workbook identity.
+An explicit blank clears an inherited label. With no label, or a blank one,
+`Model` fills the name with the model key, so the name is never empty. The
+section spelling supplies `Model.key` for resolution, execution and workbook
+identity.
 
 The INI `family` key hydrates `Model.family` using the same cascade.
 A section can override or clear its file's display family. The store trims

@@ -185,7 +185,7 @@ def test_preflight_stops_before_batch(publish_cli, issue, capsys):
     elif issue == "forbidden-family":
         opts = replace(opts, set_overrides=("family=b",))
     elif issue == "forbidden":
-        opts = replace(opts, set_overrides=("title=b",))
+        opts = replace(opts, set_overrides=("warmup_days=5",))
     elif issue == "trading":
         opts = replace(opts, trading=("unknown",))
     elif issue == "overlap":
@@ -202,6 +202,8 @@ def test_preflight_stops_before_batch(publish_cli, issue, capsys):
     with pytest.raises(SystemExit) as error:
         invoke("--publish", app=replace(app, publish=opts))
     assert error.value.code == 2
+    if issue == "forbidden":
+        assert "[publish] set cannot override warmup_days" in capsys.readouterr().err
     if issue == "forbidden-family":
         assert "[publish] set cannot override family" in capsys.readouterr().err
     orch.run_batch.assert_not_called()
@@ -209,7 +211,7 @@ def test_preflight_stops_before_batch(publish_cli, issue, capsys):
     assert not app.output_dir.exists()
 
 
-@pytest.mark.parametrize("field", ["key", "name", "unknown"])
+@pytest.mark.parametrize("field", ["key", "name", "unknown", "title"])
 def test_publish_identity_and_unknown_overrides(publish_cli, capsys, field):
     invoke, app, orch, _ = publish_cli
     opts = replace(app.publish, set_overrides=(f"{field}=X",))
@@ -217,10 +219,10 @@ def test_publish_identity_and_unknown_overrides(publish_cli, capsys, field):
         invoke("--publish", app=replace(app, publish=opts))
     assert error.value.code == 2
     message = capsys.readouterr().err
-    if field == "unknown":
-        assert "Unknown Model field: 'unknown'" in message
+    if field in {"unknown", "title"}:
+        assert f"Unknown Model field: '{field}'" in message
         valid = ast.literal_eval(message.split("Valid fields: ")[1])
-        assert "key" in valid and "name" not in valid
+        assert {"key", "name"} <= set(valid) and "title" not in valid
     else:
         assert f"[publish] set cannot override {field}" in message
     orch.run_batch.assert_not_called()

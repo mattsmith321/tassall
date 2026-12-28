@@ -66,12 +66,16 @@ def test_report_round_trip(tmp_path, navigation):
     metrics.trades_report = _make_trades_report(partial=True)
     result = _make_backtest_result()
     report = web.WebPresenter().render_report(
-        result, metrics, model, site, model.key, ()
+        result, metrics, model, site, f"{model.key} (example.ini)", ()
     )
+    assert report == "models/" + web.report_file_name(f"{model.key} (example.ini)")
     path = tmp_path / report
     data = read_page(path)
     assert data["blend_signals"] is None
     assert data["meta"]["notes"] == model.notes
+    assert data["meta"]["name"] == model.key
+    assert f"<title>{model.key}</title>" in path.read_text(encoding="utf-8")
+    assert data["results"]["model"]["summary"][0]["Name"] == model.key
     assert data["models_href"] == "../" + site.models_href
     assert all(
         f'href="../{href}"' in path.read_text(encoding="utf-8")
@@ -777,7 +781,7 @@ def test_pages_assets_models_and_failures(tmp_path, home):
         Constituent("beta", 85, "Beta"),
         Constituent("off", 5),
     )
-    records[0].title = "Core blend"
+    records[0].name = "Core blend"
     records[0].family = "Lazy Portfolios"
     records[1].notes = "OWNER-ONLY-NOTE"
     records[1].start_date = "*2003-04-01"
@@ -819,8 +823,15 @@ def test_pages_assets_models_and_failures(tmp_path, home):
     assert web._lede([{"start": "2004-01-01"}]) == (
         "1 model. Every model starts in 2004."
     )
+    assert rows[0]["title"] == "Core blend"
     (err,) = data["errors"]
+    assert err["name"] == "Bad"
     assert read_page(build / err["href"])["error"] == "boom"
+    records[-1].name = "Failed label"
+    web.assemble_site(site, records, ("Core",))
+    (err,) = read_page(build / site.models_href)["errors"]
+    assert err["name"] == "Failed label"
+    assert read_page(build / err["href"])["title"] == "Failed label"
     for asset in files("tassall.presentation").joinpath("site_assets").iterdir():
         assert (build / "assets" / asset.name).read_bytes() == asset.read_bytes()
     for path in build.rglob("*"):
@@ -1062,9 +1073,9 @@ def test_finished_blend_message(upcoming, waiting):
     assert card["title"] == "Current data for January 2027"
 
 
-def _move(title, weight, held, target, execution="signal_close"):
+def _move(name, weight, held, target, execution="signal_close"):
     held, target = tuple(held.split()), tuple(target.split())
-    return SleeveMove(title, weight, execution, held, target, held != target)
+    return SleeveMove(name, weight, execution, held, target, held != target)
 
 
 def _allocation(**changes):
