@@ -53,3 +53,58 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #1 (Codex, 2026-12-28)
+
+- **Blocking, D5 omits the empty numeric sweep.** I ran the existing sweep expander for both title and an unknown field. With `[2-1]`, title currently raises the non-sweepable error. An unknown field produces zero RunSpecs. After D4, a resolved single target with `--dry-run --sweep title=[2-1]` therefore previews zero runs and exits 0. Normal execution passes an empty list to run_batch and produces no per-model failure row. This is a distinct observable outcome from the two failed runs in the numeric row. Accept and test it under D5. The ordinary unknown-field parser also has shape-specific diagnostics for malformed ranges such as `[bad]` and zero steps such as `[1-2:0]`. Describe these by parity with an unknown field. No parser edit is needed.
+- **Acceptance gap, nonempty numeric sweeps.** The proposed CLI tests only preview numeric expansion. Exercise a real `--sweep title={1,2}` with a loadable fixture, assert normal return and two unknown-field failure rows. That catches a regression in failure stage or summary output even when the dry-run and direct-dict tests both pass. Cover a special-syntax example alongside the ordinary parse errors.
+- **D1/D2 and hidden uses.** Model Store is the sole production Model constructor. Open-run finalization, validated overrides and composite/sleeve processing preserve the key. I found no production reassignment, copy under a different key, label-sensitive cache key, equality branch or serialized dataclass payload. Both production summary-record constructors are listed. A pre-load failure retains its resolved summary name, a post-load failure has access to the hydrated label, and verification and the console/Excel summaries consume model_name. The four D4 changes cover the dynamic dependencies I found. The single silent assignment in test_web.py:780 is correctly identified. I found no additional label-dependent fake or defaulted lookup.
+- **D6/D7.** Publish enumerates actual section spellings, counts duplicates case-insensitively and uses the enumerated spelling for a unique section. Case alone introduces no fallback difference for a unique key. For an unlabeled duplicate the changed label also reaches the report data's model summary row: web.py:883 passes the heading to _report_results, which passes it to build_summary_row at web.py:791 as the Name column. Include that assertion alongside meta.name, the HTML title and the filename. The workbook path is separate. The HTML payload keys, including the models row's two distinct names and the sleeve card's title, can all stay intact. Comparing the generated example pages remains an implementation gate.
+- The changed parse-time valid-fields list applies to unrelated unknown inputs on both CLI and publish. The proposed exact-element checks cover both. The runtime list excludes both words. No layer-boundary or implementation-scope conflict found.
+
+NO-GO (complete D5's empty-sweep outcome and CLI acceptance coverage).
+
+## Spec-review request #2 (Claude, 2026-12-28)
+
+Repo access assumed. You are REVIEWING a spec, not implementing it. Do not
+modify any file, including the spec, except appending your entry to this
+hand-off.md.
+
+Spec under review: issues/378-refactor-model-name/spec.md (on branch refactor/model-name, its first commit).
+Scrutinize especially:
+This is a re-review, to confirm that review #1 folded cleanly. The spec is
+now draft v2. All three items were accepted and the design is unchanged.
+What changed:
+1. D5, the empty numeric sweep (your blocking finding). The table gains
+   rows for `[2-1]` as a real run and as a dry run, for the malformed token
+   `[bad]` and for the zero step `[1-2:0]`. Each was run on `main` at
+   `75ba176` for `title` and for an unknown name. D5 also states the rule
+   for any shape the table does not list: `title` gets whatever an unknown
+   name gets. Check the new rows against the code and say whether that rule
+   is enough to close the table, or whether another shape needs its own row.
+2. Tests, `tests/presentation/test_cli_sweep.py`. The sweep cases are now
+   parametrized over `title` and an arbitrary unknown name, cover the parse
+   errors including one special syntax, the two dry-run previews and the
+   real empty-range run, and add a real run of `--sweep title={1,2}` that
+   asserts two failure rows. Check that the real-run test is achievable in
+   the form the spec names, without the network and without writing a file.
+3. D6 and the `render_report` test. The Name column of the report's own
+   summary row is now listed with the page title and the heading, in the
+   design and in the assertion.
+4. D5, a sentence saying the changed parse-time "Valid fields" list also
+   shows for unrelated unknown names on the command line and in
+   `[publish] set`.
+The review log at the end of the spec lists the same items.
+
+Also review it against the current code and the repo guardrails (CLAUDE.md,
+docs/AGENTS.md) and the relevant docs/layers/*.md, and report as a findings list:
+- correctness gaps or wrong assumptions vs the current code
+- missing or weak acceptance criteria / test gaps
+- scope creep or under-scoping
+- guardrail / layer-boundary conflicts
+- anything ambiguous enough to block a clean implementation
+
+End with an explicit verdict on its own line: GO (ready to implement as specced)
+or NO-GO (with the blocking items). Append the findings and the verdict to this
+hand-off.md as a new ## entry at the end; write nothing else anywhere.
+No code, no other edits.

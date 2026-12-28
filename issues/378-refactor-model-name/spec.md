@@ -7,7 +7,7 @@ and `src/tassall/orchestrator.py` for the override handling, tests, docs
 (see Files)
 **Prerequisite:** #377 (merged as `75ba176`)
 **Branch:** refactor/model-name  (this PR closes #378)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -249,7 +249,12 @@ the wording above.
 
 **`title`: every observable change.** Each "Today" cell was run against
 `main` at `75ba176`. Each "After" cell is what the same input gives today
-for a name that is not a field, such as `bogus`.
+for a name that is not a field, such as `bogus`, and was run that way.
+
+**The rule for any shape the table does not list:** the outcome is whatever
+the same value gives today for a name that is not a field. The sweep parser
+has several diagnostics that depend on the value's shape; `title` gets each
+of them exactly as an unknown name does.
 
 | Input | Today | After |
 |-------|-------|-------|
@@ -261,16 +266,23 @@ for a name that is not a field, such as `bogus`.
 | `--sweep title={A,B}` | "not sweepable", exit 2 | `invalid literal for int()`, exit 2 |
 | `--sweep title=[1-2]` or `title={1,2}` | "not sweepable", exit 2 | produces run specs; a real run starts the batch and every run fails with "Unknown Model field(s) in sweep overrides" |
 | `--dry-run --sweep title=[1-2]` | "not sweepable", exit 2 | previews "2 run(s) would be executed.", exit 0 |
+| `--sweep title=[2-1]`, an empty range | "not sweepable", exit 2 | produces no run spec. A real run hands the batch an empty list, prints a run summary with no rows and no failure row, exit 0 |
+| `--dry-run --sweep title=[2-1]` | "not sweepable", exit 2 | previews "0 run(s) would be executed.", exit 0 |
+| `--sweep title=[bad]`, a malformed token | "not sweepable", exit 2 | "Unrecognised sweep glob token: '[bad]'", exit 2 |
+| `--sweep title=[1-2:0]`, a zero step | "not sweepable", exit 2 | "range() arg 3 must not be zero", exit 2 |
 | `--sweep title=` with a special syntax, such as a tuple set `{1 2,3 4}` | that syntax's own error, exit 2 | unchanged: the special dispatch runs first |
 
 In no row, before or after, does a run complete with the override applied.
-The sweep parser is not changed.
+The empty range is the one row where nothing fails and nothing runs. The
+sweep parser is not changed.
 
 **The "Valid fields" lists.**
 
 - The parse-time list (`cli.py`, built from `dataclasses.fields(Model)`)
   shows `name` where it showed `title`. It already lists fields that cannot
-  be overridden, such as `key` and `family`.
+  be overridden, such as `key` and `family`. This list is printed for any
+  unknown name, on the command line and in `[publish] set`, so the change
+  shows for inputs that have nothing to do with `title`.
 - The run-time list (`orchestrator.py`) leaves out the fields that cannot be
   overridden. It showed neither word before and shows neither after.
 
@@ -290,6 +302,14 @@ any of the four fields in `analytics.py` or `web.py`.
 `render_report` keeps its `summary_name` parameter. It still builds the
 report's file name from it, and that must not change.
 
+The text `render_report` works out is used in three places on a report
+page, and all three follow it: the HTML page title, the heading
+(`meta.name`), and the Name column of the report's own summary row. The last
+one is reached through `_report_results`, which passes the text to
+`excel.build_summary_row` as its display name. `build_summary_row` itself is
+not edited, and the workbook's summary is built on a separate path that this
+change does not touch.
+
 For a sleeve that is a plain ticker, or a model reference that could not be
 run, Analytics passes the reference text as the sleeve's name, as it does
 today.
@@ -305,7 +325,8 @@ unique.
 When the same key is in two files, a publish run gives each the summary name
 "KEY (file.ini)". If neither section has a `name:`, the site shows them
 today as "KEY (a.ini)" and "KEY (b.ini)". After this change both show the
-bare key in the page heading, on the models page and in a sleeve tag, until
+bare key in the page title, the page heading, the Name column of the
+report's own summary row, on the models page and in a sleeve tag, until
 each is given a `name:`. Their page addresses stay different, because those
 are built from the summary name. The console summary and Excel are not
 affected. The engine's example catalog has no duplicate key (0 in 89
@@ -430,10 +451,22 @@ is one of the four fields.
   - `--set title=X` exits 2 with `Unknown Model field: 'title'` on stderr,
     and the batch runner is never called. `--dry-run --set title=X` does the
     same.
-  - `--sweep title=...` for the value shapes `X`, `{A,B}` and `[1-2]` with
-    `--dry-run`: assert each gives the outcome in the D5 table, and that the
-    same shape for an arbitrary unknown name gives the same outcome. A
-    parametrized test over the two names is the simplest form.
+  - `--sweep title=...`, parametrized over `title` and an arbitrary unknown
+    name so that the two are shown to behave the same. Each case asserts the
+    exit status and the text in the D5 table:
+    - parse errors, exit 2, batch runner never called: `X`, `{A,B}`, `[bad]`,
+      `[1-2:0]`, and one special syntax (the tuple set `{1 2,3 4}`);
+    - `--dry-run` with `[1-2]`: previews two runs, exit 0;
+    - `--dry-run` with `[2-1]`: previews "0 run(s) would be executed.",
+      exit 0;
+    - a real run with `[2-1]`: returns normally, the batch runner receives an
+      empty list, and no failure row is printed.
+  - A real run of `--sweep title={1,2}` against a model that loads, in the
+    form of the existing `test_cli_refuses_fixed_identity_and_label`: it
+    returns normally, prints the run summary, and the summary has two
+    failure rows that each say "Unknown Model field(s) in sweep overrides"
+    and name `title`. This is the check on the failure stage and the summary
+    output, which the dry-run and the direct override-dict tests cannot see.
   - The existing tests for `key` and `name` (`--set`, `--sweep`,
     `--dry-run`) pass unedited. They are the proof that removing the entry
     from `_model_field_types()` changed nothing for `name`.
@@ -446,9 +479,10 @@ is one of the four fields.
     becomes: `key` and `name` are in the list and `title` is not.
 - `tests/presentation/test_web.py`:
   - `render_report` for a model with no label and a summary name that
-    carries the file ("KEY (file.ini)"): the page title and `meta.name` are
-    the bare key, and the report's file name is still built from the summary
-    name. This is the accepted consequence in D6, asserted on purpose.
+    carries the file ("KEY (file.ini)"): the HTML page title, `meta.name`
+    and the Name column of the report's summary row are the bare key, and
+    the report's file name is still built from the summary name. This is the
+    accepted consequence in D6, asserted on purpose.
   - `assemble_site` with a record whose `name` differs from its
     `model_name`: the models row's `title`, the sleeve tag and, for a failed
     record, the error list entry and the failed page's title all show the
@@ -572,3 +606,22 @@ is updated then too. Earlier entries that say `Model.title` are not edited.
 ## Review log
 
 - v1 (2026-12-28): first draft, from the direction agreed on the issue.
+- v2 (2026-12-28): review #1 (NO-GO, one blocking finding and two gaps), all
+  accepted. No design change; D5, D6 and the tests are completed.
+  1. The empty numeric sweep. `--sweep title=[2-1]` goes from a parse error
+     to no run spec at all: a dry run previews zero runs and a real run
+     prints an empty summary, both exit 0. D5 now lists it, with the
+     malformed token and the zero step, and states the rule for any shape
+     not listed. Each new row was run on `main` for an unknown name.
+  2. A real numeric sweep. The tests now run `--sweep title={1,2}` to the
+     end and assert the two failure rows, and cover a special syntax beside
+     the ordinary parse errors.
+  3. The report's own summary row. For a key that exists in two files with
+     no label, its Name column changes with the heading. D6 says so and the
+     `render_report` test asserts it.
+  Confirmed by the review, no change needed: the Model Store is the only
+  place `src` builds a `Model` and no path copies one under a new key; both
+  record constructors are covered and nothing outside the site reads the
+  record's label; the four text-based uses in D4 are complete; the one
+  silent assignment in the tests is the only one; a unique key's summary
+  name never differs from the key by spelling or case.
