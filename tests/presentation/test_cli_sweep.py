@@ -1887,7 +1887,7 @@ def test_unknown_set_lists_real_fields(monkeypatch, multi_config_dir, capsys):
     message = capsys.readouterr().err
     assert "Unknown Model field: 'unknown'" in message
     valid = ast.literal_eval(message.split("Valid fields: ")[1])
-    assert "key" in valid and "name" not in valid
+    assert {"key", "name"} <= set(valid) and "title" not in valid
 
 
 @pytest.mark.parametrize(
@@ -1943,6 +1943,75 @@ def test_dry_run_key_override(monkeypatch, multi_config_dir, capsys):
     output = capsys.readouterr()
     assert "not sweepable" in output.err
     assert not output.out
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"]])
+def test_title_set_is_unknown(monkeypatch, capsys, extra):
+    runner = MagicMock()
+    monkeypatch.setattr(cli_module.Orchestrator, "run_batch", runner)
+    with pytest.raises(SystemExit) as error:
+        _run_cli(monkeypatch, ["TDM", "--set", "title=X", *extra])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert "Unknown Model field: 'title'" in output.err
+    assert "Run Summary" not in output.out
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize("field", ["title", "unknown"])
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("X", "No glob tokens found"),
+        ("{A,B}", "invalid literal for int()"),
+        ("[bad]", "Unrecognised sweep glob token"),
+        ("[1-2:0]", "range() arg 3 must not be zero"),
+        ("{1 2,3 4}", "explicit length tuple-set"),
+    ],
+)
+def test_unknown_sweep_parse_error(monkeypatch, capsys, field, value, message):
+    runner = MagicMock()
+    monkeypatch.setattr(cli_module.Orchestrator, "run_batch", runner)
+    with pytest.raises(SystemExit) as error:
+        _run_cli(monkeypatch, ["TDM", "--sweep", f"{field}={value}"])
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize("field", ["title", "unknown"])
+@pytest.mark.parametrize(("value", "count"), [("[2-1]", 0), ("[1-2]", 2)])
+def test_unknown_sweep_preview(monkeypatch, capsys, field, value, count):
+    _run_cli(monkeypatch, ["TDM", "--dry-run", "--sweep", f"{field}={value}"])
+    assert f"{count} run(s) would be executed." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("field", ["title", "unknown"])
+def test_empty_unknown_sweep(monkeypatch, capsys, field):
+    original = cli_module.Orchestrator.run_batch
+
+    def run_batch(self, **kwargs):
+        assert kwargs["runs"] == []
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(cli_module.Orchestrator, "run_batch", run_batch)
+    _run_cli(monkeypatch, ["TDM", "--workers", "1", "--sweep", f"{field}=[2-1]"])
+    summary = (
+        capsys.readouterr().out.split("=== Run Summary ===")[1].strip().splitlines()
+    )
+    assert len(summary) == 1 and summary[0].startswith("Model,Strategy,")
+
+
+def test_numeric_title_sweep_fails_each_run(monkeypatch, capsys):
+    _run_cli(monkeypatch, ["TDM", "--workers", "1", "--sweep", "title={1,2}"])
+    block = capsys.readouterr().out.split("=== Run Summary ===")[1].strip().splitlines()
+    header, first, second = block
+    assert header.startswith("Model,Strategy,")
+    for value, row in enumerate([first, second], start=1):
+        assert (
+            f"title={value},ERROR: Unknown Model field(s) in sweep overrides: ['title']"
+            in row
+        )
 
 
 class TestLogLevelResolution:

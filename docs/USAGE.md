@@ -78,7 +78,7 @@ every other row. When a model qualifies for two tags, the name listed first
 decides. Where two files share a section name, use the displayed
 `Section (file.ini)` spelling.
 
-Filter the models table by Type or search by title, name, type or model
+Filter the models table by Type or search by name, summary name, type or model
 family. Set `family:` under a config file's `[DEFAULT]` to show a Family
 column and dropdown on the models page. This display label has no runtime effect.
 

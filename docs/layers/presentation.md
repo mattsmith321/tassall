@@ -517,11 +517,14 @@ Waiting cards keep the available scores visible and withhold the pick.
 Calendar month-end determines finality, including weekends. A source stamp
 does not establish whether an intraday observation was a closing price.
 
+The report heading and models table show `Model.name`. An unlabeled model
+shows its bare key, including when that key occurs in two files.
+
 The models table shows the display Family column after Type when any
 successful row has a model family. Type and Family dropdowns filter the rows
 together. Their counts refer to the full table. The Family dropdown appears
 with its column and includes a missing-family option when needed. Search
-matches title, summary name, type and display family. An empty selection
+matches the model name, summary name, type and display family. An empty selection
 reads "No model matches". The Max DD and Mkt corr headers expose their full
 names on hover and to assistive technology. Model notes appear on the
 individual report and in the Excel summary, and are omitted from the models
@@ -530,7 +533,7 @@ page data. The display family has no effect on the run.
 The parent wraps any caller pages before starting the batch. After scoring,
 it writes the sortable models page, failed-model placeholders and packaged
 assets. The models page tags traded models and their published sleeves
-("Trading", "Sleeve of <title>, <weight>%"); a model keeps the first tag it
+("Trading", "Sleeve of <name>, <weight>%"); a model keeps the first tag it
 earns in configured trading order. Tagged rows sort with every other row on
 the active column (#349 removed the pinned block). Score is shown as a whole
 number, because it is a sum of ranks. The table header stays at the top of the

@@ -634,8 +634,11 @@ class TestApplyOverrides:
                 self._store(today=date(2026, 8, 20)),
             )
 
-    def test_title_override_is_rejected_as_annotation(self):
-        with pytest.raises(ValueError, match="display annotation"):
+    def test_title_override_is_unknown(self):
+        with pytest.raises(
+            ValueError,
+            match=r"Unknown Model field\(s\) in sweep overrides: \['title'\]",
+        ):
             _apply_overrides(make_model(), {"title": "different"}, self._store())
 
     def test_family_override_is_rejected_as_annotation(self):
@@ -2464,6 +2467,20 @@ class TestSummaryRecordFields:
         )
         assert record.status == "excluded"
         assert record.notes == "Superseded by another model."
+
+    def test_display_name_on_success_and_failure(self):
+        model = make_model()
+        summary_name = f"{model.key} (model.ini)"
+        assert (
+            _build_failure_record(None, summary_name, "", "error").name == summary_name
+        )
+        assert _build_failure_record(model, summary_name, "", "error").name == model.key
+        model.name = "Label"
+        assert _build_failure_record(model, summary_name, "", "error").name == "Label"
+        record = _build_summary_record(
+            model, _make_mock_result(), _make_mock_metrics(), variant=""
+        )
+        assert record.name == "Label"
 
     def test_display_family_on_success_and_failure(self):
         model = make_model()

@@ -173,3 +173,11 @@ Git / GH boundary - Claude owns all of this, not you:
   first commit). Commit your implementation there with a clear message.
 - Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
   Claude runs the CI precheck, review, PR, squash-merge, and close.
+
+## Implementation (Codex, 2026-12-28)
+
+- Renamed the label to name on Model, RunSummaryRecord, SleeveSignal and SleeveMove. A blank model label takes the section key at construction. A summary record without a supplied name takes its summary name. Updated hydration, override handling, Analytics, presentation and the field documentation. The initial mypy inventory matched the expected 19 errors in three files.
+- Added tests for the contract hooks, INI inheritance and clearing, hydrated and unhydrated failures, sleeve names, report headings and summary cells, and the public page-data fields. CLI tests cover fixed overrides, unknown-field diagnostics, publish, special and malformed sweeps, empty batches and two-row failure summaries.
+- Full engine and utility suites: 3032 passed, one skipped, six warnings. Ruff formatting and lint, strict mypy (49 source files), and Xenon (absolute B, modules B, average A) passed. The pinned dependency audit found no known vulnerabilities.
+- Post-suite receiver audit in tests and utilities: zero remaining .title attribute reads, zero assignments and three title= keywords. All three construct SignalContextTable headings in tests. Utilities had no occurrences.
+- Compared warm-cache engine-root TDM and publish runs against the pre-change runtime at 75ba176. The TDM summary and all 35 publish summary rows matched exactly. Both publishes exited 0 with 35 reports. All 36 generated HTML pages matched the baseline after excluding the Run of stamp alone.

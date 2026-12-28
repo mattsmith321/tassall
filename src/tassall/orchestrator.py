@@ -1400,7 +1400,7 @@ def _build_failure_record(
         status=config.status if config is not None else "",
         data_source="",
         notes=config.notes if config is not None else "",
-        title=config.title if config is not None else "",
+        name=config.name if config is not None else "",
         family=config.family if config is not None else "",
         failed=True,
         error_msg=error_msg,
@@ -1686,7 +1686,6 @@ def _partition_overrides(
     non_overridable_fields = {
         "key",
         "name",
-        "title",
         "family",
         "open_run",
         "warmup_days",
@@ -1710,10 +1709,6 @@ def _partition_overrides(
         raise ValueError(
             "Model field 'family' is display annotation read from the INI "
             "'family' key and cannot be overridden; edit the INI instead."
-        )
-    if "title" in flat_overrides:
-        raise ValueError(
-            "Model field 'title' is display annotation read from the INI 'name' key and cannot be overridden; edit the INI instead."
         )
     if "name" in flat_overrides:
         raise ValueError(
@@ -1971,7 +1966,7 @@ def _build_summary_record(
         status=config.status,
         data_source=config.source,
         notes=config.notes,
-        title=config.title,
+        name=config.name,
         family=config.family,
         constituents=constituents,
         report_file=report_file,

@@ -476,7 +476,7 @@ def _sleeve_row(
     if link and sleeve.kind == "signal":
         link += "#signals"
     return dict(
-        title=sleeve.title, weight=sleeve.weight, link=link, stance=stance, text=text
+        title=sleeve.name, weight=sleeve.weight, link=link, stance=stance, text=text
     )
 
 
@@ -576,9 +576,9 @@ def _calculator_fund(row: FundAllocation, card: BlendAllocation) -> dict[str, An
 
 def _sleeve_change_note(move: SleeveMove) -> str:
     if set(move.held) == set(move.target):
-        return f"{move.title} changes its weights in {_word_list(move.target)}."
+        return f"{move.name} changes its weights in {_word_list(move.target)}."
     return (
-        f"{move.title} moves from {_word_list(move.held)} to {_word_list(move.target)}."
+        f"{move.name} moves from {_word_list(move.held)} to {_word_list(move.target)}."
     )
 
 
@@ -587,7 +587,7 @@ def _follow_notes(card: BlendAllocation) -> list[str]:
         "Not rebalanced. The account keeps its own percentages. Only a sleeve whose holdings change trades, unless you change the cash target."
     ]
     notes.extend(_sleeve_change_note(move) for move in card.sleeves if move.changed)
-    unchanged = tuple(move.title for move in card.sleeves if not move.changed)
+    unchanged = tuple(move.name for move in card.sleeves if not move.changed)
     if unchanged:
         action = "keeps its" if len(unchanged) == 1 else "keep their"
         notes.append(f"{_word_list(unchanged)} {action} holdings.")
@@ -606,12 +606,12 @@ def _calculator_basis_notes(card: BlendAllocation) -> list[str]:
     month = card.balance_end.strftime("%B %Y")
     estimate = f"Expected % and the split of a shared fund are estimates for the end of {month}."
     notes = [
-        f"{s.title} trades at the next close, so its return for {month} can run to a close after the month ends. {estimate}"
+        f"{s.name} trades at the next close, so its return for {month} can run to a close after the month ends. {estimate}"
         for s in card.sleeves
         if s.execution != "signal_close"
     ]
     notes.extend(
-        f"{s.title} holds several funds, counted at the weights it chose for {month}. {estimate}"
+        f"{s.name} holds several funds, counted at the weights it chose for {month}. {estimate}"
         for s in card.sleeves
         if len(s.held) > 1
     )
@@ -624,7 +624,7 @@ def _blend_calculator(signals: BlendSignals) -> dict[str, Any] | None:
         return None
     month = card.target_end.strftime("%B %Y")
     status = "is" if card.rebalance_due else "is not"
-    weights = ", ".join(f"{s.title} {s.weight}%" for s in card.sleeves)
+    weights = ", ".join(f"{s.name} {s.weight}%" for s in card.sleeves)
     return dict(
         title=f"Allocation calculator for {month}",
         intro=_calculator_intro(card),
@@ -862,7 +862,7 @@ class WebPresenter:
         summary_name: str,
         constituents: tuple[Constituent, ...],
     ) -> str:
-        title = model.title or summary_name
+        title = model.name
         path = Path("models") / report_file_name(summary_name)
         payload = dict(
             kind="report",
@@ -1165,7 +1165,7 @@ def _trading_tags(
             if part.published_name in records:
                 tags.setdefault(
                     part.published_name,
-                    f"Sleeve of {record.title or name}, {part.weight}%",
+                    f"Sleeve of {record.name}, {part.weight}%",
                 )
     return tags
 
@@ -1173,7 +1173,7 @@ def _trading_tags(
 def _models_row(record: RunSummaryRecord) -> dict[str, Any]:
     return dict(
         name=record.model_name,
-        title=record.title or record.model_name,
+        title=record.name,
         family=record.family,
         href=record.report_file,
         start=record.start_date,
@@ -1217,7 +1217,7 @@ def assemble_site(
     errors = []
     for r in records:
         if r.failed:
-            title = r.title or r.model_name
+            title = r.name
             href = "models/" + report_file_name(r.model_name)
             errors.append(dict(name=title, message=r.error_msg, href=href))
             payload = dict(

@@ -82,7 +82,7 @@ for display annotation. Edit the INI `name` entry to change the label.
 | Field | Values | Default | Impact / gotcha |
 |---|---|---|---|
 | `strategy` | `ASSET`, `PORTFOLIO`, `XDM`, `BAA` | — (required) | Registry key, not a class name. An unregistered key fails fast. Selects which fields above are live. |
-| `name` | free text | empty | Display title on the static site. Inherits through section, file and global defaults. An explicitly blank value displays the summary name. Edit the INI to change the title. |
+| `name` | free text | the model key | Model name shown on the static site. Inherits through section, file and global defaults. A missing or blank value displays the model key. Edit the INI to change the name. |
 | `family` | free text | empty | Display family on the static models page. Set it once in a file's `[DEFAULT]` or override it in a section. A blank section value clears it. Edit the INI to change it (`--set` and `--sweep` cannot override it). Independent of strategy family, with no effect on execution. |
 | `description` | free text | — | Shown in summary output. |
 | `link` | URL | none | Provenance only; no runtime effect. |

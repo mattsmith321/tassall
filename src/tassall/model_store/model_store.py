@@ -908,7 +908,7 @@ class ModelStore:
             off_calendar_sources=self._parse_off_calendar_sources(raw, model_name),
             status=validate_model_status(model_name, status),
             notes=raw.get("notes", ""),
-            title=raw.get("name", "").strip(),
+            name=raw.get("name", "").strip(),
             family=raw.get("family", "").strip(),
             verify=raw.get("verify", "").strip(),
             tickers=self._parse_ticker_list(raw, "tickers", source),
