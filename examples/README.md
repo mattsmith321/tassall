@@ -17,7 +17,10 @@ the HTML source and does not render the pages in place.
   allocation calculator.
 
 Every published example starts in July 2008, so the reports cover one window.
-The two Universe-Demo models keep their own fixed 2000 to 2003 window.
+
+The two Universe-Demo models are not published and have no page here. Their
+universe file covers 2000 to 2003 only, so they cannot share that start. Run
+them yourself with `tassall Universe-Demo`.
 
 ## What it is not
 
