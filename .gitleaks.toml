@@ -1,0 +1,19 @@
+# Configuration for the gitleaks secret scan (.github/workflows/secret-scan.yml).
+#
+# The built-in rules are used as they are, with one narrow exception below.
+
+[extend]
+useDefault = true
+
+# The committed sample report site carries each model's key in its page data,
+# as "key":"Stocks-Bonds-60-40". The generic API-key rule reads a field called
+# "key" with a value that mixes letters and digits as a possible secret. These
+# are model keys from configs/*.ini, not secrets.
+#
+# Only that one rule is silenced, and only in the sample site's HTML files.
+# Every other rule still scans those files, and the rest of the repository is
+# scanned exactly as before.
+[[allowlists]]
+description = "Sample report site: model keys in the page data look like API keys"
+targetRules = ["generic-api-key"]
+paths = ['''^examples/site/.*\.html$''']
