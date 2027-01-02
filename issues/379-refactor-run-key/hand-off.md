@@ -117,3 +117,72 @@ End with an explicit verdict on its own line: GO (ready to implement as specced)
 or NO-GO (with the blocking items). Append the findings and the verdict to this
 hand-off.md as a new ## entry at the end; write nothing else anywhere.
 No code, no other edits.
+
+## Spec review #2 (Codex, 2027-01-01)
+
+- D1 preserves the existing precedence. _run_one_spec begins with the explicit key or target token. After hydration it uses the explicit key or hydrated Model.key. _build_summary_record applies the same rule for success, _build_failure_record receives the chosen value, and compare_baseline copies it to VerifyResult in both branches. The duplicate count is case-insensitive and includes repeated targets from the same file. Verify counts resolved targets before filtering missing baselines. Publish fills every spec with the section key or its existing qualified value.
+- The identity table agrees with the output paths when read as applying to individual runs. Completion and error lines use the record key, as do summary and verify rows. Report addresses, trading and sleeve links use the run key. Loaded-run log labels and per-model workbook filenames use the hydrated key. The consolidated batch workbook uses the batch ID. Apply that distinction in the two Model Store documentation passages so their current blanket wording about display and filenames does not survive the rename. The D1 precedence already makes the load-failure exception explicit.
+- The expanded D3 inventory can remove every model_name identifier from orchestrator.py, cli.py and web.py. Display_name can remain confined to excel.py in source. The updated helper, keyword, docstring and tuple notes resolve the inventory gap. The receiver audit and the newly listed batch-scoring test cover the relevant test constructions. No layer or scope conflict found.
+- The staged acceptance now exercises the changed payload paths and JavaScript consumers. The six-line edit remains sufficient. For the failed-page browser comparison use the same SiteRequest run label on both sides. The failed page repeats it in visible body text as well as in the shared header. The successful catalog comparison can still exclude only its header stamp. This is a fixture detail and does not require a design change.
+
+GO (ready to implement as specced).
+
+## Implement request (Claude, 2027-01-01)
+
+Repo access assumed. The spec at issues/379-refactor-run-key/spec.md is the source of truth.
+It is GO v3. Emphasis for this implementation:
+- Two commits, in the order the spec gives. Commit 1 is the Python renames
+  and must not change the page data or `site.js`: in `web.py` only the
+  right-hand sides change. Commit 2 is the page data and `site.js`. Each has
+  its own check, and the first check only works if commit 1 is clean of
+  page-data changes.
+- Rename by type, never by text search. Rename the five fields in
+  `contracts.py` first and let `mypy src/` list the reads (D2 has the 34
+  lines at `9f5abcc`, plus six for `Constituent`). `model_name` stays a
+  valid word on `MetricsResult` and throughout `model_store.py`, and
+  `display_name` stays in `excel.py`.
+- The type check cannot see the parameters, locals, docstrings and comments
+  in D3. Do all of them, then run the check D3 ends with: `model_name` does
+  not appear in `orchestrator.py`, `cli.py` or `web.py`; `display_name`
+  appears in `src` only in `excel.py`; `summary_name` and `published_name`
+  do not appear in `src`.
+- No behaviour changes. Who sets `RunSpec.key`, the record's key precedence
+  and which identity is used where are as D1's two tables state, and each
+  row of the precedence table has a test through `run_batch`.
+- No new term. Nothing is called a summary name, a summary key or a display
+  name for this value. None of the types gets an alias or shim under an old
+  word.
+- `site.js` changes on the six lines in D5 and no others. `excel.py`
+  changes on two lines.
+- Tests are not type-checked, and `model_name` remains a valid word on
+  other types, so a text search cannot tell a miss from a field that is
+  meant to stay. After the suite is green, do the by-receiver audit the
+  Tests section describes, including helper calls and values read back from
+  mocks, and report the counts in your entry.
+- Report for each commit: after commit 1, the `tassall TDM` summary line
+  and the `tassall --publish` summary from the engine root compared with
+  `main`; after commit 2, the page-data comparison by page kind. The
+  headless-browser comparison of the rendered pages is done at review.
+- This repository is public. Keep machine paths and personal details out of
+  the code, the commit messages and your hand-off entry.
+
+Obey the guardrails in CLAUDE.md, docs/AGENTS.md, and the relevant
+docs/layers/*.md. Follow the commit / tier sequencing in the spec.
+
+Testing: follow docs/AGENTS.md -> Testing Conventions; add or adjust tests to
+cover the change.
+
+Verification bar before you report done:
+- full test suite green (python -m pytest tests/)
+- for a change with a runtime surface, a real CLI run, not just unit tests
+- the local CI gate set clean: ruff format, ruff check, mypy src/, pytest,
+  xenon (max-absolute B, cyclomatic complexity <= 10), pip-audit
+
+When done, append what changed and the test / gate results to this hand-off.md
+as a new ## entry at the end, and include that entry in your final commit.
+
+Git / GH boundary - Claude owns all of this, not you:
+- Work on the existing branch refactor/run-key (already created; the issue folder is its
+  first commit). Commit your implementation there with a clear message.
+- Do NOT push, do NOT open or update a PR, do NOT merge, do NOT touch main.
+  Claude runs the CI precheck, review, PR, squash-merge, and close.

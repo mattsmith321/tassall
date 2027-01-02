@@ -7,7 +7,7 @@
 `src/tassall/presentation/site_assets/site.js`, tests, docs (see Files)
 **Prerequisite:** #377 and #378 (both merged; `main` is `9f5abcc`)
 **Branch:** refactor/run-key  (this PR closes #379)
-**Status:** draft v2 (review #1 folded); awaiting re-review
+**Status:** GO v3 (approved for implementation)
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -137,7 +137,8 @@ docstrings and docs must not blur it:
 |-----|----------|
 | Run summary rows, verify rows, the per-run completion line | the run's key |
 | Report file names and page addresses, `[publish] trading`, sleeve links and tags | the run's key |
-| Run ids, workbook file names, log labels of a loaded model | the hydrated `Model.key`, never the run's key and never `target_model` |
+| Run ids, each model's own workbook file names, log labels of a loaded model | the hydrated `Model.key`, never the run's key and never `target_model` |
+| The batch summary workbook's file name | the batch id |
 | The console label of a run whose model has not loaded | the run's key if set, otherwise the `target_model` token |
 
 `RunSummaryRecord`'s hook, added in #378, follows the rename:
@@ -460,7 +461,9 @@ cache:
       differ;
     - a failed model's page and the models page that lists it, built from a
       small fixture catalog in which one model fails, since the example
-      catalog has no failure.
+      catalog has no failure. A failed page repeats the run stamp in its
+      body text as well as in the page header, so give both builds the same
+      run label, or remove the stamp from both places before comparing.
   - `git diff` of `site.js` shows the six lines in D5 and nothing else.
 - Every existing assertion on workbook text, file names, run ids, summary
   rows and console output passes without being edited for anything but the
@@ -504,7 +507,13 @@ Update in this change:
 - `docs/layers/model-store.md`, two passages that name `RunSpec.model_name`
   ("Lookup key vs. display" and the guardrail "`RunSpec.model_name` is a
   lookup key only"). Each names `RunSpec.target_model` and calls it a
-  "lookup token", so that "key" is kept for the model's identity.
+  "lookup token", so that "key" is kept for the model's identity. Both
+  passages say today that display and file names "always" come from the
+  hydrated `Model.key`. That blanket wording must not survive. Replace it
+  with the distinction in D1's table: run ids, a model's own workbook file
+  names and a loaded run's log labels come from `Model.key`; summary rows,
+  report addresses and sleeve links use the run's key; and a run whose
+  model failed to load with no key set is shown under the token.
 - `docs/layers/presentation.md`:
   - "Their page addresses still differ, because those come from the summary
     name" becomes "... from the run's key, which carries the file
@@ -603,3 +612,8 @@ paragraph in `CLAUDE.md` is updated then too. Earlier entries that say
   commits can be checked separately; nothing in `utilities/` or the
   committed sample site depends on the renamed fields; `excel.py`'s display
   names and `MetricsResult.model_name` are different things and stay.
+- v3 (2027-01-01): review #2, GO. Two refinements folded, with no change to
+  the design: the Model Store doc passages must state the D1 distinction
+  and drop their blanket "always from `Model.key`" wording (and the identity
+  table now names the batch workbook, which uses the batch id); and the
+  failed-page comparison must allow for the run stamp in the page body.
