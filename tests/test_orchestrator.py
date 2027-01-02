@@ -1864,7 +1864,7 @@ class TestApplyOverrides:
             successful = _make_summary_records()[0]
             orch._execute_loaded_run = MagicMock(
                 side_effect=lambda spec, config, _label, variant, *_args: replace(
-                    successful, model_name=config.key, variant=variant
+                    successful, key=config.key, variant=variant
                 )
             )
             records = orch.run_batch(specs, config_dir=config_dir, output_dir=tmp_path)
@@ -1909,7 +1909,7 @@ class TestApplyOverrides:
             orch._execute_loaded_run = MagicMock(
                 side_effect=lambda spec, config, _label, variant, *_args: replace(
                     successful,
-                    model_name=config.key,
+                    key=config.key,
                     variant=variant,
                 )
             )
@@ -1936,7 +1936,7 @@ class TestApplyOverrides:
 
 def _make_summary_records() -> list[RunSummaryRecord]:
     ok = RunSummaryRecord(
-        model_name="TDM",
+        key="TDM",
         variant="",
         start_date="1998-01-01",
         end_date="2026-02-28",
@@ -1960,7 +1960,7 @@ def _make_summary_records() -> list[RunSummaryRecord]:
         notes="Excel-only note",
     )
     bad = RunSummaryRecord(
-        model_name="BROKEN",
+        key="BROKEN",
         variant="",
         start_date="",
         end_date="",
@@ -2181,7 +2181,7 @@ class TestBigSweepBatch:
             return replace(record, variant=spec.variant), []
 
         orch._run_one_spec = fake_run_one_spec
-        runs = [RunSpec(model_name="TDM", variant=str(i)) for i in range(n_runs)]
+        runs = [RunSpec(target_model="TDM", variant=str(i)) for i in range(n_runs)]
         return orch.run_batch(runs, output_dir=tmp_path)
 
     def test_big_sweep_suppresses_per_run_lines_and_writes_summary(
@@ -2362,7 +2362,7 @@ class TestRunVerify:
         orchestrator = MagicMock()
         orchestrator.run_batch.return_value = [_make_summary_records()[0]]
         spec = RunSpec(
-            model_name="TDM",
+            target_model="TDM",
             overrides={
                 "start_date": date(1998, 1, 1),
                 "end_date": date(2026, 2, 28),
@@ -2393,7 +2393,7 @@ class TestRunVerify:
 
 
 # ---------------------------------------------------------------------------
-# RunSummaryRecord — strategy / data_source / display_name / batch summary
+# RunSummaryRecord fields and batch summary
 # ---------------------------------------------------------------------------
 
 
@@ -2453,7 +2453,7 @@ class TestSummaryRecordFields:
         )
         assert record.strategy == "XDM"
         assert record.data_source == model.source
-        assert record.model_name == model.key
+        assert record.key == model.key
 
     def test_status_and_notes_populated_from_model(self):
         model = make_model()
@@ -2468,15 +2468,13 @@ class TestSummaryRecordFields:
         assert record.status == "excluded"
         assert record.notes == "Superseded by another model."
 
-    def test_display_name_on_success_and_failure(self):
+    def test_key_on_success_and_failure(self):
         model = make_model()
-        summary_name = f"{model.key} (model.ini)"
-        assert (
-            _build_failure_record(None, summary_name, "", "error").name == summary_name
-        )
-        assert _build_failure_record(model, summary_name, "", "error").name == model.key
+        key = f"{model.key} (model.ini)"
+        assert _build_failure_record(None, key, "", "error").name == key
+        assert _build_failure_record(model, key, "", "error").name == model.key
         model.name = "Label"
-        assert _build_failure_record(model, summary_name, "", "error").name == "Label"
+        assert _build_failure_record(model, key, "", "error").name == "Label"
         record = _build_summary_record(
             model, _make_mock_result(), _make_mock_metrics(), variant=""
         )
@@ -2502,27 +2500,27 @@ class TestSummaryRecordFields:
             "'family' key and cannot be overridden; edit the INI instead."
         )
 
-    def test_display_name_overrides_model_name(self):
+    def test_explicit_key_overrides_model_key(self):
         model = make_model()
         record = _build_summary_record(
             model,
             _make_mock_result(),
             _make_mock_metrics(),
             variant="",
-            display_name="compat_test (assets.ini)",
+            key="compat_test (assets.ini)",
         )
-        assert record.model_name == "compat_test (assets.ini)"
+        assert record.key == "compat_test (assets.ini)"
 
-    def test_empty_display_name_falls_back_to_model_name(self):
+    def test_empty_key_falls_back_to_model_key(self):
         model = make_model()
         record = _build_summary_record(
             model,
             _make_mock_result(),
             _make_mock_metrics(),
             variant="",
-            display_name="",
+            key="",
         )
-        assert record.model_name == model.key
+        assert record.key == model.key
 
     def test_no_shortfall_reports_config_dates_undecorated(self):
         model = make_model()
@@ -2596,7 +2594,7 @@ class TestSummaryRecordFields:
             mock_store_class.return_value.load.side_effect = ValueError("boom")
             orch = Orchestrator(timestamp_format=timestamp_format)
             return orch.run_batch(
-                runs=[RunSpec(model_name="NOPE")],
+                runs=[RunSpec(target_model="NOPE")],
                 output_dir=tmp_path,
                 **run_batch_kwargs,
             )
@@ -2605,6 +2603,7 @@ class TestSummaryRecordFields:
         records = self._run_failing_batch(tmp_path)
         assert len(records) == 1
         assert records[0].failed is True
+        assert records[0].key == "NOPE"
         assert records[0].strategy == ""
         assert records[0].data_source == ""
 
@@ -2661,7 +2660,7 @@ class TestSummaryRecordFields:
             orch = Orchestrator()
             orch.market_data.fetch.side_effect = RuntimeError("fetch failed")
             records = orch.run_batch(
-                runs=[RunSpec(model_name="MODEL")],
+                runs=[RunSpec(target_model="MODEL")],
                 output_dir=tmp_path,
             )
 
@@ -2669,7 +2668,7 @@ class TestSummaryRecordFields:
         assert records[0].status == "benchmark"
         assert records[0].notes == "Reference model"
 
-    def test_failed_run_uses_display_name_when_set(self, tmp_path):
+    def test_failed_run_uses_key_when_set(self, tmp_path):
         with (
             patch("tassall.orchestrator.MarketData"),
             patch("tassall.orchestrator.ModelStore") as mock_store_class,
@@ -2679,10 +2678,10 @@ class TestSummaryRecordFields:
             mock_store_class.return_value.load.side_effect = ValueError("boom")
             orch = Orchestrator()
             records = orch.run_batch(
-                runs=[RunSpec(model_name="NOPE", display_name="NOPE (a.ini)")],
+                runs=[RunSpec(target_model="NOPE", key="NOPE (a.ini)")],
                 output_dir=tmp_path,
             )
-        assert records[0].model_name == "NOPE (a.ini)"
+        assert records[0].key == "NOPE (a.ini)"
 
     def test_excel_summary_writes_one_workbook_after_batch(self, tmp_path):
         self._run_failing_batch(tmp_path, excel_summary=True)
@@ -2828,7 +2827,7 @@ class TestSourceOverrideRunBatch:
             records = orch.run_batch(
                 runs=[
                     RunSpec(
-                        model_name=f"{ini.as_posix()}:ASSET",
+                        target_model=f"{ini.as_posix()}:ASSET",
                         overrides={"source": " pv ", "tickers": ["SPY"]},
                     )
                 ],
@@ -2883,12 +2882,12 @@ class TestSourceOverrideRunBatch:
             records = orch.run_batch(
                 runs=[
                     RunSpec(
-                        model_name=f"{ini.as_posix()}:ASSET",
+                        target_model=f"{ini.as_posix()}:ASSET",
                         overrides={"source": "YF"},
                         variant="source=YF",
                     ),
                     RunSpec(
-                        model_name=f"{ini.as_posix()}:ASSET",
+                        target_model=f"{ini.as_posix()}:ASSET",
                         overrides={"source": "PV"},
                         variant="source=PV",
                     ),
@@ -2903,7 +2902,7 @@ class TestSourceOverrideRunBatch:
 
 class TestRunIdFromHydratedModelName:
     """
-    tassall vfinx --excel-results regression: spec.model_name carries the
+    tassall vfinx --excel-results regression: spec.target_model carries the
     resolved "configs/assets.ini:VFINX" ModelStore lookup token —
     run_id and output filenames must come from the hydrated config.key.
     """
@@ -2956,7 +2955,7 @@ class TestRunIdFromHydratedModelName:
         token = f"{ini.as_posix()}:VFINX"
 
         with caplog.at_level(level, logger="tassall.orchestrator"):
-            self._run_specs(tmp_path, [RunSpec(model_name=token)])
+            self._run_specs(tmp_path, [RunSpec(target_model=token)])
 
         out = capsys.readouterr().out
         assert "[1/1] VFINX" in out
@@ -2969,7 +2968,7 @@ class TestRunIdFromHydratedModelName:
 
         self._run_specs(
             tmp_path,
-            [RunSpec(model_name=token, variant="lbp_weights=EQ")],
+            [RunSpec(target_model=token, variant="lbp_weights=EQ")],
         )
 
         out = capsys.readouterr().out
@@ -2979,7 +2978,7 @@ class TestRunIdFromHydratedModelName:
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
         token = f"{ini.as_posix()}:VFINX"
-        specs = [RunSpec(model_name=token) for _ in range(10)]
+        specs = [RunSpec(target_model=token) for _ in range(10)]
 
         self._run_specs(tmp_path, specs)
 
@@ -2997,7 +2996,7 @@ class TestRunIdFromHydratedModelName:
     ):
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
-        spec = RunSpec(model_name=f"{ini.as_posix()}:VFINX")
+        spec = RunSpec(target_model=f"{ini.as_posix()}:VFINX")
 
         with caplog.at_level(logging.INFO, logger="tassall.orchestrator"):
             self._run_specs(tmp_path, [spec])
@@ -3048,7 +3047,7 @@ class TestRunIdFromHydratedModelName:
         with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
             self._run_specs(
                 tmp_path,
-                [RunSpec(model_name=f"{ini.as_posix()}:VFINX")],
+                [RunSpec(target_model=f"{ini.as_posix()}:VFINX")],
                 prices=prices,
             )
 
@@ -3190,7 +3189,7 @@ class TestRunIdFromHydratedModelName:
     def test_run_routes_explained_gap_detail_behind_summary(self, tmp_path, caplog):
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
-        spec = RunSpec(model_name=f"{ini.as_posix()}:VFINX")
+        spec = RunSpec(target_model=f"{ini.as_posix()}:VFINX")
         prices = _make_fake_prices()
         prices.coverage_gaps = [
             CoverageGap(
@@ -3363,7 +3362,7 @@ class TestRunIdFromHydratedModelName:
         with caplog.at_level(logging.WARNING, logger="tassall.orchestrator"):
             self._run_specs(
                 tmp_path,
-                [RunSpec(model_name=f"{ini.as_posix()}:VFINX")],
+                [RunSpec(target_model=f"{ini.as_posix()}:VFINX")],
                 result=result,
             )
 
@@ -3398,7 +3397,7 @@ class TestRunIdFromHydratedModelName:
 
         ini = tmp_path / "assets.ini"
         ini.write_text(self._INI_BODY)
-        spec = RunSpec(model_name=f"{ini.as_posix()}:VFINX")
+        spec = RunSpec(target_model=f"{ini.as_posix()}:VFINX")
 
         records, run_contexts = self._run_specs(tmp_path, [spec])
 
@@ -3406,13 +3405,13 @@ class TestRunIdFromHydratedModelName:
         run_id = run_contexts[0].run_id
         assert re.fullmatch(f"VFINX{_RUN_ID_RE}", run_id), run_id
         assert "/" not in run_id and "\\" not in run_id and ":" not in run_id
-        assert records[0].model_name == "VFINX"
+        assert records[0].key == "VFINX"
 
     def test_plain_name_produces_clean_run_id(self, tmp_path):
         import re
 
         (tmp_path / "assets.ini").write_text(self._INI_BODY)
-        spec = RunSpec(model_name="VFINX")
+        spec = RunSpec(target_model="VFINX")
 
         with (
             patch("tassall.orchestrator.build_registry", return_value={}),
@@ -3433,7 +3432,7 @@ class TestRunIdFromHydratedModelName:
             run_id = orch.analytics_layer.compute.call_args.args[2].run_id
 
         assert re.fullmatch(f"VFINX{_RUN_ID_RE}", run_id), run_id
-        assert records[0].model_name == "VFINX"
+        assert records[0].key == "VFINX"
 
     def test_custom_timestamp_format_names_per_run_id(self, tmp_path):
         ini = tmp_path / "assets.ini"
@@ -3441,7 +3440,7 @@ class TestRunIdFromHydratedModelName:
 
         _, run_contexts = self._run_specs(
             tmp_path,
-            [RunSpec(model_name=f"{ini.as_posix()}:VFINX")],
+            [RunSpec(target_model=f"{ini.as_posix()}:VFINX")],
             timestamp_format="%Y-%m-%d",
         )
 
@@ -3463,12 +3462,12 @@ class TestRunIdFromHydratedModelName:
 
         specs = [
             RunSpec(
-                model_name=f"{ini_a.as_posix()}:VFINX",
-                display_name="VFINX (file_a.ini)",
+                target_model=f"{ini_a.as_posix()}:VFINX",
+                key="VFINX (file_a.ini)",
             ),
             RunSpec(
-                model_name=f"{ini_b.as_posix()}:VFINX",
-                display_name="VFINX (file_b.ini)",
+                target_model=f"{ini_b.as_posix()}:VFINX",
+                key="VFINX (file_b.ini)",
             ),
         ]
         records, run_contexts = self._run_specs(tmp_path, specs)
@@ -3476,7 +3475,7 @@ class TestRunIdFromHydratedModelName:
         for rc in run_contexts:
             assert re.fullmatch(f"VFINX{_RUN_ID_RE}", rc.run_id), rc.run_id
         assert len({rc.run_id for rc in run_contexts}) == 2
-        assert [r.model_name for r in records] == [
+        assert [r.key for r in records] == [
             "VFINX (file_a.ini)",
             "VFINX (file_b.ini)",
         ]
@@ -3498,7 +3497,7 @@ class TestExcelAutoOpen:
         ini = tmp_path / "auto-open.ini"
         ini.write_text(self._INI_BODY, encoding="utf-8")
         specs = [
-            RunSpec(model_name=f"{ini.as_posix()}:VFINX") for _ in range(run_count)
+            RunSpec(target_model=f"{ini.as_posix()}:VFINX") for _ in range(run_count)
         ]
         summary_path = tmp_path / "batch_Summary.xlsx"
 
@@ -3739,7 +3738,7 @@ class TestDebugExcelReturnPath:
 
         path = _dump_debug_excel(
             run_id="MODEL_Results_20260731T120000",
-            model_name="MODEL",
+            model_key="MODEL",
             prices=prices,
             indicators=indicators,
             signals=signals,
@@ -3759,7 +3758,7 @@ class TestDebugExcelReturnPath:
         with patch.dict(sys.modules, {"xlsxwriter": None}):
             path = _dump_debug_excel(
                 run_id="MODEL_Results_20260731T120000",
-                model_name="MODEL",
+                model_key="MODEL",
                 prices=prices,
                 indicators=indicators,
                 signals=signals,
@@ -3872,9 +3871,9 @@ class TestPriceDataBatchCacheLifetime:
                 wraps=orch.market_data._build_price_matrix,
             ) as assemble,
         ):
-            orch.run_batch([RunSpec(model_name=model.key)], output_dir=tmp_path)
+            orch.run_batch([RunSpec(target_model=model.key)], output_dir=tmp_path)
             assert assemble.call_count == 1
-            orch.run_batch([RunSpec(model_name=model.key)], output_dir=tmp_path)
+            orch.run_batch([RunSpec(target_model=model.key)], output_dir=tmp_path)
 
         assert assemble.call_count == 2
 
@@ -3897,7 +3896,7 @@ class TestPriceDataBatchCacheLifetime:
 
         orch.model_store.load.side_effect = load
         _configure_fake_downstream(orch)
-        runs = [] if batch_kind == "empty" else [RunSpec(model_name=model.key)]
+        runs = [] if batch_kind == "empty" else [RunSpec(target_model=model.key)]
 
         with patch.object(Orchestrator, "validate_frequency_compatibility"):
             orch.run_batch(runs, output_dir=tmp_path)
@@ -3937,7 +3936,7 @@ class TestWorkerFloor:
             "_run_batch_parallel",
             lambda *a, **k: (taken.append("parallel"), ([], []))[1],
         )
-        specs = [RunSpec(model_name=f"m{i}") for i in range(n_runs)]
+        specs = [RunSpec(target_model=f"m{i}") for i in range(n_runs)]
         orch.run_batch(specs, workers=workers)
         return taken[0]
 
@@ -3969,7 +3968,7 @@ class TestSpawnedParallelBatch:
 
         tasks = [
             (
-                RunSpec(model_name=PARALLEL_TEST.key, variant=f"worker={index}"),
+                RunSpec(target_model=PARALLEL_TEST.key, variant=f"worker={index}"),
                 Path("configs/test"),
                 False,
                 False,
@@ -4066,13 +4065,13 @@ trading_frequency: ME\n
             encoding="utf-8",
         )
         specs = [
-            RunSpec(model_name=f"{model_file.as_posix()}:Backfill", variant="first"),
+            RunSpec(target_model=f"{model_file.as_posix()}:Backfill", variant="first"),
             RunSpec(
-                model_name=f"{model_file.as_posix()}:Optional-Inflation",
+                target_model=f"{model_file.as_posix()}:Optional-Inflation",
                 variant="optional",
             ),
             RunSpec(
-                model_name=f"{model_file.as_posix()}:Fatal-Inflation",
+                target_model=f"{model_file.as_posix()}:Fatal-Inflation",
                 variant="failure",
             ),
         ]
@@ -4115,7 +4114,7 @@ trading_frequency: ME\n
         with patch("tassall.orchestrator._run_spec_in_worker", _kill_worker):
             with pytest.raises(RuntimeError, match="worker failed to start"):
                 orchestrator.run_batch(
-                    [RunSpec(model_name=PARALLEL_TEST.key)] * 2,
+                    [RunSpec(target_model=PARALLEL_TEST.key)] * 2,
                     config_dir=Path("configs/test"),
                     output_dir=tmp_path,
                     workers=2,
@@ -4129,7 +4128,7 @@ trading_frequency: ME\n
         ):
             with pytest.raises(RuntimeError, match="cache coordination failed"):
                 orchestrator.run_batch(
-                    [RunSpec(model_name=PARALLEL_TEST.key)] * 2,
+                    [RunSpec(target_model=PARALLEL_TEST.key)] * 2,
                     config_dir=Path("configs/test"),
                     output_dir=tmp_path,
                     workers=2,
@@ -4138,12 +4137,12 @@ trading_frequency: ME\n
     def test_non_picklable_task_has_clear_error(self, tmp_path):
         orchestrator = Orchestrator(cache_dir=tmp_path / "cache")
         spec = RunSpec(
-            model_name=PARALLEL_TEST.key,
+            target_model=PARALLEL_TEST.key,
             overrides={"start_balance": lambda: 10_000},
         )
         with pytest.raises(RuntimeError, match="must be picklable"):
             orchestrator.run_batch(
-                [spec, RunSpec(model_name=PARALLEL_TEST.key)],
+                [spec, RunSpec(target_model=PARALLEL_TEST.key)],
                 config_dir=Path("configs/test"),
                 output_dir=tmp_path,
                 workers=2,
@@ -4160,7 +4159,7 @@ trading_frequency: ME\n
             ).run_batch(
                 [
                     RunSpec(
-                        model_name=PARALLEL_TEST.key,
+                        target_model=PARALLEL_TEST.key,
                         overrides={"end_date": date(2026, 12, 31)},
                     )
                 ]
@@ -4186,7 +4185,7 @@ class TestWorkerConstruction:
             "tassall.orchestrator._WORKER_ORCHESTRATOR",
             worker,
         )
-        spec = RunSpec(model_name="TDM")
+        spec = RunSpec(target_model="TDM")
         task = (spec, None, False, True, True, tmp_path, 1, 1, None)
 
         result = _run_spec_in_worker(task)
@@ -4245,7 +4244,7 @@ class TestWorkerConstruction:
 
         task = (
             RunSpec(
-                model_name="Open",
+                target_model="Open",
                 overrides={"start_date": date(2021, 1, 1), "lbp_lengths": [1, 3]},
                 variant="pickled",
             ),
@@ -4272,7 +4271,7 @@ class TestExtractedRunBody:
 
         with patch.object(Orchestrator, "validate_frequency_compatibility"):
             success, success_paths = orchestrator._run_one_spec(
-                RunSpec(model_name="compat_test"),
+                RunSpec(target_model="compat_test"),
                 None,
                 False,
                 False,
@@ -4284,7 +4283,7 @@ class TestExtractedRunBody:
 
         orchestrator.model_store.load.side_effect = ModelError("load failed")
         failure, failure_paths = orchestrator._run_one_spec(
-            RunSpec(model_name="NOPE"),
+            RunSpec(target_model="NOPE"),
             None,
             False,
             False,
@@ -4338,8 +4337,7 @@ def test_publish_worker_reports(tmp_path, workers, invalid, capsys):
     assert pickle.loads(pickle.dumps(site)) == site
     second = "CON" if invalid else "Second"
     runs = [
-        RunSpec(model_name=PARALLEL_TEST.key, display_name=name)
-        for name in ("First", second)
+        RunSpec(target_model=PARALLEL_TEST.key, key=name) for name in ("First", second)
     ]
     records = Orchestrator(
         cache_dir=tmp_path / "cache", today=date(2022, 12, 31)
@@ -4388,4 +4386,4 @@ def test_constituent_publish_identity(tmp_path):
         blend.portfolio_config = PortfolioConfig([100])
         blend.tickers = [TickerConfig(reference, "MODEL")]
         (part,) = orch._published_constituents(blend, tmp_path, site)
-        assert (part.reference, part.published_name) == (reference, expected)
+        assert (part.reference, part.published_key) == (reference, expected)

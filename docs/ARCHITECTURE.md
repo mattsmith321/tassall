@@ -338,7 +338,7 @@ behavior remains owned by `configs/*.ini`. The per-run flow:
 
 ```python
 for spec in runs:                                   # run_batch(); one RunSpec per run
-    config = model_store.load(spec.model_name)      # resolve + hydrate (model-store.md)
+    config = model_store.load(spec.target_model)      # resolve + hydrate (model-store.md)
     config = _apply_overrides(config, spec.overrides)   # sweep/--set runs only
     strategy_class = STRATEGY_REGISTRY.get(config.strategy)  # unknown key → fail fast
     prices = market_data.fetch(config)  # composites use fetch_composite after constituent runs

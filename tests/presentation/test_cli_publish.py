@@ -112,7 +112,7 @@ def test_dry_run_and_clean_publish(publish_cli, capsys):
         and args["excel_summary"]
         and args["excel_results"]
     )
-    assert args["runs"][0].display_name == "One"
+    assert args["runs"][0].key == "One"
     # The run label carries the start time and the zone name (#363).
     assert re.fullmatch(
         r"[A-Z][a-z]+ \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M \S.*",

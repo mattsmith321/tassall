@@ -201,7 +201,7 @@ class TestModelBlendIntegration:
         orchestrator = _orchestrator(tmp_path)
         specs = [
             RunSpec(
-                model_name="CSV-Blend-Test",
+                target_model="CSV-Blend-Test",
                 overrides={"portfolio_weights": weights},
                 variant=str(weights),
             )
@@ -232,7 +232,7 @@ class TestModelBlendIntegration:
         openpyxl = pytest.importorskip("openpyxl")
         output_dir = tmp_path / "output"
         records = _orchestrator(tmp_path).run_batch(
-            [RunSpec(model_name="CSV-Blend-Test")],
+            [RunSpec(target_model="CSV-Blend-Test")],
             config_dir=_CONFIG_DIR,
             excel_results=True,
             excel_assets=True,
@@ -250,7 +250,7 @@ class TestModelBlendIntegration:
     def test_parallel_sweep_matches_serial(self, tmp_path: Path) -> None:
         specs = [
             RunSpec(
-                model_name="CSV-Blend-Test",
+                target_model="CSV-Blend-Test",
                 overrides={"portfolio_weights": weights},
                 variant=str(weights),
             )
@@ -321,8 +321,8 @@ rebalance_frequency: ME
 def _sweep_specs():
     return [
         RunSpec(
-            model_name="Blend",
-            display_name=f"Blend-{weight}",
+            target_model="Blend",
+            key=f"Blend-{weight}",
             overrides={"portfolio_weights": [weight, 100 - weight]},
         )
         for weight in (50, 70)
@@ -407,7 +407,7 @@ def _capture_signals(orch, catalog, as_of, tmp_path):
     ):
         clock.now.return_value = as_of
         records = orch.run_batch(
-            [RunSpec(model_name=name) for name in ("Blend", "Choice")],
+            [RunSpec(target_model=name) for name in ("Blend", "Choice")],
             config_dir=catalog,
             output_dir=tmp_path,
         )
@@ -512,7 +512,7 @@ def test_benchmark_only_model_has_no_sleeve_row(signal_catalog, tmp_path):
     site = SiteRequest(tmp_path, "test", (), (("Models", "index.html"),), "index.html")
     (tmp_path / "models").mkdir()
     (record,) = orch.run_batch(
-        [RunSpec(model_name="Blend")],
+        [RunSpec(target_model="Blend")],
         config_dir=signal_catalog,
         output_dir=tmp_path,
         site=site,

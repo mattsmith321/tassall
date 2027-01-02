@@ -4235,7 +4235,7 @@ def write_batch_summary(
 
         if r.failed:
             values: dict[str, object] = {
-                "Model": r.model_name,
+                "Model": r.key,
                 "Strategy": r.strategy,
                 "Status": r.status,
                 "Data Source": r.data_source,
@@ -4245,7 +4245,7 @@ def write_batch_summary(
             }
         else:
             values = {
-                "Model": r.model_name,
+                "Model": r.key,
                 "Strategy": r.strategy,
                 "Status": r.status,
                 "Data Source": r.data_source,

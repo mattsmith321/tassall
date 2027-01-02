@@ -209,8 +209,9 @@ class RunSpec:
 
     Fields
     ------
-    model_name : str
-        INI model name to load from the ModelStore.
+    target_model : str
+        Model Store target. The CLI supplies file.ini:SECTION. Direct callers
+        can supply a bare section key.
     overrides : dict[str, Any]
         Model field, flat LBP projection, or scalar TAA possession projection
         overrides for this run. ``source`` is the one override consumed at
@@ -218,21 +219,20 @@ class RunSpec:
         overrides are applied after loading and validated by _apply_overrides.
         Empty dict = no overrides.
     variant : str
-        Human-readable label for the sweep combination, e.g.
+        The text that says which values this run of a sweep used, e.g.
         "lbp_lengths=3" or "lbp_lengths=3;lbp_weights=100".
         Empty string for non-sweep runs.
-    display_name : str
-        Optional display override for the summary output's Model column.
-        Set by the CLI when a bare model name resolved ambiguously across
-        files, folding the source file into the name (e.g.
-        "VFINX (assets.ini)"). Publish sets this on every spec. Empty string
-        means use the hydrated Model.key.
+    key : str
+        Optional key for the run. The CLI adds the file when a section key
+        occurs more than once in the resolved batch, ignoring case. Publish
+        sets a key on every spec. An empty string uses the hydrated Model.key,
+        or target_model if loading fails.
     """
 
-    model_name: str
+    target_model: str
     overrides: dict[str, Any] = field(default_factory=dict)
     variant: str = ""
-    display_name: str = ""
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -254,7 +254,7 @@ class VerifyBaseline:
 class VerifyResult:
     """One model's verification outcome and any mismatch details."""
 
-    model_name: str
+    key: str  # copied from the run summary record
     passed: bool
     diffs: list[str] = field(default_factory=list)
     error_msg: str = ""
@@ -266,7 +266,7 @@ class SiteRequest:
 
     build_dir: Path
     run_label: str
-    published: tuple[tuple[str, str, str], ...]
+    published: tuple[tuple[str, str, str], ...]  # file path, section key, run key
     navigation: tuple[tuple[str, str], ...]
     models_href: str
 
@@ -277,7 +277,7 @@ class Constituent:
 
     reference: str
     weight: int
-    published_name: str = ""
+    published_key: str = ""  # key of the published report, if any
 
 
 @dataclass
@@ -302,10 +302,12 @@ class RunSummaryRecord:
     are 0.0, and defaulted real fields remain NaN. A failed record keeps
     the hydrated model's status, notes and display family. These fields
     default to empty when loading fails before a Model is available.
-    name holds the model label, or the summary name when loading failed.
+    key comes from the spec when set, otherwise from the hydrated Model.key
+    or the load target if hydration failed. name holds the model label, or
+    the key when loading failed.
     """
 
-    model_name: str
+    key: str
     variant: str  # sweep-permutation label only; empty when not a sweep run
     start_date: (
         str  # "YYYY-MM-DD"; "*YYYY-MM-DD" = effective start, later than requested
@@ -340,9 +342,9 @@ class RunSummaryRecord:
     family: str = ""  # model display family for the static models page
 
     def __post_init__(self) -> None:
-        """Fill the name from the summary name when none was given."""
+        """Fill the name from the key when none was given."""
         if not self.name:
-            self.name = self.model_name
+            self.name = self.key
 
 
 @dataclass
@@ -917,7 +919,8 @@ class RunContext:
     ------
     run_id    : str
         Batch-local filename/log label. Format:
-        "{model_name}_Results_{timestamp}_{submission_index}". The index
+        "{key}_Results_{timestamp}_{submission_index}", where key is the
+        hydrated Model.key. The index
         makes same-model runs submitted in one batch produce distinct files;
         callers must not treat this wall-clock value as a stable identifier.
     timestamp : datetime

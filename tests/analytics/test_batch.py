@@ -11,7 +11,7 @@ from tassall.contracts import RunSummaryRecord
 
 
 def _record(
-    name: str,
+    key: str,
     *,
     cagr: float = 0.10,
     sortino: float | None = 1.0,
@@ -20,7 +20,7 @@ def _record(
     status: str = "",
 ) -> RunSummaryRecord:
     return RunSummaryRecord(
-        model_name=name,
+        key=key,
         variant="",
         start_date="2000-01-01",
         end_date="2020-12-31",

@@ -199,7 +199,7 @@ class Orchestrator:
 
     def run(
         self,
-        model_names: list[str],
+        target_models: list[str],
         config_dir: Path | None = None,
         excel_dump: bool = False,
         excel_results: bool = False,
@@ -207,14 +207,14 @@ class Orchestrator:
         output_dir: Path = Path("output"),
     ) -> list[RunSummaryRecord]:
         """
-        Run one or more models by name with no parameter overrides.
+        Run one or more model targets with no parameter overrides.
 
-        Thin wrapper over run_batch(). Constructs one RunSpec per model name
+        Thin wrapper over run_batch(). Constructs one RunSpec per target
         with empty overrides and variant, delegates to run_batch(), and returns
         the summary records.
 
         Args:
-            model_names:    List of model names to run.
+            target_models:    List of model targets to run.
             config_dir:     Optional config directory override.
             excel_dump:     Write debug Excel for each model.
             excel_results:  Write presentation Excel for each model.
@@ -224,7 +224,7 @@ class Orchestrator:
         Returns:
             list[RunSummaryRecord] — one record per model (success or failure).
         """
-        specs = [RunSpec(model_name=name) for name in model_names]
+        specs = [RunSpec(target_model=target) for target in target_models]
         return self.run_batch(
             runs=specs,
             config_dir=config_dir,
@@ -356,17 +356,17 @@ class Orchestrator:
     ) -> tuple[RunSummaryRecord, list[Path]]:
         """Execute one batch spec and isolate ordinary failures into a record."""
         variant = spec.variant
-        summary_name = spec.display_name or spec.model_name
-        label = summary_name + (f" [{variant}]" if variant else "")
+        key = spec.key or spec.target_model
+        label = key + (f" [{variant}]" if variant else "")
         config: Model | None = None
         written_paths: list[Path] = []
         try:
             config = self.model_store.load(
-                spec.model_name,
+                spec.target_model,
                 config_dir=config_dir,
                 source_override=_source_override(spec.overrides),
             )
-            summary_name = spec.display_name or config.key
+            key = spec.key or config.key
             label = config.key + (f" [{variant}]" if variant else "")
             timestamp = datetime.now().strftime(self._timestamp_format)
             width = len(str(total_runs))
@@ -402,7 +402,7 @@ class Orchestrator:
         except Exception as exc:
             logger.debug("[%s] failed", label, exc_info=True)
             return (
-                _build_failure_record(config, summary_name, variant, str(exc)),
+                _build_failure_record(config, key, variant, str(exc)),
                 written_paths,
             )
 
@@ -614,7 +614,7 @@ class Orchestrator:
         if excel_dump:
             dump_path = _dump_debug_excel(
                 run_id=run_id,
-                model_name=config.key,
+                model_key=config.key,
                 prices=prices,
                 indicators=indicators,
                 signals=signals,
@@ -646,7 +646,7 @@ class Orchestrator:
                 metrics,
                 config,
                 site,
-                spec.display_name or config.key,
+                spec.key or config.key,
                 constituents,
             )
         return _build_summary_record(
@@ -654,7 +654,7 @@ class Orchestrator:
             result,
             metrics,
             variant,
-            display_name=spec.display_name,
+            key=spec.key,
             constituents=constituents,
             report_file=report_file,
         )
@@ -669,15 +669,15 @@ class Orchestrator:
             or len(portfolio.weights) != len(model.tickers)
         ):
             return ()
-        published = {(path, section): name for path, section, name in site.published}
+        published = {(path, section): key for path, section, key in site.published}
         parts = []
         for ticker, weight in zip(model.tickers, portfolio.weights, strict=True):
             if ticker.source == "MODEL":
                 path, section = self.model_store.resolve_reference(
                     ticker.ticker, config_dir=config_dir
                 )
-                name = published.get((str(path.resolve()), section), "")
-                parts.append(Constituent(ticker.ticker, weight, name))
+                key = published.get((str(path.resolve()), section), "")
+                parts.append(Constituent(ticker.ticker, weight, key))
         return tuple(parts)
 
     def _run_loaded_model(
@@ -1114,8 +1114,8 @@ def _render_run_completion(
 
 
 def _run_label(record: RunSummaryRecord) -> str:
-    """Console label for one run: model name plus variant when present."""
-    return record.model_name + (f" [{record.variant}]" if record.variant else "")
+    """Console label for one run: the run key plus its variant when present."""
+    return record.key + (f" [{record.variant}]" if record.variant else "")
 
 
 # Big-sweep mode (#189): at or above this run count the batch swaps per-run
@@ -1374,13 +1374,13 @@ def _post_load_overrides(overrides: dict[str, Any]) -> dict[str, Any]:
 
 def _build_failure_record(
     config: Model | None,
-    summary_name: str,
+    key: str,
     variant: str,
     error_msg: str,
 ) -> RunSummaryRecord:
     """Build the summary record for one failed model run."""
     return RunSummaryRecord(
-        model_name=summary_name,
+        key=key,
         variant=variant,
         start_date="",
         end_date="",
@@ -1927,7 +1927,7 @@ def _build_summary_record(
     result: "Any",  # BacktestResult — avoid circular import at module level
     metrics: "Any",  # MetricsResult
     variant: str,
-    display_name: str = "",
+    key: str = "",
     constituents: tuple[Constituent, ...] = (),
     report_file: str = "",
 ) -> "RunSummaryRecord":
@@ -1950,9 +1950,8 @@ def _build_summary_record(
         result:         BacktestResult from SimulationLayer.
         metrics:        MetricsResult from AnalyticsLayer.
         variant:        Sweep variant label (empty string for non-sweep runs).
-        display_name:   Optional Model-column display override from
-                        RunSpec.display_name (e.g. "VFINX (assets.ini)" for
-                        an ambiguous bare-name resolution). Empty = config.key.
+        key:            Optional key from RunSpec.key. An empty value uses
+                        the hydrated model key.
 
     Returns:
         RunSummaryRecord ready for _print_summary_block().
@@ -1960,7 +1959,7 @@ def _build_summary_record(
     start_str, end_str = format_effective_window(config, result)
 
     return RunSummaryRecord(
-        model_name=display_name or config.key,
+        key=key or config.key,
         variant=variant,
         strategy=config.strategy,
         status=config.status,
@@ -2090,7 +2089,7 @@ def compare_baseline(
     """Compare one summary record to its canonicalized verification baseline."""
     if record.failed:
         return VerifyResult(
-            model_name=record.model_name,
+            key=record.key,
             passed=False,
             error_msg=record.error_msg,
         )
@@ -2107,7 +2106,7 @@ def compare_baseline(
         if wanted != got
     ]
     return VerifyResult(
-        model_name=record.model_name,
+        key=record.key,
         passed=not diffs,
         diffs=diffs,
     )
@@ -2124,7 +2123,7 @@ def _print_verify_block(results: "list[VerifyResult]") -> None:
         status = "PASS" if result.passed else "FAIL"
         detail = result.error_msg or "; ".join(result.diffs)
         suffix = f" - {detail}" if detail else ""
-        print(f"{status},{result.model_name}{suffix}")
+        print(f"{status},{result.key}{suffix}")
     passed = sum(result.passed for result in results)
     print(f"{passed} passed, {len(results) - passed} failed")
 
@@ -2159,14 +2158,11 @@ def _print_summary_block(records: "list[RunSummaryRecord]") -> None:
     print(_SUMMARY_HEADER)
     for r in records:
         if r.failed:
-            print(
-                f"{r.model_name},{r.strategy},{r.status},{r.variant},"
-                f"ERROR: {r.error_msg}"
-            )
+            print(f"{r.key},{r.strategy},{r.status},{r.variant},ERROR: {r.error_msg}")
         else:
             verify_fields = _format_verify_fields(r)
             print(
-                f"{r.model_name},{r.strategy},{r.status},{r.variant},"
+                f"{r.key},{r.strategy},{r.status},{r.variant},"
                 f"{','.join(verify_fields)},"
                 f"{r.stdev:.4f},"
                 f"{r.best_year:.4f},{r.worst_year:.4f},"
@@ -2270,7 +2266,7 @@ def _collect_debug_sheets(
 
 def _dump_debug_excel(
     run_id: str,
-    model_name: str,
+    model_key: str,
     prices: PriceData,
     indicators: IndicatorData,
     signals: SignalData,
@@ -2314,7 +2310,7 @@ def _dump_debug_excel(
             df_out.to_excel(writer, sheet_name=sheet_name, index=True)
             _autofit_columns(writer, sheet_name, df_out)
 
-    logger.info("[%s] Debug Excel written -> %s", model_name, path)
+    logger.info("[%s] Debug Excel written -> %s", model_key, path)
     return path
 
 

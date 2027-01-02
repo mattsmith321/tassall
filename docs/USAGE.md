@@ -72,13 +72,13 @@ trading = ["Core"]
 `dir` names a dedicated destination. `pages` names the folder of caller HTML
 and supporting files. `set` accepts the same override strings as `--set` and
 applies them to every published model. `trading` contains unique, exact
-summary names. On the models page each named model is tagged "Trading" and
+keys. On the models page each listed model is tagged "Trading" and
 its published sleeves are tagged with their weight. Tagged rows sort with
-every other row. When a model qualifies for two tags, the name listed first
+every other row. When a model qualifies for two tags, the key listed first
 decides. Where two files share a section name, use the displayed
 `Section (file.ini)` spelling.
 
-Filter the models table by Type or search by name, summary name, type or model
+Filter the models table by Type or search by name, key, type or model
 family. Set `family:` under a config file's `[DEFAULT]` to show a Family
 column and dropdown on the models page. This display label has no runtime effect.
 
@@ -614,7 +614,7 @@ tassall TDM --sweep "offensive_tickers=EV(SPY VEU VTI)"
 Source sweeps use a strict brace-only scalar grammar. Empty members, unmatched
 braces, comma-separated values without braces, and bare space-separated values
 are rejected. Use `--set source=PV` for a single source. Source values normalize
-to uppercase during Model Store hydration; sweep labels preserve the casing
+to uppercase during Model Store hydration; the `Variant` column preserves the casing
 entered on the command line.
 
 Possession-mode sweeps use the same strict brace-only scalar grammar, but mode
