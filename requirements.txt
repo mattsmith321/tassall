@@ -40,11 +40,11 @@ pandas==3.1.2
     #   fredapi
     #   norgatedata
     #   yfinance
-peewee==4.5.3
+peewee==4.5.4
     # via yfinance
 platformdirs==4.16.0
     # via yfinance
-protobuf==7.37.0
+protobuf==7.37.1
     # via yfinance
 pycparser==3.12
     # via cffi
@@ -59,7 +59,7 @@ requests==2.34.2
     #   yfinance
 six==1.17.0
     # via python-dateutil
-soupsieve==4.1.5
+soupsieve==4.1.6
     # via beautifulsoup4
 tiingo==0.16.1
     # via tassall (pyproject.toml)
@@ -75,7 +75,7 @@ websocket-client==1.9.2
     # via tiingo
 websockets==17.4
     # via yfinance
-xlsxwriter==3.3.6
+xlsxwriter==3.3.7
     # via tassall (pyproject.toml)
 yfinance==1.9.0
     # via tassall (pyproject.toml)
