@@ -305,7 +305,7 @@ class TestExpandSweeps:
     def test_no_sweep_no_base_returns_single_spec(self):
         specs = _expand_sweeps("TDM", [])
         assert len(specs) == 1
-        assert specs[0].model_name == "TDM"
+        assert specs[0].target_model == "TDM"
         assert specs[0].overrides == {}
         assert specs[0].variant == ""
 
@@ -402,9 +402,9 @@ class TestExpandSweeps:
         specs = _expand_sweeps("TDM", ["lbp_lengths=[1-5]"])
         assert all(isinstance(s, RunSpec) for s in specs)
 
-    def test_model_name_preserved_in_all_specs(self):
+    def test_target_model_preserved_in_all_specs(self):
         specs = _expand_sweeps("MY-MODEL", ["lbp_lengths=[1-3]"])
-        assert all(s.model_name == "MY-MODEL" for s in specs)
+        assert all(s.target_model == "MY-MODEL" for s in specs)
 
     def test_twelve_sweep_values(self):
         """Full [1-12] sweep produces exactly 12 RunSpecs."""
@@ -894,13 +894,13 @@ class TestTickerBraceSweep:
         specs = _expand_sweeps("TDM", ["offensive_tickers={SPY VEU}"])
         assert specs[0].variant == "offensive_tickers=SPY+VEU"
 
-    def test_model_name_and_base_overrides_are_preserved(self):
+    def test_target_model_and_base_overrides_are_preserved(self):
         specs = _expand_sweeps(
             "ASSET-PV",
             ["offensive_tickers={SPY,VEU}"],
             base_overrides={"start_balance": 50_000.0},
         )
-        assert all(spec.model_name == "ASSET-PV" for spec in specs)
+        assert all(spec.target_model == "ASSET-PV" for spec in specs)
         assert all(spec.overrides["start_balance"] == 50_000.0 for spec in specs)
 
     def test_cross_product_with_numeric_sweep(self):
@@ -2622,7 +2622,7 @@ class TestVerifyMode:
     ):
         orchestrator = self._mock_orchestrator(
             monkeypatch,
-            [VerifyResult(model_name="VERIFIED", passed=True)],
+            [VerifyResult(key="VERIFIED", passed=True)],
         )
 
         _run_cli(
@@ -2632,7 +2632,7 @@ class TestVerifyMode:
 
         checks = orchestrator.run_verify.call_args.kwargs["checks"]
         spec, baseline = checks[0]
-        assert spec.model_name.endswith(":VERIFIED")
+        assert spec.target_model.endswith(":VERIFIED")
         assert spec.overrides == {
             "start_date": date(2000, 1, 1),
             "end_date": date(2020, 12, 31),
@@ -2665,7 +2665,7 @@ class TestVerifyMode:
     ):
         orchestrator = self._mock_orchestrator(
             monkeypatch,
-            [VerifyResult(model_name="VERIFIED", passed=True)],
+            [VerifyResult(key="VERIFIED", passed=True)],
         )
 
         _run_cli(
@@ -2692,7 +2692,7 @@ class TestVerifyMode:
         assert store.load("FALLBACK").end_date == date.today()
         orchestrator = self._mock_orchestrator(
             monkeypatch,
-            [VerifyResult(model_name="FALLBACK", passed=True)],
+            [VerifyResult(key="FALLBACK", passed=True)],
         )
 
         _run_cli(
@@ -2754,7 +2754,7 @@ class TestVerifyMode:
     ):
         orchestrator = self._mock_orchestrator(
             monkeypatch,
-            [VerifyResult(model_name="VERIFIED", passed=True)],
+            [VerifyResult(key="VERIFIED", passed=True)],
         )
 
         _run_cli(
@@ -2789,7 +2789,7 @@ class TestVerifyMode:
         )
         orchestrator = self._mock_orchestrator(
             monkeypatch,
-            [VerifyResult(model_name="VERIFIED", passed=True)],
+            [VerifyResult(key="VERIFIED", passed=True)],
         )
 
         _run_cli(
@@ -2798,7 +2798,7 @@ class TestVerifyMode:
         )
 
         checks = orchestrator.run_verify.call_args.kwargs["checks"]
-        assert [spec.model_name.split(":")[-1] for spec, _ in checks] == ["VERIFIED"]
+        assert [spec.target_model.split(":")[-1] for spec, _ in checks] == ["VERIFIED"]
         assert "PASS,VERIFIED" in capsys.readouterr().out
 
     @pytest.mark.parametrize(
@@ -2827,13 +2827,13 @@ class TestVerifyMode:
         )
         orchestrator = self._mock_orchestrator(
             monkeypatch,
-            [VerifyResult(model_name="PVCHECK", passed=True)],
+            [VerifyResult(key="PVCHECK", passed=True)],
         )
 
         _run_cli(monkeypatch, [*argv, "--config-dir", str(tmp_path)])
 
         checks = orchestrator.run_verify.call_args.kwargs["checks"]
-        assert [spec.model_name.split(":")[-1] for spec, _ in checks] == ["PVCHECK"]
+        assert [spec.target_model.split(":")[-1] for spec, _ in checks] == ["PVCHECK"]
         assert "PASS,PVCHECK" in capsys.readouterr().out
 
     def test_mixed_targets_retain_per_section_provenance(
@@ -2913,7 +2913,7 @@ class TestVerifyMode:
             monkeypatch,
             [
                 VerifyResult(
-                    model_name="VERIFIED",
+                    key="VERIFIED",
                     passed=False,
                     diffs=["final: 2000 -> 1999"],
                 )
@@ -3088,15 +3088,15 @@ class TestExcludedStatusCliResolution:
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
         assert "ACTIVE [models.ini]" in dry_run
         assert "EXCLUDED [models.ini]" not in dry_run
-        assert [run.model_name.rsplit(":", 1)[1] for run in runs] == ["ACTIVE"]
+        assert [run.target_model.rsplit(":", 1)[1] for run in runs] == ["ACTIVE"]
 
 
 class TestRunSpecEncodingThroughOrchestrator:
     """
     RunSpec / Orchestrator are unmodified by this feature — cli.py must
     encode each resolved (file_path, section_name) as an explicit
-    'file.ini:SECTION' RunSpec.model_name so Orchestrator's existing
-    model_store.load(model_name, config_dir) resolves unambiguously.
+    'file.ini:SECTION' RunSpec.target_model so Orchestrator's existing
+    model_store.load(target_model, config_dir) resolves unambiguously.
     """
 
     def test_single_target_produces_one_explicit_run_spec(
@@ -3111,13 +3111,13 @@ class TestRunSpecEncodingThroughOrchestrator:
         mock_orchestrator.run_batch.assert_called_once()
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
         assert len(runs) == 1
-        assert runs[0].model_name.endswith(":SOLO")
-        assert runs[0].model_name.startswith(multi_config_dir.as_posix())
+        assert runs[0].target_model.endswith(":SOLO")
+        assert runs[0].target_model.startswith(multi_config_dir.as_posix())
 
-    def test_ambiguous_bare_name_produces_one_spec_per_match_with_display_name(
+    def test_ambiguous_bare_name_produces_one_spec_per_match_with_key(
         self, monkeypatch, multi_config_dir
     ):
-        """Disambiguation folds into display_name as "NAME (file.ini)";
+        """Disambiguation folds into key as "NAME (file.ini)";
         variant stays empty — it is a sweep-permutation label only."""
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
@@ -3128,13 +3128,21 @@ class TestRunSpecEncodingThroughOrchestrator:
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
         assert len(runs) == 2
         assert all(r.variant == "" for r in runs)
-        display_names = {r.display_name for r in runs}
-        assert display_names == {"DUPLICATE (file_a.ini)", "DUPLICATE (file_b.ini)"}
-        assert all(r.model_name.endswith(":DUPLICATE") for r in runs)
+        keys = {r.key for r in runs}
+        assert keys == {"DUPLICATE (file_a.ini)", "DUPLICATE (file_b.ini)"}
+        assert all(r.target_model.endswith(":DUPLICATE") for r in runs)
 
-    def test_unambiguous_targets_have_empty_display_name(
+    def test_repeated_target_has_file_qualified_keys(
         self, monkeypatch, multi_config_dir
     ):
+        orchestrator = MagicMock()
+        orchestrator.run_batch.return_value = []
+        monkeypatch.setattr(cli_module, "Orchestrator", lambda **kwargs: orchestrator)
+        _run_cli(monkeypatch, ["SOLO", "SOLO", "--config-dir", str(multi_config_dir)])
+        runs = orchestrator.run_batch.call_args.kwargs["runs"]
+        assert [run.key for run in runs] == ["SOLO (solo.ini)"] * 2
+
+    def test_unambiguous_targets_have_empty_key(self, monkeypatch, multi_config_dir):
         """Unique section names (filename expansion) get no folded suffix."""
         mock_orchestrator = MagicMock()
         mock_orchestrator.run_batch.return_value = []
@@ -3144,7 +3152,7 @@ class TestRunSpecEncodingThroughOrchestrator:
         _run_cli(monkeypatch, ["multi.ini", "--config-dir", str(multi_config_dir)])
         runs = mock_orchestrator.run_batch.call_args.kwargs["runs"]
         assert len(runs) == 2
-        assert all(r.display_name == "" for r in runs)
+        assert all(r.key == "" for r in runs)
         assert all(r.variant == "" for r in runs)
 
 

@@ -886,7 +886,7 @@ class TestIdentitySurfaceWriters:
             ("Defensive", COL_KEY_DEFENSIVE, "Defensive"),
         ],
     )
-    def test_summary_names_use_tab_and_benchmark_displays(
+    def test_summary_uses_tab_and_benchmark_displays(
         self, sheet_name, metrics_name, expected_name
     ):
         from unittest.mock import MagicMock
@@ -4676,7 +4676,7 @@ class TestResolveTickerSeries:
 
 
 def _make_summary_record(
-    model_name: str = "TDM-Test",
+    key: str = "TDM-Test",
     variant: str = "",
     strategy: str = "XDM",
     status: str = "",
@@ -4692,7 +4692,7 @@ def _make_summary_record(
     annualized_turnover: float | None = 0.24,
 ) -> RunSummaryRecord:
     return RunSummaryRecord(
-        model_name=model_name,
+        key=key,
         variant=variant,
         start_date="2003-01-01",
         end_date="2022-12-31",
@@ -4744,22 +4744,22 @@ class TestWriteBatchSummary:
 
     def test_rows_sorted_by_score_descending_with_winner_at_bottom(self, tmp_path):
         records = [
-            _make_summary_record(model_name="Winner", score=3.0),
-            _make_summary_record(model_name="Worst", score=12.0),
-            _make_summary_record(model_name="Middle", score=7.0),
+            _make_summary_record(key="Winner", score=3.0),
+            _make_summary_record(key="Worst", score=12.0),
+            _make_summary_record(key="Middle", score=7.0),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
 
         assert [row["Score"] for row in rows] == [12.0, 7.0, 3.0]
         assert [row["Model"] for row in rows] == ["Worst", "Middle", "Winner"]
-        assert [row["Model"] for row in rows] != [r.model_name for r in records]
+        assert [row["Model"] for row in rows] != [r.key for r in records]
 
     def test_unrankable_rows_sort_to_top(self, tmp_path):
         records = [
-            _make_summary_record(model_name="Winner", score=3.0),
-            _make_summary_record(model_name="Unrankable", score=None),
-            _make_summary_record(model_name="Worst", score=9.0),
+            _make_summary_record(key="Winner", score=3.0),
+            _make_summary_record(key="Unrankable", score=None),
+            _make_summary_record(key="Worst", score=9.0),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
@@ -4773,21 +4773,21 @@ class TestWriteBatchSummary:
 
     def test_sort_does_not_mutate_input_list(self, tmp_path):
         records = [
-            _make_summary_record(model_name="Winner", score=3.0),
-            _make_summary_record(model_name="Worst", score=9.0),
-            _make_summary_record(model_name="Middle", score=6.0),
+            _make_summary_record(key="Winner", score=3.0),
+            _make_summary_record(key="Worst", score=9.0),
+            _make_summary_record(key="Middle", score=6.0),
         ]
-        original_order = [record.model_name for record in records]
+        original_order = [record.key for record in records]
 
         self._write_and_read_rows(records, tmp_path)
 
-        assert [record.model_name for record in records] == original_order
+        assert [record.key for record in records] == original_order
 
     def test_failed_record_sorts_first_and_writes_error(self, tmp_path):
         records = [
-            _make_summary_record(model_name="Success", end_balance=100.0),
+            _make_summary_record(key="Success", end_balance=100.0),
             _make_summary_record(
-                model_name="Failed",
+                key="Failed",
                 failed=True,
                 strategy="",
                 data_source="",
@@ -4803,9 +4803,9 @@ class TestWriteBatchSummary:
 
     def test_equal_scores_preserve_run_order(self, tmp_path):
         records = [
-            _make_summary_record(model_name="Worst", score=9.0),
-            _make_summary_record(model_name="First Tie", score=3.0),
-            _make_summary_record(model_name="Second Tie", score=3.0),
+            _make_summary_record(key="Worst", score=9.0),
+            _make_summary_record(key="First Tie", score=3.0),
+            _make_summary_record(key="Second Tie", score=3.0),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
@@ -4818,9 +4818,9 @@ class TestWriteBatchSummary:
 
     def test_all_unrankable_preserves_run_order(self, tmp_path):
         records = [
-            _make_summary_record(model_name="First", score=None),
-            _make_summary_record(model_name="Second", score=None),
-            _make_summary_record(model_name="Third", score=None),
+            _make_summary_record(key="First", score=None),
+            _make_summary_record(key="Second", score=None),
+            _make_summary_record(key="Third", score=None),
         ]
 
         rows = self._write_and_read_rows(records, tmp_path)
@@ -4842,7 +4842,7 @@ class TestWriteBatchSummary:
         except ImportError:
             pytest.skip("openpyxl not available for round-trip validation")
 
-        records = [_make_summary_record(model_name=f"M{i}") for i in range(5)]
+        records = [_make_summary_record(key=f"M{i}") for i in range(5)]
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
             wb = openpyxl.load_workbook(path)
@@ -4923,7 +4923,7 @@ class TestWriteBatchSummary:
             pytest.skip("openpyxl not available for round-trip validation")
 
         record = _make_summary_record(
-            model_name="VFINX (assets.ini)",
+            key="VFINX (assets.ini)",
             strategy="ASSET",
             status="benchmark",
             data_source="TIINGO",
@@ -5076,7 +5076,7 @@ class TestWriteBatchSummary:
 
         monkeypatch.setattr(excel_module, "_apply_batch_3color_scale", spy)
 
-        records = [_make_summary_record(model_name=f"M{i}") for i in range(3)]
+        records = [_make_summary_record(key=f"M{i}") for i in range(3)]
         with tempfile.TemporaryDirectory() as tmpdir:
             write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))
 
@@ -5121,13 +5121,13 @@ class TestWriteBatchSummary:
         openpyxl = pytest.importorskip("openpyxl")
         records = [
             _make_summary_record(
-                model_name="ASSET-ZERO",
+                key="ASSET-ZERO",
                 strategy="ASSET",
                 trade_count=0,
                 annualized_turnover=0.0,
             ),
             _make_summary_record(
-                model_name="PORTFOLIO-NA",
+                key="PORTFOLIO-NA",
                 strategy="PORTFOLIO",
                 trade_count=None,
                 annualized_turnover=None,
@@ -5233,7 +5233,7 @@ class TestWriteBatchSummary:
 
         records = [
             _make_summary_record(status="benchmark"),
-            _make_summary_record(model_name="EXCLUDED", status="excluded"),
+            _make_summary_record(key="EXCLUDED", status="excluded"),
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             path = write_batch_summary(records, self._BATCH_RUN_ID, Path(tmpdir))

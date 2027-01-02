@@ -112,7 +112,7 @@ def test_dry_run_and_clean_publish(publish_cli, capsys):
         and args["excel_summary"]
         and args["excel_results"]
     )
-    assert args["runs"][0].display_name == "One"
+    assert args["runs"][0].key == "One"
     # The run label carries the start time and the zone name (#363).
     assert re.fullmatch(
         r"[A-Z][a-z]+ \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M \S.*",
@@ -400,7 +400,7 @@ def test_csv_blends_link_and_pin_distinct_sections(tmp_path, monkeypatch, csv_co
     cli.main()
     site = app.output_dir / "site"
     rows = read_page(site / "index.html")["models"]
-    assert {r["name"]: r["tag"] for r in rows} == {
+    assert {r["key"]: r["tag"] for r in rows} == {
         "Left": "Trading",
         "Straße": "Sleeve of Left, 100%",
         "Right": "Trading",
@@ -454,7 +454,7 @@ def test_csv_publish_display_family(tmp_path, monkeypatch, csv_configs):
     monkeypatch.setattr(sys, "argv", ["tassall", "--publish", "--workers", "2"])
     cli.main()
     rows = read_page(app.output_dir / "site" / "index.html")["models"]
-    assert {r["name"]: r["family"] for r in rows} == {
+    assert {r["key"]: r["family"] for r in rows} == {
         "Inherited": "Core",
         "Changed": "Other",
         "Cleared": "",

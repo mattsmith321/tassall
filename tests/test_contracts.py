@@ -7,6 +7,7 @@ from tassall.contracts import (
     AllocationSeries,
     BlendAllocation,
     BlendSignals,
+    Constituent,
     CurrentModelSignal,
     DecisionReason,
     FundAllocation,
@@ -19,6 +20,7 @@ from tassall.contracts import (
     PeriodSignal,
     PeriodSignalRow,
     PeriodSignalTable,
+    RunSpec,
     RunSummaryRecord,
     SignalContextTable,
     SignalScoreRow,
@@ -27,6 +29,7 @@ from tassall.contracts import (
     TaaConfig,
     TickerConfig,
     Universe,
+    VerifyResult,
 )
 
 
@@ -111,11 +114,28 @@ def test_record_name_field(contract):
     assert "name" in names and "title" not in names
 
 
+def test_run_spec_identity_fields():
+    names = [field.name for field in fields(RunSpec)]
+    assert names == ["target_model", "overrides", "variant", "key"]
+
+
+def test_run_record_identity_fields():
+    summary_fields = [field.name for field in fields(RunSummaryRecord)]
+    assert summary_fields[0] == "key"
+    assert "name" in summary_fields and "model_name" not in summary_fields
+    assert fields(VerifyResult)[0].name == "key"
+    assert [field.name for field in fields(Constituent)] == [
+        "reference",
+        "weight",
+        "published_key",
+    ]
+
+
 def test_summary_record_name_fill():
     from tests.presentation.test_excel import _make_summary_record
 
     record = _make_summary_record("Summary")
-    assert record.name == "Summary"
+    assert record.name == record.key == "Summary"
     assert replace(record, name="Label").name == "Label"
 
 

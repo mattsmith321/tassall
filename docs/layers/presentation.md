@@ -81,7 +81,7 @@ All types defined in `contracts.py`; producing behavior in each layer's doc.
   (`taa_config.possession_mode`, ticker-list membership).
 - **`SiteRequest`** carries the build folder, navigation and published model identities
   to batch workers. `Constituent` carries a sleeve reference, weight and resolved
-  published name for links and trading tags.
+  published report key for links and trading tags.
 - **`list[RunSummaryRecord]`** (batch summary and static models page) - produced by
   `Orchestrator.run_batch()`; one row per run, including failed runs. Model
   `status`, `notes` and display `family` remain attached even when a hydrated model fails later
@@ -521,17 +521,20 @@ The report heading and models table show `Model.name`, which is always
 filled: a model with no `name:` shows its key. When the same key occurs in
 two files and neither section has a `name:`, both show the bare key until
 each is given one. Their page addresses still differ, because those come
-from the summary name.
+from the run key, which carries the file when the batch holds that key
+more than once.
 
 The models table shows the display Family column after Type when any
 successful row has a model family. Type and Family dropdowns filter the rows
 together. Their counts refer to the full table. The Family dropdown appears
 with its column and includes a missing-family option when needed. Search
-matches the model name, summary name, type and display family. An empty
+matches the model name, its key, type and display family. An empty
 selection reads "No model matches". The Max DD and Mkt corr headers expose their full
 names on hover and to assistive technology. Model notes appear on the
 individual report and in the Excel summary, and are omitted from the models
-page data. The display family has no effect on the run.
+page data. The display family has no effect on the run. Models page rows
+carry the run identity as `key` and the model label as `name`. Sleeve rows
+and failed model pages also use `name` for their label.
 
 The parent wraps any caller pages before starting the batch. After scoring,
 it writes the sortable models page, failed-model placeholders and packaged
@@ -622,9 +625,9 @@ style. Do not reorder them (#346, seven spec-review rounds):
 
 Target grammar (resolution by `ModelStore.resolve()` — canonical grammar in
 `model-store.md` § "Resolution"): bare `NAME`, `file.ini`, `file.ini:SECTION`,
-or `--all`. Each resolved match becomes a `RunSpec` whose `model_name` is
-the explicit `file.ini:SECTION` lookup token; when a section name resolves
-in 2+ files, `display_name` folds `"NAME (file.ini)"` for the summary's
+or `--all`. Each resolved match becomes a `RunSpec` whose `target_model` is
+the explicit `file.ini:SECTION` lookup token. When a section key appears
+more than once in the resolved batch, `key` carries `"NAME (file.ini)"` for the summary's
 Model column.
 
 The CLI passes argparse's `with_excluded` value into every resolution call.

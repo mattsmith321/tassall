@@ -944,7 +944,7 @@ def _sweep_override_and_label(param: str, value: Any) -> tuple[Any, str]:
 
 
 def _build_sweep_spec(
-    model_name: str,
+    target_model: str,
     base: dict[str, Any],
     param_names: list[str],
     cross_combo: tuple[Any, ...],
@@ -959,14 +959,14 @@ def _build_sweep_spec(
         variant_parts.append(label)
 
     return RunSpec(
-        model_name=model_name,
+        target_model=target_model,
         overrides=overrides,
         variant=";".join(variant_parts),
     )
 
 
 def _expand_sweeps(
-    model_name: str,
+    target_model: str,
     sweep_args: list[str],
     base_overrides: dict[str, Any] | None = None,
     lbp_length_count: int | None = None,
@@ -974,7 +974,7 @@ def _expand_sweeps(
     """
     Expand --sweep arguments into a flat list of RunSpec objects.
 
-    Each RunSpec carries the model_name, a dict of overrides for one combination
+    Each RunSpec carries the target_model, a dict of overrides for one combination
     of swept parameter values merged with base_overrides, and a variant label.
 
     base_overrides (from --set) are applied to every RunSpec. Sweep overrides
@@ -986,7 +986,7 @@ def _expand_sweeps(
     and an empty variant label.
 
     Args:
-        model_name:     Model name from the CLI.
+        target_model:     Model Store load target.
         sweep_args:     List of raw --sweep argument strings.
         base_overrides: Fixed overrides from --set args. Applied to every
                         RunSpec. None is treated as empty dict.
@@ -1007,11 +1007,11 @@ def _expand_sweeps(
     base = dict(base_overrides) if base_overrides else {}
 
     if not sweep_args:
-        return [RunSpec(model_name=model_name, overrides=base)]
+        return [RunSpec(target_model=target_model, overrides=base)]
 
     parsed = _parse_sweep_args(sweep_args)
     return _expand_parsed_sweeps(
-        model_name,
+        target_model,
         parsed,
         base,
         lbp_length_count,
@@ -1019,7 +1019,7 @@ def _expand_sweeps(
 
 
 def _expand_parsed_sweeps(
-    model_name: str,
+    target_model: str,
     parsed: list[tuple[str, list[Any]]],
     base: dict[str, Any],
     lbp_length_count: int | None,
@@ -1034,7 +1034,7 @@ def _expand_parsed_sweeps(
     for cross_combo in itertools.product(*param_combo_lists):
         specs.append(
             _build_sweep_spec(
-                model_name,
+                target_model,
                 base,
                 param_names,
                 cross_combo,
@@ -1051,14 +1051,14 @@ def _expand_parsed_sweeps(
 # RunSpec and Orchestrator are not modified by this feature (see
 # docs/specs/2026-07-16-feat-multi-section-model-store.md). Since
 # Orchestrator.run_batch() loads each RunSpec via the unchanged
-# `model_store.load(spec.model_name, config_dir=...)`, a resolved
-# (file_path, section_name) pair is encoded into RunSpec.model_name as the
+# `model_store.load(spec.target_model, config_dir=...)`, a resolved
+# (file_path, section_name) pair is encoded into RunSpec.target_model as the
 # unambiguous "file.ini:SECTION" explicit form — this guarantees the
 # Orchestrator's own load() resolves to exactly one match. The human-friendly
 # section name and source file are preserved separately for --dry-run display
 # via _file_label(), and — when the same section name resolves more than once
-# in a batch — folded into the summary's Model column via RunSpec.display_name
-# as "NAME (file.ini)". RunSpec.variant is reserved for sweep labels only.
+# in a batch, folded into the summary's Model column via RunSpec.key
+# as "NAME (file.ini)". RunSpec.variant is set for a sweep's runs only.
 
 
 def _resolve_targets(
@@ -1281,7 +1281,7 @@ def _prepare_verify_checks(
     checks: list[tuple[RunSpec, VerifyBaseline]] = []
     notes: list[str] = []
     for file_path, section_name, explicit in resolved:
-        display_name = (
+        key = (
             f"{section_name} ({file_path.name})"
             if name_counts[section_name.lower()] > 1
             else ""
@@ -1290,23 +1290,23 @@ def _prepare_verify_checks(
         if not raw:
             if explicit:
                 notes.append(
-                    f"{display_name or section_name}: no verify: line, nothing to check"
+                    f"{key or section_name}: no verify: line, nothing to check"
                 )
             continue
         try:
             baseline = parse_verify_baseline(raw)
         except ValueError as exc:
-            raise ValueError(f"Model '{display_name or section_name}': {exc}") from exc
+            raise ValueError(f"Model '{key or section_name}': {exc}") from exc
         checks.append(
             (
                 RunSpec(
-                    model_name=_encode_target(file_path, section_name),
+                    target_model=_encode_target(file_path, section_name),
                     overrides={
                         "start_date": baseline.start_date,
                         "end_date": baseline.end_date,
                         "start_balance": baseline.start_balance,
                     },
-                    display_name=display_name,
+                    key=key,
                 ),
                 baseline,
             )
@@ -1458,7 +1458,7 @@ def _build_run_specs(
 
     if args.sweep:
         file_path, section_name = resolved[0]
-        model_name = _encode_target(file_path, section_name)
+        target_model = _encode_target(file_path, section_name)
         try:
             parsed = _parse_sweep_args(args.sweep)
             lbp_length_count = _lbp_length_count_for_ev(
@@ -1470,7 +1470,7 @@ def _build_run_specs(
                 config_dir=args.config_dir,
             )
             specs = _expand_parsed_sweeps(
-                model_name,
+                target_model,
                 parsed,
                 dict(base_overrides),
                 lbp_length_count,
@@ -1482,24 +1482,22 @@ def _build_run_specs(
             display_rows.append((section_name, _file_label(file_path), spec.variant))
     else:
         # Variant stays empty for non-sweep runs — it is a sweep-permutation
-        # label only. When the same section name appears more than once in
-        # the resolved set (ambiguous bare name, or the same name in multiple
-        # files under --all), the source file is folded into the summary's
-        # Model column via RunSpec.display_name: "NAME (file.ini)".
+        # label only. A repeated section key gets its source file in the
+        # summary's Model column via RunSpec.key: "NAME (file.ini)".
         name_counts = Counter(sec.lower() for _, sec in resolved)
         for file_path, section_name in resolved:
-            model_name = _encode_target(file_path, section_name)
+            target_model = _encode_target(file_path, section_name)
             # Short filename only (Path.name) — never a path fragment, and
-            # only when the same section name resolved in 2+ files.
-            display_name = (
+            # only when the resolved batch repeats the section key.
+            key = (
                 f"{section_name} ({file_path.name})"
                 if name_counts[section_name.lower()] > 1
                 else ""
             )
             spec = RunSpec(
-                model_name=model_name,
+                target_model=target_model,
                 overrides=dict(base_overrides),
-                display_name=display_name,
+                key=key,
             )
             all_specs.append(spec)
             display_rows.append((section_name, _file_label(file_path), ""))
@@ -1544,8 +1542,8 @@ def _publish_specs(
     specs, rows = _build_run_specs(args, resolved, overrides, parser, store)
     identities = []
     for spec, (path, section) in zip(specs, resolved, strict=True):
-        spec.display_name = spec.display_name or section
-        identities.append((str(path.resolve()), section, spec.display_name))
+        spec.key = spec.key or section
+        identities.append((str(path.resolve()), section, spec.key))
     return specs, rows, tuple(identities)
 
 
@@ -1582,7 +1580,7 @@ def _finish_publish(
     site: SiteRequest, publish: PublishConfig, records: list[RunSummaryRecord]
 ) -> None:
     web.assemble_site(site, records, publish.trading)
-    failed = [r.model_name for r in records if r.failed]
+    failed = [r.key for r in records if r.failed]
     reports = len(records) - len(failed)
     detail = f", {len(failed)} failed: {', '.join(failed)}" if failed else ""
     print(f"Site built: {site.build_dir} ({reports} reports{detail})")
@@ -1637,7 +1635,7 @@ def _run_publish_mode(
             nav,
             dict(nav)["Models"],
         )
-        web.validate_models([spec.display_name for spec in specs], publish.trading)
+        web.validate_models([spec.key for spec in specs], publish.trading)
         workers = _resolve_workers(args.workers, app.batch_workers)
         if args.dry_run:
             _print_dry_run(rows)

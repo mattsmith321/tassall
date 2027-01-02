@@ -135,11 +135,14 @@ unrecognized values remain resolvable and fail later if hydration is attempted.
 Inherited file-local or global `[DEFAULT]` status therefore behaves identically
 during resolution and hydration.
 
-**Lookup key vs. display:** the CLI encodes resolved matches into
-`RunSpec.model_name` as the explicit `file.ini:SECTION` token — that token is
-a ModelStore lookup key **only**. Filenames, run_ids, and log labels always
-come from the hydrated `Model.key` (the token contains `/` and `:`, invalid
-in Windows filenames).
+The CLI encodes resolved matches into `RunSpec.target_model` as a
+`file.ini:SECTION` lookup token. The run key comes from `RunSpec.key` when
+set, or from the hydrated `Model.key`. If loading fails and no run key was
+set, the failure record uses the lookup token. Report paths and summary rows
+use the run key. Run IDs, per-model workbook filenames and loaded-run log
+labels use the hydrated `Model.key`, never the lookup token: the token
+contains `/` and `:`, which are invalid in Windows filenames. The
+consolidated workbook uses the batch ID.
 
 ---
 
@@ -535,9 +538,9 @@ so far live only in code/spec docs:
   `defaults.ini`. Missing or empty values fail with `ModelError` except
   `end_date`, whose missing or empty effective value uses the store-scoped
   `today` fallback. `start_date` remains required.
-- **`RunSpec.model_name` is a lookup key only** — display and filesystem
-  identifiers always come from the hydrated `Model.key` (2026-07 bugfix:
-  the raw token produced invalid Windows paths).
+- **`RunSpec.target_model` is a lookup token.** Build per-model workbook
+  paths from run IDs that use the hydrated `Model.key`. The lookup token
+  may appear in a load failure record when no run key was supplied.
 - **`TickerConfig.source` resolved at parse time** — never None downstream;
   the Fetcher just does `registry[config.source]`.
 - **Model source is a load-time override input** - `source` is the one

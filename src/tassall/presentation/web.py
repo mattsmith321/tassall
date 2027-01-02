@@ -50,10 +50,10 @@ def _device_name(filename: str) -> bool:
     )
 
 
-def report_file_name(name: str) -> str:
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")
+def report_file_name(key: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-.")
     if not stem or len(stem) > 100 or _device_name(stem):
-        raise ValueError(f"Invalid report file name for model {name!r}")
+        raise ValueError(f"Invalid report file name for model {key!r}")
     return stem + ".html"
 
 
@@ -476,7 +476,7 @@ def _sleeve_row(
     if link and sleeve.kind == "signal":
         link += "#signals"
     return dict(
-        title=sleeve.name, weight=sleeve.weight, link=link, stance=stance, text=text
+        name=sleeve.name, weight=sleeve.weight, link=link, stance=stance, text=text
     )
 
 
@@ -492,9 +492,9 @@ def _blend_signals(
     if signals is None:
         return None
     links = {
-        c.reference: report_file_name(c.published_name)
+        c.reference: report_file_name(c.published_key)
         for c in constituents
-        if c.published_name
+        if c.published_key
     }
     month = signals.final_end.strftime("%B %Y")
     rows = [_sleeve_row(s, s.final, month, links) for s in signals.sleeves]
@@ -682,9 +682,9 @@ def _parts(model: Model, constituents: tuple[Constituent, ...]) -> list[dict[str
     if config is None or len(config.weights) != len(model.tickers):
         return []
     links = {
-        c.reference: report_file_name(c.published_name)
+        c.reference: report_file_name(c.published_key)
         for c in constituents
-        if c.published_name
+        if c.published_key
     }
     return [
         dict(
@@ -859,11 +859,11 @@ class WebPresenter:
         metrics: MetricsResult,
         model: Model,
         site: SiteRequest,
-        summary_name: str,
+        key: str,
         constituents: tuple[Constituent, ...],
     ) -> str:
         title = model.name
-        path = Path("models") / report_file_name(summary_name)
+        path = Path("models") / report_file_name(key)
         payload = dict(
             kind="report",
             models_href="../" + site.models_href,
@@ -1065,16 +1065,16 @@ def write_pages(
         raise ValueError(f"Page removed after check: {', '.join(sorted(missing))}")
 
 
-def validate_models(names: list[str], trading: tuple[str, ...]) -> None:
+def validate_models(keys: list[str], trading: tuple[str, ...]) -> None:
     seen: dict[str, str] = {}
-    for name in names:
-        filename = report_file_name(name).lower()
+    for key in keys:
+        filename = report_file_name(key).lower()
         if filename in seen:
-            raise ValueError(f"Report filename collision: {seen[filename]} and {name}")
-        seen[filename] = name
-    for name in trading:
-        if name not in names:
-            raise ValueError(f"Unknown publish.trading model: {name}")
+            raise ValueError(f"Report filename collision: {seen[filename]} and {key}")
+        seen[filename] = key
+    for key in trading:
+        if key not in keys:
+            raise ValueError(f"Unknown publish.trading model: {key}")
 
 
 def _windows_hard_links(path: Path, kernel: Any) -> bool | None:
@@ -1156,15 +1156,15 @@ def _trading_tags(
 ) -> dict[str, str]:
     """Tag each traded model and its published sleeves; the first tag wins."""
     tags: dict[str, str] = {}
-    for name in trading:
-        if name not in records:
+    for key in trading:
+        if key not in records:
             continue
-        record = records[name]
-        tags.setdefault(name, "Trading")
+        record = records[key]
+        tags.setdefault(key, "Trading")
         for part in sorted(record.constituents, key=lambda c: -c.weight):
-            if part.published_name in records:
+            if part.published_key in records:
                 tags.setdefault(
-                    part.published_name,
+                    part.published_key,
                     f"Sleeve of {record.name}, {part.weight}%",
                 )
     return tags
@@ -1172,8 +1172,8 @@ def _trading_tags(
 
 def _models_row(record: RunSummaryRecord) -> dict[str, Any]:
     return dict(
-        name=record.model_name,
-        title=record.name,
+        key=record.key,
+        name=record.name,
         family=record.family,
         href=record.report_file,
         start=record.start_date,
@@ -1211,18 +1211,18 @@ def assemble_site(
     resources = files("tassall.presentation").joinpath("site_assets")
     for asset in resources.iterdir():
         (site.build_dir / "assets" / asset.name).write_bytes(asset.read_bytes())
-    successful = {r.model_name: r for r in records if not r.failed}
+    successful = {r.key: r for r in records if not r.failed}
     tags = _trading_tags(successful, trading)
-    rows = [dict(_models_row(r), tag=tags.get(name)) for name, r in successful.items()]
+    rows = [dict(_models_row(r), tag=tags.get(key)) for key, r in successful.items()]
     errors = []
     for r in records:
         if r.failed:
             title = r.name
-            href = "models/" + report_file_name(r.model_name)
+            href = "models/" + report_file_name(r.key)
             errors.append(dict(name=title, message=r.error_msg, href=href))
             payload = dict(
                 kind="failed",
-                title=title,
+                name=title,
                 message=f"This model did not run in the publish of {site.run_label}.",
                 error=r.error_msg,
             )

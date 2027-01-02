@@ -550,11 +550,11 @@
       var rows = models.filter(function (m) {
         return (state.category === null || state.category === m.category) &&
           (state.family === null || state.family === m.family) &&
-          (!state.q || [m.title, m.name, m.category, m.family].join('\n').toLowerCase().indexOf(state.q) >= 0);
+          (!state.q || [m.name, m.key, m.category, m.family].join('\n').toLowerCase().indexOf(state.q) >= 0);
       });
       rows.sort(function (a, b) {
-        var x = state.sort === 'name' ? a.title : a[state.sort];
-        var y = state.sort === 'name' ? b.title : b[state.sort];
+        var x = a[state.sort];
+        var y = b[state.sort];
         if (x === y) return 0;
         if (x === null || x === undefined || x === '') return 1;
         if (y === null || y === undefined || y === '') return -1;
@@ -566,7 +566,7 @@
       }
       rows.forEach(function (m) {
         var tr = h('tr');
-        tr.appendChild(h('td', { class: 'name' }, h('a', {href: m.href, text: m.title}), m.tag ? h('span', {class: 'tag', text: m.tag}) : null));
+        tr.appendChild(h('td', { class: 'name' }, h('a', {href: m.href, text: m.name}), m.tag ? h('span', {class: 'tag', text: m.tag}) : null));
         columns.forEach(function (c) {
           var td = h('td', { class: (c.left ? 'l' : '') + (c.key === 'family' ? ' fam' : '') + (c.better ? ' heat' : ''), text: c.fmt(m[c.key]) });
           if (c.better && isNum(m['_h' + c.key])) td.style.background = heat(m['_h' + c.key]);
@@ -676,7 +676,7 @@
       var body = h('tbody');
       data.rows.forEach(function (row) {
         body.appendChild(h('tr', null,
-          h('td', { class: 'l' }, row.link ? h('a', { href: row.link, text: row.title }) : row.title),
+          h('td', { class: 'l' }, row.link ? h('a', { href: row.link, text: row.name }) : row.name),
           h('td', { text: row.weight + '%' }),
           h('td', { class: 'l' }, row.stance ? h('span', { class: 'stance ' + row.stance, text: row.stance }) : null),
           h('td', { class: row.stance ? 'l held' : 'l', text: row.text })));
@@ -976,7 +976,7 @@
   if (DATA.kind === 'models') renderModels();
   if (DATA.kind === 'report') renderModel();
   if (DATA.kind === 'failed') {
-    app.appendChild(h('h1',{text:DATA.title}));
+    app.appendChild(h('h1',{text:DATA.name}));
     app.appendChild(h('p',{text:DATA.message}));
     app.appendChild(h('p',{text:DATA.error}));
   }
