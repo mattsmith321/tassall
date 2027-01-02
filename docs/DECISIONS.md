@@ -147,3 +147,4 @@ this index.
 ## 2027-01 - [decisions/2027-01.md](decisions/2027-01.md)
 
 - 2027-01-01 [A run's key is called `key`, and the naming cleanup ends with two words (#379)](decisions/2027-01.md#2027-01-01-a-runs-key-is-called-key-and-the-naming-cleanup-ends-with-two-words-379)
+- 2027-01-01 [The Universe-Demo pair is not published, and the sample site is rebuilt (#380)](decisions/2027-01.md#2027-01-01-the-universe-demo-pair-is-not-published-and-the-sample-site-is-rebuilt-380)
