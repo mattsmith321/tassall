@@ -7,7 +7,7 @@
 `src/tassall/presentation/site_assets/site.js`, tests, docs (see Files)
 **Prerequisite:** #377 and #378 (both merged; `main` is `9f5abcc`)
 **Branch:** refactor/run-key  (this PR closes #379)
-**Status:** draft v1 (pre-Codex-review)
+**Status:** draft v2 (review #1 folded); awaiting re-review
 
 Read `docs/AGENTS.md` before touching any code.
 
@@ -22,9 +22,11 @@ words for a model, used the same way in the INI, the code and the docs:
 - `name` is the label a person reads: the INI `name:` value, or the key
   when there is none, held in `Model.name`.
 
-One more value still goes by other words. It is **the model's key as a run
-shows it**: the key itself, or the key with the file added when two files
-share it, as in "VFINX (assets.ini)". It is used as an identity: it is the
+One more value still goes by other words. It is **the key a run is shown
+under**, called "the run's key" below. Nearly always it is the model's own
+key. When a batch holds the same section key more than once, most often
+because two files share it, the CLI adds the file, as in
+"VFINX (assets.ini)". D1 gives the exact rule. It is used as an identity: it is the
 Model column of the run summary, it builds each report's file name and page
 address, and it is what `[publish] trading` refers to. Today it is called:
 
@@ -40,10 +42,10 @@ address, and it is what `[publish] trading` refers to. Today it is called:
 None of those says it is the key, and `display_name` reads as if it were
 the model's name.
 
-**The decision (owner): no third term.** The value is the model's key, so
-it is called `key`. "Summary name" leaves the code and the docs. Where the
-two-file case matters, the docs say "the key, with the file added when two
-files share it".
+**The decision (owner): no third term.** The value is a key, so it is
+called `key`. "Summary name" leaves the code and the docs. Where the
+qualified form matters, the docs say "the key, with the file added when the
+batch holds that key more than once".
 
 Three smaller decisions ride with it:
 
@@ -98,22 +100,45 @@ old word.
 | `VerifyResult` | `model_name: str` | `key: str` |
 | `Constituent` | `published_name: str = ""` | `published_key: str = ""` |
 
-What each holds, which the docstrings must say:
+What each holds, which the docstrings must say. All of this is how the
+code behaves today, and none of it changes:
 
 - **`RunSpec.target_model`**: which model to load. From the CLI it is
   always the file and section, `path/to/file.ini:SECTION`. A direct caller
   may pass a bare key and let the Model Store resolve it. It is a lookup
-  token only: file names, run ids and labels never come from it.
-- **`RunSpec.key`**: the key to show for this run. It stays optional: empty
-  means "use the loaded model's own key". The CLI sets it only when two
-  files share the key, and publish sets it on every spec. Who sets it, and
-  when, does not change.
-- **`RunSummaryRecord.key`** and **`VerifyResult.key`**: the run's key. It
-  equals `Model.key` unless two files share that key, in which case it
-  carries the file, as in "VFINX (assets.ini)". For a model that failed to
-  load it is what the caller asked for.
-- **`Constituent.published_key`**: the key of the sleeve's published
+  token.
+- **`RunSpec.key`**: the key to show this run under. It is optional; empty
+  means "use the loaded model's own key". Who sets it:
+  - The CLI, for a normal batch, sets it to `SECTION (file.ini)` on every
+    spec whose section key appears more than once among the targets
+    resolved for the batch, compared without regard to case. Two files that
+    share a key are the usual cause, but the same target given twice
+    qualifies too: `tassall TDM TDM` gives two specs with the key
+    "TDM (tdm.ini)". Otherwise the CLI leaves it empty.
+  - Publish sets it on every spec: the section key, or the qualified form.
+  - A direct caller may set any text. The existing published-sweep tests
+    give two runs of one model the keys "Blend-50" and "Blend-70".
+- **`RunSummaryRecord.key`**: the run's key, by this precedence:
+
+  | Case | The record's key |
+  |------|------------------|
+  | `RunSpec.key` is set | that text, whether or not the model loaded |
+  | it is empty and the model loaded | the loaded model's `Model.key` |
+  | it is empty and the model failed to load | the `target_model` token, as given |
+
+- **`VerifyResult.key`**: a copy of the record's key.
+- **`Constituent.published_key`**: the run's key of the sleeve's published
   report, or empty when the sleeve has no published report.
+
+**Which identity is used where.** This does not change either, and the
+docstrings and docs must not blur it:
+
+| Use | Identity |
+|-----|----------|
+| Run summary rows, verify rows, the per-run completion line | the run's key |
+| Report file names and page addresses, `[publish] trading`, sleeve links and tags | the run's key |
+| Run ids, workbook file names, log labels of a loaded model | the hydrated `Model.key`, never the run's key and never `target_model` |
+| The console label of a run whose model has not loaded | the run's key if set, otherwise the `target_model` token |
 
 `RunSummaryRecord`'s hook, added in #378, follows the rename:
 
@@ -136,6 +161,15 @@ this run of a sweep used".
 `Constituent.published_key` is not in the issue's list. It is included
 because it holds exactly this value and the decision is that the value is
 called `key` wherever it is held.
+
+`SiteRequest.published` stays a tuple of tuples with no field names. Add a
+comment on the field saying each entry is the file path, the section key and
+the run's key.
+
+`RunContext.run_id`'s docstring gives its format as
+`"{model_name}_Results_{timestamp}_{submission_index}"`. It becomes
+`"{key}_Results_{timestamp}_{submission_index}"`, with a clause saying the
+key is the hydrated `Model.key`. The value does not change.
 
 ### D2. Reads of the fields
 
@@ -174,10 +208,16 @@ needs to change for this reason.
 
 - `Orchestrator.run`: the parameter `model_names` becomes `target_models`,
   with its docstring line.
+- `_dump_debug_excel`: the parameter `model_name` becomes `model_key`, at
+  its definition, at its one call (`model_name=config.key` becomes
+  `model_key=config.key`) and in its log line. It holds the bare
+  `Model.key`, not the run's key, and the qualified word keeps the two
+  apart. The value and the log text do not change.
 - `_run_one_spec`: the local `summary_name` becomes `key` (four lines).
 - `_build_failure_record`: the parameter `summary_name` becomes `key`.
 - `_build_summary_record`: the parameter `display_name` becomes `key`, with
-  its docstring entry. Its one caller passes it by keyword.
+  its docstring entry. Its caller in `src` passes it by keyword, and so do
+  two tests in `tests/test_orchestrator.py` (near lines 2512 and 2523).
 - `_published_constituents`: the local `name`, and the loop variable of the
   same name that builds `published`, become `key`.
 - `_run_label`: the docstring says "model name plus variant"; it becomes
@@ -198,8 +238,20 @@ needs to change for this reason.
 
 - The local `display_name` in the verify path (near line 1284) and in
   `_build_run_specs` (near line 1494) becomes `key`.
-- The comments near lines 1060 and 1488 that say `RunSpec.display_name`
-  and "sweep labels".
+- The load target, which is called `model_name` in four functions, becomes
+  `target_model`: the parameter of `_build_sweep_spec`, of `_expand_sweeps`
+  (with the two lines of its docstring that name it) and of
+  `_expand_parsed_sweeps`, and the local in both branches of
+  `_build_run_specs` (near lines 1461 and 1491).
+- The comment block near lines 1054 to 1061, which says
+  `model_store.load(spec.model_name, ...)`, `RunSpec.model_name`,
+  `RunSpec.display_name` and "sweep labels", and the comment near line 1488.
+
+**A check on this list.** When the change is complete:
+
+- `model_name` does not appear in `orchestrator.py`, `cli.py` or `web.py`.
+- `display_name` appears in `src` only in `excel.py`.
+- `summary_name` and `published_name` do not appear in `src`.
 
 ### D4. What keeps its word
 
@@ -312,6 +364,12 @@ check:
   `_make_summary_record(model_name=...)` in
   `tests/presentation/test_excel.py` becomes `key=`, and its callers
   follow.
+- `tests/analytics/test_batch.py` builds `RunSummaryRecord` by keyword and
+  is part of this list.
+- The two tests in `tests/test_orchestrator.py` that pass `display_name=`
+  to `_build_summary_record` pass `key=`, and
+  `test_empty_display_name_falls_back_to_model_name` is renamed to say what
+  it now checks.
 - `MetricsResult(model_name=...)`, `metrics.model_name`, and every
   `model_name` passed to or read from the Model Store are not touched.
 
@@ -329,9 +387,10 @@ not:
 
 So after the suite passes, search `tests` and `utilities` for the remaining
 `model_name`, `display_name`, `published_name` and `summary_name`, and
-check each one by what it is called on. List in the implementation report
-how many were inspected, and for those that remain, which type they belong
-to. No `display_name` may remain outside calls to `excel.build_summary_row`
+check each one by what it is called on. Include calls to test helpers and
+the arguments a test reads back from a mock, such as
+`args["runs"][0].display_name`. List in the implementation report how many
+were inspected, and for those that remain, which type they belong to. No `display_name` may remain outside calls to `excel.build_summary_row`
 and tests of it, and no `summary_name` or `published_name` may remain at
 all.
 
@@ -348,12 +407,21 @@ all.
   file-qualified value, such as `record.model_name == "compat_test
   (assets.ini)"` and `records[0].model_name == "NOPE (a.ini)"`, assert the
   same strings on `.key`. They are the proof that the record's key still
-  carries the file when two files share a key. The verify tests assert the
-  same printed block as before.
+  carries the file. The verify tests assert the same printed block as
+  before.
+- The precedence table in D1, through `run_batch`. Keep or add a test for
+  each row: a spec with a key keeps it on a successful run and on a run
+  whose model fails to load; a spec with no key gets `Model.key` on
+  success and the `target_model` token on a load failure. Where an existing
+  test already covers a row, it is enough that it passes with only the
+  field names changed.
+- The run id of a run whose spec has a key is still built from `Model.key`.
 - `tests/presentation/test_cli_sweep.py` and `test_cli_publish.py`: the
   existing assertions on `display_name` (a spec's value when two files
   share a key, empty otherwise, and the section name on every publish spec)
-  assert the same values on `.key`. The assertions on `spec.model_name`
+  assert the same values on `.key`. Add the repeated-target case if no test
+  has it: the same target resolved twice gives both specs the
+  file-qualified key. The assertions on `spec.model_name`
   assert the same values on `.target_model`.
 - `tests/presentation/test_web.py`, `test_cli_publish.py` and
   `tests/test_model_blend_integration.py`, in commit 2:
@@ -376,11 +444,23 @@ cache:
   - Every page of that publish run is identical to `main`: the page data
     and the page shell, ignoring only the "Run of ..." stamp.
 - After commit 2:
-  - The same publish run gives page data that is equal to `main`'s once the
-    four renamed fields in D5 are mapped back to their old names.
-  - Every page renders the same. This is checked at review with a headless
-    browser: the document each page builds, with the embedded data block
-    and the run stamp removed, is identical to `main`'s for all 36 pages.
+  - **Page data.** The same publish run gives page data equal to `main`'s
+    once the renamed fields are mapped back. Compare the parsed data, by
+    page kind, and map only these: on the models page, each row's `key` and
+    `name`; on a report page, the rows of the blend's final card and of its
+    current card; on a failed model's page, the top-level `name`. Row order
+    must be the same and every other value must be equal.
+  - **Rendered pages.** Checked at review with a headless browser, by
+    comparing the document each page builds, with the embedded data block
+    and the run stamp removed, against `main`'s:
+    - all 36 pages of the example catalog as they first load;
+    - a blend's report opened on its Signals tab;
+    - the models page sorted by the Model column, both ways, and searched
+      once by a key and once by a name, using a model whose key and name
+      differ;
+    - a failed model's page and the models page that lists it, built from a
+      small fixture catalog in which one model fails, since the example
+      catalog has no failure.
   - `git diff` of `site.js` shows the six lines in D5 and nothing else.
 - Every existing assertion on workbook text, file names, run ids, summary
   rows and console output passes without being edited for anything but the
@@ -427,16 +507,19 @@ Update in this change:
   "lookup token", so that "key" is kept for the model's identity.
 - `docs/layers/presentation.md`:
   - "Their page addresses still differ, because those come from the summary
-    name" becomes "... from the run's key, which carries the file when two
-    files share a key".
+    name" becomes "... from the run's key, which carries the file
+    when the batch holds that key more than once".
   - "Search matches the model name, summary name, type and display family"
     becomes "... the model's name, its key, type and display family".
   - The target grammar paragraph: "a `RunSpec` whose `model_name` is the
     explicit `file.ini:SECTION` lookup token; when a section name resolves
     in 2+ files, `display_name` folds ..." becomes "a `RunSpec` whose
-    `target_model` is ...; when a section name resolves in 2+ files, `key`
-    carries `"NAME (file.ini)"` for the summary's Model column".
+    `target_model` is ...; when a section key appears more than once in the
+    resolved batch, `key` carries `"NAME (file.ini)"` for the summary's Model column".
   - State once, in the site section, the page data's two words (D5).
+  - The contracts paragraph that says `Constituent` carries "a sleeve
+    reference, weight and resolved published name": it carries "the key of
+    its published report".
 - `docs/USAGE.md`:
   - "`trading` contains unique, exact summary names" becomes "... unique,
     exact keys", and "the name listed first decides" becomes "the key
@@ -490,3 +573,33 @@ paragraph in `CLAUDE.md` is updated then too. Earlier entries that say
 ## Review log
 
 - v1 (2027-01-01): first draft, from the direction agreed on the issue.
+- v2 (2027-01-01): review #1 (NO-GO, one blocking finding and three sets of
+  additions), all accepted. No change to the direction or to any rename.
+  1. What the run's key is (blocking). v1 said it differs from `Model.key`
+     only when two files share a key. The code is wider than that: the CLI
+     qualifies a key whenever the resolved batch holds it more than once,
+     which includes the same target given twice; a direct caller may set
+     any text; and on a load failure with no key set the record takes the
+     `target_model` token. D1 now states who sets `RunSpec.key`, the
+     record's precedence as a table, and which identity is used where (run
+     ids and workbook names use `Model.key`). Tests cover each row. All of
+     it is existing behaviour and is kept.
+  2. D3 was not complete. Added: the load target's four uses in `cli.py`
+     under the word `model_name`, `_dump_debug_excel`'s parameter (the bare
+     `Model.key`, now `model_key`), the `RunContext.run_id` docstring, a
+     comment on `SiteRequest.published`, and the "published name" sentence
+     in the presentation doc. D3 ends with a check that can be run: which
+     old words may remain in which file.
+  3. The commit 2 check. The data comparison is now stated by page kind,
+     and the rendered check adds the Signals tab, the sort and search of
+     the models page, and a failed page from a fixture catalog, because the
+     example catalog as it first loads does not exercise every changed
+     line of `site.js`.
+  4. Tests. `tests/analytics/test_batch.py` and the two
+     `_build_summary_record` keyword calls are named, and the receiver
+     audit covers helper calls and values read back from mocks.
+  Confirmed by the review, no change needed: the six `site.js` lines are
+  sufficient and removing the sort special case changes nothing; the two
+  commits can be checked separately; nothing in `utilities/` or the
+  committed sample site depends on the renamed fields; `excel.py`'s display
+  names and `MetricsResult.model_name` are different things and stay.
