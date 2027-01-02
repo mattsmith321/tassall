@@ -476,7 +476,7 @@ def _sleeve_row(
     if link and sleeve.kind == "signal":
         link += "#signals"
     return dict(
-        title=sleeve.name, weight=sleeve.weight, link=link, stance=stance, text=text
+        name=sleeve.name, weight=sleeve.weight, link=link, stance=stance, text=text
     )
 
 
@@ -1172,8 +1172,8 @@ def _trading_tags(
 
 def _models_row(record: RunSummaryRecord) -> dict[str, Any]:
     return dict(
-        name=record.key,
-        title=record.name,
+        key=record.key,
+        name=record.name,
         family=record.family,
         href=record.report_file,
         start=record.start_date,
@@ -1222,7 +1222,7 @@ def assemble_site(
             errors.append(dict(name=title, message=r.error_msg, href=href))
             payload = dict(
                 kind="failed",
-                title=title,
+                name=title,
                 message=f"This model did not run in the publish of {site.run_label}.",
                 error=r.error_msg,
             )

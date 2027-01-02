@@ -344,7 +344,7 @@ def test_published_sweep_signals(signal_catalog, tmp_path, workers):
     for weight, record in zip((50, 70), records, strict=True):
         payload = read_page(tmp_path / record.report_file)
         rows = payload["blend_signals"]["final"]["rows"]
-        assert [(r["title"], r["weight"]) for r in rows] == [
+        assert [(r["name"], r["weight"]) for r in rows] == [
             ("Choice", weight),
             ("CASH", 100 - weight),
         ]
@@ -519,4 +519,4 @@ def test_benchmark_only_model_has_no_sleeve_row(signal_catalog, tmp_path):
     )
     assert not record.failed, record.error_msg
     rows = read_page(tmp_path / record.report_file)["blend_signals"]["final"]["rows"]
-    assert [row["title"] for row in rows] == ["Choice", "CASH"]
+    assert [row["name"] for row in rows] == ["Choice", "CASH"]

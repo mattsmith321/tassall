@@ -532,7 +532,9 @@ matches the model name, its key, type and display family. An empty
 selection reads "No model matches". The Max DD and Mkt corr headers expose their full
 names on hover and to assistive technology. Model notes appear on the
 individual report and in the Excel summary, and are omitted from the models
-page data. The display family has no effect on the run.
+page data. The display family has no effect on the run. Models page rows
+carry the run identity as `key` and the model label as `name`. Sleeve rows
+and failed model pages also use `name` for their label.
 
 The parent wraps any caller pages before starting the batch. After scoring,
 it writes the sortable models page, failed-model placeholders and packaged

@@ -804,7 +804,7 @@ def test_pages_assets_models_and_failures(tmp_path, home):
         "Benchmark",
     ]
     # Rows keep record order and carry no pin: tagged rows sort with the rest.
-    assert [r["name"] for r in rows] == ["Core", "Alpha", "Beta", "Plain", "Ref"]
+    assert [r["key"] for r in rows] == ["Core", "Alpha", "Beta", "Plain", "Ref"]
     assert all("pin" not in r for r in rows)
     # Alpha is also in the trading list, but its earlier sleeve tag wins.
     assert [r["tag"] for r in rows] == [
@@ -823,7 +823,8 @@ def test_pages_assets_models_and_failures(tmp_path, home):
     assert web._lede([{"start": "2004-01-01"}]) == (
         "1 model. Every model starts in 2004."
     )
-    assert rows[0]["title"] == "Core blend"
+    assert rows[0]["name"] == "Core blend"
+    assert all("title" not in row for row in rows)
     (err,) = data["errors"]
     assert err["name"] == "Bad"
     assert read_page(build / err["href"])["error"] == "boom"
@@ -831,7 +832,9 @@ def test_pages_assets_models_and_failures(tmp_path, home):
     web.assemble_site(site, records, ("Core",))
     (err,) = read_page(build / site.models_href)["errors"]
     assert err["name"] == "Failed label"
-    assert read_page(build / err["href"])["title"] == "Failed label"
+    failed = read_page(build / err["href"])
+    assert failed["name"] == "Failed label"
+    assert "title" not in failed
     for asset in files("tassall.presentation").joinpath("site_assets").iterdir():
         assert (build / "assets" / asset.name).read_bytes() == asset.read_bytes()
     for path in build.rglob("*"):
@@ -1019,6 +1022,8 @@ def test_blend_table_order_links_and_messages():
     )
     for card, month in (("final", "November"), ("current", "December")):
         rows = data[card]["rows"]
+        assert [r["name"] for r in rows] == [sleeve.name for sleeve in sleeves]
+        assert all("title" not in row for row in rows)
         assert [(r["stance"], r["text"]) for r in rows] == [
             (stance, text or f"No signal for {month} 2026")
             for _, _, stance, text in cases
