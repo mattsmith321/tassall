@@ -33,13 +33,22 @@ Model is the constructor arguments.* `Model.strategy` holds a registry key
 `src/tassall/strategies/__init__.py` maps keys to classes.
 
 **Model key** = the INI section header, held in `Model.key` (#377). It is
-the model's identity: lookups, `MODEL|` references, file names, run ids and
-page URLs use it. **Model name** = the label a person reads, held in
+the model's identity: lookups, `MODEL|` references, run ids and workbook
+file names use it. **Model name** = the label a person reads, held in
 `Model.name` (#378). It is the INI `name:` value, or the key when there is
 none, and is never empty: `Model` fills it when it is built. Show
-`Model.name` as it is and never work out a fallback for it. Never use
-`name` for the identity, or `title` for the label, again. A sweep's label is
-`RunSpec.variant`.
+`Model.name` as it is and never work out a fallback for it.
+
+A run carries its own `key` (#379), on `RunSpec`, `RunSummaryRecord` and
+`VerifyResult`: the model's key, with the file added when a batch holds
+that key more than once. Summary rows, report page addresses and
+`[publish] trading` use the run's key. `RunSpec.target_model` says which
+model to load and is only a lookup token. One run of a sweep is a
+**variant** (`RunSpec.variant`).
+
+These are the only words. Never use `name` for an identity or `title` for a
+label, and do not coin another term for a key or a name ("summary name",
+"display name"): say `key` or `name`, and qualify it if it needs context.
 
 **App config** = non-secret operational settings in root `tassall.toml`
 (paths, cache policy, default logging, and the optional `[publish]` table). It is distinct from `configs/*.ini`,
