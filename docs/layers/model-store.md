@@ -140,8 +140,9 @@ The CLI encodes resolved matches into `RunSpec.target_model` as a
 set, or from the hydrated `Model.key`. If loading fails and no run key was
 set, the failure record uses the lookup token. Report paths and summary rows
 use the run key. Run IDs, per-model workbook filenames and loaded-run log
-labels use the hydrated `Model.key`. The consolidated workbook uses the batch
-ID.
+labels use the hydrated `Model.key`, never the lookup token: the token
+contains `/` and `:`, which are invalid in Windows filenames. The
+consolidated workbook uses the batch ID.
 
 ---
 

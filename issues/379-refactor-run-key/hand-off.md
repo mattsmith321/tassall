@@ -194,3 +194,67 @@ Git / GH boundary - Claude owns all of this, not you:
 - Commit 2 renamed the two models-page fields, the sleeve-row field and the failed-page field. The site.js diff changes the six specified lines. The engine-root publish returned 0 with 35 reports and an identical run summary. Comparing parsed payloads by page kind matched all 36 example pages after mapping back the four fields. The comparison included 35 models rows, five final sleeve rows and five current sleeve rows. A failed-page fixture and its models page matched after restoring the failed label field. The HTML shells also matched after normalizing the run stamp and embedded data. Headless rendering is reserved for implementation review.
 - Tests and gates: each commit passed the full engine and utility suites with 3035 passed, one skipped and six warnings. Ruff format and lint, strict mypy (49 source files), and Xenon (absolute B, modules B, average A) passed. pip-audit found no known vulnerabilities in the pinned dependencies.
 - Post-suite receiver audit: 46 model_name and three display_name text occurrences in tests, zero summary_name or published_name and no matches in utilities. The retained occurrences cover MetricsResult, model naming and workbook fixtures or assertions, including the explicit absence check on RunSummaryRecord. The three display_name occurrences are Excel display tests. I checked keyword calls, helper arguments and values retrieved from mocks. Source checks confirm zero model_name occurrences in orchestrator.py, cli.py and web.py, display_name only in excel.py, and zero summary_name or published_name in src.
+
+## Implementation review (Claude, 2027-01-01)
+
+Reviewed commits `e9e67c1` and `4f95264` against the spec (GO v3). Outcome:
+all clear, with two small fixes applied here. The branch is ready for
+close.
+
+Checks run on the branch, independently of the implementation report:
+
+- Gates on the branch head: `ruff format --check` clean (97 files), `ruff
+  check` clean, `mypy src/` clean (49 files), `pytest tests/` 3007 passed
+  and 1 skipped, `pytest utilities` 28 passed, xenon exit 0, `pip-audit -r
+  requirements.txt` no known vulnerabilities.
+- Commit 1 against `main` at `9f5abcc`, engine root, warm cache: `tassall
+  --publish` exits 0 with 35 reports and an identical run summary. All 36
+  pages have identical page data and an identical shell once the run stamp
+  is ignored, and all 10 asset files, `site.js` included, are
+  byte-identical.
+- Branch head against `main`: the same publish gives an identical run
+  summary, and `tassall TDM` prints the same summary line. Page data is
+  equal on all 36 pages once the four renamed fields are mapped back, by
+  page kind and in row order: 35 models rows, 5 final and 5 current sleeve
+  rows. `site.js` differs on six changed lines and nothing else.
+- A fixture catalog with three models that run and one that fails to load,
+  published from `main` and from the branch head: identical run summaries,
+  and page data equal on all 5 pages after mapping back, including the
+  failed page.
+- Rendered pages, with headless Edge, comparing the document each page
+  builds with the embedded data block and the run stamp removed: 86
+  scenarios, all identical to `main`. They are every page of the example
+  catalog and of the fixture catalog as first loaded; every report opened
+  on `#signals`; and the models page sorted by the Model column both ways,
+  searched by text found only in keys (4 rows), only in a name (1 row) and
+  in both (2 rows), and sorted then searched. The blend's Signals tab was
+  confirmed to render its five sleeve rows by name, and the two sorts to
+  give opposite orders. A report page was sometimes dumped before its
+  charts finished drawing; those were taken again until each side agreed
+  with its own previous dump, and then matched.
+- The D3 check: `model_name` does not appear in `orchestrator.py`, `cli.py`
+  or `web.py`; `display_name` appears in `src` only in `excel.py`;
+  `summary_name` and `published_name` appear nowhere in `src`; "summary
+  name" and "sweep label" appear nowhere in `src` or the docs. In the tests
+  the only `display_name` left is in two Excel display tests.
+- D1 through the real CLI: `tassall TDM TDM` prints two rows keyed
+  "TDM (tdm.ini)", as on `main`.
+
+Review of the diff: the five fields, the D3 parameters and locals, the two
+`excel.py` lines and the six `site.js` lines match the spec. The tests
+cover each row of the key precedence through `run_batch`, the repeated
+target, the run id built from `Model.key`, and the page data fields with a
+key and a name that differ.
+
+Fixes applied in this review:
+
+- `tests/test_orchestrator.py`: `test_key_on_success_and_failure` asserts
+  the record's name, not its key. Renamed `test_name_on_success_and_failure`.
+- `docs/layers/model-store.md`: the reworded passage had dropped the reason
+  the lookup token is never used for file names (it contains `/` and `:`).
+  Restored in one clause.
+
+Left for close: the decision-log entry, the terminology paragraph in
+`CLAUDE.md`, and the issue for the research workspace's two `RunSpec`
+constructions. Not done: a cell-by-cell comparison of a workbook; `excel.py`
+changes on the two summary-sheet reads only.

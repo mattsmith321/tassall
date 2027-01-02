@@ -2468,7 +2468,7 @@ class TestSummaryRecordFields:
         assert record.status == "excluded"
         assert record.notes == "Superseded by another model."
 
-    def test_key_on_success_and_failure(self):
+    def test_name_on_success_and_failure(self):
         model = make_model()
         key = f"{model.key} (model.ini)"
         assert _build_failure_record(None, key, "", "error").name == key
